@@ -441,6 +441,40 @@ subsystem `com.apple.TCC`):
   only modifier changes, so Secure Keyboard Entry does not stop the panel's
   summon.
 
+### Experiment 8 kit, and a first result
+
+Added to the kit on 10 December 2026: an agent application hotkey probe
+(`io.github.thescottbot.tfii-probe-hotkey`), installed into `~/Applications`
+by its run script, that registers Option Shift K, Option Space and Command
+Space with `RegisterEventHotKey` and logs each press with the frontmost
+application. Option Shift K types the Apple logo character if the frontmost
+application also receives it.
+
+Run by the agent for four seconds, ad hoc signed, nothing granted: the
+handler installed, all three registrations returned 0, no permission was
+reported held before or after, and no prompt was logged. Command Space
+registered without error although Spotlight binds it, so registration does not
+report a clash with a macOS shortcut; which one receives the press is for the
+author's run. Section 13's statement that registration fails for a chord
+another application holds is therefore unconfirmed.
+
+Run by the author at 20:48, signed with the certificate, nothing granted
+(`accessibilityTrusted=false`, `listenEventPreflight=false` throughout), for
+120 seconds:
+
+- No permission dialog. All three registrations returned 0.
+- Option Shift K was delivered to the probe, press and release, 25 times
+  across RustRover, Claude, ChatGPT and Firefox as the frontmost application,
+  and no Apple logo character appeared in any text field (the author's
+  report): a registered chord that nothing else holds is delivered to the
+  registering application and withheld from the frontmost one.
+- Option Space was delivered to the probe, and ChatGPT's mini window also
+  opened. Command Space was delivered to the probe, and Spotlight also opened.
+  When another application or macOS already binds a chord, both receive it,
+  and registration reports nothing.
+- So a key chord needs no permission, and a clash cannot be detected from
+  registration; only the clash table can warn of one.
+
 ### Clash table for the author's applications (WF5, WF13)
 
 Read on 10 December 2026, from the author's own preferences (`defaults` and

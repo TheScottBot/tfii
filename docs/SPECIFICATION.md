@@ -50,6 +50,7 @@ Provisional, so revised in place, with each change recorded (datum 0.11).
 | 10 | 10 December 2026 | Findings WF12 to WF16 added; WF13 and WF16 await the author before WE9 | Plan stage, 10 December 2026 |
 | 11 | 10 December 2026 | The default summon key is Right Command, replacing Right Option (section 13, WD9, WE9, WF13 resolved) | The clash table for the author's applications: Claude desktop binds double Option, and the author's JetBrains IDEs bind double Shift and double Control; nothing on the author's Mac binds double Command. Author decision |
 | 11 | 10 December 2026 | The summon trigger is configurable as a double tap of any one modifier or as a key chord, the chord registered as a system hot key; the clash table warns rather than refuses (sections 13 and 15, WD9, WE9, experiment 8, Appendix A) | Author request: users must be able to make the summon work for their own setup |
+| 12 | 10 December 2026 | Key chords verified to need no permission; a chord already bound elsewhere fires both, and registration does not report it, so the clash table carries known chords too (section 13, Appendix A) | Experiment 8 |
 
 Identifier prefixes are W, from the product's original working name, because T is already used by The Front Buttons' specification.
 
@@ -365,13 +366,13 @@ The primary interface: a lightweight, keyboard driven search panel. It introduce
   - a double tap of any single modifier on one side: left or right Option, Command, Shift or Control; or
   - a key chord: one or more modifiers with one other key, such as Option and Space.
 - **MUST:** a double tap is two presses and releases of that modifier within the configured interval, with no other key or modifier pressed at any point between the first press and the second release. A modifier held for longer than the interval, or used in a chord such as Option and a letter, never counts, so typing special characters can never summon the panel.
-- **MUST:** a key chord is registered as a system hot key (`RegisterEventHotKey`), which delivers the chord to the panel instead of the frontmost application. It is expected to need no permission at all; that comes from general knowledge, not Apple's documentation, so experiment 8 tests it (Appendix A). If another application already holds the chord, registration fails, and the panel shows that plainly, naming the chord, rather than summoning on nothing.
+- **MUST:** a key chord is registered as a system hot key (`RegisterEventHotKey`), which delivers the chord to the panel instead of the frontmost application. It needs no permission at all: experiment 8 registered and received chords with nothing granted and no prompt, and a chord nothing else binds was withheld from the frontmost application (Appendix A). A chord that another application or macOS already binds is delivered to both, and registration still succeeds (experiment 8: Option and Space also opened ChatGPT, Command and Space also opened Spotlight), so a clash cannot be detected at registration. Registration that does fail is shown plainly, naming the chord.
 - **MUST:** the double tap is detected by a passive global event monitor in the panel process, which needs the Accessibility permission only, not Input Monitoring, keeping it within WR15. Experiment 7 verified this on macOS 27.2.1: with Accessibility granted and Input Monitoring never granted, the monitor received every modifier change in every application tried, and the listen event checks reported access granted (Appendix A). The monitor only observes key presses, never consumes or alters them, so the key keeps its normal meaning in every other application (WR7).
 - **MUST:** if a later macOS version requires Input Monitoring for observing modifier keys, WR15 rules out the double tap. Key chords keep working, because they need no monitor. Work on the double tap stops, and the author decides its replacement, asked in the datum's five part form. It is never resolved by requesting Input Monitoring.
 - **MUST:** the panel checks its Accessibility trust at start and whenever the monitor reports nothing, and shows a missing grant plainly. Without the grant the monitor installs without error and receives almost nothing (experiment 7).
 - **MUST:** while the panel is open, a single press of Escape dismisses it, and so does the summon trigger.
 - **MUST:** the double tap detector is a pure state machine, separate from the event monitor, so its timing rules are tested without a keyboard.
-- **MUST:** configuration warns, naming the clash, when the summon trigger is one that macOS or a common application is known to bind (WF5), and accepts it, because the user may have turned that binding off. The list of known clashes is one table, recorded in Plan; it names Claude desktop's double Option, JetBrains IDEs' double Shift and double Control, and macOS's optional double Command for Siri. An unparseable trigger, or a chord with no modifier, is refused.
+- **MUST:** configuration warns, naming the clash, when the summon trigger is one that macOS or a common application is known to bind (WF5), and accepts it, because the user may have turned that binding off. The list of known clashes is one table, recorded in Plan; it names Claude desktop's double Option, JetBrains IDEs' double Shift and double Control, macOS's optional double Command for Siri, and chords known to be bound, such as Command and Space for Spotlight and Option and Space for ChatGPT and Claude desktop. An unparseable trigger, or a chord with no modifier, is refused.
 - **MUST:** the default double tap interval is 350 milliseconds. Experiment 7 measured the author's double taps at 110 to 280 milliseconds from first press to second.
 - **MUST:** the panel documents the remaining limitation (WF6, WF16): Secure Keyboard Entry does not stop the summon, because modifier changes still reach the monitor, but it appears to withhold other key presses, so while it is on the detector cannot see a letter typed between the two taps.
 - **MUST:** results update as the user types. Keyboard navigation and confirmation focus the selected Thing; the panel dismisses itself after a successful focus, and dismisses without acting when it loses focus.
@@ -573,13 +574,14 @@ Each phase carries the datum's five headings.
 
 - **Work:** section 13 in full, with the double tap summon (WD3, WD9).
 - **Excluded:** workspace management of any kind.
-- **Assumptions to verify:** Plan reading for panel key behaviour; experiment 8; the author's answer on WF16.
+- **Assumptions to verify:** Plan reading for panel key behaviour; the author's answer on WF16.
 - **Tests first:**
   - view model tests for typing, navigation, confirmation, dismissal and failure display against a client double
   - double tap detector tests: two taps inside the interval summon; outside it, nothing; a modifier held past the interval never counts; any key or other modifier between the taps resets; Option with a letter never counts; left and right sides are never confused
   - configuration warns on every trigger in the clash table, naming the clash, and accepts it
   - configuration parses every double tap and chord form, and refuses an unparseable trigger or a chord with no modifier
   - a chord whose registration fails is shown to the user, naming the chord
+  - a chord in the clash table, such as Command and Space, warns on configuration even though registration succeeds
   - automated accessibility checks
   - token contrast checks for every text size
 - **Done when:** green, plus an author gate: the author summons with a double tap of Right Command, then with a configured key chord, searches and focuses entirely by keyboard, then repeats with VoiceOver, and judges the look.
@@ -698,7 +700,7 @@ The status of every provider, including degraded reasons, is visible through the
 | Whether focusing a tab from an extension brings the browser to the front | Experiment 5 | No |
 | Minimum macOS version | WD11 | No |
 | Hot pink token value and contrast ratios | WE9 | No |
-| A key chord registered as a system hot key needs no permission and is not also delivered to the frontmost application (section 13) | Experiment 8 | No |
+| A key chord registered as a system hot key needs no permission and is not also delivered to the frontmost application (section 13) | Experiment 8 | Yes, macOS 27.2.1, for a chord nothing else binds; a chord bound elsewhere fires both |
 | Default double tap interval | Experiment 7 | Yes: 350 milliseconds, from the author's measured 110 to 280 |
 | A global event monitor for key and modifier events needs only Accessibility, not Input Monitoring (section 13; WR15 depends on it) | Apple's documentation on global event monitors, experiment 7 | Yes, macOS 27.2.1, by experiment 7 |
 | Crate, generator and toolchain versions | Plan, datum 0.13 | No |

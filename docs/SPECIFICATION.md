@@ -50,6 +50,8 @@ Provisional, so revised in place, with each change recorded (datum 0.11).
 | 10 | 10 December 2026 | Findings WF12 to WF16 added; WF13 and WF16 await the author before WE9 | Plan stage, 10 December 2026 |
 | 11 | 10 December 2026 | The default summon key is Right Command, replacing Right Option (section 13, WD9, WE9, WF13 resolved) | The clash table for the author's applications: Claude desktop binds double Option, and the author's JetBrains IDEs bind double Shift and double Control; nothing on the author's Mac binds double Command. Author decision |
 | 11 | 10 December 2026 | The summon trigger is configurable as a double tap of any one modifier or as a key chord, the chord registered as a system hot key; the clash table warns rather than refuses (sections 13 and 15, WD9, WE9, experiment 8, Appendix A) | Author request: users must be able to make the summon work for their own setup |
+| 12 | 10 December 2026 | The section 3 diagram is drawn with box drawing characters, and the closing rule is removed (WF12 resolved) | Datum 0.8: runs of hyphens outside table separators and flags. Author request |
+| 12 | 10 December 2026 | WF16 accepted as a documented limitation (section 13) | Author decision |
 | 12 | 10 December 2026 | Key chords verified to need no permission; a chord already bound elsewhere fires both, and registration does not report it, so the clash table carries known chords too (section 13, Appendix A) | Experiment 8 |
 
 Identifier prefixes are W, from the product's original working name, because T is already used by The Front Buttons' specification.
@@ -122,16 +124,16 @@ Settled by the author.
                   Consumers
 
      Search panel    CLI    External applications
-          |           |              |
-          +-----------+--------------+
-                      |
+          │           │              │
+          └───────────┼──────────────┘
+                      │
             Local protocol (socket)
-                      |
+                      │
                Thing registry
               Search and focus
-                      |
-          +-----------+--------------+
-          |           |              |
+                      │
+          ┌───────────┼──────────────┐
+          │           │              │
      macOS window   Browser        Other
        provider      bridge       providers
 ```
@@ -574,7 +576,7 @@ Each phase carries the datum's five headings.
 
 - **Work:** section 13 in full, with the double tap summon (WD3, WD9).
 - **Excluded:** workspace management of any kind.
-- **Assumptions to verify:** Plan reading for panel key behaviour; the author's answer on WF16.
+- **Assumptions to verify:** Plan reading for panel key behaviour.
 - **Tests first:**
   - view model tests for typing, navigation, confirmation, dismissal and failure display against a client double
   - double tap detector tests: two taps inside the interval summon; outside it, nothing; a modifier held past the interval never counts; any key or other modifier between the taps resets; Option with a letter never counts; left and right sides are never confused
@@ -676,11 +678,11 @@ The status of every provider, including degraded reasons, is visible through the
 | WF9 | No existing Swift generator keeps the schema's strictness (unknown fields, tagged unions, bounds) | Resolved by WD5: `shared/rust/tfii-swift-codegen` |
 | WF10 | No tool found detects duplicated code across languages | Deviation DV1 in `shared/IMPLEMENTATION_DEVIATIONS.md` |
 | WF11 | The section 7 table needed parent title matching, and its exact order could not follow from field weights | Resolved in section 7 and WE4 (revision 9) |
-| WF12 | This specification's section 3 diagram, drawn with plus signs and hyphens, and the rule before the closing tagline are runs of hyphens that datum 0.8 does not exempt, so WE1's typography scan will fail on the specification itself | Author: redraw the diagram's lines with another character, and drop the rule or use `***`, before WE1 |
+| WF12 | This specification's section 3 diagram, drawn with plus signs and hyphens, and the rule before the closing tagline are runs of hyphens that datum 0.8 does not exempt, so WE1's typography scan will fail on the specification itself | Resolved (revision 12): box drawing characters for the diagram, and the rule removed. Author request |
 | WF13 | The Claude desktop application acts on a double tap of Option, and it is open on the author's Mac. Section 13 says configuration refuses a key in the clash table, which would refuse the default; whether it binds one side or both is not known | Resolved (revision 11): the default is Right Command, and the clash table warns rather than refuses |
 | WF14 | Bare executables are listed under Accessibility by file path, with the code requirement recorded when first seen. A grant recorded against an earlier signature stays switched on in System Settings while tccd refuses it (`Failed to match existing code requirement`), and `tccutil reset` cannot remove such entries | WE10: executable names and troubleshooting documentation; section 9's degraded status covers the refusal |
 | WF15 | An application outside an Applications folder cannot be granted Accessibility: tccd cannot resolve its bundle identifier, and System Settings silently lists nothing | Section 15 and WE10: the panel is installed in an Applications folder |
-| WF16 | With Secure Keyboard Entry on, key presses other than modifiers appear not to reach the monitor, so the detector cannot see a letter typed between two taps, and a quick Option and letter chord typed twice could look like a double tap | Author, before WE9: accept as a documented limitation, or have the panel treat a modifier held unusually long, or with no key event at all, as not a tap |
+| WF16 | With Secure Keyboard Entry on, key presses other than modifiers appear not to reach the monitor, so the detector cannot see a letter typed between two taps, and a quick Option and letter chord typed twice could look like a double tap | Resolved (revision 12): accepted as a documented limitation, stated in section 13 and the panel's documentation. Author decision |
 
 ## Appendix A: unverified values
 
@@ -705,8 +707,6 @@ The status of every provider, including degraded reasons, is visible through the
 | A global event monitor for key and modifier events needs only Accessibility, not Input Monitoring (section 13; WR15 depends on it) | Apple's documentation on global event monitors, experiment 7 | Yes, macOS 27.2.1, by experiment 7 |
 | Crate, generator and toolchain versions | Plan, datum 0.13 | No |
 | Reference implementations exist at the exact paths in the datum | Plan | No |
-
----
 
 **The fuck is it?**
 

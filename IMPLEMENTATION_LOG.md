@@ -1,0 +1,21 @@
+# Implementation log
+
+Phase status for `docs/SPECIFICATION.md`, section 18. A phase is Complete only
+after the author reproduces its automated criteria on a clean machine and
+clears its author gate (datum Stage three).
+
+| Phase | Status | Notes |
+|---|---|---|
+| WE1: workspace and checks | In progress | Rust workspace, repository checks, macOS panel skeleton and CI written; the TypeScript project and the duplicate code detector wait on the author's approval to download their packages |
+| WE2: protocol schema and codec | Not started | |
+| WE3: registry | Not started | Experiment 5's anchor part is still open |
+| WE4: search | Not started | |
+| WE5: IPC server, client library and supervision | Not started | Windows transport waits on WD15 and experiment 11 |
+| WE6: command line interface | Not started | |
+| WE7: macOS window provider | Not started | |
+| WE8: browser bridge | Not started | Windows manifests wait on experiment 14 |
+| WE9: macOS search panel | Not started | |
+| WE10: macOS packaging, signing and documents | Not started | |
+| WE11: Windows window provider | Not started | Waits on experiments 9 and 10 |
+| WE12: Windows search panel | Not started | Waits on WD17, WD18 and experiment 12 |
+| WE13: Windows packaging and documents | Not started | Waits on WD19 and experiment 13 |

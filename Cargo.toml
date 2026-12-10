@@ -1,0 +1,45 @@
+# One workspace for every Rust crate in the repository, so a single lockfile,
+# lint set and toolchain apply to all of them. Each product still builds from
+# inside its own directory, because Cargo finds this workspace by walking up
+# (datum Module B).
+[workspace]
+resolver = "3"
+members = [
+    "shared/rust/tfii-protocol",
+    "shared/rust/tfii-client",
+    "shared/rust/tfii-swift-codegen",
+    "shared/rust/tfii-repository-checks",
+    "products/tfiid",
+    "products/tfiid/crates/registry",
+    "products/tfiid/crates/search",
+    "products/tfiid/crates/ipc",
+    "products/provider-macos-windows",
+    "products/provider-win32-windows",
+    "products/tfii-cli",
+    "products/browser-bridge/native-host",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/TheScottBot/tfii"
+publish = false
+
+# Versions are those recorded in the shared Plan record (datum 0.13).
+[workspace.dependencies]
+serde_json = "1.0.157"
+
+[workspace.lints.rust]
+# Denied rather than forbidden, so the crates on the unsafe allowlist can allow
+# it at their root; the repository checks enforce which crates those are.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+upper_case_acronyms = "warn"
+# Datum 0.5: no single letter names outside a loop index. The allowed names
+# are configured in clippy.toml.
+min_ident_chars = "warn"
+disallowed_names = "warn"

@@ -86,7 +86,7 @@ Taken from them:
 
 Not taken:
 
-- United States spelling in the references (behavior); datum 0.8 requires
+- United States spelling in the references (`behavior`); datum 0.8 requires
   United Kingdom spelling.
 - The reference CLI's `util.rs` module name; datum 0.5 forbids `util`.
 - The reference CI runs on Ubuntu; this project's CI runs on a macOS runner
@@ -484,7 +484,7 @@ not ground truth (datum 0.2).
 
 | Double tap | Bound by | Default or configured | Source |
 |---|---|---|---|
-| Option (either side, as documented) | Claude desktop quick entry | Default; no custom shortcut saved on the author's Mac, and seen to react in experiment 7 | Claude Help Center, "Use quick entry with Claude Desktop on Mac" |
+| Option (either side, as documented) | Claude desktop quick entry | Default; no custom shortcut saved on the author's Mac, and seen to react in experiment 7 | Claude support article "Use quick entry with Claude Desktop on Mac" |
 | Shift | JetBrains IDEs: Search Everywhere | Default; no custom keymaps on the author's Mac (IntelliJ IDEA, GoLand, WebStorm, RustRover) | JetBrains macOS default keymap |
 | Control | JetBrains IDEs: Run Anything | Default, as above | JetBrains macOS default keymap |
 | Command (left, right or either) | macOS Type to Siri or Siri | An option in Apple Intelligence and Siri settings, not seen set on the author's Mac, and nothing reacted to double Command in experiment 7 | Third party guides and Apple Community posts only; no Apple Support page found |
@@ -549,11 +549,16 @@ December 2026 with a scan for runs of two or more hyphens outside table
 separator rows and command line flags:
 
 > The specification's section 3 architecture diagram (lines 117 and 124,
-> `+-----------+--------------+`) and the horizontal rule before the closing
-> tagline (line 674, `---`) are hyphen runs that datum 0.8 does not exempt, so
+> drawn with plus signs and hyphen runs) and the horizontal rule before the
+> closing tagline (line 674) are hyphen runs that datum 0.8 does not exempt, so
 > the WE1 prose and typography scan will fail on the specification itself.
 > Likely fix, for the author: draw the diagram's horizontal lines with another
 > character, and drop the rule or use `***`.
+
+(Note of 10 December 2026, WE1: the quotation above now describes the
+diagram's characters instead of reproducing them, because the WE1 typography
+scan reports long hyphen runs even inside code spans. The finding is
+unchanged; WF12 was resolved in revision 12.)
 
 ## 9. Decisions still needing the author
 
@@ -579,3 +584,64 @@ Author actions needed before the remaining experiments:
 - Install Chrome and Edge (experiment 5).
 - Grant Accessibility to the signed probes when asked (experiments 1, 2, 3, 4
   and 7), and report what System Settings shows.
+
+## 10. WE1: workspace and checks (in progress)
+
+### Dependency record (datum 0.13)
+
+| Field | `serde_json` 1.0.157, in `tfii-repository-checks` only |
+|---|---|
+| Behaviour | Parses the JSON that `cargo metadata` prints, for the dependency direction check |
+| Why not the standard library | Rust's standard library has no JSON parser |
+| Maintenance | Already shortlisted in section 6 for the wire format; actively maintained |
+| Licence | MIT OR Apache 2.0 |
+| Size and platforms | Small, pure Rust, every platform the workspace builds on |
+| Security | Reads only Cargo's own output on the developer's machine or runner |
+| Test strategy | The check's unit test parses a fixed metadata document |
+| Replacement cost | One function, `parse_cargo_metadata` |
+
+### Planted violations
+
+Each check's unit tests were written first and seen to fail against stubs that
+found nothing (22 of 34 tests failed, every one a planted violation; the 12
+that passed were acceptance cases), then the checks were implemented until all
+passed. Three typography tests added later (a bare end of options marker in a
+Markdown code span, a long hyphen run in a code span, and a Rust string that
+looks like a comment) were written together with their fix; the real tree run
+just before had failed on exactly the first and third cases, which stands as
+their failing run.
+
+On 10 December 2026 the agent copied the working tree to a scratch directory,
+planted the violations WE1 lists, and ran `target/debug/tfii-repository-checks
+all` there; it exited 1 and reported each one:
+
+| Planted | Reported |
+|---|---|
+| An en dash in a Markdown file | `en or em dash` at line 1 |
+| `unsafe` in `registry` | `unsafe outside the allowlist` at line 7 |
+| `search` importing `ipc` | `dependency direction: tfiid-search must stay pure` |
+| One product depending on another (the CLI on the registry) | `dependency direction: tfii-cli depends on tfiid-registry` |
+| A function named `run` | `forbidden name` |
+| The same file in two products | `duplicate file` |
+
+Not yet planted on a real tree: a hand edit to a generated type, because no
+generator exists until WE2 (the drift check's unit test proves it against
+planted content), and a duplicated block, because the duplicate code detector
+waits on its packages.
+
+### Findings
+
+- The typography check exempts, inside Markdown code, any two hyphen token,
+  including the bare end of options marker; datum 0.8 exempts command line
+  flag tokens, and inside code a double hyphen cannot be a mangled dash. Longer
+  runs are still reported there.
+- Spelling is checked in prose only: Markdown outside code, quotations and
+  block quotes, and comments in source and configuration. Names in code follow
+  the interfaces they use. Quoting someone else's text keeps its spelling.
+- The binary is run directly in CI and documents, because passing arguments
+  through `cargo run` needs a bare double hyphen in prose.
+- Datum Module B forbids identical same named files, while Part 2 requires a
+  `LICENSE` in every product directory, which would be identical. For WE10,
+  the owner of the documents: either an exemption in
+  `DUPLICATE_FILE_NAME_EXEMPTIONS` with a deviation record, or product licences
+  that differ (for example by naming the product).

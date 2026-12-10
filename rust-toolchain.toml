@@ -1,0 +1,5 @@
+# Pinned so a reproduction on a clean machine builds with the same compiler
+# (datum Stage three). The nightly analysis job pins its own date in CI.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

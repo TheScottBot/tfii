@@ -1,0 +1,12 @@
+[package]
+name = "tfiid-registry"
+description = "The tfii Thing registry: store, identity, lifecycle, associator and change feed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,8 @@
+# Datum 0.5. Clippy checks local bindings and parameters against these; the
+# repository checks cover item names such as functions and types.
+disallowed-names = [
+    "mgr", "svc", "util", "helper", "data", "item", "tmp", "buf", "msg",
+    "cb", "handle", "process", "run", "execute", "ctx",
+]
+# Loop indices are the one place a single letter is allowed.
+allowed-idents-below-min-chars = ["i", "j"]

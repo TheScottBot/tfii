@@ -1,0 +1,16 @@
+[package]
+name = "tfii-cli"
+description = "The tfii command line client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "tfii"
+path = "src/main.rs"

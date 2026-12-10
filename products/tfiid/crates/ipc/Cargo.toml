@@ -1,0 +1,12 @@
+[package]
+name = "tfiid-ipc"
+description = "The tfii daemon's transport, peer checks and sessions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

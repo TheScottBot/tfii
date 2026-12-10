@@ -1,0 +1,16 @@
+[package]
+name = "tfii-swift-codegen"
+description = "Generates strict Swift Codable types from the tfii protocol schema"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "tfii-swift-codegen"
+path = "src/main.rs"

@@ -1,14 +1,14 @@
 # The fuck is it? Specification
 
 Short name: tfii, which is also the executable name
-Platform: macOS
+Platform: macOS and Windows (Windows from revision 13)
 Implementation language: Rust for the core, with other languages where a product requires them (section 3)
 Status: Draft
 Applies: Engineering datum version 2, 20 September 2026
 Optional modules applied: Module B. Several products implement one contract (the tfii protocol) and share code: the daemon, the macOS window provider, the command line interface, the search panel, and the browser bridge. Module A is not applied, because Rust is memory safe; the project instead confines `unsafe` to the platform crates and forbids it everywhere else (section 3).
 Implementation log: `IMPLEMENTATION_LOG.md`
 Deviation records: `IMPLEMENTATION_DEVIATIONS.md`, one per product directory and one under `shared/`
-Identifiers: rules WR1 to WR15, phases WE1 to WE10, decisions WD1 to WD14, findings WF1 onward
+Identifiers: rules WR1 to WR15, phases WE1 to WE13, decisions WD1 to WD19, findings WF1 onward
 
 **The fuck is it? finds things that are already open. It does not open new things.**
 
@@ -53,6 +53,9 @@ Provisional, so revised in place, with each change recorded (datum 0.11).
 | 12 | 10 December 2026 | The section 3 diagram is drawn with box drawing characters, and the closing rule is removed (WF12 resolved) | Datum 0.8: runs of hyphens outside table separators and flags. Author request |
 | 12 | 10 December 2026 | WF16 accepted as a documented limitation (section 13) | Author decision |
 | 12 | 10 December 2026 | Key chords verified to need no permission; a chord already bound elsewhere fires both, and registration does not report it, so the clash table carries known chords too (section 13, Appendix A) | Experiment 8 |
+| 13 | 10 December 2026 | Windows joins this delivery: a Windows window provider, a Windows panel and Windows packaging (sections 3, 9, 11, 13, 15, 22, WE11 to WE13); the core, protocol, CLI and browser bridge serve both platforms | Author request: tfii must work on Windows too |
+| 13 | 10 December 2026 | Windows decisions WD15 to WD19 opened, Windows Plan reading and experiments 9 to 14 added, findings WF17 to WF20 added, and Appendix A rows added; each blocks only the Windows phases | Windows has not been read or tried; the author's Windows machine is where the experiments run |
+| 13 | 10 December 2026 | Experiment 5's Chrome and Edge parts move to the Windows machine as experiment 14; WE1 runs CI on macOS and Windows runners | Author decision: Chrome and Edge are installed only on the author's Windows machine |
 
 Identifier prefixes are W, from the product's original working name, because T is already used by The Front Buttons' specification.
 
@@ -60,7 +63,7 @@ Identifier prefixes are W, from the product's original working name, because T i
 
 This specification is complete. It defines the product, its principles, every contract, the first set of providers and consumers, and every phase needed to deliver them.
 
-Further providers and platforms are listed in section 20. Each joins through the provider contract defined here, so each needs its own phase plan when its time comes, but no change to this specification's contracts.
+Further providers, and platforms other than macOS and Windows, are listed in section 20. Each joins through the provider contract defined here, so each needs its own phase plan when its time comes, but no change to this specification's contracts.
 
 ## What this specification is not
 
@@ -84,7 +87,7 @@ Every claim about those is a Plan stage question, and the ones the design leans 
 ## What the subject requires beyond the datum
 
 - **The registry holds sensitive metadata:** window titles, document names, tab titles and URLs. It is held in memory only, never written to disk, and never logged.
-- **macOS permissions are part of the design.** Every permission requested is named, justified and observable when missing.
+- **Platform permissions are part of the design.** Every permission requested, on macOS or Windows, is named, justified and observable when missing.
 - **The daemon runs continuously in the background,** so idle cost is a requirement, not a nicety.
 - **Provider and consumer processes are untrusted** with respect to the registry. They run as the same user, but they could be any program that user runs.
 
@@ -134,11 +137,11 @@ Settled by the author.
                       │
           ┌───────────┼──────────────┐
           │           │              │
-     macOS window   Browser        Other
-       provider      bridge       providers
+        Window      Browser        Other
+      providers      bridge       providers
 ```
 
-The core is Rust. That gives direct access to macOS frameworks, predictable memory use without a garbage collector, and a small footprint for a service that never stops. Platform code stays out of the registry, search and protocol (WR12). The panel uses native macOS components, not an embedded browser or web framework.
+The core is Rust. That gives direct access to macOS and Windows platform APIs, predictable memory use without a garbage collector, and a small footprint for a service that never stops. Platform code stays out of the registry, search and protocol (WR12). Each platform's panel uses that platform's native components, not an embedded browser or web framework.
 
 ### Products and repository
 
@@ -152,19 +155,21 @@ products/tfiid/                  the daemon
   crates/search/                 index, matcher, query grammar, ranking, context; pure
   crates/ipc/                    socket server, peer checks, sessions; no supervision (WD2)
   src/                           composition root
-products/provider-macos-windows/ the window provider: its own executable, identifier and signing (WD2)
+products/provider-macos-windows/ the macOS window provider: its own executable, identifier and signing (WD2)
+products/provider-win32-windows/ the Windows window provider: its own executable (WD16)
 products/tfii-cli/               the command line client
-products/tfii-panel/             the search panel (WD3)
+products/tfii-panel/             the macOS search panel (WD3)
+products/tfii-panel-windows/     the Windows search panel (WD17)
 products/browser-bridge/
   extension/                     one WebExtension for Chromium browsers and Firefox, in TypeScript
   native-host/                   native messaging host in Rust: browser stdio to the daemon socket
 ```
 
 - **MUST:** the registry and search crates declare `#![forbid(unsafe_code)]` and depend on no platform, user interface or transport crate. A CI check fails if they import one (WE1).
-- **MUST:** `unsafe` appears only in an explicit list of platform code. Each block carries a comment explaining why it is sound (datum 0.6). A CI check enforces the list. As designed, the list holds only `products/provider-macos-windows`; any other entry, such as a peer credential call in `ipc`, is added in WE1 with its reason recorded.
-- **MUST:** the window provider is its own product, depending only on `shared`: the protocol types, the client library and the provider contract suite. It never depends on the daemon's crates. That gives it its own executable and identifier (WD2, section 22) and keeps the Module B rule that products never depend on each other.
+- **MUST:** `unsafe` appears only in an explicit list of platform code. Each block carries a comment explaining why it is sound (datum 0.6). A CI check enforces the list. As designed, the list holds `products/provider-macos-windows` and `products/provider-win32-windows`; any other entry, such as a peer credential call or a pipe security descriptor in `ipc`, is added when first needed with its reason recorded.
+- **MUST:** each window provider is its own product, depending only on `shared`: the protocol types, the client library and the provider contract suite. It never depends on the daemon's crates. That gives it its own executable and identifier (WD2, section 22) and keeps the Module B rule that products never depend on each other.
 - **MUST:** products depend on `shared` and never on each other (Module B).
-- **MUST:** every type that crosses a process boundary, in Rust, Swift (if WD3 chooses it) and TypeScript, is generated from `shared/protocol`. CI regenerates them and fails on any difference. No language writes those types by hand.
+- **MUST:** every type that crosses a process boundary, in Rust, Swift (WD3), TypeScript and the Windows panel's language (WD17), is generated from `shared/protocol`. CI regenerates them and fails on any difference. No language writes those types by hand.
 - **MUST:** providers and consumers need not share the core's language or link against it. The protocol is their only dependency.
 
 ### Ownership (one owner per fact)
@@ -306,7 +311,9 @@ Focusing a Thing brings an existing resource into a state where the user can int
 - **MUST:** a focus request is routed to the owning provider with the local id. If the id's epoch is stale, the result is not found without asking anyone. The result goes back to the consumer exactly as the provider reported it (WR11).
 - **MUST:** a provider's focus attempt is bounded by a timeout, and an unanswered request reports failed, never pending forever.
 
-## 9. The macOS window provider
+## 9. The window providers
+
+### macOS
 
 - **MUST:** it reads window titles through the Accessibility API, not through the window list's name field. The window list only gives titles to a process with Screen Recording permission (WF1, WR15), and the Accessibility permission is needed to raise windows anyway.
 - **MUST:** it lists regular applications through the workspace's running applications, reads each one's windows through its accessibility element, and watches for windows created, destroyed, retitled and focused through accessibility observers, falling back to a periodic resync.
@@ -317,13 +324,25 @@ Focusing a Thing brings an existing resource into a state where the user can int
 - **MUST NOT:** use private window server APIs, such as those for switching Spaces. Behaviour with Spaces and full screen windows is whatever the public APIs give. Experiment 2 recorded it: activating the application and raising the window brings forward a minimised window, a window on another Space and a full screen window, macOS moves to the window's Space, and the application takes typing at once.
 - **MUST:** a raise whose application does not become active is reported as a failed focus with that reason, never assumed to have worked (WF8).
 
+
+### Windows
+
+Provisional until the Windows Plan reading and experiments 9 and 10. Every claim below about Windows behaviour is in Appendix A.
+
+- **MUST:** it lists top level windows and their titles through public Win32 or UI Automation APIs (WD16), which are expected to need no special permission.
+- **MUST:** it publishes only windows a user would switch to: visible, with a title, not tool windows, and not owned by another window. The exact rule comes from experiment 9.
+- **MUST:** it watches for windows created, destroyed, retitled and focused through public event hooks, coalesces changes as the macOS provider does, and falls back to a periodic resync.
+- **MUST:** focusing restores a minimised window and brings it to the foreground through public APIs. Windows restricts which process may set the foreground window (WF17); a focus that does not take is reported as a failed focus with that reason, never assumed.
+- **MUST:** a window belonging to an elevated process, which a process without elevation cannot raise (WF18), is reported as a failed focus with that reason.
+- **MUST NOT:** use undocumented APIs, such as those for moving between virtual desktops. Behaviour with virtual desktops is whatever the public APIs give, recorded by experiment 10.
+
 ## 10. The browser bridge
 
 - **MUST:** one WebExtension serves every supported Chromium browser and Firefox. One native messaging host connects it to the daemon as a provider, so each browser's tabs and windows arrive through the same code.
 - **MUST:** the extension reports tabs and windows from the browser's tab and window events, and focuses by activating the tab and focusing its window.
 - **MUST NOT:** index private or incognito windows unless configuration enables it.
 - **MUST NOT:** read page content. Title, URL and favicon only.
-- **MUST:** the native host's manifest allows only this extension's id to launch it.
+- **MUST:** the native host's manifest allows only this extension's id to launch it. Manifests are files in each browser's folder on macOS and are registered under the user's registry keys on Windows (Plan reading).
 - **MUST:** the native host sends the browser's process id as an anchor (the host's parent process), so the associator can link tabs to the window provider's browser windows when the match is unambiguous.
 - **MUST:** URLs are searchable metadata, subject to exclusion rules in configuration (for example, never index tabs whose host matches a banking domain).
 
@@ -331,8 +350,9 @@ Safari is outside this specification's delivery (WD10, section 20).
 
 ## 11. Protocol and transport
 
-- **MUST:** the transport is a Unix domain socket in a per user directory that only the user can enter, with a socket only the user can read and write. The exact path is decided in WE5.
-- **MUST:** on every accepted connection, the daemon checks the peer's user id against its own and refuses a mismatch (WD6 covers going further).
+- **MUST:** on macOS the transport is a Unix domain socket in a per user directory that only the user can enter, with a socket only the user can read and write. On Windows it is chosen by WD15, with the same property: only the user's own processes can connect. The exact paths are decided in WE5.
+- **MUST:** the transport sits behind one interface in `ipc` and `tfii-client`, so everything above it is the same on both platforms.
+- **MUST:** on every accepted connection, the daemon checks the peer's user (its user id on macOS, its user's security identifier on Windows) against its own and refuses a mismatch (WD6 covers going further).
 - **MUST:** every connection starts with a hello naming the protocol version and the role (consumer or provider). The daemon refuses an unsupported major version, with a reason.
 - **MUST:** capabilities are discoverable: kinds offered, filter fields, and the operations each role may call.
 - **MUST:** consumer operations are: list, search, get one Thing, focus, list providers with each live session's instance label and status, and subscribe to changes. Provider operations are the lifecycle in section 5.
@@ -372,6 +392,7 @@ The primary interface: a lightweight, keyboard driven search panel. It introduce
 - **MUST:** the double tap is detected by a passive global event monitor in the panel process, which needs the Accessibility permission only, not Input Monitoring, keeping it within WR15. Experiment 7 verified this on macOS 27.2.1: with Accessibility granted and Input Monitoring never granted, the monitor received every modifier change in every application tried, and the listen event checks reported access granted (Appendix A). The monitor only observes key presses, never consumes or alters them, so the key keeps its normal meaning in every other application (WR7).
 - **MUST:** if a later macOS version requires Input Monitoring for observing modifier keys, WR15 rules out the double tap. Key chords keep working, because they need no monitor. Work on the double tap stops, and the author decides its replacement, asked in the datum's five part form. It is never resolved by requesting Input Monitoring.
 - **MUST:** the panel checks its Accessibility trust at start and whenever the monitor reports nothing, and shows a missing grant plainly. Without the grant the monitor installs without error and receives almost nothing (experiment 7).
+- **MUST:** on Windows, the panel offers the same two trigger forms. A double tap is detected by a low level keyboard hook, expected to need no permission or elevation; a chord is registered with the system hot key API. The Windows default trigger is WD18, and the Windows clash table comes from experiment 12. These are Appendix A values until then.
 - **MUST:** while the panel is open, a single press of Escape dismisses it, and so does the summon trigger.
 - **MUST:** the double tap detector is a pure state machine, separate from the event monitor, so its timing rules are tested without a keyboard.
 - **MUST:** configuration warns, naming the clash, when the summon trigger is one that macOS or a common application is known to bind (WF5), and accepts it, because the user may have turned that binding off. The list of known clashes is one table, recorded in Plan; it names Claude desktop's double Option, JetBrains IDEs' double Shift and double Control, macOS's optional double Command for Siri, and chords known to be bound, such as Command and Space for Spotlight and Option and Space for ChatGPT and Claude desktop. An unparseable trigger, or a chord with no modifier, is refused.
@@ -382,7 +403,7 @@ The primary interface: a lightweight, keyboard driven search panel. It introduce
 - **MUST:** the visual identity is minimal, hot pink on black, defined once as design tokens, with contrast for every text size checked in WE9.
 - **MUST:** it is fully usable with VoiceOver, announces the result count as it changes, and respects reduced motion.
 - **MUST:** a failed focus is shown in the panel with the provider's reason, not swallowed.
-- **MUST:** it uses native macOS components. WD3 decides between Swift and Rust bindings.
+- **MUST:** it uses native components on each platform. WD3 settled Swift and AppKit for macOS; WD17 decides the Windows panel's technology. Both panels are consumers of the same protocol and follow every rule in this section.
 
 ## 14. External consumers
 
@@ -393,7 +414,7 @@ tfii is meant to be infrastructure for other desktop tools, but nothing in its n
 
 ## 15. Configuration and lifecycle
 
-- **MUST:** one configuration file, in a `tfii` folder in the user's Application Support folder. It holds:
+- **MUST:** one configuration file, in a `tfii` folder in the user's Application Support folder on macOS and in the user's roaming application data folder on Windows. It holds:
   - the summon trigger (a double tapped modifier or a key chord) and the double tap interval
   - enabled providers
   - alias rules
@@ -402,10 +423,11 @@ tfii is meant to be infrastructure for other desktop tools, but nothing in its n
   - exclusion rules (by application, kind, or URL host)
 
   Unknown keys are rejected, and an invalid file leaves the last good configuration running, with the reason logged and shown.
-- **MUST:** the daemon starts at login through a LaunchAgent.
+- **MUST:** the daemon starts at login, through a LaunchAgent on macOS and by the mechanism WD19 settles on Windows.
 - **MUST:** which providers tfii owns comes from one table built into the daemon, giving each owned provider id and whether it runs as a single instance. It never comes from a provider's hello, because that would mean trusting the provider to describe itself. The daemon refuses a second concurrent session for a single instance owned provider id, so nothing can run alongside the real window provider claiming to be it.
-- **MUST:** providers whose lifecycle tfii owns (in this delivery, the window provider) each run under their own LaunchAgent, which keeps them running and restarts them with launchd's throttling (WD2). The daemon never launches a provider. A new session from an owned provider after an unexpected end is counted as a restart and reported through the daemon.
-- **MUST:** the panel is installed in an Applications folder, `/Applications` or the user's own. macOS cannot resolve an application outside one, so System Settings cannot list it for the Accessibility grant (WF15).
+- **MUST:** providers whose lifecycle tfii owns (in this delivery, the window provider) each run under their own LaunchAgent on macOS, which keeps them running and restarts them with launchd's throttling (WD2), and under the WD19 mechanism on Windows. The daemon never launches a provider. A new session from an owned provider after an unexpected end is counted as a restart and reported through the daemon.
+- **MUST:** on Windows, nothing tfii installs or runs needs administrator rights; it installs per user.
+- **MUST:** on macOS, the panel is installed in an Applications folder, `/Applications` or the user's own. macOS cannot resolve an application outside one, so System Settings cannot list it for the Accessibility grant (WF15).
 - **MUST:** providers whose lifecycle belongs to another application are never started, kept running or restarted by tfii. In this delivery that is the browser bridge's native host, which the browser starts and stops. When such a provider's session ends, its Things are removed (WR9), the end is reported, and nothing is counted as a failure or retried.
 - **MUST:** the configuration holds no Thing data.
 
@@ -425,10 +447,15 @@ Asked in the datum's five part form during Plan. Recommendations are labelled as
 | WD8 | Fuzzy matcher | `frizbee`; `nucleo-matcher` | **Resolved:** `frizbee`: MIT, maintained, and fastest in experiment 6. `nucleo-matcher` ranks short queries slightly better but is MPL-2.0 and unreleased since 2024. Tie breaks belong to `search`'s ranking, not the matcher | |
 | WD9 | How the panel is summoned | | **Resolved:** a configured trigger, by default a double tap of Right Command, detected by a passive global event monitor, which experiment 7 showed needs only Accessibility; or a configured key chord, registered as a system hot key. If a later macOS version changes the monitor's permission, section 13's stop applies to the double tap. An event tap is ruled out because it needs Input Monitoring (WR15); a registered hot key alone cannot detect a double tap, so it serves chords only; Escape is ruled out because the frontmost application acts on it | WE9 |
 | WD10 | Safari | A Safari web extension in a containing app; a scripting based provider | Outside this delivery. Both routes need packaging or permissions out of proportion to it; revisit under section 20 | |
-| WD11 | Minimum macOS version | Read in Plan | The oldest version whose Accessibility and extension behaviour Plan verifies. So far only macOS 27.2.1 has been verified (experiments 1 to 4 and 7), so the minimum is 27.2 unless an older version is tested before WE7 | WE7 |
+| WD11 | Minimum macOS and Windows versions | Read in Plan | The oldest version whose Accessibility and extension behaviour Plan verifies. So far only macOS 27.2.1 has been verified (experiments 1 to 4 and 7), so the minimum is 27.2 unless an older version is tested before WE7. The Windows minimum is the oldest version experiments 9 to 14 cover | WE7, WE11 |
 | WD12 | Signing | | **Resolved:** reuse the signing identity The Front Buttons already uses. A signing certificate belongs to the developer, not to one app, so it can sign every tfii executable. Each tfii executable gets its own identifier, distinct from The Front Buttons' and from each other's, because macOS keys permission grants to the designated requirement, which for this certificate is the identifier and the signing certificate's leaf hash, with no team (WF7). The identity is the self signed certificate `The Front Buttons Signing`. Experiment 4 confirmed a grant survives a rebuild that changes the code. Identifiers: `io.github.thescottbot.tfiid`, `io.github.thescottbot.tfii-provider-macos-windows`, `io.github.thescottbot.tfii-panel`, `io.github.thescottbot.tfii-browser-native-host` | WE10 |
 | WD13 | Licence | | **Resolved:** MIT | |
 | WD14 | Extension distribution | Chrome store, Firefox signed unlisted, or developer installs | Developer install for Chromium browsers first; a self distributed signed build for Firefox, because regular Firefox only keeps signed extensions installed | WE8 |
+| WD15 | Windows transport | A named pipe whose security descriptor admits only the user; a Unix domain socket, which Windows also supports | A named pipe restricted to the user's security identifier, with the client's user checked from its process token on connect. Native to Windows, and its access control is well documented; Windows Unix sockets have weaker peer credential support. Choose after the Windows Plan reading and experiment 11 | WE5 Windows transport |
+| WD16 | Windows window enumeration | Win32 window enumeration with event hooks; UI Automation | Win32 enumeration and event hooks, with UI Automation only where Win32 gives too little. Choose after experiment 9 | WE11 |
+| WD17 | Windows panel technology | C# and WinUI 3 consuming generated C# types; Rust with the `windows` crate and native controls | C# and WinUI 3, by analogy with WD3: native components and first class Narrator support, with the protocol types generated by extending `tfii-swift-codegen` to C#. Choose after the Windows Plan reading | WE12 |
+| WD18 | Windows default summon trigger | A double tap of a modifier that exists on Windows keyboards; a chord | Open. Right Command does not exist on Windows keyboards, Right Alt is AltGr on many layouts, and JetBrains binds double Control and double Shift on Windows too (WF19, WF20). Choose after experiment 12 | WE12 |
+| WD19 | Windows login start and supervision | A per user scheduled task with a logon trigger and restart on failure; the user's Run registry key; the daemon supervising | A per user scheduled task for the daemon and for each owned provider, mirroring the LaunchAgents and needing no administrator rights. Choose after experiment 13 | WE13 |
 
 ## 17. Plan
 
@@ -440,6 +467,8 @@ Produces `docs/evaluation/ACTUAL_CONTRACT_EVALUATION.md`, under `shared/` and in
 - the Chrome and Firefox documentation for native messaging host manifests, allowed origins and paths on macOS
 - the candidate crates for Objective-C bridging, fuzzy matching, schema code generation and serialisation, plus Swift and TypeScript generators
 - how macOS attributes permission grants to child processes and to code identity
+- Microsoft documentation for window enumeration, event hooks, foreground window rules, UI Automation, virtual desktops, low level keyboard hooks, hot key registration, named pipe security, scheduled tasks, and User Interface Privilege Isolation
+- the Chrome, Edge and Firefox documentation for native messaging host registration on Windows
 - the reference implementations
 
 **Experiments, on the author's Mac:**
@@ -448,12 +477,21 @@ Produces `docs/evaluation/ACTUAL_CONTRACT_EVALUATION.md`, under `shared/` and in
 2. Raise a window on another Space and a minimised window. Record what the public APIs do.
 3. Build the window provider as its own signed executable. Launch it from the daemon, then from its own LaunchAgent. For each, record which executable macOS asks to grant Accessibility to and which one the grant attaches to (WD2).
 4. Rebuild with the reused signing identity, and record whether the Accessibility grant survives a rebuild, and that it does not carry over to or from The Front Buttons (WD12).
-5. Load the extension in Chrome, Edge and Firefox with the native host, and record tab events, focus behaviour, and whether focusing a tab brings the browser to the front.
+5. Load the extension in Firefox with the native host, and record tab events, focus behaviour, and whether focusing a tab brings the browser to the front. The Chrome and Edge parts run on the author's Windows machine as experiment 14 (revision 13).
 6. Measure search latency against a synthetic registry of 5,000 Things, and idle CPU with the window provider running.
 7. Before granting anything, start the panel's monitor and record every permission prompt macOS shows, and which System Settings list the panel appears in. Then grant the panel Accessibility only, and double tap each candidate modifier over a dozen common applications, including a JetBrains IDE and a terminal with Secure Keyboard Entry on and off. Record detection, any application or macOS feature that acts on the double tap (for the clash table), whether Secure Keyboard Entry hides modifier changes, and a comfortable default interval.
 8. With no permission granted, register a key chord as a system hot key in the panel, and press it over a dozen common applications. Record whether it is delivered, whether the frontmost application also receives it, any permission prompt, and what registration reports for a chord another application already holds.
 
-**Exit:** the datum's Plan exit, with the open decisions answered or explicitly open.
+**Experiments, on the author's Windows machine:**
+
+9. Enumerate top level windows of a dozen common applications, including a JetBrains IDE, a browser, a terminal, a Store application and an elevated application. Record titles obtained, what the publishing rule must filter, windows on other virtual desktops, minimised windows, and event hook reliability (WD16).
+10. Focus a window from a background process with no window of its own: a minimised window, a window on another virtual desktop, and an elevated application's window. Record what the public APIs do, and which focuses are refused (WF17, WF18).
+11. Create a named pipe restricted to the user, connect as the user, and confirm another user's process is refused; read the client's user from its process token (WD15).
+12. Install a low level keyboard hook with no elevation, and double tap each candidate modifier over a dozen common applications, an elevated application and the sign in prompt. Register a chord with the system hot key API, including one another application already holds, and record what registration reports. Record detection, anything that acts on each double tap (the Windows clash table), and a comfortable interval (WD18, WF19, WF20).
+13. Create a per user scheduled task with a logon trigger and restart on failure, without administrator rights; kill its process and record the restart (WD19).
+14. Load the extension in Chrome, Edge and Firefox on Windows with the native host registered under the user's registry keys, and record tab events, focus behaviour, and whether focusing a tab brings the browser to the front.
+
+**Exit:** the datum's Plan exit, with the open decisions answered or explicitly open. The Windows experiments block only the phases that name them (WE5's Windows transport, WE8's Windows manifests, WE11, WE12, WE13); every other phase may proceed.
 
 ## 18. Execute
 
@@ -469,7 +507,7 @@ Each phase carries the datum's five headings.
   - a cross language duplicate code detector
   - generated type drift checks
   - the prose and typography scan
-  - CI on a macOS runner
+  - CI on a macOS runner and a Windows runner: every platform neutral crate builds and tests on both, and each platform's own code on its own runner
   - one CI job on a pinned nightly toolchain running Miri over the codec and grammar tests and a short fuzz run (datum 0.10); every other job builds on stable
 - **Excluded:** behaviour.
 - **Assumptions to verify:** runner availability and tool versions.
@@ -521,7 +559,7 @@ Each phase carries the datum's five headings.
 
 - **Work:** the socket with directory and file permissions; peer user checks; role handling; consumer operations; provider sessions; subscriptions without replay; focus routing with timeouts; recognising a new session after an unexpected end as a restart; the `tfii-client` library; the provider contract suite and both doubles (WD2, WD6).
 - **Excluded:** concrete providers and consumers; launching or supervising any provider (WD2).
-- **Assumptions to verify:** the socket path.
+- **Assumptions to verify:** the socket path; on Windows, WD15 and experiment 11.
 - **Tests first:**
   - a connection from another user id is refused (simulated at the peer check boundary)
   - a provider id not enabled in configuration is refused
@@ -563,14 +601,14 @@ Each phase carries the datum's five headings.
 
 ### WE8: browser bridge
 
-- **Work:** the extension (TypeScript, using generated types), the native host, manifests for each supported browser, private window exclusion, URL exclusion rules, and the process id anchor (WD14).
+- **Work:** the extension (TypeScript, using generated types), the native host on both platforms, manifests for each supported browser on each platform, private window exclusion, URL exclusion rules, and the process id anchor (WD14).
 - **Excluded:** Safari; page content.
-- **Assumptions to verify:** experiment 5.
+- **Assumptions to verify:** experiment 5; on Windows, experiment 14.
 - **Tests first:**
   - the native host passes the provider contract suite
   - extension logic is tested against a fake browser API for tab added, retitled, moved and closed, and for private window exclusion
   - the host refuses to start for any other extension id
-- **Done when:** green, plus an author gate: tabs from Chrome, Edge and Firefox are found and focused by search, and a private window's tabs are absent.
+- **Done when:** green, plus an author gate: tabs from Firefox on the Mac, and from Chrome, Edge and Firefox on the Windows machine, are found and focused by search, and a private window's tabs are absent.
 
 ### WE9: search panel
 
@@ -607,14 +645,48 @@ Each phase carries the datum's five headings.
   - a test that nothing under the user's folders gains Thing data after a session
 - **Done when:** green, plus an author gate: after a reboot the double tap summons the panel without opening a terminal, and the success criteria in section 19 hold on the author's Mac.
 
+### WE11: Windows window provider
+
+- **Work:** section 9's Windows part in full: enumeration, event hooks, resync, publishing rule, focus, failure reasons and anchors (WD16).
+- **Excluded:** undocumented APIs; anything needing elevation.
+- **Assumptions to verify:** experiments 9 and 10; WD11; WD16.
+- **Tests first:**
+  - the provider passes the contract suite against the daemon double, with the Win32 layer behind a test double
+  - the publishing rule excludes each window type experiment 9 found should be filtered
+  - a burst of title changes publishes one update per coalescing interval
+  - a refused foreground change and an elevated target each return a failed focus with that reason
+- **Done when:** green, plus an author gate: on the author's Windows machine, windows from at least ten applications are found and focused, and a minimised window is restored.
+
+### WE12: Windows search panel
+
+- **Work:** section 13 in full on Windows, with both trigger forms (WD17, WD18).
+- **Excluded:** workspace management of any kind.
+- **Assumptions to verify:** experiment 12; WD17; WD18.
+- **Tests first:**
+  - the same view model, detector, configuration and clash table tests as WE9, against the Windows clash table
+  - automated accessibility checks through UI Automation
+  - token contrast checks for every text size
+- **Done when:** green, plus an author gate: the author summons with the Windows default trigger and with a configured chord, searches and focuses entirely by keyboard, then repeats with Narrator, and judges the look.
+
+### WE13: Windows packaging and documents
+
+- **Work:** a per user installer and uninstaller for the daemon, the Windows provider, the CLI, the native host and its registry entries, and the panel, with login start and supervision per WD19, needing no administrator rights; Windows sections in the Part 2 documents.
+- **Excluded:** distribution beyond the author's machines.
+- **Assumptions to verify:** experiment 13; WD19.
+- **Tests first:**
+  - the installer and uninstaller seen to fail on a planted bad path
+  - the installer never requests elevation
+  - the daemon opens no network listener on Windows
+- **Done when:** green, plus an author gate: after a restart of the Windows machine the default trigger summons the panel, and the section 19 criteria hold there.
+
 ## 19. Success criteria and verification
 
 tfii succeeds when each criterion below holds, verified as shown:
 
 | Criterion | Verified by |
 |---|---|
-| A user can locate an existing Thing without knowing which application or window holds it | WE9 author gate |
-| A user can focus a Thing directly from results | WE7, WE8 and WE9 gates |
+| A user can locate an existing Thing without knowing which application or window holds it | WE9 and WE12 author gates |
+| A user can focus a Thing directly from results | WE7, WE8, WE9, WE11 and WE12 gates |
 | New kinds of Thing join without modifying the core registry | A test provider with a new kind works end to end against the daemon with no core change, run in WE5 |
 | External applications use the registry without duplicating providers | The CLI and panel use only the protocol, enforced by the WE1 dependency check |
 | It stays responsive with hundreds or thousands of Things | WE4 benchmark at 5,000 Things |
@@ -630,7 +702,7 @@ These join through the provider contract in section 5 and change none of this sp
 
 - providers for Safari (WD10), JetBrains IDEs, terminals, Finder, Neovim, and AI conversation and coding sessions
 - code signature checks on peers (WD6)
-- platforms other than macOS, each needing its own platform crate and providers, with the registry, search and protocol unchanged by WR12
+- platforms other than macOS and Windows, such as Linux, each needing its own platform crate and providers, with the registry, search and protocol unchanged by WR12
 
 ## 21. Observability
 
@@ -654,8 +726,8 @@ The status of every provider, including degraded reasons, is visible through the
 
 ## 22. Security and privacy
 
-- **Trust boundaries:** every socket connection, every provider supplied value, the browser extension's messages to the native host, and the configuration file.
-- **Permissions:** Accessibility, and nothing else (WR15).
+- **Trust boundaries:** every socket or pipe connection, every provider supplied value, the browser extension's messages to the native host, and the configuration file.
+- **Permissions:** on macOS, Accessibility and nothing else (WR15). On Windows, no special permission, and never administrator rights or elevation, which follows WR15's intent that tfii asks for nothing beyond what finding and focusing need.
 - **MUST:** Accessibility is held by the fewest executables that need it, each under its own identifier, and never by the daemon, which reads and focuses nothing itself. As designed, the holders are the window provider, to read and raise windows, and the panel, to observe the summon key. Experiment 3 confirmed the window provider holds it alone when it runs under its own LaunchAgent, and that launching it from the daemon would have attributed the grant to the daemon (WD2).
 - Each provider can be disabled in configuration.
 - **Data:** held in memory only; never written to disk; never logged; private windows excluded by default; exclusion rules for applications, kinds and URL hosts. Thing contents are never collected, only the metadata needed to find and focus them.
@@ -683,6 +755,10 @@ The status of every provider, including degraded reasons, is visible through the
 | WF14 | Bare executables are listed under Accessibility by file path, with the code requirement recorded when first seen. A grant recorded against an earlier signature stays switched on in System Settings while tccd refuses it (`Failed to match existing code requirement`), and `tccutil reset` cannot remove such entries | WE10: executable names and troubleshooting documentation; section 9's degraded status covers the refusal |
 | WF15 | An application outside an Applications folder cannot be granted Accessibility: tccd cannot resolve its bundle identifier, and System Settings silently lists nothing | Section 15 and WE10: the panel is installed in an Applications folder |
 | WF16 | With Secure Keyboard Entry on, key presses other than modifiers appear not to reach the monitor, so the detector cannot see a letter typed between two taps, and a quick Option and letter chord typed twice could look like a double tap | Resolved (revision 12): accepted as a documented limitation, stated in section 13 and the panel's documentation. Author decision |
+| WF17 | Windows restricts which process may set the foreground window, so a background provider's focus may be refused, as WF8 feared on macOS (general knowledge, unverified) | Section 9 reports a refused focus; experiment 10 |
+| WF18 | User Interface Privilege Isolation stops a process without elevation from sending input to, or raising, an elevated process's windows, and may hide those keys from a low level hook (general knowledge, unverified) | Section 9 reports the failure; experiments 10 and 12 |
+| WF19 | On many Windows keyboard layouts, including UK English, Right Alt is AltGr, used to type characters, so it may be a poor default summon key | WD18, experiment 12 |
+| WF20 | Windows keyboards have no Command key; their nearest equivalent, the Windows key, opens the Start menu when tapped alone, and some newer keyboards replace Right Control with a Copilot key | WD18, experiment 12 |
 
 ## Appendix A: unverified values
 
@@ -705,6 +781,15 @@ The status of every provider, including degraded reasons, is visible through the
 | A key chord registered as a system hot key needs no permission and is not also delivered to the frontmost application (section 13) | Experiment 8 | Yes, macOS 27.2.1, for a chord nothing else binds; a chord bound elsewhere fires both |
 | Default double tap interval | Experiment 7 | Yes: 350 milliseconds, from the author's measured 110 to 280 |
 | A global event monitor for key and modifier events needs only Accessibility, not Input Monitoring (section 13; WR15 depends on it) | Apple's documentation on global event monitors, experiment 7 | Yes, macOS 27.2.1, by experiment 7 |
+| Windows: window enumeration coverage and the publishing rule | Experiment 9 | No |
+| Windows: focus from a background process, minimised, other virtual desktop, elevated | Experiment 10 | No |
+| Windows: pipe name and security descriptor | WD15, experiment 11, WE5 | No |
+| Windows: a low level keyboard hook needs no permission or elevation, and what it misses | Experiment 12 | No |
+| Windows: hot key registration reports a chord already held | Experiment 12 | No |
+| Windows: default summon trigger, clash table and interval | WD18, experiment 12 | No |
+| Windows: per user scheduled task restarts a killed process without administrator rights | Experiment 13 | No |
+| Native messaging host registration on Windows for Chrome, Edge and Firefox | Plan reading, experiment 14 | No |
+| Minimum Windows version | WD11 | No |
 | Crate, generator and toolchain versions | Plan, datum 0.13 | No |
 | Reference implementations exist at the exact paths in the datum | Plan | No |
 

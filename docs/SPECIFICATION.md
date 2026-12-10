@@ -1,0 +1,665 @@
+# The fuck is it? Specification
+
+Short name: tfii, which is also the executable name
+Platform: macOS
+Implementation language: Rust for the core, with other languages where a product requires them (section 3)
+Status: Draft
+Applies: Engineering datum version 2, 20 September 2026
+Optional modules applied: Module B. Several products implement one contract (the tfii protocol) and share code: the daemon, the macOS window provider, the command line interface, the search panel, and the browser bridge. Module A is not applied, because Rust is memory safe; the project instead confines `unsafe` to the platform crates and forbids it everywhere else (section 3).
+Implementation log: `IMPLEMENTATION_LOG.md`
+Deviation records: `IMPLEMENTATION_DEVIATIONS.md`, one per product directory and one under `shared/`
+Identifiers: rules WR1 to WR15, phases WE1 to WE10, decisions WD1 to WD14, findings WF1 onward
+
+**The fuck is it? finds things that are already open. It does not open new things.**
+
+## Revision record
+
+Provisional, so revised in place, with each change recorded (datum 0.11).
+
+| Revision | Date | Change | Reason |
+|---|---|---|---|
+| 1 | 4 December 2026 | First complete specification, written against the datum | Author request |
+| 2 | 4 December 2026 | Named The fuck is it?, short name and executable `tfii` | The earlier working name's executable, `where`, collides with a zsh builtin (WF2); the author chose the new name |
+| 2 | 4 December 2026 | No Screen Recording, Input Monitoring or Full Disk Access, as a settled rule (WR15) | Author decision |
+| 2 | 4 December 2026 | Signing reuses The Front Buttons' identity (WD12) | Author decision |
+| 3 | 4 December 2026 | Made self contained: every part of the author's original draft is incorporated, and nothing refers back to it | Author request |
+| 4 | 4 December 2026 | The panel is summoned by a double tap of a configured key, Escape by default, replacing a shortcut chord (section 13, WD9) | Author decision |
+| 4 | 4 December 2026 | Licence MIT (WD13) | Author decision |
+| 5 | 4 December 2026 | The summon key is a modifier, Right Option by default, replacing Escape (section 13, WD9) | Escape reaches the frontmost application and clashes with it; a modifier pressed alone does nothing there. Author decision |
+| 6 | 4 December 2026 | Recording an omission: revision 4 also changed section 22 to list the panel as a second holder of Accessibility, and that change was not logged at the time | Author review |
+| 6 | 4 December 2026 | The claim that a global event monitor needs only Accessibility is now an assumption to verify, not a stated fact, with a stop if it proves false (section 13, WD9, Appendix A) | Author review: the source documentation had not been read |
+| 6 | 4 December 2026 | Built in providers become their own executables with their own identifiers, and section 22 states the least privilege requirement rather than a fixed list of holders, both settled by WD2 after experiments 3 and 4 (sections 5, 15, 22, WD2) | Author review: WD2 and section 22 contradicted each other |
+| 7 | 4 December 2026 | The window provider becomes its own product, depending only on `shared`; the unsafe allowlist names it (section 3) | Author review: the layout still assumed the provider ran from the daemon's binary |
+| 7 | 4 December 2026 | Supervision, restart tests and restart counting depend on the WD2 option (WE5, section 21); WE10 manages one LaunchAgent per owned provider under WD2 (b); WD2 also blocks WE10 | Author review: these still assumed WD2 (a) |
+| 7 | 4 December 2026 | Providers whose lifecycle belongs to another application, such as the native host, are never supervised by tfii (section 15) | Author review: section 15 implied tfii keeps the native host running, which predates revision 6 |
+| 7 | 4 December 2026 | WE7 also waits on experiment 4 and WD2 | Author review: WD2 depends on experiments 3 and 4, and WE7 depends on WD2 |
+| 8 | 4 December 2026 | One provider id may hold several concurrent sessions; sessions, Thing ownership and removal are keyed on the session; epochs are unique across all sessions; duplicate durable ids across sessions are refused; hello carries an instance label; sessions per provider id are bounded (sections 4, 5, 11, 12, 21, WD6, WE3, WE5) | Author review: each browser starts its own native host, so a second browser would have looked like a reconnect and wiped the first browser's tabs. Predates revision 7 |
+| 8 | 4 December 2026 | Owned providers come from a table built into the daemon, which also marks single instance providers, never from a provider's hello (section 15, WE5) | Author review: trusting a provider to declare itself owned would trust the provider |
+| 8 | 4 December 2026 | WE10 also waits on experiment 3 | Author review: WD2 blocks WE10 |
+
+Identifier prefixes are W, from the product's original working name, because T is already used by The Front Buttons' specification.
+
+## Scope of this specification
+
+This specification is complete. It defines the product, its principles, every contract, the first set of providers and consumers, and every phase needed to deliver them.
+
+Further providers and platforms are listed in section 20. Each joins through the provider contract defined here, so each needs its own phase plan when its time comes, but no change to this specification's contracts.
+
+## What this specification is not
+
+Read on 4 December 2026:
+
+- the author's original draft of this product, whose content is wholly incorporated here
+- the engineering datum, version 2
+- Apple developer forum threads on window title access, which say that `kCGWindowName` is only populated for a process with the Screen Recording privilege
+
+Not read:
+
+- Apple documentation for the Accessibility API, `NSRunningApplication`, `NSWorkspace`, `NSPanel` or global event monitors
+- the Chrome, Firefox and Safari native messaging and extension documentation
+- any Rust crate (for Objective-C bridging, fuzzy matching, serialisation or schema generation)
+- the JetBrains plugin API
+- Terminal or iTerm2 scripting
+- the reference implementations named in the datum
+
+Every claim about those is a Plan stage question, and the ones the design leans on are in Appendix A.
+
+## What the subject requires beyond the datum
+
+- **The registry holds sensitive metadata:** window titles, document names, tab titles and URLs. It is held in memory only, never written to disk, and never logged.
+- **macOS permissions are part of the design.** Every permission requested is named, justified and observable when missing.
+- **The daemon runs continuously in the background,** so idle cost is a requirement, not a nicety.
+- **Provider and consumer processes are untrusted** with respect to the registry. They run as the same user, but they could be any program that user runs.
+
+## 1. Overview
+
+The fuck is it? is a local system utility for discovering, searching and focusing things that are already open on a computer.
+
+Desktop environments are good at finding installed applications and files, and poor at finding the things a user is actively working with. An open browser tab, an IDE project, an editor tab, a terminal session and an open document are each meaningful on their own, but reaching one usually means going through its owning application first.
+
+tfii keeps a unified, searchable registry of these open things. The user can locate and focus any of them without knowing which application, window or workspace holds it.
+
+## 2. Principles
+
+Settled by the author.
+
+| ID | Rule |
+|---|---|
+| WR1 | **MUST NOT:** launch applications, open files or create tabs, including as a fallback when a search finds nothing. Discovery, not creation. |
+| WR2 | **MUST:** treat an application window as one kind of Thing, not as the unit of discovery. Things, not applications. |
+| WR3 | **MUST:** index, search and communicate locally. **MUST NOT:** require accounts, cloud services or external infrastructure. **MUST NOT:** open any network facing listener. |
+| WR4 | **MUST:** support new kinds of Thing without modifying the core registry. Extensible by contract. |
+| WR5 | **MUST:** offer every operation through the documented protocol. The panel is never the only way in. |
+| WR6 | **MUST:** be suitable for continuous background operation (targets in Appendix A). |
+| WR7 | **MUST NOT:** change a discovered Thing beyond what focusing it requires. |
+| WR8 | **MUST:** represent only currently available Things. **MUST NOT:** keep a history of user activity. Ephemeral by default. |
+| WR9 | **MUST:** remove unavailable Things from the active registry. A Thing's provider, not the registry, establishes whether it exists. |
+| WR10 | **MUST:** keep working when any single provider fails or is absent. |
+| WR11 | **MUST:** report failure when a Thing cannot be focused, and never substitute a replacement. |
+| WR12 | **MUST:** keep the registry, search and protocol free of platform APIs, user interfaces and application specific code. |
+| WR13 | **MUST NOT:** let an identifier silently resolve to an unrelated Thing. |
+| WR14 | **MUST NOT:** become an application launcher, filesystem search engine, window manager, browser history search, clipboard manager, workspace restorer, general purpose automation engine, productivity monitor, cloud synchronised service, or Spotlight replacement. No added feature may compromise discovering and focusing existing Things. |
+| WR15 | **MUST NOT:** request Screen Recording, Input Monitoring or Full Disk Access, in any phase. The author has ruled these out as beyond what the project can carry. A feature that would need one is redesigned or dropped. |
+
+## 3. Architecture
+
+```text
+                  Consumers
+
+     Search panel    CLI    External applications
+          |           |              |
+          +-----------+--------------+
+                      |
+            Local protocol (socket)
+                      |
+               Thing registry
+              Search and focus
+                      |
+          +-----------+--------------+
+          |           |              |
+     macOS window   Browser        Other
+       provider      bridge       providers
+```
+
+The core is Rust. That gives direct access to macOS frameworks, predictable memory use without a garbage collector, and a small footprint for a service that never stops. Platform code stays out of the registry, search and protocol (WR12). The panel uses native macOS components, not an embedded browser or web framework.
+
+### Products and repository
+
+```
+shared/protocol/                 the protocol schema: the single source of every message and type
+shared/rust/tfii-protocol/       Rust types generated from the schema, plus the bounded codec
+shared/rust/tfii-client/         the Rust client library: connect, hello, call, subscribe
+products/tfiid/                  the daemon
+  crates/registry/               store, identity, lifecycle, associator, change feed; pure
+  crates/search/                 index, matcher, query grammar, ranking, context; pure
+  crates/ipc/                    socket server, peer checks, sessions; supervision only under WD2 (a)
+  src/                           composition root
+products/provider-macos-windows/ the window provider: its own executable, identifier and signing (WD2)
+products/tfii-cli/               the command line client
+products/tfii-panel/             the search panel (WD3)
+products/browser-bridge/
+  extension/                     one WebExtension for Chromium browsers and Firefox, in TypeScript
+  native-host/                   native messaging host in Rust: browser stdio to the daemon socket
+```
+
+- **MUST:** the registry and search crates declare `#![forbid(unsafe_code)]` and depend on no platform, user interface or transport crate. A CI check fails if they import one (WE1).
+- **MUST:** `unsafe` appears only in an explicit list of platform code. Each block carries a comment explaining why it is sound (datum 0.6). A CI check enforces the list. As designed, the list holds only `products/provider-macos-windows`; any other entry, such as a peer credential call in `ipc`, is added in WE1 with its reason recorded.
+- **MUST:** the window provider is its own product, depending only on `shared`: the protocol types, the client library and the provider contract suite. It never depends on the daemon's crates. That gives it its own executable and identifier (WD2, section 22) and keeps the Module B rule that products never depend on each other.
+- **MUST:** products depend on `shared` and never on each other (Module B).
+- **MUST:** every type that crosses a process boundary, in Rust, Swift (if WD3 chooses it) and TypeScript, is generated from `shared/protocol`. CI regenerates them and fails on any difference. No language writes those types by hand.
+- **MUST:** providers and consumers need not share the core's language or link against it. The protocol is their only dependency.
+
+### Ownership (one owner per fact)
+
+| Fact | Owner |
+|---|---|
+| Message and Thing shapes | `shared/protocol` |
+| Which Things exist | Their provider |
+| Identity, lifecycle and relationships | `registry` |
+| Associations between providers' Things | The associator in `registry` |
+| Matching, ranking, filter grammar and context lines | `search` |
+| How to focus a Thing | Its provider |
+| Presentation | Each consumer, from values the daemon hands it |
+
+Consumers never parse queries, build context lines or rank results. They send the user's text, and the daemon returns ordered results with context already made. The panel, the CLI and any external consumer therefore behave identically, and none of them holds a copy of the search logic.
+
+## 4. The Thing (provisional contract)
+
+A Thing is an independently discoverable and focusable resource. Examples:
+
+- application windows
+- browser windows and tabs
+- IDE projects and their editor tabs
+- terminal windows, tabs and sessions
+- open documents
+- Finder windows and tabs
+- AI conversation and coding sessions
+- anything a third party application registers
+
+The core never needs to understand how a kind of Thing works. The schema is owned by `shared/protocol` and is provisional until the author freezes it at WE5 (datum 0.11).
+
+### Fields
+
+| Field | Required | Meaning | Bound |
+|---|---|---|---|
+| `id` | Yes | Opaque identifier (see Identity) | Appendix A |
+| `title` | Yes | What the user sees and searches first | Appendix A |
+| `kind` | Yes | A namespaced string declared by its provider, such as `macos.window` or `browser.tab`. The core never interprets it | Appendix A |
+| `provider` | Yes | The owning provider's id | Appendix A |
+| `application` | Yes | Bundle identifier and display name of the owning application | Appendix A |
+| `parent` | No | The id of the Thing that contains it | |
+| `metadata` | No | Named string values, each marked searchable or not, such as `url` and `path` | Count and length bounds |
+| `icon` | No | An application bundle reference, a system symbol name, or a small image | Byte bound |
+| `focusable` | Yes | Whether the provider can focus it right now; if not, why | |
+| `anchors` | No | Facts that help associate it with Things from other providers: process id, platform window number, window title, bounds | Bounds |
+
+Users never set aliases on Things directly. Aliases are rules in configuration that match Things by kind and metadata (for example, browser tabs whose URL starts with a given prefix get the alias `ci`), and the registry applies them when indexing. That keeps WR8: aliases persist as rules, never as a record of particular Things.
+
+### Identity
+
+- **MUST:** a Thing id is the provider id, the provider instance's epoch, and the provider's local id, joined and opaque to consumers.
+- **MUST:** every provider session gets its own epoch, unique among all sessions the daemon has accepted since it started, including concurrent sessions of the same provider id. An id from another epoch resolves to not found, never to a Thing from a different session. This is how WR13 holds for providers that cannot establish continuity, and how concurrent sessions of one provider id never collide.
+- **MUST:** a provider declares one continuity level per kind:
+  - `session`: the local id is meaningful only while the provider session lives. Window numbers and browser tab ids are examples.
+  - `durable`: the provider can re-establish the same Thing across restarts, such as a project path.
+
+  For `durable` kinds, ids omit the epoch, and on every focus the provider confirms identity before acting. A durable id belongs to the live session that reported it first; the same durable id reported by another live session of that provider id is refused and counted, never allowed to overwrite.
+- **GUIDANCE:** external consumers that bind to Things over time, such as The Front Buttons, store a durable id where the kind offers one, or an alias name, rather than a session id.
+
+### Relationships and association
+
+A Thing may sit inside another: a browser tab is in a browser window, which belongs to a browser application. Relationships improve search and give context, without the user ever navigating the hierarchy.
+
+- **MUST:** parents form a tree. A Thing whose parent is unknown or has gone is shown without one, never dropped.
+- **MUST:** when two providers report the same real world object (the window provider sees a browser window; the browser bridge sees the same window as the container of its tabs), the registry may associate them using anchors. It associates only on an unambiguous match. An ambiguous case stays as two separate Things, because a wrong association would focus the wrong window.
+- **MUST:** the association rules live in one registry component, the associator. Providers supply anchors and never decide associations themselves. How associated Things are shown is WD7.
+
+## 5. Providers
+
+A provider discovers, monitors and focuses Things in one domain. It may use operating system APIs, application APIs, browser extensions, application plugins, or anything else supported. It reports what exists; the registry never decides that for it.
+
+| Provider | Things | Integration | Delivery |
+|---|---|---|---|
+| macOS windows | Application windows | Accessibility API (section 9) | This specification |
+| Chromium browsers | Browser windows and tabs | Browser bridge (section 10) | This specification; browsers confirmed in Plan |
+| Firefox | Browser windows and tabs | Browser bridge (section 10) | This specification |
+| External | Anything a program registers | The provider contract over the protocol | This specification, since the contract is the API |
+| Safari | Browser windows and tabs | WD10 | Section 20 |
+| JetBrains | Projects, windows and editor tabs | IDE plugin | Section 20 |
+| Terminal | Windows, tabs and sessions | Application scripting or integration | Section 20 |
+| Finder | Windows and tabs | To be read | Section 20 |
+| Neovim | Editor instances and buffers | Neovim's RPC | Section 20 |
+| AI sessions | Conversation and coding sessions | Per application | Section 20 |
+
+### Provider contract (provisional)
+
+- **MUST:** every provider, built in or external, speaks the same protocol over the daemon's socket. The registry knows exactly one kind of provider session. Built in providers run as their own executables, each with its own signing identifier, so each holds only the permissions it needs (WD2, section 22). One session implementation also gives crash isolation (WR10) without a second code path.
+- **MUST:** a provider session follows this lifecycle:
+
+| Step | Direction | Content |
+|---|---|---|
+| Hello | Provider to daemon | Protocol version, provider id, display name, an instance label for this session (such as Chrome or Firefox; display only, bounded and untrusted), kinds offered, each kind's continuity level, capabilities |
+| Welcome | Daemon to provider | Accepted version and session epoch, or a refusal with a reason |
+| Snapshot | Provider to daemon | Every Thing it currently knows, replacing anything earlier in this session |
+| Changes | Provider to daemon | Thing added, changed or removed |
+| Status | Provider to daemon | Healthy, or degraded with a reason category (such as a missing permission) |
+| Focus | Daemon to provider | A local id |
+| Focus result | Provider to daemon | Focused, not found, or failed with a reason category, within a bounded time |
+| Goodbye or disconnect | Either | The session ends |
+
+- **MUST:** one provider id may hold several concurrent sessions. Each browser starts its own native host, so Chrome, Edge, Firefox and each extra profile are separate sessions of the same provider id.
+- **MUST:** the registry keys sessions, Thing ownership and removal on the session, never on the provider id alone.
+- **MUST:** when a session ends for any reason, the registry removes that session's Things at once, and only that session's (WR9). Nothing waits for a reconnect. A reconnecting provider is a new session, with a new epoch and a fresh snapshot.
+- **MUST:** concurrent sessions per provider id are bounded (Appendix A), and a session beyond the bound is refused with a reason.
+- **MUST:** a provider may send a full snapshot again at any time, and the registry reconciles it, so a provider that loses track of its changes can recover cheaply.
+- **MUST:** a provider reports its own failures and limitations through status, never by going quiet.
+- **MUST:** one contract test suite in `shared` defines correct provider behaviour from the daemon's side. Every provider runs against a double of the daemon, and the daemon runs against a double of a provider (datum 0.17 item 18: contract tests, not a general end to end suite).
+
+## 6. Registry
+
+The registry is the centre of tfii. It registers and removes Things, updates their metadata, tracks which provider owns each, maintains relationships, serves search, routes focus, and publishes changes. It is not the source of truth for whether a Thing exists: its provider is.
+
+- **MUST:** the registry is an in memory store keyed by Thing id, with child lists, applied alias rules, and a change feed numbered in sequence.
+- **MUST:** a subscription starts with a snapshot and then receives changes. A subscriber that disconnects gets a fresh snapshot when it returns, never a replay of what it missed (datum 0.17 item 10).
+
+## 7. Search
+
+- **MUST:** search runs against the in memory index, never by asking providers at query time.
+- **MUST:** matching is fuzzy and partial, across title, aliases, searchable metadata and application name, weighted in that order. The matcher is WD8.
+- **MUST:** a single query grammar, parsed by the daemon, supports free text plus filters by kind, application and provider (field names fixed in WE4). Consumers pass the raw text.
+- **MUST:** each result carries a context line built by the daemon from the Thing's parents, application and kind, enough to tell similarly named Things apart.
+- **MUST:** recency ranking is optional, off or on in configuration. It uses only the last focus time observed in this daemon's lifetime, held in memory and never stored (WR8).
+- **MUST:** results are existing Things only, never suggestions for things that could be opened (WR1).
+
+A search for stopbath should be able to return results like these, which WE4's ranking table uses as a fixture:
+
+| Thing | Context |
+|---|---|
+| StopBath | GoLand · Project |
+| StopBath / Actions | Firefox · Browser tab |
+| SPEC.md | GoLand · StopBath · Editor tab |
+| stopbath | Terminal · Session |
+| StopBath documentation | Edge · Browser tab |
+
+## 8. Focus
+
+Focusing a Thing brings an existing resource into a state where the user can interact with it. Depending on the Thing, that may mean activating its application, raising its window, moving to its workspace, or selecting its browser tab, editor tab or terminal session. The provider decides which; consumers never need to know.
+
+- **MUST:** a focus request is routed to the owning provider with the local id. If the id's epoch is stale, the result is not found without asking anyone. The result goes back to the consumer exactly as the provider reported it (WR11).
+- **MUST:** a provider's focus attempt is bounded by a timeout, and an unanswered request reports failed, never pending forever.
+
+## 9. The macOS window provider
+
+- **MUST:** it reads window titles through the Accessibility API, not through the window list's name field. The window list only gives titles to a process with Screen Recording permission (WF1, WR15), and the Accessibility permission is needed to raise windows anyway.
+- **MUST:** it lists regular applications through the workspace's running applications, reads each one's windows through its accessibility element, and watches for windows created, destroyed, retitled and focused through accessibility observers, falling back to a periodic resync.
+- **MUST:** focusing activates the owning application, unminimises the window if needed (allowed under WR7, because focusing requires it), and raises it.
+- **MUST:** a missing Accessibility permission puts the provider in degraded status, visible in the panel and in the CLI's providers command. It never fails silently (datum 0.15).
+- **MUST NOT:** use private window server APIs, such as those for switching Spaces. Behaviour with Spaces and full screen windows is whatever the public APIs give, recorded in Plan and documented as a known limitation.
+
+## 10. The browser bridge
+
+- **MUST:** one WebExtension serves every supported Chromium browser and Firefox. One native messaging host connects it to the daemon as a provider, so each browser's tabs and windows arrive through the same code.
+- **MUST:** the extension reports tabs and windows from the browser's tab and window events, and focuses by activating the tab and focusing its window.
+- **MUST NOT:** index private or incognito windows unless configuration enables it.
+- **MUST NOT:** read page content. Title, URL and favicon only.
+- **MUST:** the native host's manifest allows only this extension's id to launch it.
+- **MUST:** the native host sends the browser's process id as an anchor (the host's parent process), so the associator can link tabs to the window provider's browser windows when the match is unambiguous.
+- **MUST:** URLs are searchable metadata, subject to exclusion rules in configuration (for example, never index tabs whose host matches a banking domain).
+
+Safari is outside this specification's delivery (WD10, section 20).
+
+## 11. Protocol and transport
+
+- **MUST:** the transport is a Unix domain socket in a per user directory that only the user can enter, with a socket only the user can read and write. The exact path is decided in WE5.
+- **MUST:** on every accepted connection, the daemon checks the peer's user id against its own and refuses a mismatch (WD6 covers going further).
+- **MUST:** every connection starts with a hello naming the protocol version and the role (consumer or provider). The daemon refuses an unsupported major version, with a reason.
+- **MUST:** capabilities are discoverable: kinds offered, filter fields, and the operations each role may call.
+- **MUST:** consumer operations are: list, search, get one Thing, focus, list providers with each live session's instance label and status, and subscribe to changes. Provider operations are the lifecycle in section 5.
+- **MUST:** messages are bounded before parsing, unknown fields and methods are rejected, and every field has a bound from the schema (datum 0.10).
+- **MUST:** the protocol carries no operation that runs a command, opens a path or launches anything (WR1, WR14). Focus is the only action that crosses to a provider.
+- **MUST:** the framing and encoding are language neutral and versioned (WD4), so a shell, Swift, TypeScript or any other language can speak it without linking anything.
+
+## 12. Command line interface
+
+- **MUST:** the executable is `tfii`, chosen to avoid collisions (WF2).
+- **MUST:** it is a thin client over `tfii-client`, with no logic the daemon owns.
+- **MUST:** it offers these commands, each with human output and a stable machine output (a flag) generated from the schema types:
+
+| Command | Takes | Does |
+|---|---|---|
+| `list` | an optional filter query | Lists current Things |
+| `search` | query text | Lists ranked results with context |
+| `focus` | a Thing id, or query text with the only match flag | Focuses the Thing |
+| `providers` | nothing | Lists providers and their live sessions, each with its instance label, status and degraded reasons |
+| `kinds` | nothing | Lists registered kinds |
+| `watch` | an optional filter query | Streams changes, starting from a snapshot |
+
+- **MUST:** focus by query refuses when the query matches more than one Thing, and lists the matches instead, so a macro pad never focuses a guess.
+- **MUST:** exit codes are fixed: success, not found, ambiguous, focus failed, and daemon unavailable, each distinct.
+- **MUST:** human output strips terminal control characters from provider supplied text, because a tab title containing escape sequences could otherwise rewrite the user's terminal.
+
+## 13. The search panel
+
+The primary interface: a lightweight, keyboard driven search panel. It introduces no workspace management of its own.
+
+- **MUST:** it is a consumer of the protocol and owns nothing else.
+- **MUST:** a double tap of one configured modifier key summons it above the current desktop context, and it accepts typing at once. The key is Right Option unless configured otherwise. Configuration may name any single modifier on one side: left or right Option, Command, Shift or Control.
+- **MUST:** a double tap is two presses and releases of that modifier within the configured interval, with no other key or modifier pressed at any point between the first press and the second release. A modifier held for longer than the interval, or used in a chord such as Option and a letter, never counts, so typing special characters can never summon the panel.
+- **MUST:** the double tap is detected by a passive global event monitor in the panel process. Such a monitor is expected to need the Accessibility permission only, not Input Monitoring, which would keep it within WR15. That expectation comes from Apple developer forum answers, which are not ground truth (datum 0.2); Plan reads Apple's documentation and experiment 7 tests it (Appendix A). The monitor only observes key presses, never consumes or alters them, so the key keeps its normal meaning in every other application (WR7).
+- **MUST:** if Plan or experiment 7 shows that observing modifier keys requires Input Monitoring, WR15 rules out the double tap. Work on the summon stops, and the author decides the replacement, asked in the datum's five part form. It is never resolved by requesting Input Monitoring.
+- **MUST:** while the panel is open, a single press of Escape dismisses it, and so does a double tap of the summon key.
+- **MUST:** the double tap detector is a pure state machine, separate from the event monitor, so its timing rules are tested without a keyboard.
+- **MUST:** configuration refuses a summon key that macOS or a common application is known to bind to a double tap (WF5), naming the clash. The list of known clashes is one table, recorded in Plan.
+- **MUST:** the panel documents the remaining limitation (WF6): nothing is detected while Secure Keyboard Entry hides key events.
+- **MUST:** results update as the user types. Keyboard navigation and confirmation focus the selected Thing; the panel dismisses itself after a successful focus, and dismisses without acting when it loses focus.
+- **MUST:** Thing kinds and applications are told apart by icon and text label, never by colour alone (datum 0.16).
+- **MUST:** the visual identity is minimal, hot pink on black, defined once as design tokens, with contrast for every text size checked in WE9.
+- **MUST:** it is fully usable with VoiceOver, announces the result count as it changes, and respects reduced motion.
+- **MUST:** a failed focus is shown in the panel with the provider's reason, not swallowed.
+- **MUST:** it uses native macOS components. WD3 decides between Swift and Rust bindings.
+
+## 14. External consumers
+
+tfii is meant to be infrastructure for other desktop tools, but nothing in its normal operation depends on any of them.
+
+- The Front Buttons can discover Things, bind them to keys and issue focus requests without its own browser, IDE or terminal integrations (WF3).
+- Shell scripts, macro pads, desktop automation tools, alternative search interfaces, accessibility tools and local development tooling can do the same through the CLI's machine output or the protocol directly.
+
+## 15. Configuration and lifecycle
+
+- **MUST:** one configuration file, in a `tfii` folder in the user's Application Support folder. It holds:
+  - the summon modifier and double tap interval
+  - enabled providers
+  - alias rules
+  - recency on or off
+  - private window indexing
+  - exclusion rules (by application, kind, or URL host)
+
+  Unknown keys are rejected, and an invalid file leaves the last good configuration running, with the reason logged and shown.
+- **MUST:** the daemon starts at login through a LaunchAgent.
+- **MUST:** which providers tfii owns comes from one table built into the daemon, giving each owned provider id and whether it runs as a single instance. It never comes from a provider's hello, because that would mean trusting the provider to describe itself. The daemon refuses a second concurrent session for a single instance owned provider id, so nothing can run alongside the real window provider claiming to be it.
+- **MUST:** providers whose lifecycle tfii owns (in this delivery, the window provider) are kept running by whichever mechanism WD2 settles, restarted with backoff, and every restart is reported through the daemon.
+- **MUST:** providers whose lifecycle belongs to another application are never started, kept running or restarted by tfii. In this delivery that is the browser bridge's native host, which the browser starts and stops. When such a provider's session ends, its Things are removed (WR9), the end is reported, and nothing is counted as a failure or retried.
+- **MUST:** the configuration holds no Thing data.
+
+## 16. Decisions
+
+Asked in the datum's five part form during Plan. Recommendations are labelled as such.
+
+| ID | Decision | Options | Recommendation or resolution | Blocks |
+|---|---|---|---|---|
+| WD1 | Names | | **Resolved:** The fuck is it?, short name and executable `tfii`, daemon `tfiid`, configuration folder `tfii`. Plan confirms nothing on a stock macOS install already answers to `tfii` or `tfiid` | |
+| WD2 | How built in providers run | (a) their own executables, launched by the daemon; (b) their own executables, each launched by its own LaunchAgent; (c) the daemon's binary run as separate processes; (d) threads inside the daemon | Their own executables, so each has its own identifier and the daemon never holds Accessibility. Between (a) and (b): macOS may attribute a child process's permissions to the parent that launched it, which would put the daemon back in the grant. Choose after experiments 3 and 4 show which launch keeps the grant on the provider alone. (c) and (d) share the daemon's identifier, so they contradict section 22. Applies only to providers whose lifecycle tfii owns (section 15) | WE5, WE7, WE10 |
+| WD3 | Panel technology | A Swift AppKit app consuming generated Swift types; Rust with Objective-C bindings | Swift. The panel is a pure consumer, so the language boundary costs nothing, and AppKit panels, global event monitors and VoiceOver are first class there. The core stays Rust | WE9 |
+| WD4 | Wire format | JSON-RPC 2.0 as newline delimited JSON; length prefixed JSON; a binary format | JSON-RPC 2.0 over newline delimited JSON: every language can speak it, and it is readable when debugging. Bounds are enforced per line | WE2 |
+| WD5 | Schema direction and code generators | The schema as source, generating Rust, Swift and TypeScript; Rust types as source, generating the schema | The schema as source, since the protocol must outlive any one language. Generators chosen in Plan and recorded under datum 0.13 | WE2 |
+| WD6 | Authorisation beyond same user | Same user only; also an allowlist of provider ids in configuration; also code signature checks on peers | Same user, plus provider registration only for provider ids enabled in configuration. An enabled provider id accepts every session up to the concurrent session bound, so browser instances need no listing in advance. Code signature checks are a later hardening, recorded as an accepted risk until then | WE5 |
+| WD7 | Showing associated Things | Collapse the generic one into the richer one; show both, grouped | Collapse: a browser window from the window provider is shown as the context of its tabs, not as a second result | WE3, WE4 |
+| WD8 | Fuzzy matcher | Candidates read in Plan | Choose on ranking quality for short queries, speed at 5,000 Things, maintenance and licence | WE4 |
+| WD9 | How the panel is summoned | | **Resolved, subject to Appendix A:** a double tap of a configured modifier key, Right Option by default, detected by a passive global event monitor, expected to need only Accessibility. If that expectation fails, section 13's stop applies. An event tap is ruled out because it needs Input Monitoring (WR15); a registered hot key is ruled out because it cannot detect a double tap; Escape is ruled out because the frontmost application acts on it | WE9 |
+| WD10 | Safari | A Safari web extension in a containing app; a scripting based provider | Outside this delivery. Both routes need packaging or permissions out of proportion to it; revisit under section 20 | |
+| WD11 | Minimum macOS version | Read in Plan | The oldest version whose Accessibility and extension behaviour Plan verifies | WE7 |
+| WD12 | Signing | | **Resolved:** reuse the signing identity The Front Buttons already uses. A signing certificate belongs to the developer, not to one app, so it can sign every tfii executable. Each tfii executable gets its own identifier, distinct from The Front Buttons' and from each other's, because macOS keys permission grants to identifier and signing team together. Plan records which identity it is and confirms grants survive rebuilds (experiment 4) | WE10 |
+| WD13 | Licence | | **Resolved:** MIT | |
+| WD14 | Extension distribution | Chrome store, Firefox signed unlisted, or developer installs | Developer install for Chromium browsers first; a self distributed signed build for Firefox, because regular Firefox only keeps signed extensions installed | WE8 |
+
+## 17. Plan
+
+Produces `docs/evaluation/ACTUAL_CONTRACT_EVALUATION.md`, under `shared/` and in each product directory.
+
+**Read:**
+
+- Apple documentation for the Accessibility API (windows, observers, raise and main attributes), running application activation, `NSPanel` key window behaviour, and global event monitors
+- the Chrome and Firefox documentation for native messaging host manifests, allowed origins and paths on macOS
+- the candidate crates for Objective-C bridging, fuzzy matching, schema code generation and serialisation, plus Swift and TypeScript generators
+- how macOS attributes permission grants to child processes and to code identity
+- the reference implementations
+
+**Experiments, on the author's Mac:**
+
+1. Enumerate windows of a dozen common applications through the Accessibility API without Screen Recording. Record titles obtained, windows missed (other Spaces, full screen, minimised), and observer reliability.
+2. Raise a window on another Space and a minimised window. Record what the public APIs do.
+3. Build the window provider as its own signed executable. Launch it from the daemon, then from its own LaunchAgent. For each, record which executable macOS asks to grant Accessibility to and which one the grant attaches to (WD2).
+4. Rebuild with the reused signing identity, and record whether the Accessibility grant survives a rebuild, and that it does not carry over to or from The Front Buttons (WD12).
+5. Load the extension in Chrome, Edge and Firefox with the native host, and record tab events, focus behaviour, and whether focusing a tab brings the browser to the front.
+6. Measure search latency against a synthetic registry of 5,000 Things, and idle CPU with the window provider running.
+7. Before granting anything, start the panel's monitor and record every permission prompt macOS shows, and which System Settings list the panel appears in. Then grant the panel Accessibility only, and double tap each candidate modifier over a dozen common applications, including a JetBrains IDE and a terminal with Secure Keyboard Entry on and off. Record detection, any application or macOS feature that acts on the double tap (for the clash table), whether Secure Keyboard Entry hides modifier changes, and a comfortable default interval.
+
+**Exit:** the datum's Plan exit, with the open decisions answered or explicitly open.
+
+## 18. Execute
+
+Each phase carries the datum's five headings.
+
+### WE1: workspace and checks
+
+- **Work:**
+  - the Module B layout as a Cargo workspace plus the TypeScript and panel projects
+  - clippy at its strictest, rustfmt, TypeScript strict mode and lint, with warnings as errors
+  - the unsafe allowlist check
+  - the crate dependency direction check
+  - a cross language duplicate code detector
+  - generated type drift checks
+  - the prose and typography scan
+  - CI on a macOS runner
+- **Excluded:** behaviour.
+- **Assumptions to verify:** runner availability and tool versions.
+- **Tests first:** each check fails on a planted violation before it passes on the real tree. The planted violations are: `unsafe` in `registry`; `search` importing `ipc`; one product depending on another; a duplicated block; a hand edit to a generated type; and an en dash.
+- **Done when:** every planted failure is recorded, CI is green, and the author reproduces this on a clean machine.
+
+### WE2: protocol schema and codec
+
+- **Work:** the schema for hello, roles, capabilities, Things, every operation and every provider message, with version rules; generated Rust types; the bounded codec (WD4, WD5).
+- **Excluded:** transport.
+- **Assumptions to verify:** generator behaviour (Plan reading).
+- **Tests first:**
+  - every message round trips
+  - unknown fields, unknown methods, oversized lines and missing required fields are rejected
+  - version negotiation for equal, minor ahead and major mismatch
+  - a fuzz harness on the codec
+- **Done when:** green, with the fuzz run recorded.
+
+### WE3: registry
+
+- **Work:** the store, epochs and continuity levels, the parent tree, alias rule application, the associator, the change feed, snapshot reconciliation, and removal on session end.
+- **Excluded:** search ranking; transport.
+- **Assumptions to verify:** anchor availability from experiments 1 and 5.
+- **Tests first:**
+  - a stale epoch never resolves (WR13)
+  - a provider's Things all vanish when its session ends (WR9)
+  - an ambiguous anchor match is not associated
+  - an orphaned child is kept without its parent
+  - snapshot reconciliation adds, changes and removes correctly
+  - two concurrent sessions of one provider id: ending one removes only its Things, and the other's ids keep resolving
+  - a durable id already held by a live session is refused when another session of that provider id reports it
+  - property tests showing the parent tree never forms a cycle
+- **Done when:** green.
+
+### WE4: search
+
+- **Work:** the index, matcher (WD8), weighting, query grammar and filters, context lines, recency in memory, and alias matching.
+- **Excluded:** presentation.
+- **Assumptions to verify:** experiment 6.
+- **Tests first:**
+  - a ranking table of queries against a fixture registry, including the StopBath table in section 7, where every row must rank as written
+  - grammar acceptance and rejection, plus a fuzz harness on the grammar
+  - context lines for nested Things
+  - recency changing order only when enabled
+  - a latency benchmark against the Appendix A target
+- **Done when:** green, with the benchmark recorded.
+
+### WE5: IPC server, client library and supervision
+
+- **Work:** the socket with directory and file permissions; peer user checks; role handling; consumer operations; provider sessions; subscriptions without replay; focus routing with timeouts; under WD2 (a), provider supervision with backoff; under WD2 (b), recognising a new session after an unexpected end as a restart; the `tfii-client` library; the provider contract suite and both doubles (WD2, WD6).
+- **Excluded:** concrete providers and consumers.
+- **Assumptions to verify:** experiments 3 and 4 (WD2); the socket path.
+- **Tests first:**
+  - a connection from another user id is refused (simulated at the peer check boundary)
+  - a provider id not enabled in configuration is refused
+  - an enabled provider id accepts several concurrent sessions, up to the bound, and refuses the next
+  - a second concurrent session of a single instance owned provider id is refused
+  - a provider declaring itself owned in its hello changes nothing
+  - a disconnecting subscriber gets a fresh snapshot, not a replay
+  - a provider that never answers a focus returns failed at the timeout
+  - after a provider's session ends unexpectedly, its old ids go stale, whichever WD2 option is chosen
+  - under WD2 (a), the daemon restarts a crashing provider with backoff and counts the restart; under WD2 (b), a new session from the same provider after an unexpected end is counted as a restart, and the daemon starts nothing itself
+  - a provider whose lifecycle belongs to another application is never restarted, and its session ending is not counted as a failure
+  - the provider double passes the contract suite
+- **Done when:** green, plus the author freezes the Thing and protocol contracts.
+
+### WE6: command line interface
+
+- **Work:** the commands, human and machine output, the exit codes, the only match focus flag, and control character stripping.
+- **Excluded:** anything the daemon owns.
+- **Assumptions to verify:** none beyond WE5.
+- **Tests first:**
+  - every exit code
+  - ambiguous focus is refused and the matches listed
+  - machine output validated against the schema
+  - a title with escape sequences printed safely
+- **Done when:** green.
+
+### WE7: macOS window provider
+
+- **Work:** section 9 in full: enumeration, observers, resync, focus, degraded status and anchors.
+- **Excluded:** private APIs; anything needing a WR15 permission.
+- **Assumptions to verify:** experiments 1, 2, 3 and 4; WD2; WD11.
+- **Tests first:**
+  - the provider passes the contract suite against the daemon double, with the Accessibility layer behind a test double
+  - degraded status appears when the permission check reports no grant
+- **Done when:** green, plus an author gate: on the author's Mac, windows from at least ten applications are found and focused, a minimised window is restored, and a revoked permission shows as degraded.
+
+### WE8: browser bridge
+
+- **Work:** the extension (TypeScript, using generated types), the native host, manifests for each supported browser, private window exclusion, URL exclusion rules, and the process id anchor (WD14).
+- **Excluded:** Safari; page content.
+- **Assumptions to verify:** experiment 5.
+- **Tests first:**
+  - the native host passes the provider contract suite
+  - extension logic is tested against a fake browser API for tab added, retitled, moved and closed, and for private window exclusion
+  - the host refuses to start for any other extension id
+- **Done when:** green, plus an author gate: tabs from Chrome, Edge and Firefox are found and focused by search, and a private window's tabs are absent.
+
+### WE9: search panel
+
+- **Work:** section 13 in full, with the double tap summon (WD3, WD9).
+- **Excluded:** workspace management of any kind.
+- **Assumptions to verify:** Plan reading for panel key behaviour and global monitors; experiment 7.
+- **Tests first:**
+  - view model tests for typing, navigation, confirmation, dismissal and failure display against a client double
+  - double tap detector tests: two taps inside the interval summon; outside it, nothing; a modifier held past the interval never counts; any key or other modifier between the taps resets; Option with a letter never counts; left and right sides are never confused
+  - configuration refuses every summon key in the clash table, naming the clash
+  - automated accessibility checks
+  - token contrast checks for every text size
+- **Done when:** green, plus an author gate: the author summons with a double tap of Right Option, searches and focuses entirely by keyboard, then repeats with VoiceOver, and judges the look.
+
+### WE10: packaging, signing and documents
+
+- **Work:**
+  - signing per WD12
+  - the daemon's LaunchAgent, and under WD2 (b) one LaunchAgent for each provider whose lifecycle tfii owns
+  - an installer that places native messaging manifests and every LaunchAgent and enables login start, plus an uninstaller that removes all of them
+  - datum Part 2 documents for `shared/` and each product: README, TESTING, CHANGELOG, LICENSE (WD13), SECURITY, and PRIVACY (what is indexed, that nothing is stored, what each permission is for)
+  - a contract document for the protocol owned by `shared/protocol`
+- **Excluded:** distribution beyond the author's machines and WD14.
+- **Assumptions to verify:** experiments 3 and 4 (WD2).
+- **Tests first:**
+  - the installer and uninstaller seen to fail on a planted bad path
+  - a test that the daemon opens no network listener
+  - a test that nothing under the user's folders gains Thing data after a session
+- **Done when:** green, plus an author gate: after a reboot the double tap summons the panel without opening a terminal, and the success criteria in section 19 hold on the author's Mac.
+
+## 19. Success criteria and verification
+
+tfii succeeds when each criterion below holds, verified as shown:
+
+| Criterion | Verified by |
+|---|---|
+| A user can locate an existing Thing without knowing which application or window holds it | WE9 author gate |
+| A user can focus a Thing directly from results | WE7, WE8 and WE9 gates |
+| New kinds of Thing join without modifying the core registry | A test provider with a new kind works end to end against the daemon with no core change, run in WE5 |
+| External applications use the registry without duplicating providers | The CLI and panel use only the protocol, enforced by the WE1 dependency check |
+| It stays responsive with hundreds or thousands of Things | WE4 benchmark at 5,000 Things |
+| Background operation causes negligible disruption | Idle CPU and memory against Appendix A, measured in WE10 |
+| Unavailable Things do not accumulate | WE3 tests |
+| It stays useful with no external services or integrations | WE10 network listener test |
+
+Plus the datum's reproduction report per phase, every phase Complete in `IMPLEMENTATION_LOG.md`, and the open decisions resolved or deferred with the author's agreement.
+
+## 20. Later work
+
+These join through the provider contract in section 5 and change none of this specification's contracts. Each gets its own phase plan, in the datum's form, when the author schedules it:
+
+- providers for Safari (WD10), JetBrains IDEs, terminals, Finder, Neovim, and AI conversation and coding sessions
+- code signature checks on peers (WD6)
+- platforms other than macOS, each needing its own platform crate and providers, with the registry, search and protocol unchanged by WR12
+
+## 21. Observability
+
+The daemon and providers log structured lines and count, through the daemon:
+
+- connections, by role
+- refusals, by reason
+- provider sessions started, and ended by reason (goodbye, unexpected end, or ended by the owning application)
+- provider restarts, for providers whose lifecycle tfii owns: performed by the daemon under WD2 (a), or recognised as a new session after an unexpected end under WD2 (b)
+- session status changes with reason category
+- live sessions per provider id
+- Things per session (counts only)
+- sessions and durable ids refused, by reason
+- searches and their latency
+- focus requests, by result and reason category
+- association decisions, made or declined as ambiguous
+
+The status of every provider, including degraded reasons, is visible through the providers operation.
+
+**MUST NOT:** log titles, URLs, paths, metadata values or queries. The log records the provider, kind, counts and reason categories, which is enough to debug without becoming the activity history WR8 forbids.
+
+## 22. Security and privacy
+
+- **Trust boundaries:** every socket connection, every provider supplied value, the browser extension's messages to the native host, and the configuration file.
+- **Permissions:** Accessibility, and nothing else (WR15).
+- **MUST:** Accessibility is held by the fewest executables that need it, each under its own identifier, and never by the daemon, which reads and focuses nothing itself. As designed, the holders are the window provider, to read and raise windows, and the panel, to observe the summon key. WD2 confirms the window provider can hold it alone, after experiments 3 and 4; if it cannot, the outcome is recorded in `IMPLEMENTATION_DEVIATIONS.md` with the author's decision.
+- Each provider can be disabled in configuration.
+- **Data:** held in memory only; never written to disk; never logged; private windows excluded by default; exclusion rules for applications, kinds and URL hosts. Thing contents are never collected, only the metadata needed to find and focus them.
+- **Telemetry:** none. Nothing about use leaves the machine.
+- **Command execution:** none. The protocol has no operation that runs, opens or launches anything (WR1). tfii must never become a general purpose remote control.
+- **Accepted risk, to be recorded in SECURITY.md in the author's words until WD6 hardening:** any process running as the same user can connect as a consumer and read the registry. That is the same exposure the user's own session already has, but it is stated plainly.
+
+## Findings
+
+| ID | Finding | Owner |
+|---|---|---|
+| WF1 | `kCGWindowName` is only populated with the Screen Recording privilege, so the window list cannot provide titles within WR15 | Section 9: titles come from the Accessibility API |
+| WF2 | zsh, the default macOS shell, has a `where` builtin, so the earlier working executable name would have been shadowed in most users' shells | Resolved by the name tfii (WD1) |
+| WF3 | The Front Buttons' specification deferred browser tab focusing to a later browser extension. On the Mac, The Front Buttons could instead consume tfii. That does not cover the Windows work machine | Noted for The Front Buttons; no action here |
+| WF4 | Regular Firefox only keeps signed extensions installed | WD14 |
+| WF5 | Some double taps are already taken: JetBrains IDEs use double Shift for Search Everywhere, macOS can use the globe key pressed twice for dictation, and recent macOS may offer either Command key pressed twice for Siri (unverified). Escape was rejected because the frontmost application acts on every press | The clash table (section 13), filled by experiment 7 |
+| WF6 | Secure Keyboard Entry, which password fields and some terminal settings turn on, hides key presses from global monitors, and may hide modifier changes too, so the double tap may do nothing while it is active | Documented limitation if experiment 7 confirms it |
+
+## Appendix A: unverified values
+
+| Value | Source needed | Verified |
+|---|---|---|
+| Field bounds: id, title, kind, metadata count and lengths, icon bytes, anchors | WE2, author | No |
+| Maximum message size | WE2 | No |
+| Maximum concurrent sessions per provider id | WE5, author | No |
+| Focus timeout | Experiment 2, WE5 | No |
+| Search latency target (GUIDANCE starting point: 95th percentile under 20 milliseconds at 5,000 Things) | Experiment 6 | No |
+| Idle CPU and memory targets | Experiment 6, author | No |
+| Socket directory and file path | WE5 | No |
+| Accessibility coverage of windows on other Spaces, full screen and minimised | Experiment 1 | No |
+| Which executable a permission grant attaches to when a provider is launched by the daemon or by its own LaunchAgent, and whether grants persist across rebuilds | Experiments 3 and 4 | No |
+| Native messaging manifest locations for each browser on macOS | Plan reading | No |
+| Whether focusing a tab from an extension brings the browser to the front | Experiment 5 | No |
+| Minimum macOS version | WD11 | No |
+| Hot pink token value and contrast ratios | WE9 | No |
+| Default double tap interval | Experiment 7 | No |
+| A global event monitor for key and modifier events needs only Accessibility, not Input Monitoring (section 13; WR15 depends on it) | Apple's documentation on global event monitors, experiment 7 | No |
+| Crate, generator and toolchain versions | Plan, datum 0.13 | No |
+| Reference implementations exist at the exact paths in the datum | Plan | No |
+
+---
+
+**The fuck is it?**
+
+If it's already open, you should be able to find it.

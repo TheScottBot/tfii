@@ -1,0 +1,382 @@
+# Actual contract evaluation: shared
+
+The Plan stage record for The fuck is it? (`docs/SPECIFICATION.md`, revision 8),
+as the engineering datum (version 2, 20 September 2026), Stage one, requires.
+This file holds what every product shares: the environment, the reference
+implementations, the protocol and its generators, the dependencies, and the
+platform facts more than one product leans on. Each product's own record, under
+`products/*/docs/evaluation/`, holds what only that product needs and points
+here for the rest.
+
+Phase findings and reproduction reports are appended as phases complete.
+
+Every claim below says how it was obtained:
+
+- **Read**: the agent read the source file, official page or local manual
+  itself.
+- **Read by delegate**: a subagent fetched the official page on the date given
+  and quoted it. The fetch tool summarises pages, so quotes are near verbatim,
+  and each load bearing one is checked again before the phase that relies on it.
+- **Run**: the agent ran it for real, with the command recorded.
+- **Not done**: named, with the reason.
+
+## 1. Environment
+
+Read on 10 December 2026, on the author's Mac.
+
+| Item | Value | How |
+|---|---|---|
+| Operating system | macOS 27.2.1, build 26B7131 | Run: `sw_vers` |
+| Hardware | Mac18,1, Apple M6, arm64 | Run: `sysctl -n hw.model machdep.cpu.brand_string`, `uname -m` |
+| Rust | rustc 1.100.1 (20ddd0171 2026-11-25), cargo 1.100.1 (3acc79c0c 2026-11-05), rustup 1.29.3 | Run: `rustc --version`, `cargo --version`, `rustup --version` |
+| Swift | Apple Swift 6.4.2 (swiftlang-6.4.2.1.9, clang-2100.4.1.1) | Run: `swift --version` |
+| Xcode | Not installed. The active developer directory is the Command Line Tools at `/Library/Developer/CommandLineTools`, so `xcodebuild` is unavailable | Run: `xcode-select -p`, `xcodebuild -version` |
+| Node | v26.14.0, npm 11.21.3, pnpm 12.26.0 | Run: `node --version` and the others |
+| TypeScript compiler | Not installed globally (`tsc` absent); it would be a project dev dependency | Run: `command -v tsc` |
+| GitHub CLI | 2.106.0 (2026-11-25) | Run: `gh --version` |
+| Code signing identities | One matching identity, `"The Front Buttons Signing"` (SHA-1 `F17383F921D2DEC669453D419B3D79F1A2A5C23F`), reported `CSSMERR_TP_NOT_TRUSTED`; zero valid identities | Run: `security find-identity -p codesigning`, and with `-v` |
+| Accessibility trust of the agent's shell | `false` | Run: a two line Swift script calling `AXIsProcessTrusted()`, which never prompts |
+
+Browsers installed: Firefox and Safari. Chrome and Edge are not installed, so
+experiment 5 cannot cover them until the author installs them.
+
+Applications available for experiments 1 and 7, from `/Applications` and
+`~/Applications`: GoLand, IntelliJ IDEA, PyCharm, Rider, RustRover, WebStorm,
+Visual Studio Code, iTerm, Firefox, Safari, Claude, ChatGPT, Discord, Signal,
+Spotify, GitKraken, Pages, Numbers, Keynote, Rectangle.
+
+## 2. Reference implementations
+
+Each repository was confirmed at its exact path and casing with
+`gh api repos/OWNER/NAME` before cloning, then shallow cloned into the agent's
+scratch directory, outside this repository.
+
+| Repository | Commit | Commit date | Licence |
+|---|---|---|---|
+| `FtrOnOff/FtrIO` | `7e214d5b3d62d31333031413b43f69d9c7e65a7d` | 26 June 2026 | MIT |
+| `FtrOnOff/ftrio-python` | `b95ec4e1feaf1b3c74a30a43edd5e03c90f7ad68` | 8 July 2026 | None declared to GitHub |
+| `FtrOnOff/ftrio-rust` | `e814d40758eb3524d64e9e40688bb8c59de65989` | 9 July 2026 | MIT |
+
+Read: `ftrio-rust` in detail (workspace manifest, `rustfmt.toml`, CI workflow,
+error type, shared test support, test names, porting notes, changelog), since
+the core here is Rust. The other two were confirmed and their commits recorded.
+
+Taken from them:
+
+- **A commented workspace manifest** with `[workspace.package]` and
+  `[workspace.dependencies]`, so versions and the licence are stated once
+  (datum 0.7). Comments say why a member exists or is excluded.
+- **A declared `rust-version` proven by a CI job** that builds on exactly that
+  toolchain, so the floor cannot silently rot.
+- **`rustfmt.toml` with `max_width = 100`**, and CI running `cargo fmt --check`
+  and `cargo clippy --all-targets -- -D warnings -D clippy::upper_case_acronyms`.
+  This project adds clippy's pedantic group on top (specification WE1, strictest
+  setting), with any allowed lint named and explained.
+- **Test names are snake case sentences stating subject and behaviour**
+  (`percentage_boundaries_are_deterministic`,
+  `boolean_strategy_is_always_the_last_fallback`).
+- **Shared test support in one module** (`tests/common/mod.rs`). Here, shared
+  doubles and fixtures live under `shared/` (datum 0.7, Module B).
+- **One error enum per failure family with named fields**
+  (`ToggleError::DoesNotExist { toggle_key }`), each variant and field
+  documented.
+- **Comments explain why**, at the top of manifests and CI steps as well as in
+  code.
+- **Keep a Changelog** format with dated release sections.
+
+Not taken:
+
+- United States spelling in the references (behavior); datum 0.8 requires
+  United Kingdom spelling.
+- The reference CLI's `util.rs` module name; datum 0.5 forbids `util`.
+- The reference CI runs on Ubuntu; this project's CI runs on a macOS runner
+  (specification WE1).
+
+## 3. Names (WD1)
+
+Run on 10 December 2026:
+
+| Check | Result |
+|---|---|
+| `zsh -c 'whence -a tfii tfiid'` | Nothing found, exit status 1. zsh has no builtin, function, alias or command of either name |
+| `bash -c 'type tfii tfiid'` | Not found, both |
+| `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`, `/usr/libexec`, `/System/Cryptexes/App/usr/bin` | No entry beginning `tfii` |
+| `man -w tfii tfiid` | No manual entry for either |
+| `launchctl print gui/501` | No service containing `tfii` |
+
+Conclusion: nothing on this macOS install answers to `tfii` or `tfiid`. This
+install is the author's own, not a stock image; a clean install check remains
+for WE10.
+
+## 4. Signing (WD12)
+
+Read on 10 December 2026: The Front Buttons' `scripts/install-macos.sh` (lines
+41 to 55) and `docs/SETUP.md` (lines 99 to 118).
+
+Observed:
+
+- The Front Buttons signs with a **self signed root certificate** named
+  `The Front Buttons Signing`, created in Keychain Access with the type Code
+  Signing, when that certificate is present; otherwise it signs ad hoc.
+- It signs with `codesign --force --sign IDENTITY --identifier LABEL`, where the
+  label is its LaunchAgent label, `io.github.thescottbot.the-front-buttons`.
+- The certificate is present on this Mac and is reported
+  `CSSMERR_TP_NOT_TRUSTED`, so `security find-identity -v` lists no valid
+  identity. The Front Buttons' script greps without `-v`, so it still finds and
+  uses the certificate.
+
+Finding WF7 (raised against specification WD12 and section 16):
+
+> WD12 says macOS keys permission grants to "identifier and signing team
+> together". A self signed certificate has no Apple Developer team. Whatever
+> the grant is keyed to for a self signed certificate (expected: the identifier
+> and the certificate itself) is what experiment 4 must observe, and WD12's
+> wording should name that rather than a team. Likely fix: reword WD12 to
+> "identifier and signing certificate", after experiment 4 confirms it.
+
+Open for the author: the identifier prefix for tfii executables. The Front
+Buttons uses `io.github.thescottbot.`; the obvious choice is the same prefix
+with `tfiid`, `tfii-provider-macos-windows`, `tfii-panel` and
+`tfii-browser-native-host`, but identifiers are the author's to choose (batched
+in section 9).
+
+## 5. Platform reading: Apple
+
+Detail, sources and quotes: `reading/apple.md` (read by delegate). Sources were
+the Apple authored headers in the local macOS 27.2 SDK, developer.apple.com
+reference pages, the AppKit 14 release notes, TN3127, the WWDC19 701 and WWDC23
+10266 transcripts, the Apple Platform Security guide, and the local
+`launchd.plist(5)` manual. Apple's developer forums were not read.
+
+Checked again by the agent (Read, 10 December 2026): the comment above
+`addGlobalMonitorForEventsMatchingMask:` in the SDK's `NSEvent.h` says
+"Key-related events may only be monitored if accessibility is enabled or if
+your application is trusted for accessibility access", and the header comments
+for `CGPreflightListenEventAccess` and `CGRequestListenEventAccess` in
+`CGEvent.h` are as the delegate quoted.
+
+Conclusions accepted:
+
+- Window titles come from `kAXTitleAttribute`; the window list's names need
+  Screen Recording (WWDC19 701), confirming WF1.
+- There is no public mapping from an accessibility element to a platform window
+  number; `_AXUIElementGetWindow` is in no SDK header. The window provider's
+  anchors cannot include a window number obtained through the public API.
+- `kAXRaiseAction` has no documented semantics, and Apple gives no delivery
+  guarantee for accessibility notifications. Experiments 1 and 2 decide both;
+  the periodic resync in section 9 is the safety net.
+- An ad hoc signature ties a grant to one exact build (TN3127), so experiments 3
+  and 4 use the self signed certificate.
+- `CGRequestListenEventAccess`, `IOHIDRequestAccess` with the listen type,
+  `IOHIDManagerOpen` and `IOHIDDeviceOpen` on keyboards, and listen only event
+  taps are Input Monitoring paths. None of them may be used (WR15).
+
+Uncertainties:
+
+- **Global key monitoring (Appendix A, WR15).** The `NSEvent` header and page
+  say Accessibility; WWDC19 701 says listen only keyboard monitoring needs Input
+  Monitoring and does not mention `NSEvent`. Nothing says whether modifier only
+  events count as key related. Only experiment 7 settles it.
+- **Grant attribution (WD2).** Apple defines the responsible process only for
+  launch constraints, and says nothing about how privacy grants follow it, or
+  who is responsible for a job launchd starts from a LaunchAgent.
+  `AssociatedBundleIdentifiers` affects only the Login Items list. Only
+  experiment 3 settles it.
+- **Activation from the background (sections 8 and 9).** Since macOS 14,
+  activation is a request; it is guaranteed only when an active application
+  yields to the target. `NSApplicationActivateIgnoringOtherApps` "will have no
+  effect". The window provider is a background process activating another
+  application, which is the case Apple does not guarantee. Finding WF8 below.
+- **The panel taking typing at once (section 13).** The pieces (non activating
+  panel style, a `canBecomeKey` override, `makeKeyAndOrderFront`) are each
+  documented, but not their combination for an agent application. A prototype
+  in Plan or WE9 settles it.
+
+Finding WF8 (raised against specification sections 8 and 9, and experiment 2):
+
+> Section 9 has the window provider activate the owning application. Since
+> macOS 14 a background process's activation request is not guaranteed to be
+> honoured; only an active application yielding to another is. The panel, at
+> the moment the user confirms a result, is the application that holds focus,
+> so it may be able to yield activation, but the provider does not know the
+> target's process, and the panel never sees one (identifiers are opaque).
+> Experiment 2 must record whether the provider's activation is honoured on
+> macOS 27.2 when the panel or a CLI terminal is frontmost. If it is not, the
+> fix touches the contract (a yield step between consumer and provider) and
+> must be settled before the WE5 freeze.
+
+## 6. Platform reading: browsers
+
+Detail, sources and quotes: `reading/browsers.md` (read by delegate). Sources
+were the Chrome, Edge and MDN documentation and Extension Workshop, and, where
+those are silent, Chromium source at `+/HEAD` and mozilla-central at tip on the
+date read.
+
+Conclusions accepted:
+
+- **The host's parent is the browser's main process** in Chromium
+  (`base::LaunchProcess`, which is `posix_spawn`, from browser process code)
+  and in Firefox (`Subprocess.call` from the parent process). The process id
+  anchor in section 10 is sound. Both browsers disclaim responsibility for the
+  host, so the browser never holds a privacy grant on the host's account. Edge
+  is assumed to match Chromium (its source is not public).
+- **One host per connection, not per browser.** Each `connectNative` port is a
+  host process: one per profile, more in split incognito. Siblings share a
+  parent process id. This confirms the concurrent sessions of revision 8, and
+  means the parent process id alone cannot tell two profiles' windows apart, so
+  the associator declines rather than guesses.
+- **One manifest per browser.** Firefox's native manifest schema has no
+  `additionalProperties` and very likely rejects `allowed_origins`; the folders
+  differ anyway. Per user folders: `~/Library/Application Support/Google/Chrome/NativeMessagingHosts`,
+  `~/Library/Application Support/Microsoft Edge/NativeMessagingHosts` (stable
+  channel), `~/Library/Application Support/Mozilla/NativeMessagingHosts`. The
+  `path` key must be absolute in all three. This answers the Appendix A row on
+  manifest locations, read from documentation; experiment 5 confirms it.
+- **Arguments.** Chromium passes the caller's origin first and may append more
+  (`--reconnect-command`, a connect id); Firefox passes the manifest path and
+  the add-on id. The host must not assume a fixed count.
+- **Framing.** A 32 bit length in native byte order, then UTF-8 JSON. Host to
+  browser is at most 1 MB in all three; browser to host is 64 MiB (Chrome) or
+  4 GB (Firefox). The host bounds both directions at 1 MiB.
+- **Permissions.** `tabs` plus `nativeMessaging`, with no host permissions and
+  no content scripts, gives title, URL and favicon only (section 10).
+- **Private windows.** Keep the default `spanning` mode. Both browsers show
+  private tabs only if the user allows the extension there; the extension then
+  filters on `tab.incognito` by configuration.
+- **Lifetime.** An open native port keeps a Chrome service worker alive (Chrome
+  105 and later) and exempts a Firefox event page from idle unload. On any
+  restart the extension reconnects, which is a new session (section 5).
+- **One codebase.** Declare both `background.scripts` and
+  `background.service_worker` (both browsers from version 121); background code
+  avoids the DOM and registers listeners at top level. Firefox needs
+  `browser_specific_settings.gecko.id`, which the Firefox host manifest's
+  `allowed_extensions` must list exactly; Chromium pins its id with the `key`
+  field. A build step emits one manifest per browser family.
+
+Uncertainties:
+
+- Whether `windows.update` with `focused` brings the browser forward on macOS
+  27.2. Both browsers call the deprecated `activateIgnoringOtherApps` in their
+  source; Apple says it now has no effect. Experiment 5 decides, and WF8 above
+  applies here too.
+- Chrome installed web apps may own windows from separate shim processes
+  (lead, unverified).
+
+## 7. Dependencies and generators (datum 0.13)
+
+Detail for every candidate, with the datum 0.13 record: `reading/crates.md`
+(read by delegate, with throwaway probes compiled and run). Nothing has been
+added to any project; each dependency is added in the phase that needs it, with
+this record as its justification.
+
+Shortlist:
+
+| Area | Choice | Licence | Notes |
+|---|---|---|---|
+| macOS bridging | `objc2` 0.6.5, `objc2-foundation`, `objc2-app-kit`, `objc2-core-foundation`, `objc2-application-services` 0.3.2 | MIT, or Zlib OR Apache-2.0 OR MIT | Every accessibility function is `unsafe fn`, the `kAX` string constants are absent, and `AXObserver::create` needs the `libc` feature. A thin safe wrapper inside `products/provider-macos-windows` holds all of it, which is the unsafe allowlist entry. One dominant maintainer. `cocoa` is deprecated by its own maintainers |
+| Fuzzy matcher (WD8) | `frizbee` 0.13.0, or `nucleo-matcher` 0.3.1 | MIT; MPL-2.0 | See experiment 6 and decision D4 |
+| Schema to Rust | `typify` 0.10.2 | Apache-2.0, a build tool | Probe: closed objects become `deny_unknown_fields`, `oneOf` on a constant becomes a tagged enum, string bounds become checked newtypes. Adjacent tagging for JSON-RPC's `method` beside `params` is not yet probed |
+| Schema to TypeScript | `json-schema-to-typescript` 16.0.0, plus `ajv` 8.20.0 for bounds at run time | MIT | Types carry no bounds, so validation compiles from the same schema |
+| Schema to Swift | None suitable | | `quicktype` merges tagged unions into optionals, accepts unknown fields and, with `--just-types`, writes wrong raw values. Decision D1 |
+| Wire | `serde` 1.0.230, `serde_json` 1.0.157, `tokio-util` 0.7.20 `LinesCodec::new_with_max_length` | MIT OR Apache-2.0; MIT | An over long line ends a `FramedRead` stream, which suits the protocol: answer with an error and close. A thin in house JSON-RPC layer rather than `jsonrpsee` (no Unix socket line transport, about 95 crates) |
+| Runtime and socket | `tokio` 1.54.1 | MIT | `UnixStream::peer_cred` returns the peer's effective user id on macOS without `unsafe` in this project, so `ipc` needs no allowlist entry. The process id it also returns is reusable and is never used to authorise. The standard library's `peer_cred` is still unstable in 1.100.1 |
+| Tests | `proptest` 1.12.0; `bolero` 0.13.7; `insta` 1.49.0 | MIT OR Apache-2.0; MIT; Apache-2.0, dev only | `cargo-fuzz` needs nightly. Decision D5 |
+| Checks | `cargo-deny` 0.22.3; workspace `unsafe_code = "forbid"` with one allowed module plus a path check; `jscpd` 5.4.3; `typescript-eslint` 8.75.0 | MIT OR Apache-2.0; MIT; MIT | `typescript-eslint` requires TypeScript below 6.1, so TypeScript is pinned to 6.0.3. `jscpd` finds duplicates within one language only. Decision D3 |
+
+Finding WF9 (raised against specification section 3 and WD5): no Swift
+generator found keeps the schema's strictness, so section 3's rule that no
+language writes cross boundary types by hand cannot be met in Swift with an
+existing tool. Decision D1.
+
+Finding WF10 (raised against WE1): no tool found detects duplication across
+languages; `jscpd` works within each language. Decision D3.
+
+## 8. Experiments
+
+| Experiment | Status |
+|---|---|
+| 1. Accessibility window enumeration | Not done: needs a probe granted Accessibility by the author. The probe is built (below) |
+| 2. Raise across Spaces and from minimised | Not done: needs the same grant. Also carries WF8 |
+| 3. Grant attribution, daemon launch versus LaunchAgent | Not done: needs the author to grant and observe System Settings |
+| 4. Grant survival across rebuilds | Not done: needs experiment 3's build |
+| 5. Extension in Chrome, Edge and Firefox | Not done: Chrome and Edge are not installed |
+| 6. Search latency at 5,000 Things | Run, below. The idle CPU half is not done: it needs the window provider |
+| 7. Global monitor permissions and double tap | Not done: needs the author to observe prompts and grant |
+
+### Probe for experiments 1 and 2
+
+A throwaway Swift command line probe, `ax_windows_probe`, with `list`, `raise`
+and `watch` modes, using only `AXUIElementCreateApplication`,
+`kAXWindowsAttribute`, `kAXTitleAttribute`, `kAXMinimizedAttribute`,
+`kAXMainAttribute`, `kAXSubroleAttribute`, `kAXRaiseAction`,
+`NSRunningApplication.activate()` and `AXObserver`. Compiled with
+`swiftc -O` (Swift 6.4.2).
+
+Run untrusted from the agent's shell on 10 December 2026: `trusted false`, and
+every regular application answered `kAXWindowsAttribute` with `apiDisabled` and
+zero windows. No prompt appeared. This is the signal the window provider maps to
+degraded status (section 9).
+
+### Experiment 6: search latency (run)
+
+Run on 10 December 2026, release build, on the hardware in section 1. Throwaway
+crate `probe-exp6` with `frizbee` 0.13.0 and `nucleo-matcher` 0.3.1.
+
+- Registry: 5,000 synthetic Things from a fixed seed (no real data, datum 0.17
+  item 17): titles of two to five words from a fixed word list, eight
+  applications, a URL for browser tabs, an alias on one Thing in fifty, plus the
+  five rows of the section 7 table.
+- Search: each of the four section 7 fields matched separately, weighted 8, 6,
+  3 and 2 in section 7's order, best weighted field per Thing, sorted, top 20
+  kept. Twenty queries of one to sixteen characters, twenty repetitions, 400
+  searches per matcher, timed from query to ranked list.
+
+| Matcher | p50 | p95 | Max |
+|---|---|---|---|
+| `frizbee` 0.13.0 | 180 µs | 217 µs | 275 µs |
+| `nucleo-matcher` 0.3.1 | 363 µs | 524 µs | 590 µs |
+
+A second run gave the same order of magnitude (`frizbee` p95 326 µs,
+`nucleo-matcher` 521 µs). Both are about two orders of magnitude inside the
+Appendix A guidance of 20 milliseconds at the 95th percentile, so latency does
+not decide WD8.
+
+Ranking for `stopbath`, top results:
+
+| Rank | `frizbee` | `nucleo-matcher` |
+|---|---|---|
+| 1 | stopbath (Terminal · Session) | StopBath (GoLand · Project) |
+| 2 | StopBath (GoLand · Project) | StopBath / Actions (Firefox · Browser tab) |
+| 3 | StopBath / Actions (Firefox · Browser tab) | stopbath (Terminal · Session) |
+| 4 | StopBath documentation (Edge · Browser tab) | StopBath documentation (Edge · Browser tab) |
+
+`SPEC.md` (GoLand · StopBath · Editor tab) is returned by neither.
+
+Finding WF11 (raised against specification section 7 and WE4):
+
+> The section 7 table includes `SPEC.md`, which relates to the query only
+> through its parent's title, but section 7's matched fields are title,
+> aliases, searchable metadata and application name, with no parent. And WE4
+> requires every row to rank as written, which places `SPEC.md`, a parent only
+> match, above `stopbath`, an exact title match. No weighting of section 7's
+> fields can produce that order. Decision D2.
+
+## 9. Decisions still needing the author
+
+Asked in the datum's five part form in the agent's reply of 10 December 2026,
+numbered D1 to D6 there, and recorded here with their answers when given.
+
+| Item | Blocks | Status |
+|---|---|---|
+| D1. Swift types without a strict generator (WF9) | WE2, WE9 | Open |
+| D2. The StopBath fixture and parent matching (WF11) | WE4 | Open |
+| D3. Cross language duplicate detection (WF10) | WE1 | Open |
+| D4. Fuzzy matcher (WD8) | WE4 | Open |
+| D5. Nightly toolchain for fuzzing and memory analysis | WE1, WE2 | Open |
+| D6. Signing identifiers for tfii executables (WD12, WF7) | Experiments 3 and 4, WE10 | Open |
+
+Author actions needed before the remaining experiments:
+
+- Install Chrome and Edge (experiment 5).
+- Grant Accessibility to the signed probes when asked (experiments 1, 2, 3, 4
+  and 7), and report what System Settings shows.

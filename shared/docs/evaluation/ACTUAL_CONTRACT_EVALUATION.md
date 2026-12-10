@@ -317,6 +317,35 @@ every regular application answered `kAXWindowsAttribute` with `apiDisabled` and
 zero windows. No prompt appeared. This is the signal the window provider maps to
 degraded status (section 9).
 
+### Experiment kit for 1, 2, 3, 4 and 7
+
+Built on 10 December 2026 in the agent's scratch directory, for the author to
+run: a provider probe (the probe above plus a `trust` mode that reports trust,
+process ids and path, prompting only when asked), a daemon probe that launches
+the provider probe as its child and calls no Accessibility API itself, and an
+agent application panel probe that installs a passive global monitor for
+modifier and key events and reports `AXIsProcessTrusted`,
+`CGPreflightListenEventAccess` and `IOHIDCheckAccess` for the listen type. The
+panel probe records that a key went down, never which key. Probes are signed
+with probe only identifiers (`io.github.thescottbot.tfii-probe-provider`,
+`-daemon`, `-panel`), and launchd jobs are loaded from the kit's folder with
+`launchctl bootstrap` and unloaded with `bootout`, so nothing persists.
+
+Run by the agent, ad hoc signed so no key prompt reached the author, on 10
+December 2026:
+
+- `codesign -d -r-` on each ad hoc probe: the designated requirement is the
+  code hash alone (for example `cdhash H"679aaeb23accad91557bb375d4e5615fbf39ec84"`).
+  This is TN3127's statement observed: an ad hoc grant cannot survive a
+  rebuild.
+- The provider probe as its own launchd job: `trusted=false`, parent process id
+  1. Under the daemon probe's job: `trusted=false`, parent process id the
+  daemon's. These are the two launch paths experiment 3 compares.
+- `list` as a launchd job, untrusted: `apiDisabled` for every application, as
+  from the shell.
+- The panel probe was built but not run, because installing its monitor may
+  raise a permission prompt that the author must observe (experiment 7).
+
 ### Experiment 6: search latency (run)
 
 Run on 10 December 2026, release build, on the hardware in section 1. Throwaway
@@ -361,6 +390,19 @@ Finding WF11 (raised against specification section 7 and WE4):
 > match, above `stopbath`, an exact title match. No weighting of section 7's
 > fields can produce that order. Decision D2.
 
+## 8a. Finding for WE1
+
+Finding WF12 (raised against WE1 and `docs/SPECIFICATION.md`), run on 10
+December 2026 with a scan for runs of two or more hyphens outside table
+separator rows and command line flags:
+
+> The specification's section 3 architecture diagram (lines 117 and 124,
+> `+-----------+--------------+`) and the horizontal rule before the closing
+> tagline (line 674, `---`) are hyphen runs that datum 0.8 does not exempt, so
+> the WE1 prose and typography scan will fail on the specification itself.
+> Likely fix, for the author: draw the diagram's horizontal lines with another
+> character, and drop the rule or use `***`.
+
 ## 9. Decisions still needing the author
 
 Asked in the datum's five part form in the agent's reply of 10 December 2026,
@@ -368,12 +410,17 @@ numbered D1 to D6 there, and recorded here with their answers when given.
 
 | Item | Blocks | Status |
 |---|---|---|
-| D1. Swift types without a strict generator (WF9) | WE2, WE9 | Open |
-| D2. The StopBath fixture and parent matching (WF11) | WE4 | Open |
-| D3. Cross language duplicate detection (WF10) | WE1 | Open |
-| D4. Fuzzy matcher (WD8) | WE4 | Open |
-| D5. Nightly toolchain for fuzzing and memory analysis | WE1, WE2 | Open |
-| D6. Signing identifiers for tfii executables (WD12, WF7) | Experiments 3 and 4, WE10 | Open |
+| D1. Swift types without a strict generator (WF9) | WE2, WE9 | Decided: a small generator of the project's own under `shared/` emits strict Swift `Codable` types from the schema |
+| D2. The StopBath fixture and parent matching (WF11) | WE4 | Decided: parent titles become a fifth matched field at the lowest weight; WE4's rank as written becomes explicit constraints |
+| D3. Cross language duplicate detection (WF10) | WE1 | Decided: `jscpd` within each language; the cross language gap is recorded as deviation DV1 in `shared/IMPLEMENTATION_DEVIATIONS.md`, covered by the generated type drift check |
+| D4. Fuzzy matcher (WD8) | WE4 | Decided: `frizbee`; tie breaks belong to `search`'s ranking |
+| D5. Nightly toolchain for fuzzing and memory analysis | WE1, WE2 | Decided: one CI job on a pinned nightly toolchain runs Miri over the codec and grammar tests and a short fuzz run; everything else builds on stable |
+| D6. Signing identifiers for tfii executables (WD12, WF7) | Experiments 3 and 4, WE10 | Decided: `io.github.thescottbot.tfiid`, `io.github.thescottbot.tfii-provider-macos-windows`, `io.github.thescottbot.tfii-panel`, `io.github.thescottbot.tfii-browser-native-host` |
+
+Decided on 10 December 2026. The author's answer, in full, to the six questions
+as asked in the agent's reply: "Accept recommendations". That one answer is the
+only record of the decisions; each row above states the recommendation it
+accepted. Applied to the specification as revision 9.
 
 Author actions needed before the remaining experiments:
 

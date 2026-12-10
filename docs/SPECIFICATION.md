@@ -36,6 +36,12 @@ Provisional, so revised in place, with each change recorded (datum 0.11).
 | 8 | 4 December 2026 | One provider id may hold several concurrent sessions; sessions, Thing ownership and removal are keyed on the session; epochs are unique across all sessions; duplicate durable ids across sessions are refused; hello carries an instance label; sessions per provider id are bounded (sections 4, 5, 11, 12, 21, WD6, WE3, WE5) | Author review: each browser starts its own native host, so a second browser would have looked like a reconnect and wiped the first browser's tabs. Predates revision 7 |
 | 8 | 4 December 2026 | Owned providers come from a table built into the daemon, which also marks single instance providers, never from a provider's hello (section 15, WE5) | Author review: trusting a provider to declare itself owned would trust the provider |
 | 8 | 4 December 2026 | WE10 also waits on experiment 3 | Author review: WD2 blocks WE10 |
+| 9 | 10 December 2026 | Swift protocol types come from a small generator of the project's own under `shared/` (section 3, WD5 resolved) | Plan finding WF9: no existing Swift generator keeps the schema's strictness. Author decision D1 |
+| 9 | 10 December 2026 | Search also matches the titles of a Thing's parents, at the lowest weight; WE4's StopBath test states explicit constraints instead of an exact order (section 7, WE4) | Plan finding WF11: the table's `SPEC.md` row matches only through its parent, and no weighting of the earlier fields gives the order as written. Author decision D2 |
+| 9 | 10 December 2026 | The fuzzy matcher is `frizbee` (WD8 resolved) | Plan reading and experiment 6. Author decision D4 |
+| 9 | 10 December 2026 | WE1 adds one CI job on a pinned nightly toolchain for Miri and a short fuzz run | Datum 0.10 analysis and fuzzing need nightly in Rust. Author decision D5 |
+| 9 | 10 December 2026 | Executable identifiers named (WD12) | Author decision D6 |
+| 9 | 10 December 2026 | Findings WF7 to WF11 added from the Plan record | Plan stage, 10 December 2026 |
 
 Identifier prefixes are W, from the product's original working name, because T is already used by The Front Buttons' specification.
 
@@ -129,6 +135,7 @@ The core is Rust. That gives direct access to macOS frameworks, predictable memo
 shared/protocol/                 the protocol schema: the single source of every message and type
 shared/rust/tfii-protocol/       Rust types generated from the schema, plus the bounded codec
 shared/rust/tfii-client/         the Rust client library: connect, hello, call, subscribe
+shared/rust/tfii-swift-codegen/  the generator of strict Swift Codable types from the schema (WD5)
 products/tfiid/                  the daemon
   crates/registry/               store, identity, lifecycle, associator, change feed; pure
   crates/search/                 index, matcher, query grammar, ranking, context; pure
@@ -265,7 +272,7 @@ The registry is the centre of tfii. It registers and removes Things, updates the
 ## 7. Search
 
 - **MUST:** search runs against the in memory index, never by asking providers at query time.
-- **MUST:** matching is fuzzy and partial, across title, aliases, searchable metadata and application name, weighted in that order. The matcher is WD8.
+- **MUST:** matching is fuzzy and partial, across title, aliases, searchable metadata, application name and the titles of the Thing's parents, weighted in that order. The matcher is WD8.
 - **MUST:** a single query grammar, parsed by the daemon, supports free text plus filters by kind, application and provider (field names fixed in WE4). Consumers pass the raw text.
 - **MUST:** each result carries a context line built by the daemon from the Thing's parents, application and kind, enough to tell similarly named Things apart.
 - **MUST:** recency ranking is optional, off or on in configuration. It uses only the last focus time observed in this daemon's lifetime, held in memory and never stored (WR8).
@@ -392,14 +399,14 @@ Asked in the datum's five part form during Plan. Recommendations are labelled as
 | WD2 | How built in providers run | (a) their own executables, launched by the daemon; (b) their own executables, each launched by its own LaunchAgent; (c) the daemon's binary run as separate processes; (d) threads inside the daemon | Their own executables, so each has its own identifier and the daemon never holds Accessibility. Between (a) and (b): macOS may attribute a child process's permissions to the parent that launched it, which would put the daemon back in the grant. Choose after experiments 3 and 4 show which launch keeps the grant on the provider alone. (c) and (d) share the daemon's identifier, so they contradict section 22. Applies only to providers whose lifecycle tfii owns (section 15) | WE5, WE7, WE10 |
 | WD3 | Panel technology | A Swift AppKit app consuming generated Swift types; Rust with Objective-C bindings | Swift. The panel is a pure consumer, so the language boundary costs nothing, and AppKit panels, global event monitors and VoiceOver are first class there. The core stays Rust | WE9 |
 | WD4 | Wire format | JSON-RPC 2.0 as newline delimited JSON; length prefixed JSON; a binary format | JSON-RPC 2.0 over newline delimited JSON: every language can speak it, and it is readable when debugging. Bounds are enforced per line | WE2 |
-| WD5 | Schema direction and code generators | The schema as source, generating Rust, Swift and TypeScript; Rust types as source, generating the schema | The schema as source, since the protocol must outlive any one language. Generators chosen in Plan and recorded under datum 0.13 | WE2 |
+| WD5 | Schema direction and code generators | The schema as source, generating Rust, Swift and TypeScript; Rust types as source, generating the schema | **Resolved:** the schema as source, since the protocol must outlive any one language. Rust from `typify`; TypeScript from `json-schema-to-typescript`, with run time bounds from `ajv` compiled from the same schema; Swift from `shared/rust/tfii-swift-codegen`, because no existing Swift generator keeps the schema's strictness (WF9). Recorded under datum 0.13 in the shared Plan record | WE2 |
 | WD6 | Authorisation beyond same user | Same user only; also an allowlist of provider ids in configuration; also code signature checks on peers | Same user, plus provider registration only for provider ids enabled in configuration. An enabled provider id accepts every session up to the concurrent session bound, so browser instances need no listing in advance. Code signature checks are a later hardening, recorded as an accepted risk until then | WE5 |
 | WD7 | Showing associated Things | Collapse the generic one into the richer one; show both, grouped | Collapse: a browser window from the window provider is shown as the context of its tabs, not as a second result | WE3, WE4 |
-| WD8 | Fuzzy matcher | Candidates read in Plan | Choose on ranking quality for short queries, speed at 5,000 Things, maintenance and licence | WE4 |
+| WD8 | Fuzzy matcher | `frizbee`; `nucleo-matcher` | **Resolved:** `frizbee`: MIT, maintained, and fastest in experiment 6. `nucleo-matcher` ranks short queries slightly better but is MPL-2.0 and unreleased since 2024. Tie breaks belong to `search`'s ranking, not the matcher | |
 | WD9 | How the panel is summoned | | **Resolved, subject to Appendix A:** a double tap of a configured modifier key, Right Option by default, detected by a passive global event monitor, expected to need only Accessibility. If that expectation fails, section 13's stop applies. An event tap is ruled out because it needs Input Monitoring (WR15); a registered hot key is ruled out because it cannot detect a double tap; Escape is ruled out because the frontmost application acts on it | WE9 |
 | WD10 | Safari | A Safari web extension in a containing app; a scripting based provider | Outside this delivery. Both routes need packaging or permissions out of proportion to it; revisit under section 20 | |
 | WD11 | Minimum macOS version | Read in Plan | The oldest version whose Accessibility and extension behaviour Plan verifies | WE7 |
-| WD12 | Signing | | **Resolved:** reuse the signing identity The Front Buttons already uses. A signing certificate belongs to the developer, not to one app, so it can sign every tfii executable. Each tfii executable gets its own identifier, distinct from The Front Buttons' and from each other's, because macOS keys permission grants to identifier and signing team together. Plan records which identity it is and confirms grants survive rebuilds (experiment 4) | WE10 |
+| WD12 | Signing | | **Resolved:** reuse the signing identity The Front Buttons already uses. A signing certificate belongs to the developer, not to one app, so it can sign every tfii executable. Each tfii executable gets its own identifier, distinct from The Front Buttons' and from each other's, because macOS keys permission grants to identifier and signing team together. Plan records which identity it is and confirms grants survive rebuilds (experiment 4). The identity is the self signed certificate `The Front Buttons Signing` (WF7). Identifiers: `io.github.thescottbot.tfiid`, `io.github.thescottbot.tfii-provider-macos-windows`, `io.github.thescottbot.tfii-panel`, `io.github.thescottbot.tfii-browser-native-host` | WE10 |
 | WD13 | Licence | | **Resolved:** MIT | |
 | WD14 | Extension distribution | Chrome store, Firefox signed unlisted, or developer installs | Developer install for Chromium browsers first; a self distributed signed build for Firefox, because regular Firefox only keeps signed extensions installed | WE8 |
 
@@ -442,6 +449,7 @@ Each phase carries the datum's five headings.
   - generated type drift checks
   - the prose and typography scan
   - CI on a macOS runner
+  - one CI job on a pinned nightly toolchain running Miri over the codec and grammar tests and a short fuzz run (datum 0.10); every other job builds on stable
 - **Excluded:** behaviour.
 - **Assumptions to verify:** runner availability and tool versions.
 - **Tests first:** each check fails on a planted violation before it passes on the real tree. The planted violations are: `unsafe` in `registry`; `search` importing `ipc`; one product depending on another; a duplicated block; a hand edit to a generated type; and an en dash.
@@ -481,7 +489,7 @@ Each phase carries the datum's five headings.
 - **Excluded:** presentation.
 - **Assumptions to verify:** experiment 6.
 - **Tests first:**
-  - a ranking table of queries against a fixture registry, including the StopBath table in section 7, where every row must rank as written
+  - a ranking table of queries against a fixture registry, including the StopBath table in section 7, where all five rows appear in the first ten results, and every Thing whose own title matches ranks above every Thing that matches only through a parent's title
   - grammar acceptance and rejection, plus a fuzz harness on the grammar
   - context lines for nested Things
   - recency changing order only when enabled
@@ -635,6 +643,11 @@ The status of every provider, including degraded reasons, is visible through the
 | WF4 | Regular Firefox only keeps signed extensions installed | WD14 |
 | WF5 | Some double taps are already taken: JetBrains IDEs use double Shift for Search Everywhere, macOS can use the globe key pressed twice for dictation, and recent macOS may offer either Command key pressed twice for Siri (unverified). Escape was rejected because the frontmost application acts on every press | The clash table (section 13), filled by experiment 7 |
 | WF6 | Secure Keyboard Entry, which password fields and some terminal settings turn on, hides key presses from global monitors, and may hide modifier changes too, so the double tap may do nothing while it is active | Documented limitation if experiment 7 confirms it |
+| WF7 | The signing certificate is self signed, so it has no Apple team; WD12's "identifier and signing team" should name what experiment 4 shows the grant is keyed to | WD12, after experiment 4 |
+| WF8 | Since macOS 14 a background process's activation request is not guaranteed to be honoured, and the window provider is a background process activating another application | Experiment 2; if activation is refused, a yield step between consumer and provider is settled before the WE5 freeze |
+| WF9 | No existing Swift generator keeps the schema's strictness (unknown fields, tagged unions, bounds) | Resolved by WD5: `shared/rust/tfii-swift-codegen` |
+| WF10 | No tool found detects duplicated code across languages | Deviation DV1 in `shared/IMPLEMENTATION_DEVIATIONS.md` |
+| WF11 | The section 7 table needed parent title matching, and its exact order could not follow from field weights | Resolved in section 7 and WE4 (revision 9) |
 
 ## Appendix A: unverified values
 

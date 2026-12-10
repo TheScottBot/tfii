@@ -42,6 +42,12 @@ Provisional, so revised in place, with each change recorded (datum 0.11).
 | 9 | 10 December 2026 | WE1 adds one CI job on a pinned nightly toolchain for Miri and a short fuzz run | Datum 0.10 analysis and fuzzing need nightly in Rust. Author decision D5 |
 | 9 | 10 December 2026 | Executable identifiers named (WD12) | Author decision D6 |
 | 9 | 10 December 2026 | Findings WF7 to WF11 added from the Plan record | Plan stage, 10 December 2026 |
+| 10 | 10 December 2026 | WD2 resolved as option (b): the window provider runs under its own LaunchAgent, and the daemon supervises nothing; the WD2 (a) branches are removed from sections 3, 15 and 21, WE5 and WE10 | Experiment 3: a provider launched by the daemon had its Accessibility request attributed to the daemon, so option (a) puts the daemon in the grant, which WD2's own rule excludes; launched by its own job, the provider held the grant alone |
+| 10 | 10 December 2026 | Grants are keyed to identifier and signing certificate, and survive rebuilds (WD12, WF7 resolved) | Experiments 3 and 4 |
+| 10 | 10 December 2026 | The summon monitor's Accessibility only expectation is verified; the default double tap interval is 350 milliseconds; Secure Keyboard Entry does not stop the summon; WD9 no longer subject to Appendix A (section 13, WD9, WF6 resolved) | Experiment 7 |
+| 10 | 10 December 2026 | The window provider coalesces title changes, filters windows that are not standard, and raises across Spaces and full screen as observed (section 9, WF8 resolved) | Experiments 1 and 2 |
+| 10 | 10 December 2026 | The panel is installed in an Applications folder; the installer and troubleshooting documents cover grants listed by path, stale grants and manual removal (sections 15 and 22, WE10) | Plan findings WF14 and WF15 |
+| 10 | 10 December 2026 | Findings WF12 to WF16 added; WF13 and WF16 await the author before WE9 | Plan stage, 10 December 2026 |
 
 Identifier prefixes are W, from the product's original working name, because T is already used by The Front Buttons' specification.
 
@@ -139,7 +145,7 @@ shared/rust/tfii-swift-codegen/  the generator of strict Swift Codable types fro
 products/tfiid/                  the daemon
   crates/registry/               store, identity, lifecycle, associator, change feed; pure
   crates/search/                 index, matcher, query grammar, ranking, context; pure
-  crates/ipc/                    socket server, peer checks, sessions; supervision only under WD2 (a)
+  crates/ipc/                    socket server, peer checks, sessions; no supervision (WD2)
   src/                           composition root
 products/provider-macos-windows/ the window provider: its own executable, identifier and signing (WD2)
 products/tfii-cli/               the command line client
@@ -299,9 +305,12 @@ Focusing a Thing brings an existing resource into a state where the user can int
 
 - **MUST:** it reads window titles through the Accessibility API, not through the window list's name field. The window list only gives titles to a process with Screen Recording permission (WF1, WR15), and the Accessibility permission is needed to raise windows anyway.
 - **MUST:** it lists regular applications through the workspace's running applications, reads each one's windows through its accessibility element, and watches for windows created, destroyed, retitled and focused through accessibility observers, falling back to a periodic resync.
+- **MUST:** it coalesces changes before publishing them, so a window whose title changes many times a second becomes one update per window per interval. Experiment 1 saw two applications retitle their windows dozens of times a minute. The interval is an Appendix A value.
+- **MUST:** it publishes only windows with a standard window subrole and a title. Experiment 1 found a Finder window with neither, which is not a window the user would search for.
 - **MUST:** focusing activates the owning application, unminimises the window if needed (allowed under WR7, because focusing requires it), and raises it.
 - **MUST:** a missing Accessibility permission puts the provider in degraded status, visible in the panel and in the CLI's providers command. It never fails silently (datum 0.15).
-- **MUST NOT:** use private window server APIs, such as those for switching Spaces. Behaviour with Spaces and full screen windows is whatever the public APIs give, recorded in Plan and documented as a known limitation.
+- **MUST NOT:** use private window server APIs, such as those for switching Spaces. Behaviour with Spaces and full screen windows is whatever the public APIs give. Experiment 2 recorded it: activating the application and raising the window brings forward a minimised window, a window on another Space and a full screen window, macOS moves to the window's Space, and the application takes typing at once.
+- **MUST:** a raise whose application does not become active is reported as a failed focus with that reason, never assumed to have worked (WF8).
 
 ## 10. The browser bridge
 
@@ -352,12 +361,14 @@ The primary interface: a lightweight, keyboard driven search panel. It introduce
 - **MUST:** it is a consumer of the protocol and owns nothing else.
 - **MUST:** a double tap of one configured modifier key summons it above the current desktop context, and it accepts typing at once. The key is Right Option unless configured otherwise. Configuration may name any single modifier on one side: left or right Option, Command, Shift or Control.
 - **MUST:** a double tap is two presses and releases of that modifier within the configured interval, with no other key or modifier pressed at any point between the first press and the second release. A modifier held for longer than the interval, or used in a chord such as Option and a letter, never counts, so typing special characters can never summon the panel.
-- **MUST:** the double tap is detected by a passive global event monitor in the panel process. Such a monitor is expected to need the Accessibility permission only, not Input Monitoring, which would keep it within WR15. That expectation comes from Apple developer forum answers, which are not ground truth (datum 0.2); Plan reads Apple's documentation and experiment 7 tests it (Appendix A). The monitor only observes key presses, never consumes or alters them, so the key keeps its normal meaning in every other application (WR7).
-- **MUST:** if Plan or experiment 7 shows that observing modifier keys requires Input Monitoring, WR15 rules out the double tap. Work on the summon stops, and the author decides the replacement, asked in the datum's five part form. It is never resolved by requesting Input Monitoring.
+- **MUST:** the double tap is detected by a passive global event monitor in the panel process, which needs the Accessibility permission only, not Input Monitoring, keeping it within WR15. Experiment 7 verified this on macOS 27.2.1: with Accessibility granted and Input Monitoring never granted, the monitor received every modifier change in every application tried, and the listen event checks reported access granted (Appendix A). The monitor only observes key presses, never consumes or alters them, so the key keeps its normal meaning in every other application (WR7).
+- **MUST:** if a later macOS version requires Input Monitoring for observing modifier keys, WR15 rules out the double tap. Work on the summon stops, and the author decides the replacement, asked in the datum's five part form. It is never resolved by requesting Input Monitoring.
+- **MUST:** the panel checks its Accessibility trust at start and whenever the monitor reports nothing, and shows a missing grant plainly. Without the grant the monitor installs without error and receives almost nothing (experiment 7).
 - **MUST:** while the panel is open, a single press of Escape dismisses it, and so does a double tap of the summon key.
 - **MUST:** the double tap detector is a pure state machine, separate from the event monitor, so its timing rules are tested without a keyboard.
-- **MUST:** configuration refuses a summon key that macOS or a common application is known to bind to a double tap (WF5), naming the clash. The list of known clashes is one table, recorded in Plan.
-- **MUST:** the panel documents the remaining limitation (WF6): nothing is detected while Secure Keyboard Entry hides key events.
+- **MUST:** configuration refuses a summon key that macOS or a common application is known to bind to a double tap (WF5), naming the clash. The list of known clashes is one table, recorded in Plan. The Claude desktop application binds a double tap of Option (WF13); how that entry treats the default key awaits the author before WE9.
+- **MUST:** the default double tap interval is 350 milliseconds. Experiment 7 measured the author's double taps at 110 to 280 milliseconds from first press to second.
+- **MUST:** the panel documents the remaining limitation (WF6, WF16): Secure Keyboard Entry does not stop the summon, because modifier changes still reach the monitor, but it appears to withhold other key presses, so while it is on the detector cannot see a letter typed between the two taps.
 - **MUST:** results update as the user types. Keyboard navigation and confirmation focus the selected Thing; the panel dismisses itself after a successful focus, and dismisses without acting when it loses focus.
 - **MUST:** Thing kinds and applications are told apart by icon and text label, never by colour alone (datum 0.16).
 - **MUST:** the visual identity is minimal, hot pink on black, defined once as design tokens, with contrast for every text size checked in WE9.
@@ -385,7 +396,8 @@ tfii is meant to be infrastructure for other desktop tools, but nothing in its n
   Unknown keys are rejected, and an invalid file leaves the last good configuration running, with the reason logged and shown.
 - **MUST:** the daemon starts at login through a LaunchAgent.
 - **MUST:** which providers tfii owns comes from one table built into the daemon, giving each owned provider id and whether it runs as a single instance. It never comes from a provider's hello, because that would mean trusting the provider to describe itself. The daemon refuses a second concurrent session for a single instance owned provider id, so nothing can run alongside the real window provider claiming to be it.
-- **MUST:** providers whose lifecycle tfii owns (in this delivery, the window provider) are kept running by whichever mechanism WD2 settles, restarted with backoff, and every restart is reported through the daemon.
+- **MUST:** providers whose lifecycle tfii owns (in this delivery, the window provider) each run under their own LaunchAgent, which keeps them running and restarts them with launchd's throttling (WD2). The daemon never launches a provider. A new session from an owned provider after an unexpected end is counted as a restart and reported through the daemon.
+- **MUST:** the panel is installed in an Applications folder, `/Applications` or the user's own. macOS cannot resolve an application outside one, so System Settings cannot list it for the Accessibility grant (WF15).
 - **MUST:** providers whose lifecycle belongs to another application are never started, kept running or restarted by tfii. In this delivery that is the browser bridge's native host, which the browser starts and stops. When such a provider's session ends, its Things are removed (WR9), the end is reported, and nothing is counted as a failure or retried.
 - **MUST:** the configuration holds no Thing data.
 
@@ -396,17 +408,17 @@ Asked in the datum's five part form during Plan. Recommendations are labelled as
 | ID | Decision | Options | Recommendation or resolution | Blocks |
 |---|---|---|---|---|
 | WD1 | Names | | **Resolved:** The fuck is it?, short name and executable `tfii`, daemon `tfiid`, configuration folder `tfii`. Plan confirms nothing on a stock macOS install already answers to `tfii` or `tfiid` | |
-| WD2 | How built in providers run | (a) their own executables, launched by the daemon; (b) their own executables, each launched by its own LaunchAgent; (c) the daemon's binary run as separate processes; (d) threads inside the daemon | Their own executables, so each has its own identifier and the daemon never holds Accessibility. Between (a) and (b): macOS may attribute a child process's permissions to the parent that launched it, which would put the daemon back in the grant. Choose after experiments 3 and 4 show which launch keeps the grant on the provider alone. (c) and (d) share the daemon's identifier, so they contradict section 22. Applies only to providers whose lifecycle tfii owns (section 15) | WE5, WE7, WE10 |
+| WD2 | How built in providers run | (a) their own executables, launched by the daemon; (b) their own executables, each launched by its own LaunchAgent; (c) the daemon's binary run as separate processes; (d) threads inside the daemon | **Resolved:** (b). The rule was to choose whichever launch keeps the grant on the provider alone. In experiment 3, a provider launched by the daemon had its Accessibility request attributed to the daemon as the responsible process, which is the outcome (a) risked; as its own launchd job, the provider held the grant alone. (c) and (d) share the daemon's identifier, so they contradict section 22. Applies only to providers whose lifecycle tfii owns (section 15) | |
 | WD3 | Panel technology | A Swift AppKit app consuming generated Swift types; Rust with Objective-C bindings | Swift. The panel is a pure consumer, so the language boundary costs nothing, and AppKit panels, global event monitors and VoiceOver are first class there. The core stays Rust | WE9 |
 | WD4 | Wire format | JSON-RPC 2.0 as newline delimited JSON; length prefixed JSON; a binary format | JSON-RPC 2.0 over newline delimited JSON: every language can speak it, and it is readable when debugging. Bounds are enforced per line | WE2 |
 | WD5 | Schema direction and code generators | The schema as source, generating Rust, Swift and TypeScript; Rust types as source, generating the schema | **Resolved:** the schema as source, since the protocol must outlive any one language. Rust from `typify`; TypeScript from `json-schema-to-typescript`, with run time bounds from `ajv` compiled from the same schema; Swift from `shared/rust/tfii-swift-codegen`, because no existing Swift generator keeps the schema's strictness (WF9). Recorded under datum 0.13 in the shared Plan record | WE2 |
 | WD6 | Authorisation beyond same user | Same user only; also an allowlist of provider ids in configuration; also code signature checks on peers | Same user, plus provider registration only for provider ids enabled in configuration. An enabled provider id accepts every session up to the concurrent session bound, so browser instances need no listing in advance. Code signature checks are a later hardening, recorded as an accepted risk until then | WE5 |
 | WD7 | Showing associated Things | Collapse the generic one into the richer one; show both, grouped | Collapse: a browser window from the window provider is shown as the context of its tabs, not as a second result | WE3, WE4 |
 | WD8 | Fuzzy matcher | `frizbee`; `nucleo-matcher` | **Resolved:** `frizbee`: MIT, maintained, and fastest in experiment 6. `nucleo-matcher` ranks short queries slightly better but is MPL-2.0 and unreleased since 2024. Tie breaks belong to `search`'s ranking, not the matcher | |
-| WD9 | How the panel is summoned | | **Resolved, subject to Appendix A:** a double tap of a configured modifier key, Right Option by default, detected by a passive global event monitor, expected to need only Accessibility. If that expectation fails, section 13's stop applies. An event tap is ruled out because it needs Input Monitoring (WR15); a registered hot key is ruled out because it cannot detect a double tap; Escape is ruled out because the frontmost application acts on it | WE9 |
+| WD9 | How the panel is summoned | | **Resolved:** a double tap of a configured modifier key, Right Option by default, detected by a passive global event monitor, which experiment 7 showed needs only Accessibility. If a later macOS version changes that, section 13's stop applies. An event tap is ruled out because it needs Input Monitoring (WR15); a registered hot key is ruled out because it cannot detect a double tap; Escape is ruled out because the frontmost application acts on it | WE9 |
 | WD10 | Safari | A Safari web extension in a containing app; a scripting based provider | Outside this delivery. Both routes need packaging or permissions out of proportion to it; revisit under section 20 | |
-| WD11 | Minimum macOS version | Read in Plan | The oldest version whose Accessibility and extension behaviour Plan verifies | WE7 |
-| WD12 | Signing | | **Resolved:** reuse the signing identity The Front Buttons already uses. A signing certificate belongs to the developer, not to one app, so it can sign every tfii executable. Each tfii executable gets its own identifier, distinct from The Front Buttons' and from each other's, because macOS keys permission grants to identifier and signing team together. Plan records which identity it is and confirms grants survive rebuilds (experiment 4). The identity is the self signed certificate `The Front Buttons Signing` (WF7). Identifiers: `io.github.thescottbot.tfiid`, `io.github.thescottbot.tfii-provider-macos-windows`, `io.github.thescottbot.tfii-panel`, `io.github.thescottbot.tfii-browser-native-host` | WE10 |
+| WD11 | Minimum macOS version | Read in Plan | The oldest version whose Accessibility and extension behaviour Plan verifies. So far only macOS 27.2.1 has been verified (experiments 1 to 4 and 7), so the minimum is 27.2 unless an older version is tested before WE7 | WE7 |
+| WD12 | Signing | | **Resolved:** reuse the signing identity The Front Buttons already uses. A signing certificate belongs to the developer, not to one app, so it can sign every tfii executable. Each tfii executable gets its own identifier, distinct from The Front Buttons' and from each other's, because macOS keys permission grants to the designated requirement, which for this certificate is the identifier and the signing certificate's leaf hash, with no team (WF7). The identity is the self signed certificate `The Front Buttons Signing`. Experiment 4 confirmed a grant survives a rebuild that changes the code. Identifiers: `io.github.thescottbot.tfiid`, `io.github.thescottbot.tfii-provider-macos-windows`, `io.github.thescottbot.tfii-panel`, `io.github.thescottbot.tfii-browser-native-host` | WE10 |
 | WD13 | Licence | | **Resolved:** MIT | |
 | WD14 | Extension distribution | Chrome store, Firefox signed unlisted, or developer installs | Developer install for Chromium browsers first; a self distributed signed build for Firefox, because regular Firefox only keeps signed extensions installed | WE8 |
 
@@ -498,9 +510,9 @@ Each phase carries the datum's five headings.
 
 ### WE5: IPC server, client library and supervision
 
-- **Work:** the socket with directory and file permissions; peer user checks; role handling; consumer operations; provider sessions; subscriptions without replay; focus routing with timeouts; under WD2 (a), provider supervision with backoff; under WD2 (b), recognising a new session after an unexpected end as a restart; the `tfii-client` library; the provider contract suite and both doubles (WD2, WD6).
-- **Excluded:** concrete providers and consumers.
-- **Assumptions to verify:** experiments 3 and 4 (WD2); the socket path.
+- **Work:** the socket with directory and file permissions; peer user checks; role handling; consumer operations; provider sessions; subscriptions without replay; focus routing with timeouts; recognising a new session after an unexpected end as a restart; the `tfii-client` library; the provider contract suite and both doubles (WD2, WD6).
+- **Excluded:** concrete providers and consumers; launching or supervising any provider (WD2).
+- **Assumptions to verify:** the socket path.
 - **Tests first:**
   - a connection from another user id is refused (simulated at the peer check boundary)
   - a provider id not enabled in configuration is refused
@@ -509,8 +521,8 @@ Each phase carries the datum's five headings.
   - a provider declaring itself owned in its hello changes nothing
   - a disconnecting subscriber gets a fresh snapshot, not a replay
   - a provider that never answers a focus returns failed at the timeout
-  - after a provider's session ends unexpectedly, its old ids go stale, whichever WD2 option is chosen
-  - under WD2 (a), the daemon restarts a crashing provider with backoff and counts the restart; under WD2 (b), a new session from the same provider after an unexpected end is counted as a restart, and the daemon starts nothing itself
+  - after a provider's session ends unexpectedly, its old ids go stale
+  - a new session from the same owned provider after an unexpected end is counted as a restart, and the daemon starts nothing itself
   - a provider whose lifecycle belongs to another application is never restarted, and its session ending is not counted as a failure
   - the provider double passes the contract suite
 - **Done when:** green, plus the author freezes the Thing and protocol contracts.
@@ -531,10 +543,13 @@ Each phase carries the datum's five headings.
 
 - **Work:** section 9 in full: enumeration, observers, resync, focus, degraded status and anchors.
 - **Excluded:** private APIs; anything needing a WR15 permission.
-- **Assumptions to verify:** experiments 1, 2, 3 and 4; WD2; WD11.
+- **Assumptions to verify:** WD11.
 - **Tests first:**
   - the provider passes the contract suite against the daemon double, with the Accessibility layer behind a test double
   - degraded status appears when the permission check reports no grant
+  - a burst of title changes on one window publishes one update per coalescing interval
+  - a window without a standard subrole or without a title is never published
+  - a raise whose application does not become active returns a failed focus with that reason
 - **Done when:** green, plus an author gate: on the author's Mac, windows from at least ten applications are found and focused, a minimised window is restored, and a revoked permission shows as degraded.
 
 ### WE8: browser bridge
@@ -552,7 +567,7 @@ Each phase carries the datum's five headings.
 
 - **Work:** section 13 in full, with the double tap summon (WD3, WD9).
 - **Excluded:** workspace management of any kind.
-- **Assumptions to verify:** Plan reading for panel key behaviour and global monitors; experiment 7.
+- **Assumptions to verify:** Plan reading for panel key behaviour; the author's answers on WF13 and WF16.
 - **Tests first:**
   - view model tests for typing, navigation, confirmation, dismissal and failure display against a client double
   - double tap detector tests: two taps inside the interval summon; outside it, nothing; a modifier held past the interval never counts; any key or other modifier between the taps resets; Option with a letter never counts; left and right sides are never confused
@@ -565,14 +580,17 @@ Each phase carries the datum's five headings.
 
 - **Work:**
   - signing per WD12
-  - the daemon's LaunchAgent, and under WD2 (b) one LaunchAgent for each provider whose lifecycle tfii owns
-  - an installer that places native messaging manifests and every LaunchAgent and enables login start, plus an uninstaller that removes all of them
+  - the daemon's LaunchAgent, and one LaunchAgent for each provider whose lifecycle tfii owns (WD2)
+  - an installer that places the panel in an Applications folder, the native messaging manifests and every LaunchAgent, and enables login start, plus an uninstaller that removes all of them (WF15)
+  - executable names chosen so each System Settings entry is recognisable, since bare executables are listed by file name (WF14)
+  - troubleshooting documentation for grants: a grant recorded against an earlier signature stays switched on in System Settings but is refused, and is fixed by removing the entry and granting again; the uninstaller cannot remove grants for bare executables, so it tells the user to remove them with the minus button (WF14)
   - datum Part 2 documents for `shared/` and each product: README, TESTING, CHANGELOG, LICENSE (WD13), SECURITY, and PRIVACY (what is indexed, that nothing is stored, what each permission is for)
   - a contract document for the protocol owned by `shared/protocol`
 - **Excluded:** distribution beyond the author's machines and WD14.
-- **Assumptions to verify:** experiments 3 and 4 (WD2).
+- **Assumptions to verify:** none left from Plan.
 - **Tests first:**
   - the installer and uninstaller seen to fail on a planted bad path
+  - the installer refuses to place the panel outside an Applications folder
   - a test that the daemon opens no network listener
   - a test that nothing under the user's folders gains Thing data after a session
 - **Done when:** green, plus an author gate: after a reboot the double tap summons the panel without opening a terminal, and the success criteria in section 19 hold on the author's Mac.
@@ -609,7 +627,7 @@ The daemon and providers log structured lines and count, through the daemon:
 - connections, by role
 - refusals, by reason
 - provider sessions started, and ended by reason (goodbye, unexpected end, or ended by the owning application)
-- provider restarts, for providers whose lifecycle tfii owns: performed by the daemon under WD2 (a), or recognised as a new session after an unexpected end under WD2 (b)
+- provider restarts, for providers whose lifecycle tfii owns: recognised as a new session after an unexpected end (WD2)
 - session status changes with reason category
 - live sessions per provider id
 - Things per session (counts only)
@@ -626,7 +644,7 @@ The status of every provider, including degraded reasons, is visible through the
 
 - **Trust boundaries:** every socket connection, every provider supplied value, the browser extension's messages to the native host, and the configuration file.
 - **Permissions:** Accessibility, and nothing else (WR15).
-- **MUST:** Accessibility is held by the fewest executables that need it, each under its own identifier, and never by the daemon, which reads and focuses nothing itself. As designed, the holders are the window provider, to read and raise windows, and the panel, to observe the summon key. WD2 confirms the window provider can hold it alone, after experiments 3 and 4; if it cannot, the outcome is recorded in `IMPLEMENTATION_DEVIATIONS.md` with the author's decision.
+- **MUST:** Accessibility is held by the fewest executables that need it, each under its own identifier, and never by the daemon, which reads and focuses nothing itself. As designed, the holders are the window provider, to read and raise windows, and the panel, to observe the summon key. Experiment 3 confirmed the window provider holds it alone when it runs under its own LaunchAgent, and that launching it from the daemon would have attributed the grant to the daemon (WD2).
 - Each provider can be disabled in configuration.
 - **Data:** held in memory only; never written to disk; never logged; private windows excluded by default; exclusion rules for applications, kinds and URL hosts. Thing contents are never collected, only the metadata needed to find and focus them.
 - **Telemetry:** none. Nothing about use leaves the machine.
@@ -642,12 +660,17 @@ The status of every provider, including degraded reasons, is visible through the
 | WF3 | The Front Buttons' specification deferred browser tab focusing to a later browser extension. On the Mac, The Front Buttons could instead consume tfii. That does not cover the Windows work machine | Noted for The Front Buttons; no action here |
 | WF4 | Regular Firefox only keeps signed extensions installed | WD14 |
 | WF5 | Some double taps are already taken: JetBrains IDEs use double Shift for Search Everywhere, macOS can use the globe key pressed twice for dictation, and recent macOS may offer either Command key pressed twice for Siri (unverified). Escape was rejected because the frontmost application acts on every press | The clash table (section 13), filled by experiment 7 |
-| WF6 | Secure Keyboard Entry, which password fields and some terminal settings turn on, hides key presses from global monitors, and may hide modifier changes too, so the double tap may do nothing while it is active | Documented limitation if experiment 7 confirms it |
-| WF7 | The signing certificate is self signed, so it has no Apple team; WD12's "identifier and signing team" should name what experiment 4 shows the grant is keyed to | WD12, after experiment 4 |
-| WF8 | Since macOS 14 a background process's activation request is not guaranteed to be honoured, and the window provider is a background process activating another application | Experiment 2; if activation is refused, a yield step between consumer and provider is settled before the WE5 freeze |
+| WF6 | Secure Keyboard Entry, which password fields and some terminal settings turn on, hides key presses from global monitors, and may hide modifier changes too, so the double tap may do nothing while it is active | Resolved by experiment 7: modifier changes still reach the monitor with it on, so the summon works; see WF16 for what it does hide |
+| WF7 | The signing certificate is self signed, so it has no Apple team; WD12's "identifier and signing team" should name what experiment 4 shows the grant is keyed to | Resolved in WD12: the designated requirement is the identifier and the certificate's leaf hash |
+| WF8 | Since macOS 14 a background process's activation request is not guaranteed to be honoured, and the window provider is a background process activating another application | Resolved for macOS 27.2.1 by experiment 2: activation from the provider as a launchd job worked every time; section 9 still reports a raise that does not activate |
 | WF9 | No existing Swift generator keeps the schema's strictness (unknown fields, tagged unions, bounds) | Resolved by WD5: `shared/rust/tfii-swift-codegen` |
 | WF10 | No tool found detects duplicated code across languages | Deviation DV1 in `shared/IMPLEMENTATION_DEVIATIONS.md` |
 | WF11 | The section 7 table needed parent title matching, and its exact order could not follow from field weights | Resolved in section 7 and WE4 (revision 9) |
+| WF12 | This specification's section 3 diagram, drawn with plus signs and hyphens, and the rule before the closing tagline are runs of hyphens that datum 0.8 does not exempt, so WE1's typography scan will fail on the specification itself | Author: redraw the diagram's lines with another character, and drop the rule or use `***`, before WE1 |
+| WF13 | The Claude desktop application acts on a double tap of Option, and it is open on the author's Mac. Section 13 says configuration refuses a key in the clash table, which would refuse the default; whether it binds one side or both is not known | Author, before WE9: keep Right Option and treat this entry as a warning, change the default, or refuse it |
+| WF14 | Bare executables are listed under Accessibility by file path, with the code requirement recorded when first seen. A grant recorded against an earlier signature stays switched on in System Settings while tccd refuses it (`Failed to match existing code requirement`), and `tccutil reset` cannot remove such entries | WE10: executable names and troubleshooting documentation; section 9's degraded status covers the refusal |
+| WF15 | An application outside an Applications folder cannot be granted Accessibility: tccd cannot resolve its bundle identifier, and System Settings silently lists nothing | Section 15 and WE10: the panel is installed in an Applications folder |
+| WF16 | With Secure Keyboard Entry on, key presses other than modifiers appear not to reach the monitor, so the detector cannot see a letter typed between two taps, and a quick Option and letter chord typed twice could look like a double tap | Author, before WE9: accept as a documented limitation, or have the panel treat a modifier held unusually long, or with no key event at all, as not a tap |
 
 ## Appendix A: unverified values
 
@@ -660,14 +683,15 @@ The status of every provider, including degraded reasons, is visible through the
 | Search latency target (GUIDANCE starting point: 95th percentile under 20 milliseconds at 5,000 Things) | Experiment 6 | No |
 | Idle CPU and memory targets | Experiment 6, author | No |
 | Socket directory and file path | WE5 | No |
-| Accessibility coverage of windows on other Spaces, full screen and minimised | Experiment 1 | No |
-| Which executable a permission grant attaches to when a provider is launched by the daemon or by its own LaunchAgent, and whether grants persist across rebuilds | Experiments 3 and 4 | No |
+| Accessibility coverage of windows on other Spaces, full screen and minimised | Experiments 1 and 2 | Yes, macOS 27.2.1: all three are listed and raised |
+| Which executable a permission grant attaches to when a provider is launched by the daemon or by its own LaunchAgent, and whether grants persist across rebuilds | Experiments 3 and 4 | Yes: the daemon when it launches the provider; the provider under its own job; grants survive rebuilds |
+| Title change coalescing interval | WE7 | No |
 | Native messaging manifest locations for each browser on macOS | Plan reading | No |
 | Whether focusing a tab from an extension brings the browser to the front | Experiment 5 | No |
 | Minimum macOS version | WD11 | No |
 | Hot pink token value and contrast ratios | WE9 | No |
-| Default double tap interval | Experiment 7 | No |
-| A global event monitor for key and modifier events needs only Accessibility, not Input Monitoring (section 13; WR15 depends on it) | Apple's documentation on global event monitors, experiment 7 | No |
+| Default double tap interval | Experiment 7 | Yes: 350 milliseconds, from the author's measured 110 to 280 |
+| A global event monitor for key and modifier events needs only Accessibility, not Input Monitoring (section 13; WR15 depends on it) | Apple's documentation on global event monitors, experiment 7 | Yes, macOS 27.2.1, by experiment 7 |
 | Crate, generator and toolchain versions | Plan, datum 0.13 | No |
 | Reference implementations exist at the exact paths in the datum | Plan | No |
 

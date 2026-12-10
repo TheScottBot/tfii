@@ -346,6 +346,101 @@ December 2026:
 - The panel probe was built but not run, because installing its monitor may
   raise a permission prompt that the author must observe (experiment 7).
 
+Run by the author with the kit signed by The Front Buttons Signing, 10 December
+2026, 20:04 to 20:16, with the agent reading the TCC log (`log show`,
+subsystem `com.apple.TCC`):
+
+- Signing (WF7): every probe's designated requirement is `identifier "…" and
+  certificate leaf = H"f17383f921d2dec669453d419b3d79f1a2a5c23f"`, with no team
+  identifier.
+- Experiment 3, attribution (WD2): when the daemon probe launched the provider
+  probe as its child, tccd logged the provider's Accessibility request with
+  `responsible={… identifier=io.github.thescottbot.tfii-probe-daemon …}` and
+  `AUTHREQ_SUBJECT: subject=…/daemon_probe`. The grant attaches to the
+  launching parent, not the process that calls the API. A provider launched by
+  the daemon would put the daemon in the Accessibility list.
+- Bare executables are listed under Accessibility by file path
+  (`identifier_type=Path`), with the code requirement recorded when first seen.
+  `tccutil reset Accessibility IDENTIFIER` refuses them (OSStatus -10814, no
+  such bundle identifier); they can be removed only with the minus button.
+- A stale entry: the agent's ad hoc run created path entries whose recorded
+  requirement was a code hash. After rebuilding with the certificate, both
+  entries stayed switched on in System Settings but tccd logged `Failed to
+  match existing code requirement` and every probe reported `trusted=false`.
+  System Settings gives no sign of this.
+- Experiment 3b: with the stale entries removed by hand, the provider probe as
+  its own launchd job (parent process id 1) prompted, the author switched on
+  provider_probe, and the next run reported `trusted=true`.
+- Experiment 4 (WD12): after a rebuild (stamp 20261210T201515 to
+  20261210T201555, so a different code hash), the provider probe still
+  reported `trusted=true` with no change in System Settings. A grant to the
+  identifier and self-signed certificate survives a rebuild.
+- Experiment 7, first look: with nothing granted, the panel probe's
+  `addGlobalMonitorForEvents` call returned a monitor, and tccd logged an
+  Accessibility prompt for `io.github.thescottbot.tfii-probe-panel`.
+  `IOHIDCheckAccess` for the listen type moved from 2 (unknown) before the
+  first run to 1 (denied) before the second. The only events received were
+  left Command changes about 1.5 and 5 seconds after launch, the same in both
+  runs; the author's modifier taps during the 180 second run were not
+  received. To be repeated with the panel probe granted Accessibility.
+- Experiment 1, enumeration, 20:17, provider probe trusted, as its own launchd
+  job: 14 regular applications, 23 windows, every application `success`,
+  including one with no windows. Finder reported a window with no title and an
+  unknown subrole, probably the desktop, which the provider must filter out.
+  Over 60 seconds of watching, AXObserver delivered title, focus, minimise and
+  restore notifications; Discord and Firefox each changed title dozens of times
+  a minute, so the provider must coalesce updates before publishing them. No
+  window created or destroyed notifications were seen; whether the author
+  opened or closed a window in that minute is not recorded.
+- Experiment 2, raise, from the provider probe as a launchd job with no user
+  interface, with the author's terminal frontmost (the author's report): a
+  minimised RustRover window was restored and came to the front; a Spotify
+  window on another Space came forward and macOS switched to that Space; a
+  full screen GitKraken window came forward on its own Space. In each case the
+  application became active and took typing at once. So the WF8 concern, that
+  background activation is not guaranteed since macOS 14, did not occur here
+  for a trusted Accessibility client using `NSRunningApplication.activate()`
+  with `kAXRaiseAction`. The provider should still report a raise that fails
+  to activate, rather than assume.
+- Installing the panel: with the panel probe application in the kit's folder
+  under `/private/tmp`, adding it under Accessibility with the plus button did
+  nothing visible; tccd logged `bundleRecordWithBundleIdentifier failed …
+  kLSApplicationNotFoundErr` and System Settings `Failed to find application
+  for bundle_id`. Registering it with `lsregister -f` in place did not help.
+  Copied with `ditto` to `~/Applications` and registered there, it appeared in
+  the list as tfii probe panel at once. The panel must be installed in an
+  Applications folder for its grant to be possible.
+- Experiment 7, rerun at 20:27 with the panel probe granted Accessibility only,
+  Input Monitoring never granted: `accessibilityTrusted=true`,
+  `CGPreflightListenEventAccess` true, and `IOHIDCheckAccess` for the listen
+  type 0 (granted), from the first line to the last. The Accessibility grant
+  alone gave the passive global monitor both modifier changes and key downs,
+  in every application tried. Every double tap of every candidate modifier was
+  received: Right Option (61), Right Command (54), Left Command (55), Left
+  Option (58), Left Control (59), Right Shift (60) and Left Shift (56). Press
+  to press intervals within a double tap ran from about 110 to 280
+  milliseconds, release to next press from about 50 to 140 milliseconds, so a
+  350 millisecond window would have caught every one.
+- Clashes, the author's report: the Claude desktop application reacts to a
+  double tap of Option. With iTerm2 frontmost, a double Option at first did
+  nothing visible (the Claude application did not appear); after Secure
+  Keyboard Entry was turned on, a double Option brought the Claude application
+  up, and it went on doing so after Secure Keyboard Entry was turned off
+  again. The probe's log shows double taps received throughout the run; which
+  log lines fall in which iTerm2 state was not recorded, so whether Secure
+  Keyboard Entry hides modifier changes from a passive monitor was settled by a
+  repeat.
+- Experiment 7, Secure Keyboard Entry repeat at 20:36, iTerm2 frontmost, in
+  three rounds (off, on, off): the log shows three bursts of double taps, at 3
+  to 11, 16 to 22 and 27 to 34 seconds, each with every modifier including
+  Right Option (61). Modifier changes reached the passive monitor with Secure
+  Keyboard Entry on. Key downs appear in the first and third bursts and none in
+  the second, which fits Secure Keyboard Entry withholding key downs but not
+  modifier changes; the round boundaries are inferred from the gaps, not
+  timed, so this part is suggestive only. A double tap of a modifier needs
+  only modifier changes, so Secure Keyboard Entry does not stop the panel's
+  summon.
+
 ### Experiment 6: search latency (run)
 
 Run on 10 December 2026, release build, on the hardware in section 1. Throwaway

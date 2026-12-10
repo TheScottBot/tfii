@@ -56,6 +56,7 @@ Provisional, so revised in place, with each change recorded (datum 0.11).
 | 13 | 10 December 2026 | Windows joins this delivery: a Windows window provider, a Windows panel and Windows packaging (sections 3, 9, 11, 13, 15, 22, WE11 to WE13); the core, protocol, CLI and browser bridge serve both platforms | Author request: tfii must work on Windows too |
 | 13 | 10 December 2026 | Windows decisions WD15 to WD19 opened, Windows Plan reading and experiments 9 to 14 added, findings WF17 to WF20 added, and Appendix A rows added; each blocks only the Windows phases | Windows has not been read or tried; the author's Windows machine is where the experiments run |
 | 13 | 10 December 2026 | Experiment 5's Chrome and Edge parts move to the Windows machine as experiment 14; WE1 runs CI on macOS and Windows runners | Author decision: Chrome and Edge are installed only on the author's Windows machine |
+| 14 | 10 December 2026 | The TypeScript project, its strict mode and its lint move from WE1 to WE8 (WE1, WE8) | No TypeScript exists before the extension, so the project would check nothing until then. Author decision |
 
 Identifier prefixes are W, from the product's original working name, because T is already used by The Front Buttons' specification.
 
@@ -500,8 +501,8 @@ Each phase carries the datum's five headings.
 ### WE1: workspace and checks
 
 - **Work:**
-  - the Module B layout as a Cargo workspace plus the TypeScript and panel projects
-  - clippy at its strictest, rustfmt, TypeScript strict mode and lint, with warnings as errors
+  - the Module B layout as a Cargo workspace plus the macOS panel project
+  - clippy at its strictest, rustfmt, and the Swift formatter in strict mode, with warnings as errors
   - the unsafe allowlist check
   - the crate dependency direction check
   - a cross language duplicate code detector
@@ -601,7 +602,7 @@ Each phase carries the datum's five headings.
 
 ### WE8: browser bridge
 
-- **Work:** the extension (TypeScript, using generated types), the native host on both platforms, manifests for each supported browser on each platform, private window exclusion, URL exclusion rules, and the process id anchor (WD14).
+- **Work:** the TypeScript project, with strict mode and lint and warnings as errors, joining CI; the extension (TypeScript, using generated types); the native host on both platforms, manifests for each supported browser on each platform, private window exclusion, URL exclusion rules, and the process id anchor (WD14).
 - **Excluded:** Safari; page content.
 - **Assumptions to verify:** experiment 5; on Windows, experiment 14.
 - **Tests first:**

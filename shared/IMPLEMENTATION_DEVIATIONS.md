@@ -33,3 +33,8 @@ and TypeScript.
 **Covering test:** the WE1 planted violations for this check: a duplicated block
 within one language, which `jscpd` must fail on, and a hand edit to a generated
 type, which the drift check must fail on.
+
+**Note of 10 December 2026, WE1:** the planted Rust and Swift clones were
+reported and `jscpd` exited 1 (shared Plan record, section 10). Version 5.4.3
+also offers an experimental `--semantic` mode across languages, not adopted;
+the reasons are in the same section.

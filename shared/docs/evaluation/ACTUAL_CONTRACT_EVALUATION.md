@@ -624,10 +624,33 @@ all` there; it exited 1 and reported each one:
 | A function named `run` | `forbidden name` |
 | The same file in two products | `duplicate file` |
 
+A duplicated block was planted the same way, in a second scratch copy, and
+`jscpd .` run there with the committed `.jscpd.json`: it exited 1 and reported
+both plants:
+
+| Planted | Reported |
+|---|---|
+| The repository checks' `check_generated_files` function copied into the CLI | `Clone found (rust)`, 31 lines, 204 tokens |
+| Two identical Swift functions in the panel | `Clone found (swift)`, 8 lines, 75 tokens |
+
+On the real tree it reports no clones and exits 0.
+
 Not yet planted on a real tree: a hand edit to a generated type, because no
-generator exists until WE2 (the drift check's unit test proves it against
-planted content), and a duplicated block, because the duplicate code detector
-waits on its packages.
+generator exists until WE2. The drift check's unit test proves it against
+planted content.
+
+### Dependency record (datum 0.13): `jscpd`
+
+| Field | `jscpd` 5.4.3, a development tool only, pinned in `package.json` and `pnpm-lock.yaml` |
+|---|---|
+| Behaviour | Finds blocks of 50 or more tokens repeated within Rust, Swift, TypeScript and C# (`.jscpd.json`); exits 1 on any clone |
+| Why not write it | A token level clone detector for four languages is a project of its own; deviation DV1 already names this tool |
+| Maintenance | Release 5.4.3 is current; version 5 is a native rewrite |
+| Licence | MIT |
+| Size and platforms | Two packages: the 17 KB launcher and one native binary for the platform (9.1 MB on Apple silicon); no other dependencies |
+| Security | Runs on the developer's machine and the CI runner, reading the tree; ships in nothing |
+| Test strategy | The planted Rust and Swift clones above |
+| Replacement cost | One CI job and one configuration file |
 
 ### Findings
 
@@ -640,6 +663,19 @@ waits on its packages.
   the interfaces they use. Quoting someone else's text keeps its spelling.
 - The binary is run directly in CI and documents, because passing arguments
   through `cargo run` needs a bare double hyphen in prose.
+- `pnpm-lock.yaml` is named in `VENDORED_PATHS`, because pnpm writes it in
+  full and opens each YAML document with three hyphens.
+- The TypeScript project moves to WE8 (revision 14): no TypeScript exists
+  before the extension. WE2's schema generators for TypeScript, which WD5
+  names (`json-schema-to-typescript` and `ajv`), are needed only when the
+  extension consumes the types, so they come with it.
+- Finding for the author: the help text of `jscpd` 5.4.3 documents an
+  experimental `--semantic` mode that compares functions across languages
+  using a code embedding model (a 548 MB download by default). That bears on
+  WF10 and DV1, which say no tool was found for duplication across languages.
+  It is not adopted: it is experimental, needs a large model download, and
+  scores similarity rather than proving duplication, so it could not gate CI
+  reliably. It could be trialled later as an advisory report.
 - Datum Module B forbids identical same named files, while Part 2 requires a
   `LICENSE` in every product directory, which would be identical. For WE10,
   the owner of the documents: either an exemption in

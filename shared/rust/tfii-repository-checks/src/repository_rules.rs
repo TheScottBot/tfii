@@ -14,8 +14,11 @@ pub const PURE_CRATES_AND_ALLOWED_DEPENDENCIES: &[(&str, &[&str])] =
     &[("tfiid-registry", &[]), ("tfiid-search", &[])];
 
 /// Vendored third party paths, exempt from the typography rules by explicit
-/// list rather than by pattern (datum 0.8). None yet.
-pub const VENDORED_PATHS: &[&str] = &[];
+/// list rather than by pattern (datum 0.8). No third party code is vendored yet.
+///
+/// Files a tool writes in full also belong here, since no one edits them:
+/// `pnpm-lock.yaml` opens each YAML document with three hyphens.
+pub const VENDORED_PATHS: &[&str] = &["pnpm-lock.yaml"];
 
 /// File names that may repeat with identical content (datum Module B). None
 /// yet; an entry needs its reason in `IMPLEMENTATION_DEVIATIONS.md`.

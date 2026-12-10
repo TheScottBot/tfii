@@ -1,0 +1,9 @@
+{
+  "format": ["rust", "swift", "typescript", "tsx", "csharp"],
+  "ignore": ["**/target/**", "**/.build/**", "**/node_modules/**"],
+  "minTokens": 50,
+  "exitCode": 1,
+  "reporters": ["console"],
+  "noTips": true,
+  "failOnEmpty": true
+}

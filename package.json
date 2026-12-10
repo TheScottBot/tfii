@@ -1,0 +1,12 @@
+{
+  "name": "tfii-development-tools",
+  "private": true,
+  "description": "Development tools only; nothing here ships in any product.",
+  "packageManager": "pnpm@12.26.0",
+  "scripts": {
+    "duplicate-code": "jscpd ."
+  },
+  "devDependencies": {
+    "jscpd": "5.4.3"
+  }
+}

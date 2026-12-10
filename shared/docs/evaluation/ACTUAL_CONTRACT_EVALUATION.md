@@ -441,6 +441,29 @@ subsystem `com.apple.TCC`):
   only modifier changes, so Secure Keyboard Entry does not stop the panel's
   summon.
 
+### Clash table for the author's applications (WF5, WF13)
+
+Read on 10 December 2026, from the author's own preferences (`defaults` and
+the Claude desktop `config.json`, keys only) and from vendor documentation.
+Applications from experiment 1's list. Forum posts are recorded as such and are
+not ground truth (datum 0.2).
+
+| Double tap | Bound by | Default or configured | Source |
+|---|---|---|---|
+| Option (either side, as documented) | Claude desktop quick entry | Default; no custom shortcut saved on the author's Mac, and seen to react in experiment 7 | Claude Help Center, "Use quick entry with Claude Desktop on Mac" |
+| Shift | JetBrains IDEs: Search Everywhere | Default; no custom keymaps on the author's Mac (IntelliJ IDEA, GoLand, WebStorm, RustRover) | JetBrains macOS default keymap |
+| Control | JetBrains IDEs: Run Anything | Default, as above | JetBrains macOS default keymap |
+| Command (left, right or either) | macOS Type to Siri or Siri | An option in Apple Intelligence and Siri settings, not seen set on the author's Mac, and nothing reacted to double Command in experiment 7 | Third party guides and Apple Community posts only; no Apple Support page found |
+| Fn or Globe | macOS dictation | An option in Keyboard settings; not a candidate summon key | Apple Support, "Dictate messages and documents on Mac" |
+
+No double tap binding was found for iTerm2 (no hotkey window configured),
+Firefox, GitKraken, Spotify, Discord, ChatGPT (its shortcut is Option and
+Space, a chord), Rectangle, Dropbox, KensingtonWorks or Finder. Sticky Keys,
+which five presses of Shift can toggle, is off. JetBrains offers a "Disable
+double modifier key shortcuts" setting; Claude desktop offers Option and Space
+instead of the double tap. Command is the only candidate modifier with no
+binding active on the author's Mac.
+
 ### Experiment 6: search latency (run)
 
 Run on 10 December 2026, release build, on the hardware in section 1. Throwaway

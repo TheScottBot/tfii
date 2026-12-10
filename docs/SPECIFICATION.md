@@ -48,6 +48,8 @@ Provisional, so revised in place, with each change recorded (datum 0.11).
 | 10 | 10 December 2026 | The window provider coalesces title changes, filters windows that are not standard, and raises across Spaces and full screen as observed (section 9, WF8 resolved) | Experiments 1 and 2 |
 | 10 | 10 December 2026 | The panel is installed in an Applications folder; the installer and troubleshooting documents cover grants listed by path, stale grants and manual removal (sections 15 and 22, WE10) | Plan findings WF14 and WF15 |
 | 10 | 10 December 2026 | Findings WF12 to WF16 added; WF13 and WF16 await the author before WE9 | Plan stage, 10 December 2026 |
+| 11 | 10 December 2026 | The default summon key is Right Command, replacing Right Option (section 13, WD9, WE9, WF13 resolved) | The clash table for the author's applications: Claude desktop binds double Option, and the author's JetBrains IDEs bind double Shift and double Control; nothing on the author's Mac binds double Command. Author decision |
+| 11 | 10 December 2026 | The summon trigger is configurable as a double tap of any one modifier or as a key chord, the chord registered as a system hot key; the clash table warns rather than refuses (sections 13 and 15, WD9, WE9, experiment 8, Appendix A) | Author request: users must be able to make the summon work for their own setup |
 
 Identifier prefixes are W, from the product's original working name, because T is already used by The Front Buttons' specification.
 
@@ -359,14 +361,17 @@ Safari is outside this specification's delivery (WD10, section 20).
 The primary interface: a lightweight, keyboard driven search panel. It introduces no workspace management of its own.
 
 - **MUST:** it is a consumer of the protocol and owns nothing else.
-- **MUST:** a double tap of one configured modifier key summons it above the current desktop context, and it accepts typing at once. The key is Right Option unless configured otherwise. Configuration may name any single modifier on one side: left or right Option, Command, Shift or Control.
+- **MUST:** one configured summon trigger summons it above the current desktop context, and it accepts typing at once. The trigger is a double tap of Right Command unless configured otherwise. Configuration may name either:
+  - a double tap of any single modifier on one side: left or right Option, Command, Shift or Control; or
+  - a key chord: one or more modifiers with one other key, such as Option and Space.
 - **MUST:** a double tap is two presses and releases of that modifier within the configured interval, with no other key or modifier pressed at any point between the first press and the second release. A modifier held for longer than the interval, or used in a chord such as Option and a letter, never counts, so typing special characters can never summon the panel.
+- **MUST:** a key chord is registered as a system hot key (`RegisterEventHotKey`), which delivers the chord to the panel instead of the frontmost application. It is expected to need no permission at all; that comes from general knowledge, not Apple's documentation, so experiment 8 tests it (Appendix A). If another application already holds the chord, registration fails, and the panel shows that plainly, naming the chord, rather than summoning on nothing.
 - **MUST:** the double tap is detected by a passive global event monitor in the panel process, which needs the Accessibility permission only, not Input Monitoring, keeping it within WR15. Experiment 7 verified this on macOS 27.2.1: with Accessibility granted and Input Monitoring never granted, the monitor received every modifier change in every application tried, and the listen event checks reported access granted (Appendix A). The monitor only observes key presses, never consumes or alters them, so the key keeps its normal meaning in every other application (WR7).
-- **MUST:** if a later macOS version requires Input Monitoring for observing modifier keys, WR15 rules out the double tap. Work on the summon stops, and the author decides the replacement, asked in the datum's five part form. It is never resolved by requesting Input Monitoring.
+- **MUST:** if a later macOS version requires Input Monitoring for observing modifier keys, WR15 rules out the double tap. Key chords keep working, because they need no monitor. Work on the double tap stops, and the author decides its replacement, asked in the datum's five part form. It is never resolved by requesting Input Monitoring.
 - **MUST:** the panel checks its Accessibility trust at start and whenever the monitor reports nothing, and shows a missing grant plainly. Without the grant the monitor installs without error and receives almost nothing (experiment 7).
-- **MUST:** while the panel is open, a single press of Escape dismisses it, and so does a double tap of the summon key.
+- **MUST:** while the panel is open, a single press of Escape dismisses it, and so does the summon trigger.
 - **MUST:** the double tap detector is a pure state machine, separate from the event monitor, so its timing rules are tested without a keyboard.
-- **MUST:** configuration refuses a summon key that macOS or a common application is known to bind to a double tap (WF5), naming the clash. The list of known clashes is one table, recorded in Plan. The Claude desktop application binds a double tap of Option (WF13); how that entry treats the default key awaits the author before WE9.
+- **MUST:** configuration warns, naming the clash, when the summon trigger is one that macOS or a common application is known to bind (WF5), and accepts it, because the user may have turned that binding off. The list of known clashes is one table, recorded in Plan; it names Claude desktop's double Option, JetBrains IDEs' double Shift and double Control, and macOS's optional double Command for Siri. An unparseable trigger, or a chord with no modifier, is refused.
 - **MUST:** the default double tap interval is 350 milliseconds. Experiment 7 measured the author's double taps at 110 to 280 milliseconds from first press to second.
 - **MUST:** the panel documents the remaining limitation (WF6, WF16): Secure Keyboard Entry does not stop the summon, because modifier changes still reach the monitor, but it appears to withhold other key presses, so while it is on the detector cannot see a letter typed between the two taps.
 - **MUST:** results update as the user types. Keyboard navigation and confirmation focus the selected Thing; the panel dismisses itself after a successful focus, and dismisses without acting when it loses focus.
@@ -386,7 +391,7 @@ tfii is meant to be infrastructure for other desktop tools, but nothing in its n
 ## 15. Configuration and lifecycle
 
 - **MUST:** one configuration file, in a `tfii` folder in the user's Application Support folder. It holds:
-  - the summon modifier and double tap interval
+  - the summon trigger (a double tapped modifier or a key chord) and the double tap interval
   - enabled providers
   - alias rules
   - recency on or off
@@ -415,7 +420,7 @@ Asked in the datum's five part form during Plan. Recommendations are labelled as
 | WD6 | Authorisation beyond same user | Same user only; also an allowlist of provider ids in configuration; also code signature checks on peers | Same user, plus provider registration only for provider ids enabled in configuration. An enabled provider id accepts every session up to the concurrent session bound, so browser instances need no listing in advance. Code signature checks are a later hardening, recorded as an accepted risk until then | WE5 |
 | WD7 | Showing associated Things | Collapse the generic one into the richer one; show both, grouped | Collapse: a browser window from the window provider is shown as the context of its tabs, not as a second result | WE3, WE4 |
 | WD8 | Fuzzy matcher | `frizbee`; `nucleo-matcher` | **Resolved:** `frizbee`: MIT, maintained, and fastest in experiment 6. `nucleo-matcher` ranks short queries slightly better but is MPL-2.0 and unreleased since 2024. Tie breaks belong to `search`'s ranking, not the matcher | |
-| WD9 | How the panel is summoned | | **Resolved:** a double tap of a configured modifier key, Right Option by default, detected by a passive global event monitor, which experiment 7 showed needs only Accessibility. If a later macOS version changes that, section 13's stop applies. An event tap is ruled out because it needs Input Monitoring (WR15); a registered hot key is ruled out because it cannot detect a double tap; Escape is ruled out because the frontmost application acts on it | WE9 |
+| WD9 | How the panel is summoned | | **Resolved:** a configured trigger, by default a double tap of Right Command, detected by a passive global event monitor, which experiment 7 showed needs only Accessibility; or a configured key chord, registered as a system hot key. If a later macOS version changes the monitor's permission, section 13's stop applies to the double tap. An event tap is ruled out because it needs Input Monitoring (WR15); a registered hot key alone cannot detect a double tap, so it serves chords only; Escape is ruled out because the frontmost application acts on it | WE9 |
 | WD10 | Safari | A Safari web extension in a containing app; a scripting based provider | Outside this delivery. Both routes need packaging or permissions out of proportion to it; revisit under section 20 | |
 | WD11 | Minimum macOS version | Read in Plan | The oldest version whose Accessibility and extension behaviour Plan verifies. So far only macOS 27.2.1 has been verified (experiments 1 to 4 and 7), so the minimum is 27.2 unless an older version is tested before WE7 | WE7 |
 | WD12 | Signing | | **Resolved:** reuse the signing identity The Front Buttons already uses. A signing certificate belongs to the developer, not to one app, so it can sign every tfii executable. Each tfii executable gets its own identifier, distinct from The Front Buttons' and from each other's, because macOS keys permission grants to the designated requirement, which for this certificate is the identifier and the signing certificate's leaf hash, with no team (WF7). The identity is the self signed certificate `The Front Buttons Signing`. Experiment 4 confirmed a grant survives a rebuild that changes the code. Identifiers: `io.github.thescottbot.tfiid`, `io.github.thescottbot.tfii-provider-macos-windows`, `io.github.thescottbot.tfii-panel`, `io.github.thescottbot.tfii-browser-native-host` | WE10 |
@@ -443,6 +448,7 @@ Produces `docs/evaluation/ACTUAL_CONTRACT_EVALUATION.md`, under `shared/` and in
 5. Load the extension in Chrome, Edge and Firefox with the native host, and record tab events, focus behaviour, and whether focusing a tab brings the browser to the front.
 6. Measure search latency against a synthetic registry of 5,000 Things, and idle CPU with the window provider running.
 7. Before granting anything, start the panel's monitor and record every permission prompt macOS shows, and which System Settings list the panel appears in. Then grant the panel Accessibility only, and double tap each candidate modifier over a dozen common applications, including a JetBrains IDE and a terminal with Secure Keyboard Entry on and off. Record detection, any application or macOS feature that acts on the double tap (for the clash table), whether Secure Keyboard Entry hides modifier changes, and a comfortable default interval.
+8. With no permission granted, register a key chord as a system hot key in the panel, and press it over a dozen common applications. Record whether it is delivered, whether the frontmost application also receives it, any permission prompt, and what registration reports for a chord another application already holds.
 
 **Exit:** the datum's Plan exit, with the open decisions answered or explicitly open.
 
@@ -567,14 +573,16 @@ Each phase carries the datum's five headings.
 
 - **Work:** section 13 in full, with the double tap summon (WD3, WD9).
 - **Excluded:** workspace management of any kind.
-- **Assumptions to verify:** Plan reading for panel key behaviour; the author's answers on WF13 and WF16.
+- **Assumptions to verify:** Plan reading for panel key behaviour; experiment 8; the author's answer on WF16.
 - **Tests first:**
   - view model tests for typing, navigation, confirmation, dismissal and failure display against a client double
   - double tap detector tests: two taps inside the interval summon; outside it, nothing; a modifier held past the interval never counts; any key or other modifier between the taps resets; Option with a letter never counts; left and right sides are never confused
-  - configuration refuses every summon key in the clash table, naming the clash
+  - configuration warns on every trigger in the clash table, naming the clash, and accepts it
+  - configuration parses every double tap and chord form, and refuses an unparseable trigger or a chord with no modifier
+  - a chord whose registration fails is shown to the user, naming the chord
   - automated accessibility checks
   - token contrast checks for every text size
-- **Done when:** green, plus an author gate: the author summons with a double tap of Right Option, searches and focuses entirely by keyboard, then repeats with VoiceOver, and judges the look.
+- **Done when:** green, plus an author gate: the author summons with a double tap of Right Command, then with a configured key chord, searches and focuses entirely by keyboard, then repeats with VoiceOver, and judges the look.
 
 ### WE10: packaging, signing and documents
 
@@ -667,7 +675,7 @@ The status of every provider, including degraded reasons, is visible through the
 | WF10 | No tool found detects duplicated code across languages | Deviation DV1 in `shared/IMPLEMENTATION_DEVIATIONS.md` |
 | WF11 | The section 7 table needed parent title matching, and its exact order could not follow from field weights | Resolved in section 7 and WE4 (revision 9) |
 | WF12 | This specification's section 3 diagram, drawn with plus signs and hyphens, and the rule before the closing tagline are runs of hyphens that datum 0.8 does not exempt, so WE1's typography scan will fail on the specification itself | Author: redraw the diagram's lines with another character, and drop the rule or use `***`, before WE1 |
-| WF13 | The Claude desktop application acts on a double tap of Option, and it is open on the author's Mac. Section 13 says configuration refuses a key in the clash table, which would refuse the default; whether it binds one side or both is not known | Author, before WE9: keep Right Option and treat this entry as a warning, change the default, or refuse it |
+| WF13 | The Claude desktop application acts on a double tap of Option, and it is open on the author's Mac. Section 13 says configuration refuses a key in the clash table, which would refuse the default; whether it binds one side or both is not known | Resolved (revision 11): the default is Right Command, and the clash table warns rather than refuses |
 | WF14 | Bare executables are listed under Accessibility by file path, with the code requirement recorded when first seen. A grant recorded against an earlier signature stays switched on in System Settings while tccd refuses it (`Failed to match existing code requirement`), and `tccutil reset` cannot remove such entries | WE10: executable names and troubleshooting documentation; section 9's degraded status covers the refusal |
 | WF15 | An application outside an Applications folder cannot be granted Accessibility: tccd cannot resolve its bundle identifier, and System Settings silently lists nothing | Section 15 and WE10: the panel is installed in an Applications folder |
 | WF16 | With Secure Keyboard Entry on, key presses other than modifiers appear not to reach the monitor, so the detector cannot see a letter typed between two taps, and a quick Option and letter chord typed twice could look like a double tap | Author, before WE9: accept as a documented limitation, or have the panel treat a modifier held unusually long, or with no key event at all, as not a tap |
@@ -690,6 +698,7 @@ The status of every provider, including degraded reasons, is visible through the
 | Whether focusing a tab from an extension brings the browser to the front | Experiment 5 | No |
 | Minimum macOS version | WD11 | No |
 | Hot pink token value and contrast ratios | WE9 | No |
+| A key chord registered as a system hot key needs no permission and is not also delivered to the frontmost application (section 13) | Experiment 8 | No |
 | Default double tap interval | Experiment 7 | Yes: 350 milliseconds, from the author's measured 110 to 280 |
 | A global event monitor for key and modifier events needs only Accessibility, not Input Monitoring (section 13; WR15 depends on it) | Apple's documentation on global event monitors, experiment 7 | Yes, macOS 27.2.1, by experiment 7 |
 | Crate, generator and toolchain versions | Plan, datum 0.13 | No |

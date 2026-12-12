@@ -10,8 +10,13 @@ pub const UNSAFE_ALLOWED_PATH_PREFIXES: &[&str] = &[
 /// Crates that must stay pure (section 3): they may depend only on the crates
 /// listed here, so no platform, user interface or transport crate reaches
 /// them. Dependencies are added only with a datum 0.13 record.
-pub const PURE_CRATES_AND_ALLOWED_DEPENDENCIES: &[(&str, &[&str])] =
-    &[("tfiid-registry", &[]), ("tfiid-search", &[])];
+///
+/// Both read and write the generated protocol types; search also uses the
+/// fuzzy matcher chosen in WD8. Dev dependencies are not limited.
+pub const PURE_CRATES_AND_ALLOWED_DEPENDENCIES: &[(&str, &[&str])] = &[
+    ("tfiid-registry", &["tfii-protocol"]),
+    ("tfiid-search", &["tfii-protocol", "frizbee"]),
+];
 
 /// Vendored third party paths, exempt from the typography rules by explicit
 /// list rather than by pattern (datum 0.8). No third party code is vendored yet.

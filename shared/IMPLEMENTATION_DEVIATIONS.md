@@ -38,3 +38,22 @@ type, which the drift check must fail on.
 reported and `jscpd` exited 1 (shared Plan record, section 10). Version 5.4.3
 also offers an experimental `--semantic` mode across languages, not adopted;
 the reasons are in the same section.
+
+## DV2: commits in small batches
+
+Recorded 12 December 2026.
+
+**Rule departed from:** datum 0.1, which forbids every git write operation.
+
+**What is done instead:** the agent commits verified work in small batches,
+with Conventional Commits messages that have a scope, a body of a few lines,
+no attribution line, and no words naming who did the work. It does not push.
+
+**Reason:** the author's instruction of 12 December 2026, to work in small
+batches and commit each one.
+
+**Author's decision:** given in those words: "You're allowed to continue
+working in small batches and commit to git".
+
+**Covering test:** none automated; each commit is reviewed against the rule
+before it is made.

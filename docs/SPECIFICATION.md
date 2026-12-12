@@ -57,6 +57,7 @@ Provisional, so revised in place, with each change recorded (datum 0.11).
 | 13 | 10 December 2026 | Windows decisions WD15 to WD19 opened, Windows Plan reading and experiments 9 to 14 added, findings WF17 to WF20 added, and Appendix A rows added; each blocks only the Windows phases | Windows has not been read or tried; the author's Windows machine is where the experiments run |
 | 13 | 10 December 2026 | Experiment 5's Chrome and Edge parts move to the Windows machine as experiment 14; WE1 runs CI on macOS and Windows runners | Author decision: Chrome and Edge are installed only on the author's Windows machine |
 | 14 | 10 December 2026 | The TypeScript project, its strict mode and its lint move from WE1 to WE8 (WE1, WE8) | No TypeScript exists before the extension, so the project would check nothing until then. Author decision |
+| 22 | 12 December 2026 | The command line's exit codes gain failure (1) and usage (2), fixing the full set at eight, and a change subscription takes an optional filter query that the daemon applies, so `tfii watch` can filter without the client parsing queries (sections 6, 11 and 12, WE5, WE6) | The command line work found no code for a bad command line or an unexpected failure, and that the protocol's subscription could not carry the watch filter. Author decisions |
 | 21 | 12 December 2026 | An accessibility tab source is evaluated beside the extension bridge: experiments 16 and 17 read each browser's tab strip through the Accessibility API and UI Automation, which tfii already has or needs no permission for, and decision WD22 chooses the extension, the accessibility source, or both. On Windows, Edge is the browser in daily use and comes first; Chrome and Firefox are used occasionally (section 10, WE8, experiments 14, 16 and 17) | The author asked for a way to find tabs without further permissions; a managed work machine may also refuse the extension. Author statement on Windows browsers |
 | 20 | 12 December 2026 | Each panel app answers the link `tfii://summon`, which summons the panel as the trigger does, and the command line gains `tfii summon`, which opens that link, so a macro pad such as The Front Buttons, a script or a shortcut can summon the panel (sections 12 and 13, WE6, WE9, WE12) | The author wants a key on The Front Buttons that opens the panel. Author decision |
 | 19 | 12 December 2026 | Each panel app shows a tray icon (the menu bar on macOS, the notification area on Windows): an interrobang drawn at run time in the theme's colours on a dark rounded tile, as Thyme and Punchline draw theirs, with a menu for searching, status, panel style, theme, login start and quitting (section 13, WE9, WE12) | The author asked for a tray icon matching Thyme and Punchline; it also gives the panel a discoverable, keyboard reachable way in besides the trigger. Author decision |
@@ -296,6 +297,7 @@ The registry is the centre of tfii. It registers and removes Things, updates the
 
 - **MUST:** the registry is an in memory store keyed by Thing id, with child lists, applied alias rules, and a change feed numbered in sequence.
 - **MUST:** a subscription starts with a snapshot and then receives changes. A subscriber that disconnects gets a fresh snapshot when it returns, never a replay of what it missed (datum 0.17 item 10).
+- **MUST:** a subscription may carry a filter query in the search grammar. The daemon parses it once, refuses an invalid one as search does, and then sends only the Things that match: the snapshot holds the matching Things, a Thing that stops matching arrives as removed, and one that starts matching arrives as added. A client never parses a query (revision 22).
 
 ## 7. Search
 
@@ -394,11 +396,11 @@ Safari is outside this specification's delivery (WD10, section 20).
 | `focus` | a Thing id, or query text with the only match flag | Focuses the Thing |
 | `providers` | nothing | Lists providers and their live sessions, each with its instance label, status and degraded reasons |
 | `kinds` | nothing | Lists registered kinds |
-| `watch` | an optional filter query | Streams changes, starting from a snapshot |
+| `watch` | an optional filter query | Streams changes, starting from a snapshot. The query is sent with the subscription and applied by the daemon (section 6) |
 | `summon` | nothing | Opens the link `tfii://summon`, so the panel appears as if the trigger were pressed (section 13). It needs no daemon, and fails with the panel unavailable exit code when no application answers the link |
 
 - **MUST:** focus by query refuses when the query matches more than one Thing, and lists the matches instead, so a macro pad never focuses a guess.
-- **MUST:** exit codes are fixed: success, not found, ambiguous, focus failed, daemon unavailable, and panel unavailable, each distinct.
+- **MUST:** exit codes are fixed and distinct: 0 success, 1 failure (any other error, explained on standard error), 2 usage (a bad command line, or a query the daemon refuses as invalid), 3 not found, 4 ambiguous, 5 focus failed, 6 daemon unavailable, 7 panel unavailable.
 - **MUST:** human output strips terminal control characters from provider supplied text, because a tab title containing escape sequences could otherwise rewrite the user's terminal.
 
 ## 13. The search panel
@@ -641,6 +643,7 @@ Each phase carries the datum's five headings.
   - a second concurrent session of a single instance owned provider id is refused
   - a provider declaring itself owned in its hello changes nothing
   - a disconnecting subscriber gets a fresh snapshot, not a replay
+  - a filtered subscription: the snapshot holds only matches; a Thing that stops or starts matching arrives as removed or added; an invalid query is refused as search refuses it
   - a provider that never answers a focus returns failed at the timeout
   - after a provider's session ends unexpectedly, its old ids go stale
   - a new session from the same owned provider after an unexpected end is counted as a restart, and the daemon starts nothing itself

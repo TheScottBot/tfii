@@ -27,7 +27,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 |---|---|---|---|---|
 | T1 | WE3: registry | WE2 | dev-T1 | In development |
 | T2 | WE4: search | WE2 | dev-T2 | In development |
-| T3 | Swift protocol types from `tfii-swift-codegen` (D1, part of WE9) | WE2 | dev-T3 | In development; Swift tests wait on B1 |
+| T3 | Swift protocol types from `tfii-swift-codegen` (D1, part of WE9) | WE2 | dev-T3 | Blocked: B1; everything else dev complete |
 | T4 | Panel core: double tap detector and trigger parsing (part of WE9) | | | Blocked: B1 |
 | T5 | WE5: IPC server, client library, contract suite | T1 | | Waiting |
 | T6 | WE6: command line interface | T5 | | Waiting |
@@ -38,7 +38,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T11 | WE11: Windows window provider | T5, experiments 15, 9 and 10 | | Waiting: Windows machine |
 | T12 | WE12: Windows panel | T5, WD17, WD18, experiments 15 and 12 | | Waiting: Windows machine |
 | T13 | WE13: Windows packaging | T11, T12, WD19, WD20, experiments 15 and 13 | | Waiting: Windows machine |
-| C1 | WE1: CI green on a pushed branch | | coordinator | CI running |
+| C1 | WE1: CI green on a pushed branch | | coordinator | Complete, 12 December 2026: CI green on macOS and Windows, including the nightly Miri job |
 | C2 | WE2: author confirms the bounds | | coordinator | Complete, 12 December 2026 |
 
 ## Blockers
@@ -69,6 +69,7 @@ Files: `shared/rust/tfii-swift-codegen/`, `products/tfii-panel/Sources/TfiiProto
 `products/tfii-panel/Tests/TfiiProtocolTests/`.
 
 - 2026-12-12, dev-T3: claimed
+- 2026-12-12, dev-T3: blocked, Swift tests written, waiting on Xcode (B1). Green: `cargo test -p tfii-swift-codegen` (20), clippy with `-D warnings`, `cargo fmt --check`, `swift build -Xswiftc -warnings-as-errors`, `swift format lint --strict`, regeneration identical. Coordinator to add the GENERATED_FILES and `.jscpd.json` entries for `products/tfii-panel/Sources/TfiiProtocol/Generated.swift`
 
 ### T4: Panel core
 

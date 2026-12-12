@@ -25,10 +25,10 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 
 | Item | Work | Depends on | Owner | Status |
 |---|---|---|---|---|
-| T1 | WE3: registry | WE2 | dev-T1 | In development |
-| T2 | WE4: search | WE2 | dev-T2 | In development |
-| T3 | Swift protocol types from `tfii-swift-codegen` (D1, part of WE9) | WE2 | dev-T3 | Blocked: B1; everything else dev complete |
-| T4 | Panel core: double tap detector and trigger parsing (part of WE9) | | | Blocked: B1 |
+| T1 | WE3: registry | WE2 | dev-T1, test-T1 | Complete, 12 December 2026; commit waits on T2 (shared schema batch) |
+| T2 | WE4: search | WE2 | dev-T2, test-T2 | Fixed; re-testing |
+| T3 | Swift protocol types from `tfii-swift-codegen` (D1, part of WE9) | WE2 | dev-T3, test-T3 | Dev complete; Swift tests to be seen failing, then testing |
+| T4 | Panel core: double tap detector and trigger parsing (part of WE9) | | | Ready |
 | T5 | WE5: IPC server, client library, contract suite | T1 | | Waiting |
 | T6 | WE6: command line interface | T5 | | Waiting |
 | T7 | WE7: macOS window provider | T5 | | Waiting |
@@ -40,14 +40,18 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T13 | WE13: Windows packaging | T11, T12, WD19, WD20, experiments 15 and 13 | | Waiting: Windows machine |
 | C1 | WE1: CI green on a pushed branch | | coordinator | Complete, 12 December 2026: CI green on macOS and Windows, including the nightly Miri job |
 | C2 | WE2: author confirms the bounds | | coordinator | Complete, 12 December 2026 |
+| C3 | Schema: optional `display_name` on KindDeclaration, and RefusalReason `invalid_query` (author approved 12 December 2026); regenerate Rust and Swift; registry fixture gains `display_name: None` | T1 testing done | coordinator, dev-T1 | Schema changed and regenerated; registry fixture line with dev-T1 |
+| S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
 
 ## Blockers
 
 | Blocker | Blocks | Needs |
 |---|---|---|
-| B1 | T3 (Swift tests only), T4 | Swift tests cannot build with the Command Line Tools alone: swift-testing lacks its macro plugin and XCTest is absent. The author is installing Xcode (12 December 2026) |
+| B1 | T3, T4 | Resolved 12 December 2026: Xcode installed and its licence accepted |
 | B2 | C1 | Resolved 12 December 2026: push after each verified batch |
 | B3 | C2 | Resolved 12 December 2026: the author accepted the proposed bounds |
+| B4 | T3, T4 | Resolved 12 December 2026: native panels kept on both platforms (spec revision 16) |
+| B5 | T1, T2 | Resolved 12 December 2026: the author accepted alias names of 64 characters, 32 per Thing (both in the schema), 256 rules and 8 conditions per rule (registry configuration) |
 
 ## Items
 
@@ -56,12 +60,30 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 Files: `products/tfiid/crates/registry/` only.
 
 - 2026-12-12, dev-T1: claimed
+- 2026-12-12, dev-T1: dev complete, 61 tests (60 failed against stubs first) green under `cargo test -p tfiid-registry`; strict clippy, fmt, naming, unsafe allowlist, typography and jscpd clean for the crate
+- 2026-12-12, test-T1: testing
+- 2026-12-12, test-T1: test failed, 1 finding. A session at its Thing bound that sends a snapshot replacing some or all of its Things loses them: the new Things are refused as past the bound before the absent ones are removed, so a snapshot of 3 new Things into a full session of 3 leaves it empty (section 5). Failing: `snapshot_probes::a_full_session_replacing_its_things_with_a_snapshot_keeps_the_new_things`, `snapshot_probes::a_full_session_swapping_one_thing_by_snapshot_keeps_the_new_thing` in `tests/independent/` (52 tests: 48 pass, 2 fail, 2 ignored as suggestions). Existing suite, strict clippy, fmt, repository checks and jscpd clean for the crate
+- 2026-12-12, dev-T1: fixed, snapshot Thing bound applies to the snapshot's resulting set (over-bound snapshot keeps the first reported, refuses the rest); `display_name: None` in fixtures; feed publishes parents before children and removals last; association needs window number or frame to agree, title only adds. `cargo test -p tfiid-registry`: 1 + 66 + 50 pass, the 2 ignored probes pass with `-- --ignored`; strict clippy, fmt, naming, unsafe allowlist, typography and jscpd clean for the crate
+- 2026-12-12, dev-T1: fixed, alias bounds. `AliasRule.alias_name` is the generated `AliasName`; `aliases_of` returns `AliasNameList`, keeping the first names in rule order and counting a Thing newly past the bound under `AliasNamesPastBound`; rule bounds note the 12 December 2026 acceptance; `tests/proptest-regressions/` deleted. Unit and `tests/registry` (1 + 68) pass; strict clippy, fmt, naming, unsafe allowlist, typography and jscpd clean. `tests/independent/alias_probes.rs` no longer compiles against the removed `AliasName::new`, `MAXIMUM_ALIAS_NAME_CHARACTERS` and `AliasNameEmpty`/`AliasNameTooLong`; for the test agent
+- 2026-12-12, test-T1: retest, test failed, 2 findings. The first finding is fixed, as are both suggestions. (1) Restarting a snapshot with part 0, or abandoning it with a part out of order, keeps what its parts added while the next snapshot's bound counts only its own reports, so a full session of 3 grows by 3 per restart (9 after two rounds), past the documented at most twice its bound (`RegistryLimits`, datum 0.10). Failing: `snapshot_probes::restarting_a_snapshot_again_and_again_never_grows_a_session_past_twice_its_bound`, `snapshot_probes::snapshots_abandoned_out_of_order_never_grow_a_session_past_twice_its_bound`. (2) Removals keep touch order, so when a parent and its child both go in one mutation (session end, a snapshot dropping a subtree, two removals in one report), the parent's Removed comes first and a subscriber briefly holds a child naming a parent it lacks, against the journal's documented feed order. Failing: `feed_probes::ending_a_session_whose_parents_sort_before_their_children_never_strands_a_child`, `feed_probes::a_snapshot_dropping_a_whole_subtree_never_strands_a_child`, `feed_probes::removing_a_parent_and_its_child_in_one_report_never_strands_the_child`, `random_runs::random_runs_across_sessions_keep_every_stated_property`. `tests/independent/`: 68 tests, 62 pass, 6 fail, none ignored. Unit and `tests/registry` (1 + 68) pass; strict clippy, fmt, repository checks and jscpd clean for the crate
+- 2026-12-12, dev-T1: fixed, a session never holds more than twice its Thing bound (during a snapshot a new Thing at twice the bound first removes one the snapshot has not reported, so the snapshot still ends with exactly what it reported); removals are published deepest first by the tree before the mutation. `cargo test -p tfiid-registry`: 1 + 68 independent + 75 pass; strict clippy on all targets, fmt, naming, unsafe allowlist, typography and jscpd clean for the crate
+- 2026-12-12, test-T1: second retest, test failed, 1 finding. Both retest findings are fixed: no sequence takes a session past twice its bound (random runs at a bound of 3 reach exactly six and never more), and removals no longer strand a child. The eviction rule is published as Removed, never takes a Thing a part or change of the snapshot reported, gives an evicted Thing back when a later part reports it, keeps and relinks its children, ends its associations, and is deterministic. Finding: an eviction is neither reported in the outcome nor counted, so the registry removing a Thing its provider never reported gone is visible only as a bare Removed (datum 0.15). Failing: `eviction_probes::an_eviction_is_reported_in_the_outcome_and_counted`. Also, the reconciliation doc still says an abandoned snapshot removes nothing, which eviction now contradicts. `tests/independent/`: 75 tests, 74 pass, 1 fails. Unit and `tests/registry` (1 + 75) pass; strict clippy, fmt, repository checks and jscpd clean for the crate
+- 2026-12-12, dev-T1: fixed, evictions counted. Each eviction during a snapshot is reported in the outcome as `EvictedAtBound` with the evicted local id, and counted; reconciliation doc states an evicted Thing stays gone after an abandoned snapshot until reported again. One assertion of mine changed: `a_snapshot_after_abandoned_ones_still_leaves_exactly_what_it_reported` asserted no refusals and now asserts exactly three `EvictedAtBound` reports, the evictions it always made. Unit and `tests/registry` (1 + 76) pass, the probe `an_eviction_is_reported_in_the_outcome_and_counted` passes; strict clippy on all targets, fmt, naming, unsafe allowlist, typography and jscpd clean. Three independent tests now fail on their own expectations, for the test agent: two eviction probes assert empty refusals where an eviction happens, and `random_runs` lists 9 categories without `EvictedAtBound`
+- 2026-12-12, test-T1: test complete, every finding fixed and every probe green. Evictions are reported by the evicted local id under `EvictedAtBound` and counted exactly once each (random runs check the counts against every refusal reported); the reconciliation doc covers evictions during abandoned snapshots. `tests/independent/`: 76 tests pass, none ignored, with the refusal category list now checked by an exhaustive match so a new category fails to compile until listed. Unit and `tests/registry` (1 + 76) pass; random runs green on 5 fresh seeds; strict clippy, fmt, repository checks and jscpd clean for the crate
+- 2026-12-12, coordinator: complete, verified: 153 tests pass (1 unit, 76 development, 76 independent), strict clippy, fmt, all six repository checks and jscpd clean, no stubs left
 
 ### T2: WE4 search
 
 Files: `products/tfiid/crates/search/` only.
 
 - 2026-12-12, dev-T2: claimed
+- 2026-12-12, dev-T2: dev complete, `cargo test -p tfiid-search` 44 passed (benchmark ignored, run in release: p95 1.1 to 2.7 ms at 5,000 Things); clippy with warnings as errors clean; naming, unsafe allowlist, typography and jscpd clean; fuzz `parse_query` 1,253,103 runs in 121 s, no faults. Needs from coordinator: CI fuzz step, frizbee `safe_read` decision, schema requests in report
+- 2026-12-12, test-T2: testing
+- 2026-12-12, test-T2: test failed, 4 findings (3 against the spec: a collapsed generic Thing's aliases and searchable metadata are lost; two generics collapsed into one richer Thing are accepted and its context depends on supply order; the 32 alias bound refuses the whole index for alias counts the registry allows. 1 against datum 0.5: closure parameter `i` in `src/index.rs`). Failing tests in `tests/independent.rs`
+- 2026-12-12, dev-T2: fixed, all 4 findings plus the adopted items; aliases are now `AliasNameList`. My targets: 48 passed, 1 ignored; strict clippy, fmt, naming, unsafe allowlist, typography and jscpd clean; fuzz 517,041 runs in 61 s, no faults. `tests/independent.rs` no longer compiles: two probes need updating by test-T2 (see report). With those two edits, in a scratch copy: 39 passed, 2 ignored
+- 2026-12-12, test-T2: retesting after the fixes
+- 2026-12-12, test-T2: test failed, 1 finding (minor, against the crate docs): a parent cycle of exactly 65 Things (`MAX_PARENT_DEPTH` + 1) refuses the build, while 66 or more are cut and reported, but the docs say any cycle longer than the depth bound is cut. Failing: `rework_probes::cycles_just_past_the_depth_bound_are_cut_and_reported_alike`. The first four findings are fixed and their probes pass. Suite 48 passed; independent 45 passed, 1 failed, 2 ignored; strict clippy, fmt, repository checks and jscpd clean; benchmark p95 1.07 ms, adversarial p95 4.14 ms at 5,000 Things; fuzz 1,002,638 runs in 121 s, no faults
+- 2026-12-12, dev-T2: fixed, cycle depth order: the depth check now runs before the cycle check, so a cycle of 64 is refused and cycles of 65 and 66 are cut and reported, covered by a new test seen to fail first. `cargo test -p tfiid-search` 95 passed, 3 ignored, including the probe; strict clippy, fmt, naming, unsafe allowlist, typography and jscpd clean; fuzz 604,884 runs in 61 s, no faults
 
 ### T3: Swift protocol types
 
@@ -75,3 +97,8 @@ Files: `shared/rust/tfii-swift-codegen/`, `products/tfii-panel/Sources/TfiiProto
 
 Files: `products/tfii-panel/Sources/TfiiPanelCore/`,
 `products/tfii-panel/Tests/TfiiPanelCoreTests/`.
+
+### S1: Rust panel spike
+
+- 2026-12-12, spike-S1: claimed
+- 2026-12-12, spike-S1: dev complete, both Slint and egui (eframe) reach a Spotlight-style non-activating key panel above full-screen apps on macOS with about 70 lines of objc2 each, but cost 9.7 to 12.3 MB, 43 to 46 MB and 190 to 330 ms against a 73 KB, 19 MB, 150 ms AppKit baseline, and VoiceOver parity needs workarounds; recommend keeping native panels (WD3, WD17), egui as the Rust fallback

@@ -57,6 +57,7 @@ Provisional, so revised in place, with each change recorded (datum 0.11).
 | 13 | 10 December 2026 | Windows decisions WD15 to WD19 opened, Windows Plan reading and experiments 9 to 14 added, findings WF17 to WF20 added, and Appendix A rows added; each blocks only the Windows phases | Windows has not been read or tried; the author's Windows machine is where the experiments run |
 | 13 | 10 December 2026 | Experiment 5's Chrome and Edge parts move to the Windows machine as experiment 14; WE1 runs CI on macOS and Windows runners | Author decision: Chrome and Edge are installed only on the author's Windows machine |
 | 14 | 10 December 2026 | The TypeScript project, its strict mode and its lint move from WE1 to WE8 (WE1, WE8) | No TypeScript exists before the extension, so the project would check nothing until then. Author decision |
+| 16 | 12 December 2026 | Native panels kept on both platforms (WD3 reaffirmed, WD17 resolved); the panel's look follows the author's Thyme scheme as the default theme, and users may choose or write themes, defined once in a shared theme format (sections 13 and 15, WE9, WE12) | Spike S1 (Plan record): one Rust panel in egui or Slint behaved correctly but needed platform code anyway, fell short of native VoiceOver support, and cost 130 to 170 times the binary size. Author decisions |
 | 15 | 12 December 2026 | The Windows target is the author's managed work machine: finding WF21, decision WD20 (Windows code signing), experiment 15 on the machine's policies, WD18's recommendation leans to a chord, and Appendix A rows added (WD18, WD20, WE8, WE12, WE13) | Author statement: tfii is to run on the author's work Windows machine |
 
 Identifier prefixes are W, from the product's original working name, because T is already used by The Front Buttons' specification.
@@ -402,10 +403,15 @@ The primary interface: a lightweight, keyboard driven search panel. It introduce
 - **MUST:** the panel documents the remaining limitation (WF6, WF16): Secure Keyboard Entry does not stop the summon, because modifier changes still reach the monitor, but it appears to withhold other key presses, so while it is on the detector cannot see a letter typed between the two taps.
 - **MUST:** results update as the user types. Keyboard navigation and confirmation focus the selected Thing; the panel dismisses itself after a successful focus, and dismisses without acting when it loses focus.
 - **MUST:** Thing kinds and applications are told apart by icon and text label, never by colour alone (datum 0.16).
-- **MUST:** the visual identity is minimal, hot pink on black, defined once as design tokens, with contrast for every text size checked in WE9.
+- **MUST:** the panel's look comes from a theme: a set of named design tokens (colours, font, outline, glow, corner radius) in one format defined once under `shared/`, which both panels read, so no colour or size is written in either panel's code.
+- **MUST:** the default theme is Thyme, the scheme of the author's Thyme clock: a near black violet panel (`#12131c`), neon violet text (`#f894f8`), dimmer violet for secondary and context text (`#e48be6`, `#d583d7`), a one unit violet outline (`#f59ef3`) with a soft glow of the same hue, rounded corners, and JetBrains Mono. The selected row inverts: panel coloured text on the violet. Exact values are taken from Thyme's theme and recorded in Plan.
+- **MUST:** a second built in theme, System, uses the platform's own appearance: light or dark as the system is set, the system accent colour, and the system font.
+- **MUST:** the user chooses the theme in configuration, and may add their own themes as files in the configuration folder. A theme file with an unknown token, a missing token or a malformed value is refused, naming the problem, and the last good theme stays in use.
+- **MUST:** every built in theme meets WCAG AA contrast for every text size and for the outline and selection, checked in WE9 and WE12. A user theme that falls short is applied with a warning naming the token pair and its ratio, because the user chose it.
+- **MUST:** when the system asks for increased contrast or reduced transparency, the glow is turned off and the outline drawn solid, whatever the theme.
 - **MUST:** it is fully usable with VoiceOver, announces the result count as it changes, and respects reduced motion.
 - **MUST:** a failed focus is shown in the panel with the provider's reason, not swallowed.
-- **MUST:** it uses native components on each platform. WD3 settled Swift and AppKit for macOS; WD17 decides the Windows panel's technology. Both panels are consumers of the same protocol and follow every rule in this section.
+- **MUST:** it uses native components on each platform: Swift and AppKit on macOS (WD3), C# and WinUI 3 on Windows (WD17). Both panels are consumers of the same protocol and the same theme format, and follow every rule in this section.
 
 ## 14. External consumers
 
@@ -421,6 +427,7 @@ tfii is meant to be infrastructure for other desktop tools, but nothing in its n
   - enabled providers
   - alias rules
   - recency on or off
+  - the panel theme (section 13)
   - private window indexing
   - exclusion rules (by application, kind, or URL host)
 
@@ -441,7 +448,7 @@ Asked in the datum's five part form during Plan. Recommendations are labelled as
 |---|---|---|---|---|
 | WD1 | Names | | **Resolved:** The fuck is it?, short name and executable `tfii`, daemon `tfiid`, configuration folder `tfii`. Plan confirms nothing on a stock macOS install already answers to `tfii` or `tfiid` | |
 | WD2 | How built in providers run | (a) their own executables, launched by the daemon; (b) their own executables, each launched by its own LaunchAgent; (c) the daemon's binary run as separate processes; (d) threads inside the daemon | **Resolved:** (b). The rule was to choose whichever launch keeps the grant on the provider alone. In experiment 3, a provider launched by the daemon had its Accessibility request attributed to the daemon as the responsible process, which is the outcome (a) risked; as its own launchd job, the provider held the grant alone. (c) and (d) share the daemon's identifier, so they contradict section 22. Applies only to providers whose lifecycle tfii owns (section 15) | |
-| WD3 | Panel technology | A Swift AppKit app consuming generated Swift types; Rust with Objective-C bindings | Swift. The panel is a pure consumer, so the language boundary costs nothing, and AppKit panels, global event monitors and VoiceOver are first class there. The core stays Rust | WE9 |
+| WD3 | Panel technology | A Swift AppKit app consuming generated Swift types; Rust with Objective-C bindings | **Resolved (reaffirmed in revision 16):** Swift. The panel is a pure consumer, so the language boundary costs nothing, and AppKit panels, global event monitors and VoiceOver are first class there. The core stays Rust. Spike S1 tried one Rust panel for both platforms and kept native | WE9 |
 | WD4 | Wire format | JSON-RPC 2.0 as newline delimited JSON; length prefixed JSON; a binary format | JSON-RPC 2.0 over newline delimited JSON: every language can speak it, and it is readable when debugging. Bounds are enforced per line | WE2 |
 | WD5 | Schema direction and code generators | The schema as source, generating Rust, Swift and TypeScript; Rust types as source, generating the schema | **Resolved:** the schema as source, since the protocol must outlive any one language. Rust from `typify`; TypeScript from `json-schema-to-typescript`, with run time bounds from `ajv` compiled from the same schema; Swift from `shared/rust/tfii-swift-codegen`, because no existing Swift generator keeps the schema's strictness (WF9). Recorded under datum 0.13 in the shared Plan record | WE2 |
 | WD6 | Authorisation beyond same user | Same user only; also an allowlist of provider ids in configuration; also code signature checks on peers | Same user, plus provider registration only for provider ids enabled in configuration. An enabled provider id accepts every session up to the concurrent session bound, so browser instances need no listing in advance. Code signature checks are a later hardening, recorded as an accepted risk until then | WE5 |
@@ -455,7 +462,7 @@ Asked in the datum's five part form during Plan. Recommendations are labelled as
 | WD14 | Extension distribution | Chrome store, Firefox signed unlisted, or developer installs | Developer install for Chromium browsers first; a self distributed signed build for Firefox, because regular Firefox only keeps signed extensions installed | WE8 |
 | WD15 | Windows transport | A named pipe whose security descriptor admits only the user; a Unix domain socket, which Windows also supports | A named pipe restricted to the user's security identifier, with the client's user checked from its process token on connect. Native to Windows, and its access control is well documented; Windows Unix sockets have weaker peer credential support. Choose after the Windows Plan reading and experiment 11 | WE5 Windows transport |
 | WD16 | Windows window enumeration | Win32 window enumeration with event hooks; UI Automation | Win32 enumeration and event hooks, with UI Automation only where Win32 gives too little. Choose after experiment 9 | WE11 |
-| WD17 | Windows panel technology | C# and WinUI 3 consuming generated C# types; Rust with the `windows` crate and native controls | C# and WinUI 3, by analogy with WD3: native components and first class Narrator support, with the protocol types generated by extending `tfii-swift-codegen` to C#. Choose after the Windows Plan reading | WE12 |
+| WD17 | Windows panel technology | C# and WinUI 3 consuming generated C# types; Rust with the `windows` crate and native controls | **Resolved (revision 16):** C# and WinUI 3, by analogy with WD3: native components and first class Narrator support, with the protocol types generated by a C# generator beside `tfii-swift-codegen`. Author decision after spike S1; the Windows Plan reading and experiments may still raise findings against it | WE12 |
 | WD18 | Windows default summon trigger | A double tap of a modifier that exists on Windows keyboards; a chord | Open, leaning to a chord. Right Command does not exist on Windows keyboards, Right Alt is AltGr on many layouts, and JetBrains binds double Control and double Shift on Windows too (WF19, WF20). A double tap needs a low level keyboard hook, which endpoint security on a managed machine may report as a keylogger; a chord needs only the system hot key API (WF21). Choose after experiments 12 and 15 | WE12 |
 | WD20 | Windows code signing | Sign every Windows executable with a certificate the work machine trusts; leave them unsigned | Open. Application control or SmartScreen on a managed machine may refuse unsigned executables, and The Front Buttons' certificate is a self signed macOS identity. Choose after experiment 15; tfii never asks for a policy exception on the author's behalf | WE13 |
 | WD19 | Windows login start and supervision | A per user scheduled task with a logon trigger and restart on failure; the user's Run registry key; the daemon supervising | A per user scheduled task for the daemon and for each owned provider, mirroring the LaunchAgents and needing no administrator rights. Choose after experiment 13 | WE13 |
@@ -627,8 +634,10 @@ Each phase carries the datum's five headings.
   - a chord whose registration fails is shown to the user, naming the chord
   - a chord in the clash table, such as Command and Space, warns on configuration even though registration succeeds
   - automated accessibility checks
-  - token contrast checks for every text size
-- **Done when:** green, plus an author gate: the author summons with a double tap of Right Command, then with a configured key chord, searches and focuses entirely by keyboard, then repeats with VoiceOver, and judges the look.
+  - token contrast checks for every text size, in every built in theme
+  - theme files: both built in themes parse; an unknown, missing or malformed token is refused, naming it, and the last good theme stays; a user theme below contrast is applied with a warning naming the pair and ratio
+  - increased contrast and reduced transparency turn the glow off
+- **Done when:** green, plus an author gate: the author summons with a double tap of Right Command, then with a configured key chord, searches and focuses entirely by keyboard, then repeats with VoiceOver, judges the Thyme theme against Thyme itself, and switches to System and to a theme of their own.
 
 ### WE10: packaging, signing and documents
 
@@ -667,7 +676,7 @@ Each phase carries the datum's five headings.
 - **Excluded:** workspace management of any kind.
 - **Assumptions to verify:** experiments 12 and 15; WD17; WD18.
 - **Tests first:**
-  - the same view model, detector, configuration and clash table tests as WE9, against the Windows clash table
+  - the same view model, detector, configuration, clash table and theme tests as WE9, against the Windows clash table and reading the same theme files
   - automated accessibility checks through UI Automation
   - token contrast checks for every text size
 - **Done when:** green, plus an author gate: the author summons with the Windows default trigger and with a configured chord, searches and focuses entirely by keyboard, then repeats with Narrator, and judges the look.

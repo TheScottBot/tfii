@@ -671,6 +671,12 @@ has now been reported on a real tree.
   before the extension. WE2's schema generators for TypeScript, which WD5
   names (`json-schema-to-typescript` and `ajv`), are needed only when the
   extension consumes the types, so they come with it.
+- The author approved WE8's TypeScript dependencies on 12 December 2026:
+  `typescript` 6.0.3, `typescript-eslint` 8.75.0, `json-schema-to-typescript`
+  16.0.0 and `ajv` 8.20.0, as evaluated above. Tests use Node's built in
+  `node:test` and builds use plain `tsc`, so no test runner or bundler is
+  added; the browser API type definitions get their own record when WE8
+  starts.
 - Finding for the author: the help text of `jscpd` 5.4.3 documents an
   experimental `--semantic` mode that compares functions across languages
   using a code embedding model (a 548 MB download by default). That bears on

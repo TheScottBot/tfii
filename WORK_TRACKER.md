@@ -32,16 +32,16 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T14 | Panel themes: shared theme format, Thyme and System themes, Swift loader and contrast checks (section 13, part of WE9) | | dev-T14, test-T14 | Complete, 12 December 2026 |
 | T15 | Trunk based git hooks: commit message, pre-commit and pre-push checks, plus the same message check in CI | | dev-T15, test-T15 | Complete, 12 December 2026; hooks installed |
 | T16 | Rust codec strictness: refuse what the schema forbids, by round trip equality (found by the T3 parity test) | WE2 | dev-T16, test-T16 | Complete, 12 December 2026 |
-| T5 | WE5: IPC server, client library, contract suite | T1 | dev-T5, test-T5 | Dev complete; testing |
+| T5 | WE5: IPC server, client library, contract suite | T1 | dev-T5, test-T5 | Test failed (3 findings, 8 suggestions); fixing |
 | T6 | WE6: command line interface | T5 | | Waiting |
 | T7 | WE7: macOS window provider | T5 | | Waiting |
-| T8 | WE8: browser bridge | T5 | | Waiting; TypeScript packages need approval; Windows parts need experiments 15 and 14 |
+| T8 | WE8: browser bridge | T5 | | Waiting on T5; TypeScript packages approved; Windows parts need experiments 15 and 14 |
 | T9 | WE9: rest of the macOS panel; includes bundling shared/theme as a resource with a test that every built in theme loads from the bundle, and vendoring JetBrains Mono from Thyme's third_party with SHA256SUMS, VENDORED_PATHS, a dependency record and a digest test | T3, T4, T5, T14 | | Waiting |
 | T10 | WE10: macOS packaging, signing and documents | T6 to T9 | | Waiting |
 | T11 | WE11: Windows window provider | T5, experiments 15, 9 and 10 | | Waiting: Windows machine |
 | T12 | WE12: Windows panel | T5, WD17, WD18, experiments 15 and 12 | | Waiting: Windows machine |
 | T13 | WE13: Windows packaging | T11, T12, WD19, WD20, experiments 15 and 13 | | Waiting: Windows machine |
-| T19 | Tray icon renderer: `shared/rust/tfii-tray-icon`, an interrobang on a themed tile drawn into a pixel buffer, with golden images (revision 19, part of WE9) | T14 | dev-T19 | In development |
+| T19 | Tray icon renderer: `shared/rust/tfii-tray-icon`, an interrobang on a themed tile drawn into a pixel buffer, with golden images (revision 19, part of WE9) | T14 | dev-T19, test-T19 | Dev complete; testing |
 | T17 | WE14: drawn panel renderer, C ABI and macOS presenter (revision 18, WD21) | T9, T14 | | Waiting |
 | T18 | WE15: drawn panel on Windows (revision 18, WD21) | T12, T17, experiment 15 | | Waiting: Windows machine |
 | C1 | WE1: CI green on a pushed branch | | coordinator | Complete, 12 December 2026: CI green on macOS and Windows, including the nightly Miri job |
@@ -191,6 +191,7 @@ Files: `products/tfiid/crates/ipc/`, `products/tfiid/src/` and its `Cargo.toml`,
 - 2026-12-12, coordinator: the author asked for a tray icon matching Thyme and Punchline, an interrobang (spec revision 19). The pure renderer is T19; the menu and the platform icon join T9 and T12
 - 2026-12-12, dev-T5: dev complete, ipc, client, composition root and provider contract suite built tests first; all named checks pass; Windows transport is a loud refusal awaiting experiment 11; Windows build not checked locally (no Windows target installed)
 - 2026-12-12, test-T5: testing
+- 2026-12-12, test-T5: test failed, 11 findings (3 break the spec or datum, 8 suggestions). Developer checks green in a copy with `--locked` (tests five times, no flakes; strict clippy; fmt; repository checks; jscpd). Breaking: (1) a second daemon can bind over a live one, because staleness is judged by a failed connect: racing daemons over a stale socket both bind (45 of 150 rounds) and a live daemon with a full listen queue has its socket taken (section 11, datum 0.15); (2) a focus result after the timeout is dropped uncounted, since the timed out entry stays pending (section 21, datum 0.15); (3) the client yields an old subscription's event before the fresh snapshot after subscribing again (section 6, datum 0.17 item 10). Suggestions: stray responses stall the client's reader; the contract suite misses a change or a parent naming an unreported Thing and a second addition of a live local id; providers.list hides enabled providers with no session; a provider's welcome lists no operations; any decimal cursor is accepted; a connection closed before accept is counted as peer_user_unknown; nothing is logged at startup; bounds are counts only (no byte budget, no deadline on a started line after hello, connection places shared by roles, the event log writes standard error under the state lock). Reproducing tests (failing until fixed): `products/tfiid/crates/ipc/tests/independent_transport_probes.rs`, `independent_session_probes.rs`, `shared/rust/tfii-client/tests/independent_client_probes.rs`, `shared/rust/tfii-provider-contract/tests/independent_suite_probes.rs`. 18 planted faults (peer check, connection, session, single instance and focus bounds, replay, focus, write and hello timeouts, lifecycle, event leak, line bound, cancel safety, five provider double breaches) all caught
 
 ### T19: Tray icon renderer
 
@@ -200,3 +201,8 @@ Files: `shared/rust/tfii-tray-icon/` (new), `shared/rust/tfii-drawn-panel-ffi/` 
 - 2026-12-12, coordinator: T15 complete, verified in a clean copy of the staged files; the hooks installed with core.hooksPath and this commit made through them
 - 2026-12-12, coordinator: the author asked for the transport and sessions contract to be written once T5 passes its test (C4)
 - 2026-12-12, coordinator: spec revision 20 adds the tfii://summon link and tfii summon; the link joins T9 and T12, the command joins T6. The Front Buttons gains a matching brick in its own repository
+- 2026-12-12, coordinator: the author approved the redesigned interrobang shape from the 8x review sheet (T19); The Front Buttons' tfii_search key matches it
+- 2026-12-12, dev-T19: dev complete, `tfii-tray-icon` (pure, `forbid(unsafe_code)`, no dependencies) draws the interrobang on Thyme's tile style into premultiplied top down BGRA by 4 by 4 supersampled coverage, sizes 8 to 256 refused outside, muted at three eighths towards the panel fill, plus an alpha only template mask; glyph redrawn after the coordinator's review as an open hook with a neck into a full height bar. `tfii-drawn-panel-ffi` carries the tray icon C ABI and `include/tfii_drawn_panel_ffi.h`. In a scratch copy: `cargo test -p tfii-tray-icon -p tfii-drawn-panel-ffi` 25 and 11 passed (seen failing against stubs first; golden images failed on the old shape before reblessing), strict clippy, fmt, `tfii-repository-checks all` and jscpd clean for both crates. Needs from coordinator: `shared/rust/tfii-drawn-panel-ffi/` on the unsafe allowlist, `("tfii-tray-icon", &[])` in the pure crate list, Cargo.lock regenerated (png 0.18.1 and its five crates), and the Plan record text (see report)
+- 2026-12-12, test-T19: testing
+- 2026-12-12, coordinator: the author approved T8's dependencies typescript 6.0.3, typescript-eslint 8.75.0, json-schema-to-typescript 16.0.0 and ajv 8.20.0, with Node's built in test runner and plain tsc preferred to further packages; the browser API types still need a record when T8 starts
+- 2026-12-12, coordinator: LICENSE added at the root, MIT (WD13)

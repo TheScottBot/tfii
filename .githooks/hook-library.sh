@@ -12,6 +12,19 @@ set -eu
 
 repository_root=$(git rev-parse --show-toplevel)
 
+# Git applications such as GitKraken run hooks with the minimal PATH macOS
+# gives applications, which leaves out where rustup and Homebrew install
+# cargo and node. The usual places are added after whatever PATH already
+# holds, so a tool the caller's PATH names still wins, and a tool found in
+# none of them is still refused by require_tools below.
+for tool_directory in "${CARGO_HOME:-$HOME/.cargo}/bin" /opt/homebrew/bin /usr/local/bin; do
+    case ":$PATH:" in
+        *":$tool_directory:"*) ;;
+        *) [ -d "$tool_directory" ] && PATH="$PATH:$tool_directory" ;;
+    esac
+done
+export PATH
+
 # Git may hand a hook relative paths in its environment, which stop working
 # once a step moves into the copy. Absolute paths are taken here and the
 # variables cleared, so a check reaches the real repository only where

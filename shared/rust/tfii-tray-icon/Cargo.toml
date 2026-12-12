@@ -1,0 +1,21 @@
+[package]
+name = "tfii-tray-icon"
+description = "The tfii tray icon, an interrobang on a themed tile, drawn into a pixel buffer; pure"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# No dependencies: the icon is drawn by supersampled coverage, as Punchline
+# draws its own, so no rasteriser or platform crate is needed (section 13).
+[dependencies]
+
+[dev-dependencies]
+png.workspace = true
+proptest.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

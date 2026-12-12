@@ -1047,3 +1047,44 @@ So on the Mac the source finds every tab on the current Space and minimised
 windows cheaply, focuses reliably, but misses full screen and other Space
 windows, carries no URLs, and detects private windows only by a localised
 title. WD22 stays open until experiment 17 on the Windows machine.
+
+## 19. Tray icon renderer (T19; 12 December 2026)
+
+`tfii-tray-icon` draws the tray icon at run time: an interrobang on a rounded
+tile, with a corner radius of 0.22 of the size and an outline of a sixteenth,
+at least one pixel, as Thyme's and Punchline's tiles are. The output is a top
+down, premultiplied BGRA buffer for sizes 8 to 256; any other size is refused,
+never clamped. The buffer fits CGImage with premultiplied first alpha on
+macOS, and the DIB Thyme passes to CreateIconIndirect on Windows.
+
+The glyph is drawn from shapes by 4×4 supersampled coverage, with its bar, dot
+and stroke on whole pixels, and a curved hook with an open left end and a neck
+turning back into the bar. The hook stops at the bar's end, so at every size
+from 8 to 256 the dot stands apart below a clear row. The interrobang's shape
+was approved by the author on 12 December 2026, from the 8x review sheet.
+
+Muted keeps three eighths of each colour's distance from the panel fill, per
+channel. Where that would raise the WCAG contrast against the tile, which can
+happen when a colour is lighter than its tile in some channels and darker in
+others, the share drops to two, one and then zero eighths, and the first share
+whose contrast is strictly below the active contrast is used. At every share a
+channel that differs from the tile's keeps at least one step, so the muted
+glyph never matches its tile. If no share lowers the contrast, the colour is
+kept. Thyme mutes from 7.48 to 2.23; System as macOS 27.2.1 resolves it, light
+15.07 to 3.01 and dark 12.36 to 3.08. With the System theme, macOS uses an
+alpha only template mask, muted to three eighths opacity.
+
+Golden images are kept at 16, 18, 22, 32 and 44 pixels, with a tolerance of 1
+per channel. `tfii-drawn-panel-ffi` exposes the icon through a C ABI with
+statuses, refusing a null destination, a size out of range, a length above
+`isize::MAX` or not exactly the icon's, and an unknown state or colour, before
+any slice is formed. Its header is checked against the library's own
+declarations. Both crates build optimised in development, which brings their
+tests from about 76 s to 7 s. `png` 0.18.1 is a development dependency only,
+with the record kept in T19's tracker entry.
+
+Open: the share choice compares contrasts computed with `powf`, so a different
+maths library could in principle choose another share where two contrasts
+differ by one rounding step. Thyme and System are far from such ties; a table
+of the 256 linear channel values would remove the risk, and is to be checked
+when the Windows panel (T12) renders the icon.

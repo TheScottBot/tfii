@@ -10,6 +10,8 @@ members = [
     "shared/rust/tfii-swift-codegen",
     "shared/rust/tfii-rust-codegen",
     "shared/rust/tfii-repository-checks",
+    "shared/rust/tfii-tray-icon",
+    "shared/rust/tfii-drawn-panel-ffi",
     "products/tfiid",
     "products/tfiid/crates/registry",
     "products/tfiid/crates/search",
@@ -31,6 +33,9 @@ publish = false
 # Versions are those recorded in the shared Plan record (datum 0.13).
 [workspace.dependencies]
 frizbee = { version = "=0.13.0", features = ["safe_read"] }
+# PNG reading and writing for the tray icon's golden image tests only, never
+# shipped (T19; Plan record dependency record).
+png = "=0.18.1"
 proptest = "1.12.0"
 schemars = "=0.8.22"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -49,3 +54,13 @@ upper_case_acronyms = "warn"
 # are configured in clippy.toml.
 min_ident_chars = "warn"
 disallowed_names = "warn"
+
+# The tray icon's tests draw every size from 8 to 256 many times over, which
+# takes over a minute unoptimised; optimised, a few seconds. Only these two
+# crates are optimised in development builds, so debugging elsewhere is
+# unchanged.
+[profile.dev.package.tfii-tray-icon]
+opt-level = 3
+
+[profile.dev.package.tfii-drawn-panel-ffi]
+opt-level = 3

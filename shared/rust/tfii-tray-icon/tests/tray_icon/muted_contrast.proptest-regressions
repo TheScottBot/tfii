@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 03b926be6927ce67f53bc8c85d78887c8b63581e98feb849cc1afa440055e9ab # shrinks to panel_fill = ThemeColour { red: 107, green: 8, blue: 209 }, primary_text = ThemeColour { red: 0, green: 57, blue: 172 }

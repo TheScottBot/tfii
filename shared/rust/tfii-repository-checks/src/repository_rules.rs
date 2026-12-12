@@ -5,6 +5,8 @@
 pub const UNSAFE_ALLOWED_PATH_PREFIXES: &[&str] = &[
     "products/provider-macos-windows/",
     "products/provider-win32-windows/",
+    // The C ABI over the drawn panel renderer and the tray icon (section 3, WD21).
+    "shared/rust/tfii-drawn-panel-ffi/",
 ];
 
 /// Crates that must stay pure (section 3): they may depend only on the crates
@@ -16,6 +18,7 @@ pub const UNSAFE_ALLOWED_PATH_PREFIXES: &[&str] = &[
 pub const PURE_CRATES_AND_ALLOWED_DEPENDENCIES: &[(&str, &[&str])] = &[
     ("tfiid-registry", &["tfii-protocol"]),
     ("tfiid-search", &["tfii-protocol", "frizbee"]),
+    ("tfii-tray-icon", &[]),
 ];
 
 /// Vendored third party paths, exempt from the typography rules by explicit

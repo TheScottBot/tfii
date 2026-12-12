@@ -57,6 +57,7 @@ Provisional, so revised in place, with each change recorded (datum 0.11).
 | 13 | 10 December 2026 | Windows decisions WD15 to WD19 opened, Windows Plan reading and experiments 9 to 14 added, findings WF17 to WF20 added, and Appendix A rows added; each blocks only the Windows phases | Windows has not been read or tried; the author's Windows machine is where the experiments run |
 | 13 | 10 December 2026 | Experiment 5's Chrome and Edge parts move to the Windows machine as experiment 14; WE1 runs CI on macOS and Windows runners | Author decision: Chrome and Edge are installed only on the author's Windows machine |
 | 14 | 10 December 2026 | The TypeScript project, its strict mode and its lint move from WE1 to WE8 (WE1, WE8) | No TypeScript exists before the extension, so the project would check nothing until then. Author decision |
+| 19 | 12 December 2026 | Each panel app shows a tray icon (the menu bar on macOS, the notification area on Windows): an interrobang drawn at run time in the theme's colours on a dark rounded tile, as Thyme and Punchline draw theirs, with a menu for searching, status, panel style, theme, login start and quitting (section 13, WE9, WE12) | The author asked for a tray icon matching Thyme and Punchline; it also gives the panel a discoverable, keyboard reachable way in besides the trigger. Author decision |
 | 18 | 12 December 2026 | A second, drawn panel joins the native one on both platforms as an opt in experiment: one shared pure Rust renderer draws the Thyme styled panel into a pixel buffer, as Thyme draws its clock, and a thin presenter in each panel app shows it. Native stays the default; the losing style is retired after a review (sections 3 and 13, WD21, WE14, WE15) | Spike S2 (Plan record): the drawn panel was fast and small (about 1 MB, 4.3 ms per keystroke, 0% idle CPU) and testable with golden images, but needs text shaping, font fallback, input and accessibility built by hand. The author wants to compare the two styles in daily use on both platforms before keeping one. Author decision |
 | 17 | 12 December 2026 | A clash warning is shown once, when the trigger is first set or changed, not on every start; the double tap interval is configurable from 100 to 1000 milliseconds; trigger text is at most 64 bytes, and a Shift only chord on a character key is refused (section 13, WE9) | The default trigger matches the clash table's optional Siri double Command entry, so every start would warn even with that shortcut off. Author decision |
 | 16 | 12 December 2026 | Native panels kept on both platforms (WD3 reaffirmed, WD17 resolved); the panel's look follows the author's Thyme scheme as the default theme, and users may choose or write themes, defined once in a shared theme format (sections 13 and 15, WE9, WE12) | Spike S1 (Plan record): one Rust panel in egui or Slint behaved correctly but needed platform code anyway, fell short of native VoiceOver support, and cost 130 to 170 times the binary size. Author decisions |
@@ -156,7 +157,8 @@ shared/rust/tfii-protocol/       Rust types generated from the schema, plus the 
 shared/rust/tfii-client/         the Rust client library: connect, hello, call, subscribe
 shared/rust/tfii-swift-codegen/  the generator of strict Swift Codable types from the schema (WD5)
 shared/rust/tfii-drawn-panel/    the drawn panel's pure renderer and model: theme, layout, text and pixels; no platform code (WD21)
-shared/rust/tfii-drawn-panel-ffi/ the C ABI over the renderer, linked into both panel apps (WD21)
+shared/rust/tfii-drawn-panel-ffi/ the C ABI over the renderer and the tray icon, linked into both panel apps (WD21)
+shared/rust/tfii-tray-icon/      the tray icon drawn into a pixel buffer from the theme; pure
 shared/theme/                    the theme format and the built in themes, read by every panel
 products/tfiid/                  the daemon
   crates/registry/               store, identity, lifecycle, associator, change feed; pure
@@ -418,6 +420,24 @@ The primary interface: a lightweight, keyboard driven search panel. It introduce
 - **MUST:** a failed focus is shown in the panel with the provider's reason, not swallowed.
 - **MUST:** it uses native components on each platform: Swift and AppKit on macOS (WD3), C# and WinUI 3 on Windows (WD17). Both panels are consumers of the same protocol and the same theme format, and follow every rule in this section.
 
+### Tray icon
+
+Each panel app shows an icon in the menu bar on macOS and the notification area on Windows, as the author's Thyme and Punchline do, in the same style.
+
+- **MUST:** the icon is an interrobang (‽) on a rounded square tile: the tile filled with the theme's panel colour, edged with the theme's outline colour, and the interrobang in the theme's primary text colour. With the Thyme theme that is a near black violet tile, a violet outline and a neon violet interrobang, matching Thyme's and Punchline's icons. The tile's corner radius is 22% of the icon's size and its outline one sixteenth of it, at least one pixel, as theirs are.
+- **MUST:** the interrobang is drawn as shapes, not as a character from a font: a question mark's hook and stem with an exclamation mark's bar through the stem, sharing one dot. Its strokes are snapped to whole pixels so it stays sharp at 16 pixels.
+- **MUST:** the icon is drawn at run time by `shared/rust/tfii-tray-icon`, a pure crate with no platform code, into a pixel buffer at the size the system asks for, from 8 to 256 pixels, and redrawn when the theme, the display scale or the daemon's state changes. No icon file is shipped. On macOS the image is not a template, so the theme's colours are kept. With the System theme, the icon is a template image drawn in the system's own menu bar colours instead.
+- **MUST:** when the daemon cannot be reached, or a provider reports itself degraded, the icon is drawn muted, as Punchline's is when it cannot act, and the menu says why. It is never only the colour that tells the user (datum 0.16): the menu's status line and the icon's accessible description say it too.
+- **MUST:** clicking the icon opens its menu:
+  - a status line: the daemon connected or not, and each provider's state;
+  - Search, which summons the panel, showing the configured trigger;
+  - Panel style, native or drawn (WD21);
+  - Theme, listing the built in and user themes;
+  - Start at login;
+  - Quit, which quits the panel app only, never the daemon.
+- **MUST:** the icon and menu are reachable by keyboard and screen reader: on macOS through VoiceOver and the menu bar's keyboard navigation, on Windows through Win+B and arrow keys, as Thyme documents. The icon's accessible description is "The fuck is it?" with the status.
+- **MUST:** configuration may hide the icon (`show_in_tray`, true by default), because the trigger is the main way in. Hiding it never hides a failure: one the panel would show is still shown when summoned.
+
 ### The drawn panel (experiment, WD21)
 
 Beside the native panel, each panel app offers a drawn panel: the same panel drawn by tfii itself into a pixel buffer, as the author's Thyme clock draws itself, so it looks the same on both platforms. It exists so the author can compare the two styles in daily use; one is retired afterwards (WD21).
@@ -657,7 +677,9 @@ Each phase carries the datum's five headings.
   - token contrast checks for every text size, in every built in theme
   - theme files: both built in themes parse; an unknown, missing or malformed token is refused, naming it, and the last good theme stays; a user theme below contrast is applied with a warning naming the pair and ratio
   - increased contrast and reduced transparency turn the glow off
-- **Done when:** green, plus an author gate: the author summons with a double tap of Right Command, then with a configured key chord, searches and focuses entirely by keyboard, then repeats with VoiceOver, judges the Thyme theme against Thyme itself, and switches to System and to a theme of their own.
+  - tray icon: golden images at 16, 18, 22, 32 and 44 pixels for each built in theme, active and muted; any size outside 8 to 256 refused; a planted change of one colour token seen to fail
+  - tray menu: each item does what it says against a client double; the daemon unreachable mutes the icon and states why in the status line and the accessible description
+- **Done when:** green, plus an author gate: the author judges the tray icon beside Thyme's and Punchline's, opens its menu by mouse and by keyboard, and summons with a double tap of Right Command, then with a configured key chord, searches and focuses entirely by keyboard, then repeats with VoiceOver, judges the Thyme theme against Thyme itself, and switches to System and to a theme of their own.
 
 ### WE10: packaging, signing and documents
 
@@ -699,7 +721,8 @@ Each phase carries the datum's five headings.
   - the same view model, detector, configuration, clash table and theme tests as WE9, against the Windows clash table and reading the same theme files
   - automated accessibility checks through UI Automation
   - token contrast checks for every text size
-- **Done when:** green, plus an author gate: the author summons with the Windows default trigger and with a configured chord, searches and focuses entirely by keyboard, then repeats with Narrator, and judges the look.
+  - the tray icon's golden images from WE9 pass unchanged on Windows, and the notification area icon shows exactly the renderer's pixels
+- **Done when:** green, plus an author gate: the author reaches the tray menu with Win+B and the arrow keys, and summons with the Windows default trigger and with a configured chord, searches and focuses entirely by keyboard, then repeats with Narrator, and judges the look.
 
 ### WE13: Windows packaging and documents
 

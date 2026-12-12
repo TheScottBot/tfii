@@ -8,7 +8,7 @@ Applies: Engineering datum version 2, 20 September 2026
 Optional modules applied: Module B. Several products implement one contract (the tfii protocol) and share code: the daemon, the macOS window provider, the command line interface, the search panel, and the browser bridge. Module A is not applied, because Rust is memory safe; the project instead confines `unsafe` to the platform crates and forbids it everywhere else (section 3).
 Implementation log: `IMPLEMENTATION_LOG.md`
 Deviation records: `IMPLEMENTATION_DEVIATIONS.md`, one per product directory and one under `shared/`
-Identifiers: rules WR1 to WR15, phases WE1 to WE15, decisions WD1 to WD21, findings WF1 onward
+Identifiers: rules WR1 to WR15, phases WE1 to WE15, decisions WD1 to WD22, findings WF1 onward
 
 **The fuck is it? finds things that are already open. It does not open new things.**
 
@@ -57,6 +57,7 @@ Provisional, so revised in place, with each change recorded (datum 0.11).
 | 13 | 10 December 2026 | Windows decisions WD15 to WD19 opened, Windows Plan reading and experiments 9 to 14 added, findings WF17 to WF20 added, and Appendix A rows added; each blocks only the Windows phases | Windows has not been read or tried; the author's Windows machine is where the experiments run |
 | 13 | 10 December 2026 | Experiment 5's Chrome and Edge parts move to the Windows machine as experiment 14; WE1 runs CI on macOS and Windows runners | Author decision: Chrome and Edge are installed only on the author's Windows machine |
 | 14 | 10 December 2026 | The TypeScript project, its strict mode and its lint move from WE1 to WE8 (WE1, WE8) | No TypeScript exists before the extension, so the project would check nothing until then. Author decision |
+| 21 | 12 December 2026 | An accessibility tab source is evaluated beside the extension bridge: experiments 16 and 17 read each browser's tab strip through the Accessibility API and UI Automation, which tfii already has or needs no permission for, and decision WD22 chooses the extension, the accessibility source, or both. On Windows, Edge is the browser in daily use and comes first; Chrome and Firefox are used occasionally (section 10, WE8, experiments 14, 16 and 17) | The author asked for a way to find tabs without further permissions; a managed work machine may also refuse the extension. Author statement on Windows browsers |
 | 20 | 12 December 2026 | Each panel app answers the link `tfii://summon`, which summons the panel as the trigger does, and the command line gains `tfii summon`, which opens that link, so a macro pad such as The Front Buttons, a script or a shortcut can summon the panel (sections 12 and 13, WE6, WE9, WE12) | The author wants a key on The Front Buttons that opens the panel. Author decision |
 | 19 | 12 December 2026 | Each panel app shows a tray icon (the menu bar on macOS, the notification area on Windows): an interrobang drawn at run time in the theme's colours on a dark rounded tile, as Thyme and Punchline draw theirs, with a menu for searching, status, panel style, theme, login start and quitting (section 13, WE9, WE12) | The author asked for a tray icon matching Thyme and Punchline; it also gives the panel a discoverable, keyboard reachable way in besides the trigger. Author decision |
 | 18 | 12 December 2026 | A second, drawn panel joins the native one on both platforms as an opt in experiment: one shared pure Rust renderer draws the Thyme styled panel into a pixel buffer, as Thyme draws its clock, and a thin presenter in each panel app shows it. Native stays the default; the losing style is retired after a review (sections 3 and 13, WD21, WE14, WE15) | Spike S2 (Plan record): the drawn panel was fast and small (about 1 MB, 4.3 ms per keystroke, 0% idle CPU) and testable with golden images, but needs text shaping, font fallback, input and accessibility built by hand. The author wants to compare the two styles in daily use on both platforms before keeping one. Author decision |
@@ -357,6 +358,15 @@ Provisional until the Windows Plan reading and experiments 9 and 10. Every claim
 - **MUST:** the native host sends the browser's process id as an anchor (the host's parent process), so the associator can link tabs to the window provider's browser windows when the match is unambiguous.
 - **MUST:** URLs are searchable metadata, subject to exclusion rules in configuration (for example, never index tabs whose host matches a banking domain).
 
+### The accessibility tab source (under evaluation, WD22)
+
+- **Status:** the extension bridge above remains the planned source of tabs. A second source, reading each browser's tab strip through the Accessibility API on macOS and UI Automation on Windows, is evaluated by experiments 16 and 17, and WD22 chooses between them.
+- **Why:** it asks for nothing new. On macOS tfii already holds the Accessibility permission for window titles, raising and the double tap; on Windows UI Automation needs no permission. It installs nothing into the browser, so it still works if a managed machine refuses extensions or native messaging hosts (WF21).
+- **Expected limits, to be measured:** titles only, with a URL for at most the active tab; change notifications that may need polling; private windows that may not be told apart; a cost in the browser if reading its tree switches on its full accessibility mode; and a tree whose shape can change between browser versions.
+- **MUST, if adopted:** it is a provider through the same contract as every other (section 11), so search and the panel are unchanged. It never reads page content. It excludes private windows, and if it cannot tell a private window apart it reports nothing from that browser rather than risk indexing one, and says so in its degraded status. It focuses a tab by the accessibility press action on the tab and raising its window, never by synthesised clicks or keystrokes.
+
+**Browsers in use.** On the author's Mac, Firefox. On the author's Windows machine, Edge is the browser in daily use; Chrome and Firefox are used from time to time. Edge is therefore the first browser for every Windows experiment and gate, and Chrome and Firefox follow.
+
 Safari is outside this specification's delivery (WD10, section 20).
 
 ## 11. Protocol and transport
@@ -512,6 +522,7 @@ Asked in the datum's five part form during Plan. Recommendations are labelled as
 | WD16 | Windows window enumeration | Win32 window enumeration with event hooks; UI Automation | Win32 enumeration and event hooks, with UI Automation only where Win32 gives too little. Choose after experiment 9 | WE11 |
 | WD17 | Windows panel technology | C# and WinUI 3 consuming generated C# types; Rust with the `windows` crate and native controls | **Resolved (revision 16):** C# and WinUI 3, by analogy with WD3: native components and first class Narrator support, with the protocol types generated by a C# generator beside `tfii-swift-codegen`. Author decision after spike S1; the Windows Plan reading and experiments may still raise findings against it | WE12 |
 | WD18 | Windows default summon trigger | A double tap of a modifier that exists on Windows keyboards; a chord | Open, leaning to a chord. Right Command does not exist on Windows keyboards, Right Alt is AltGr on many layouts, and JetBrains binds double Control and double Shift on Windows too (WF19, WF20). A double tap needs a low level keyboard hook, which endpoint security on a managed machine may report as a keylogger; a chord needs only the system hot key API (WF21). Choose after experiments 12 and 15 | WE12 |
+| WD22 | Browser tab source | The extension bridge; the accessibility tab source; both, with the accessibility source used where the extension is absent or refused | **Open:** the extension bridge stays planned. Choose after experiments 5, 14, 15, 16 and 17, on coverage, private window exclusion, cost in the browser and fragility; the author decides | WE8 |
 | WD21 | Panel style | Keep the native panel; keep the drawn panel; keep both | **Open until the retirement review:** both are built, native the default and drawn an opt in experiment (revision 18). The review is held when the author has used both styles daily on both platforms; the author chooses, and the other style, its code and its tests are removed. If the drawn panel is kept, its accessibility reaches full parity with the native panel's and section 13's native rule is rewritten before the native panel is removed | WE14, WE15 |
 | WD20 | Windows code signing | Sign every Windows executable with a certificate the work machine trusts; leave them unsigned | Open. Application control or SmartScreen on a managed machine may refuse unsigned executables, and The Front Buttons' certificate is a self signed macOS identity. Choose after experiment 15; tfii never asks for a policy exception on the author's behalf | WE13 |
 | WD19 | Windows login start and supervision | A per user scheduled task with a logon trigger and restart on failure; the user's Run registry key; the daemon supervising | A per user scheduled task for the daemon and for each owned provider, mirroring the LaunchAgents and needing no administrator rights. Choose after experiment 13 | WE13 |
@@ -548,10 +559,12 @@ Produces `docs/evaluation/ACTUAL_CONTRACT_EVALUATION.md`, under `shared/` and in
 11. Create a named pipe restricted to the user, connect as the user, and confirm another user's process is refused; read the client's user from its process token (WD15).
 12. Install a low level keyboard hook with no elevation, and double tap each candidate modifier over a dozen common applications, an elevated application and the sign in prompt. Register a chord with the system hot key API, including one another application already holds, and record what registration reports. Record detection, anything that acts on each double tap (the Windows clash table), and a comfortable interval (WD18, WF19, WF20).
 13. Create a per user scheduled task with a logon trigger and restart on failure, without administrator rights; kill its process and record the restart (WD19).
-14. Load the extension in Chrome, Edge and Firefox on Windows with the native host registered under the user's registry keys, and record tab events, focus behaviour, and whether focusing a tab brings the browser to the front.
+14. Load the extension in Edge first, then Chrome and Firefox, on Windows with the native host registered under the user's registry keys, and record tab events, focus behaviour, and whether focusing a tab brings the browser to the front.
 15. Run first, before the others: record the work machine's policies that bear on tfii, by reading them rather than by trying to get round them. Whether an unsigned executable runs from the user's own folders (application control, SmartScreen); whether the browsers allow an extension that is not from their stores, and a native messaging host registered per user (the browsers' extension and native messaging policies); whether a per user scheduled task and a low level keyboard hook are allowed; and what endpoint security reports for each. Nothing in this experiment changes a policy or asks for an exception (WF21, WD20).
+16. On the Mac, with Firefox and only the Accessibility permission tfii already holds, read the tab strip of every window: on the current Space, another Space, full screen and minimised. Record which tabs and titles are exposed, whether the active tab's URL is, whether a private window can be told apart, which change notifications arrive for a tab added, retitled, moved and closed, and whether pressing a tab element selects it and the window can then be raised. Measure Firefox's CPU and memory with and without the tree being read, at 10 and 100 tabs (WD22).
+17. On the Windows machine, after experiment 15, repeat experiment 16 through UI Automation with no elevation: Edge first, then Chrome and Firefox. Also record whether reading the tree turns on the Chromium browsers' full accessibility mode, its cost at 10 and 100 tabs, which UI Automation events arrive, and whether the machine's endpoint security reports anything (WD22, WF21).
 
-**Exit:** the datum's Plan exit, with the open decisions answered or explicitly open. The Windows experiments block only the phases that name them (WE5's Windows transport, WE8's Windows manifests, WE11, WE12, WE13); every other phase may proceed. Experiment 15 comes first on the Windows machine, because a policy it finds can change every other Windows experiment.
+**Exit:** the datum's Plan exit, with the open decisions answered or explicitly open. The Windows experiments block only the phases that name them (WE5's Windows transport, WE8's Windows manifests and WD22's Windows evidence, WE11, WE12, WE13); every other phase may proceed. Experiment 15 comes first on the Windows machine, because a policy it finds can change every other Windows experiment.
 
 ## 18. Execute
 
@@ -665,12 +678,12 @@ Each phase carries the datum's five headings.
 
 - **Work:** the TypeScript project, with strict mode and lint and warnings as errors, joining CI; the extension (TypeScript, using generated types); the native host on both platforms, manifests for each supported browser on each platform, private window exclusion, URL exclusion rules, and the process id anchor (WD14).
 - **Excluded:** Safari; page content.
-- **Assumptions to verify:** experiment 5; on Windows, experiments 14 and 15.
+- **Assumptions to verify:** experiments 5 and 16; on Windows, experiments 15, 14 and 17. WD22 is decided before WE8 starts, and WE8's work follows it: the extension, the accessibility source, or both.
 - **Tests first:**
   - the native host passes the provider contract suite
   - extension logic is tested against a fake browser API for tab added, retitled, moved and closed, and for private window exclusion
   - the host refuses to start for any other extension id
-- **Done when:** green, plus an author gate: tabs from Firefox on the Mac, and from Chrome, Edge and Firefox on the Windows machine, are found and focused by search, and a private window's tabs are absent.
+- **Done when:** green, plus an author gate: tabs from Firefox on the Mac, and from Edge on the Windows machine, then Chrome and Firefox there when installed, are found and focused by search, and a private window's tabs are absent.
 
 ### WE9: search panel
 
@@ -887,7 +900,8 @@ The status of every provider, including degraded reasons, is visible through the
 | Windows: default summon trigger, clash table and interval | WD18, experiment 12 | No |
 | Windows: per user scheduled task restarts a killed process without administrator rights | Experiment 13 | No |
 | Windows work machine: which of unsigned executables, store free extensions, per user native messaging hosts, scheduled tasks and low level keyboard hooks its policies allow, and what endpoint security reports | Experiment 15 | No |
-| Native messaging host registration on Windows for Chrome, Edge and Firefox | Plan reading, experiment 14 | No |
+| Native messaging host registration on Windows for Edge, Chrome and Firefox | Plan reading, experiment 14 | No |
+| What each browser's tab strip exposes through the Accessibility API and UI Automation, private window detection, change notifications, and the cost in the browser | Experiments 16 and 17, WD22 | No |
 | Minimum Windows version | WD11 | No |
 | Crate, generator and toolchain versions | Plan, datum 0.13 | No |
 | Reference implementations exist at the exact paths in the datum | Plan | No |

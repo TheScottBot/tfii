@@ -35,7 +35,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T5 | WE5: IPC server, client library, contract suite | T1 | dev-T5, test-T5 | Test failed (3 findings, 8 suggestions); fixing |
 | T6 | WE6: command line interface | T5 | | Waiting |
 | T7 | WE7: macOS window provider | T5 | | Waiting |
-| T8 | WE8: browser bridge | T5 | | Waiting on T5; TypeScript packages approved; Windows parts need experiments 15 and 14 |
+| T8 | WE8: browser bridge | T5 | | Waiting on T5 and WD22 (experiments 5, 16; on Windows 15, 14, 17); TypeScript packages approved |
 | T9 | WE9: rest of the macOS panel; includes bundling shared/theme as a resource with a test that every built in theme loads from the bundle, and vendoring JetBrains Mono from Thyme's third_party with SHA256SUMS, VENDORED_PATHS, a dependency record and a digest test | T3, T4, T5, T14 | | Waiting |
 | T10 | WE10: macOS packaging, signing and documents | T6 to T9 | | Waiting |
 | T11 | WE11: Windows window provider | T5, experiments 15, 9 and 10 | | Waiting: Windows machine |
@@ -206,3 +206,4 @@ Files: `shared/rust/tfii-tray-icon/` (new), `shared/rust/tfii-drawn-panel-ffi/` 
 - 2026-12-12, test-T19: testing
 - 2026-12-12, coordinator: the author approved T8's dependencies typescript 6.0.3, typescript-eslint 8.75.0, json-schema-to-typescript 16.0.0 and ajv 8.20.0, with Node's built in test runner and plain tsc preferred to further packages; the browser API types still need a record when T8 starts
 - 2026-12-12, coordinator: LICENSE added at the root, MIT (WD13)
+- 2026-12-12, coordinator: spec revision 21 adds experiments 16 and 17 and decision WD22 on an accessibility tab source; Edge is the first Windows browser. T8 waits on WD22

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/TheScottBot/tfii/shared/protocol/tfii-protocol.schema.json",
-  "description": "JSON-RPC 2.0, one message per line (WD4). The single source of every message and type (section 3). Provisional until frozen at WE5. Bounds are Appendix A values, provisional until the author confirms them.",
+  "description": "JSON-RPC 2.0, one message per line (WD4). The single source of every message and type (section 3). Provisional until frozen at WE5. Bounds are Appendix A values, accepted by the author on 12 December 2026.",
   "x-tfii-protocol-version": {
     "major": 0,
     "minor": 1

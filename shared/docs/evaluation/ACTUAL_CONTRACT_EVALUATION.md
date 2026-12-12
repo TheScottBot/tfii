@@ -767,8 +767,9 @@ clients need anyway. `typify` brings `syn`, `quote`, `proc-macro2`, `heck`,
 
 ### Bounds for the author (Appendix A)
 
-The schema holds these as provisional values. They need the author's
-confirmation before WE5 freezes the schema.
+Accepted by the author on 12 December 2026, in the words "Accept those sizes".
+The schema holds these values; the schema itself stays provisional until WE5
+freezes it.
 
 | Value | Proposed | Why |
 |---|---|---|

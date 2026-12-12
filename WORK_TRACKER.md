@@ -25,29 +25,29 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 
 | Item | Work | Depends on | Owner | Status |
 |---|---|---|---|---|
-| T1 | WE3: registry | WE2 | | Ready |
-| T2 | WE4: search | WE2 | | Ready |
-| T3 | Swift protocol types from `tfii-swift-codegen` (D1, part of WE9) | WE2 | | Blocked: B1 |
+| T1 | WE3: registry | WE2 | dev-T1 | In development |
+| T2 | WE4: search | WE2 | dev-T2 | In development |
+| T3 | Swift protocol types from `tfii-swift-codegen` (D1, part of WE9) | WE2 | dev-T3 | In development; Swift tests wait on B1 |
 | T4 | Panel core: double tap detector and trigger parsing (part of WE9) | | | Blocked: B1 |
 | T5 | WE5: IPC server, client library, contract suite | T1 | | Waiting |
 | T6 | WE6: command line interface | T5 | | Waiting |
 | T7 | WE7: macOS window provider | T5 | | Waiting |
-| T8 | WE8: browser bridge | T5 | | Waiting; TypeScript packages need approval; Windows parts need experiment 14 |
+| T8 | WE8: browser bridge | T5 | | Waiting; TypeScript packages need approval; Windows parts need experiments 15 and 14 |
 | T9 | WE9: rest of the macOS panel | T3, T4, T5 | | Waiting |
 | T10 | WE10: macOS packaging, signing and documents | T6 to T9 | | Waiting |
-| T11 | WE11: Windows window provider | T5, experiments 9 and 10 | | Waiting: Windows machine |
-| T12 | WE12: Windows panel | T5, WD17, WD18, experiment 12 | | Waiting: Windows machine |
-| T13 | WE13: Windows packaging | T11, T12, WD19, experiment 13 | | Waiting: Windows machine |
-| C1 | WE1: CI green on a pushed branch | | coordinator | Blocked: B2 |
-| C2 | WE2: author confirms the bounds | | coordinator | Blocked: B3 |
+| T11 | WE11: Windows window provider | T5, experiments 15, 9 and 10 | | Waiting: Windows machine |
+| T12 | WE12: Windows panel | T5, WD17, WD18, experiments 15 and 12 | | Waiting: Windows machine |
+| T13 | WE13: Windows packaging | T11, T12, WD19, WD20, experiments 15 and 13 | | Waiting: Windows machine |
+| C1 | WE1: CI green on a pushed branch | | coordinator | CI running |
+| C2 | WE2: author confirms the bounds | | coordinator | Complete, 12 December 2026 |
 
 ## Blockers
 
 | Blocker | Blocks | Needs |
 |---|---|---|
-| B1 | T3, T4 | Swift tests cannot build with the Command Line Tools alone: swift-testing lacks its macro plugin and XCTest is absent. Full Xcode, or approval of executable check targets instead of a test framework |
-| B2 | C1 | Approval to push, so CI runs |
-| B3 | C2 | The author's confirmation of the proposed bounds (Plan record, section 11) |
+| B1 | T3 (Swift tests only), T4 | Swift tests cannot build with the Command Line Tools alone: swift-testing lacks its macro plugin and XCTest is absent. The author is installing Xcode (12 December 2026) |
+| B2 | C1 | Resolved 12 December 2026: push after each verified batch |
+| B3 | C2 | Resolved 12 December 2026: the author accepted the proposed bounds |
 
 ## Items
 
@@ -55,14 +55,20 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 
 Files: `products/tfiid/crates/registry/` only.
 
+- 2026-12-12, dev-T1: claimed
+
 ### T2: WE4 search
 
 Files: `products/tfiid/crates/search/` only.
+
+- 2026-12-12, dev-T2: claimed
 
 ### T3: Swift protocol types
 
 Files: `shared/rust/tfii-swift-codegen/`, `products/tfii-panel/Sources/TfiiProtocol/`,
 `products/tfii-panel/Tests/TfiiProtocolTests/`.
+
+- 2026-12-12, dev-T3: claimed
 
 ### T4: Panel core
 

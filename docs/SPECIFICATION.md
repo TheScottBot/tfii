@@ -769,8 +769,8 @@ The status of every provider, including degraded reasons, is visible through the
 
 | Value | Source needed | Verified |
 |---|---|---|
-| Field bounds: id, title, kind, metadata count and lengths, icon bytes, anchors | WE2, author | No |
-| Maximum message size | WE2 | No |
+| Field bounds: id, title, kind, metadata count and lengths, icon bytes, anchors | WE2, author | Yes: the values in `shared/protocol/tfii-protocol.schema.json`, accepted by the author on 12 December 2026 |
+| Maximum message size | WE2 | Yes: 4 MiB, accepted by the author on 12 December 2026 |
 | Maximum concurrent sessions per provider id | WE5, author | No |
 | Focus timeout | Experiment 2, WE5 | No |
 | Search latency target (GUIDANCE starting point: 95th percentile under 20 milliseconds at 5,000 Things) | Experiment 6 | No |

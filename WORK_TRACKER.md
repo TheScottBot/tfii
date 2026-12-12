@@ -27,8 +27,11 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 |---|---|---|---|---|
 | T1 | WE3: registry | WE2 | dev-T1, test-T1 | Complete, 12 December 2026; commit waits on T2 (shared schema batch) |
 | T2 | WE4: search | WE2 | dev-T2, test-T2 | Fixed; re-testing |
-| T3 | Swift protocol types from `tfii-swift-codegen` (D1, part of WE9) | WE2 | dev-T3, test-T3 | Dev complete; Swift tests to be seen failing, then testing |
-| T4 | Panel core: double tap detector and trigger parsing (part of WE9) | | | Ready |
+| T3 | Swift protocol types from `tfii-swift-codegen` (D1, part of WE9) | WE2 | dev-T3, test-T3 | Test failed (7 findings); fixing |
+| T4 | Panel core: double tap detector and trigger parsing (part of WE9) | | dev-T4, test-T4 | Test failed (4 findings); fixing |
+| T14 | Panel themes: shared theme format, Thyme and System themes, Swift loader and contrast checks (section 13, part of WE9) | | dev-T14, test-T14 | Dev complete; testing |
+| T15 | Trunk based git hooks: commit message, pre-commit and pre-push checks, plus the same message check in CI | | dev-T15, test-T15 | Dev complete; testing |
+| T16 | Rust codec strictness: refuse what the schema forbids, by round trip equality (found by the T3 parity test) | WE2 | dev-T16 | In development |
 | T5 | WE5: IPC server, client library, contract suite | T1 | | Waiting |
 | T6 | WE6: command line interface | T5 | | Waiting |
 | T7 | WE7: macOS window provider | T5 | | Waiting |
@@ -42,6 +45,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | C2 | WE2: author confirms the bounds | | coordinator | Complete, 12 December 2026 |
 | C3 | Schema: optional `display_name` on KindDeclaration, and RefusalReason `invalid_query` (author approved 12 December 2026); regenerate Rust and Swift; registry fixture gains `display_name: None` | T1 testing done | coordinator, dev-T1 | Schema changed and regenerated; registry fixture line with dev-T1 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
+| S2 | Spike: a panel drawn into a pixel buffer, as Thyme draws, against S1's numbers | | spike-S2 | In development |
 
 ## Blockers
 
@@ -84,6 +88,7 @@ Files: `products/tfiid/crates/search/` only.
 - 2026-12-12, test-T2: retesting after the fixes
 - 2026-12-12, test-T2: test failed, 1 finding (minor, against the crate docs): a parent cycle of exactly 65 Things (`MAX_PARENT_DEPTH` + 1) refuses the build, while 66 or more are cut and reported, but the docs say any cycle longer than the depth bound is cut. Failing: `rework_probes::cycles_just_past_the_depth_bound_are_cut_and_reported_alike`. The first four findings are fixed and their probes pass. Suite 48 passed; independent 45 passed, 1 failed, 2 ignored; strict clippy, fmt, repository checks and jscpd clean; benchmark p95 1.07 ms, adversarial p95 4.14 ms at 5,000 Things; fuzz 1,002,638 runs in 121 s, no faults
 - 2026-12-12, dev-T2: fixed, cycle depth order: the depth check now runs before the cycle check, so a cycle of 64 is refused and cycles of 65 and 66 are cut and reported, covered by a new test seen to fail first. `cargo test -p tfiid-search` 95 passed, 3 ignored, including the probe; strict clippy, fmt, naming, unsafe allowlist, typography and jscpd clean; fuzz 604,884 runs in 61 s, no faults
+- 2026-12-12, test-T2: test complete, all 5 findings fixed and their probes pass. Suite 49 passed, 1 ignored; independent 48 passed, 2 ignored (latency probe, normalisation suggestion); cycle and depth boundary probed at 63 to 66 and with tails off cycles of 3, 64 and 65; strict clippy, fmt, repository checks and jscpd clean; benchmark p95 0.93 ms, adversarial p95 3.92 ms at 5,000 Things; fuzz 1,440,616 runs in 121 s, no faults
 
 ### T3: Swift protocol types
 
@@ -92,13 +97,42 @@ Files: `shared/rust/tfii-swift-codegen/`, `products/tfii-panel/Sources/TfiiProto
 
 - 2026-12-12, dev-T3: claimed
 - 2026-12-12, dev-T3: blocked, Swift tests written, waiting on Xcode (B1). Green: `cargo test -p tfii-swift-codegen` (20), clippy with `-D warnings`, `cargo fmt --check`, `swift build -Xswiftc -warnings-as-errors`, `swift format lint --strict`, regeneration identical. Coordinator to add the GENERATED_FILES and `.jscpd.json` entries for `products/tfii-panel/Sources/TfiiProtocol/Generated.swift`
+- 2026-12-12, test-T3: testing
+- 2026-12-12, test-T3: test failed, 9 findings (7 against the spec or D1, 2 suggestions). The developer's 18 tests were seen to fail on planted defects (unknown key accepted everywhere, length, range and list count checks dropped, `timed_out` raw value changed, Response mis-routed, jsonrpc constant unchecked, nil written as null), but a nested unknown key (ThingDetails) and a raw value no example uses survived them. Against Rust (`tfii_protocol::codec::decode_line`, 1,470 lines compared) Swift accepts what Rust refuses: (1) lines in UTF-16 or UTF-32, which pass the UTF-8 check and are decoded by JSONDecoder; (2) a UTF-8 byte order mark; (3) text that is not JSON: trailing commas, and malformed values under a repeated key; (4) repeated keys, first kept, second never checked; (5) integers written `1.0`, `1e2`, `0e0` or `-0`; (6) numbers that are not whole, `1.0000000000000001` read as 1; and, with Rust, (7) null for every optional field, which the schema does not allow (58 lines). Suggestions: (8) not-JSON defects inside a value are reported as -32602 rather than -32700; (9) the gaps the plants found, now covered. Failing: `IndependentFindingTests` (8 tests). Passing: `IndependentRustParityTests` (11, about 230 lines agreeing with Rust), `IndependentProbeTests` (12: unknown key in all 176 example objects, bounds, raw values and methods against the schema, encoding), each seen to fail on the plants. Swift output: 242 re-encoded lines all decode in Rust, no nulls but an error's id, jsonrpc always 2.0. Green: `swift build -Xswiftc -warnings-as-errors`, `swift format lint --strict` on T3's files, codegen tests (20), strict clippy, fmt, regeneration identical, repository checks; jscpd clean for T3. Outside T3, for the coordinator: the Rust codec accepts unknown keys in unit alternatives and Focusability, an integer tag, `params: []` and an error without an id, all of which Swift refuses
 
 ### T4: Panel core
 
 Files: `products/tfii-panel/Sources/TfiiPanelCore/`,
 `products/tfii-panel/Tests/TfiiPanelCoreTests/`.
 
+- 2026-12-12, dev-T4: claimed
+- 2026-12-12, dev-T4: dev complete, 55 `TfiiPanelCoreTests` tests green (35 failed against never acting stubs, the 16 detector negatives against an over eager stub, the rest against planted violations; all 55 seen failing). `swift build -Xswiftc -warnings-as-errors` green in the package; tests and `swift format lint --strict --recursive Package.swift Sources Tests` green in a scratch copy without `Theme*` files, because T14's in progress `Theme*Tests.swift` do not compile yet. Coordinator: the default trigger warns of the optional Siri double Command (spec as written); interval bound 100 to 1000 ms needs recording in Plan
+- 2026-12-12, test-T4: testing
+- 2026-12-12, test-T4: test failed, 4 findings, all against the datum; every WE9 detector, parsing and clash claim holds against section 13 (`IndependentPanelCoreProbeTests`, 33 probes, 88 `TfiiPanelCoreTests` run in a scratch copy without `Theme*`, 2 assertions failing in `testFindingTheKelvinSignIsNotTheLetterK`). (1) 0.10: U+212A Kelvin sign lowercases to k, so `option+\u{212A}` and `command+bac\u{212A}slash` are accepted as option+k and command+backslash; (2) 0.10: the 64 byte trigger bound, like the 100 to 1000 ms interval range, is not in Plan's bounds table or Appendix A; (3) 0.15: `DoubleTapIntervalRefusal` has no reason category; (4) 0.7: refusal explanations rewrite the grammar (`double`, `left-`, `right-`, `+`, `option+space`) instead of deriving it from the tables, `SummonTriggerRefusal.swift` lines 47 to 78. Suggestions to the coordinator in the report
+
 ### S1: Rust panel spike
 
 - 2026-12-12, spike-S1: claimed
 - 2026-12-12, spike-S1: dev complete, both Slint and egui (eframe) reach a Spotlight-style non-activating key panel above full-screen apps on macOS with about 70 lines of objc2 each, but cost 9.7 to 12.3 MB, 43 to 46 MB and 190 to 330 ms against a 73 KB, 19 MB, 150 ms AppKit baseline, and VoiceOver parity needs workarounds; recommend keeping native panels (WD3, WD17), egui as the Rust fallback
+
+### T14: Panel themes
+
+Files: `shared/theme/` (new), `products/tfii-panel/Sources/TfiiPanelCore/Theme*.swift`, `products/tfii-panel/Tests/TfiiPanelCoreTests/Theme*Tests.swift`.
+
+- 2026-12-12, dev-T14: claimed
+- 2026-12-12, dev-T14: dev complete, `swift test --filter Theme` 70 passed (seen failing first against compile only stubs); full `swift test` 125 passed; `swift build -Xswiftc -warnings-as-errors` clean; `swift format lint --strict` clean for the theme files (the package wide lint reports only `Tests/TfiiProtocolTests/Independent*Tests.swift`, not this item's). Needs from coordinator: a `Themes` symlink and `resources` entry in `Package.swift`, the JetBrains Mono bundling with its record, and Plan record text (see report)
+- 2026-12-12, test-T14: testing
+
+### T15: Git hooks
+
+Files: `.githooks/` (new), `shared/rust/tfii-repository-checks/src/commit_message.rs` (new) and its wiring in `main.rs` and `lib.rs`.
+
+- 2026-12-12, dev-T15: claimed
+- 2026-12-12, dev-T15: dev complete, `cargo test -p tfii-repository-checks` 71 passed (29 new, 20 seen failing against a stub first); strict clippy, fmt, typography and naming clean; hooks exercised in a scratch clone: commit-msg refused a bad title, a missing scope, a missing body, an unknown type, a long title and three attribution lines, and accepted good ones; pre-commit refused a staged en dash, also with `git commit -a` and with a named path, and ignored unstaged and untracked bad files; pre-push refused a feature branch, main to another branch, deleting main and a bad message, allowed a tag, and passed a good push with clippy, workspace tests, swift build and swift test. Needs from coordinator: CI step, WE1 line, `git config core.hooksPath .githooks`
+- 2026-12-12, test-T15: testing
+
+### T16: Rust codec strictness
+
+Files: `shared/rust/tfii-protocol/src/codec.rs`, its tests and fuzz target, `shared/protocol/README.md`.
+
+- 2026-12-12, dev-T16: claimed

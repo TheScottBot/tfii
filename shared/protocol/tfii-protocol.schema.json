@@ -233,6 +233,10 @@
         },
         "continuity": {
           "$ref": "#/$defs/Continuity"
+        },
+        "display_name": {
+          "$ref": "#/$defs/DisplayName",
+          "description": "How people see the kind in context lines, for example Browser tab. Absent means search shows the kind's last dotted part."
         }
       }
     },
@@ -959,6 +963,7 @@
         "provider_not_enabled",
         "too_many_sessions",
         "not_found",
+        "invalid_query",
         "oversized",
         "internal_error"
       ],
@@ -1637,6 +1642,20 @@
           "$ref": "#/$defs/FeedChange"
         }
       }
+    },
+    "AliasName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "A name an alias rule gives a Thing. Aliases are applied in the daemon and do not travel on the wire yet; the bound lives here so the registry and search share it."
+    },
+    "AliasNameList": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "$ref": "#/$defs/AliasName"
+      },
+      "description": "The alias names one Thing holds."
     }
   }
 }

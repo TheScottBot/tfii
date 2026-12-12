@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c1a0712239e2cdfb5f0bd22ac7ee819ba69e17fca487dbf689b0914d6df26707 # shrinks to steps = [Open { provider: 0 }, Open { provider: 0 }, Open { provider: 0 }, Changes { slot: 2, reports: [Some(Report { local: 1, kind: 0, parent: Some(0), frame: None, title: 0 }), Some(Report { local: 0, kind: 0, parent: None, frame: None, title: 0 })], removals: [] }, Open { provider: 0 }, End { slot: 2 }]
+cc 450cbf168925a185354a24e9333d921683482246d46a2d1e3489da0170aff884 # shrinks to steps = [Open { provider: 0 }, Open { provider: 1 }, Changes { slot: 5, reports: [Some(Report { local: 7, kind: 0, parent: None, frame: None, title: 0 })], removals: [] }, Changes { slot: 1, reports: [Some(Report { local: 3, kind: 0, parent: None, frame: None, title: 0 })], removals: [] }, Open { provider: 0 }, Part { slot: 4, part: 0, last: false, reports: [Report { local: 6, kind: 0, parent: None, frame: None, title: 0 }, Report { local: 4, kind: 0, parent: None, frame: None, title: 0 }] }, Open { provider: 0 }, Part { slot: 5, part: 0, last: false, reports: [Report { local: 1, kind: 0, parent: None, frame: None, title: 0 }, Report { local: 2, kind: 0, parent: None, frame: None, title: 0 }, Report { local: 0, kind: 0, parent: None, frame: None, title: 0 }] }]

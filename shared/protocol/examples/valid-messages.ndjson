@@ -1,5 +1,5 @@
 {"jsonrpc":"2.0","id":1,"method":"hello","params":{"role":"consumer","protocol":{"major":0,"minor":1},"client_name":"tfii"}}
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"role":"provider","protocol":{"major":0,"minor":1},"provider_id":"browser-bridge","display_name":"Browser bridge","instance_label":"Firefox","kinds":[{"kind":"browser.tab","continuity":"session"},{"kind":"browser.window","continuity":"session"}],"can_focus":true}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"role":"provider","protocol":{"major":0,"minor":1},"provider_id":"browser-bridge","display_name":"Browser bridge","instance_label":"Firefox","kinds":[{"kind":"browser.tab","continuity":"session","display_name":"Browser tab"},{"kind":"browser.window","continuity":"session"}],"can_focus":true}}
 {"jsonrpc":"2.0","id":2,"method":"things.list","params":{"limit":100}}
 {"jsonrpc":"2.0","id":3,"method":"things.list","params":{"limit":100,"cursor":"page-2"}}
 {"jsonrpc":"2.0","id":4,"method":"things.search","params":{"query":"stopbath kind:browser.tab","limit":20}}

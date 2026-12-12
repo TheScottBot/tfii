@@ -30,7 +30,7 @@ publish = false
 
 # Versions are those recorded in the shared Plan record (datum 0.13).
 [workspace.dependencies]
-frizbee = "=0.13.0"
+frizbee = { version = "=0.13.0", features = ["safe_read"] }
 proptest = "1.12.0"
 schemars = "=0.8.22"
 serde = { version = "1.0.230", features = ["derive"] }

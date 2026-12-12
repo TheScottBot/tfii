@@ -836,3 +836,98 @@ freezes it.
 - The generated file is listed both in the drift check and in `.jscpd.json`,
   which `jscpd` reads on its own. The drift check fails unless the two lists
   match, so the second copy cannot drift.
+
+## 12. WE3: registry (12 December 2026)
+
+Built by one development agent and tested by a separate test agent, which
+wrote its own suite in `tests/independent/`. Three rounds of findings, each
+fixed by the development agent and verified by the test agent:
+
+| Round | Finding | Fix |
+|---|---|---|
+| 1 | A session at its Thing bound lost Things when a snapshot replaced them, because new Things were refused before absent ones were removed (section 5) | The bound applies to the set the snapshot leaves behind |
+| 2 | Restarting a snapshot again and again grew a session without bound (datum 0.10) | A session never holds more than twice its bound; a newcomer during a snapshot first evicts a Thing the snapshot has not reported |
+| 2 | Removing a parent and its child in one mutation published the parent's removal first, so a subscriber held a child naming a missing parent | Removals are published deepest first, by the tree before the mutation |
+| 3 | An eviction was neither reported nor counted (datum 0.15) | `RefusalCategory::EvictedAtBound`, reported in the outcome and counted |
+
+Two suggestions from round 1 were adopted: within one report a parent is
+published before any child that names it, and a window title alone never
+associates two Things, because titles such as Untitled repeat across
+applications; a window number or bounds must agree.
+
+### Findings
+
+- The id encoding is length prefixed and unescaped. Under the accepted bounds
+  the longest Thing id is 407 characters, inside the 512 bound, so refusing an
+  id that does not fit is unreachable today; a test derives the figure from
+  the generated types, so a change to either bound is caught.
+- Random string property tests did not catch a naive joined encoding; only a
+  targeted property did. Random properties alone are weak evidence of
+  injectivity.
+- WD7 needs a direction to collapse: the Thing with more children is kept, as
+  the browser's window holds its tabs, and a tie is declined, so both stay
+  visible. This is a registry decision.
+- Aliases are not part of the protocol's Thing, so consumers see them only
+  through search.
+- The alias bounds were held separately by the registry and search with
+  different values. The author accepted one set on 12 December 2026: alias
+  names of 1 to 64 characters and at most 32 per Thing, both in the schema as
+  `AliasName` and `AliasNameList`; 256 rules and 8 conditions per rule, held
+  by the registry because only configuration uses them.
+- The Rust generator now emits a type alias for every bounded definition, so a
+  bound used by no message still has a name both crates can share.
+- Left to WE5: adopting a durable id when its holder ends, the sequence
+  exhausted case, the hello's `can_focus`, the session end reason, and a list
+  of every refusal category for counting.
+
+## 13. WE4: search (12 December 2026)
+
+Built and tested by separate agents, as WE3. Two rounds of findings:
+
+| Round | Finding | Fix |
+|---|---|---|
+| 1 | A collapsed generic Thing's aliases and metadata were dropped, so its alias found nothing (section 7, WD7) | Every matchable field of the generic counts for the richer Thing |
+| 1 | Two generics collapsed into one richer Thing made results depend on input order | Refused as an ambiguous association |
+| 1 | One Thing with too many aliases refused the whole index (WR10) | Aliases arrive as `AliasNameList`; a per Thing fault is reported, never fatal to the index |
+| 1 | A single letter closure parameter (datum 0.5) | Renamed |
+| 2 | A parent cycle of exactly 65 was refused while the docs said it is cut | The depth check runs first |
+
+### Findings
+
+- `frizbee` 0.13.0 reads past the end of short strings in its NEON prefilter
+  on purpose, staying within one page, unless its `safe_read` feature is on.
+  The first fuzz run crashed under AddressSanitizer on the input `*`. Rust
+  treats the over read as undefined behaviour, so the workspace enables
+  `safe_read`. It costs about 10 to 20 percent at the median and nothing
+  against the target.
+- Experiment 6's best field weighting cannot meet D2 by weights alone; a
+  ranking tier, own title matches above parent only matches, guarantees it.
+- With case ignored, `frizbee` gives its exact match bonus only when case also
+  matches.
+- Section 7's Browser tab label cannot be derived from a namespaced kind.
+  `KindDeclaration` gained an optional `display_name`, and `RefusalReason`
+  gained `invalid_query`, both approved by the author.
+- Latency at 5,000 Things in release: median about 0.35 ms, p95 0.9 to 2.7 ms
+  over several runs, against 20 ms; the slowest adversarial queries, 16 single
+  letter terms, stay under 6 ms. The query grammar fuzz target ran over a
+  million inputs without a fault.
+- Known limitations, documented in the crate: invisible characters in queries,
+  context lines cut by character rather than grapheme, direction characters
+  passed through, and no Unicode normalisation.
+
+### Dependency record update (datum 0.13): `frizbee`
+
+`frizbee` =0.13.0 now with the `safe_read` feature, which adds no crate. The
+fuzz crate enables the same feature.
+
+## 14. Spike S1: one Rust panel (12 December 2026)
+
+A throwaway summon panel was built in egui 0.38 and Slint 1.19, each with
+AccessKit, outside the repository. Both behaved as a summon panel on macOS:
+the frontmost application stayed frontmost while the panel took keys, the
+panel showed above a full screen application, and focus returned on dismissal.
+Each needed about 70 lines of objc2 that re-classes winit's window as an
+`NSPanel` at run time. Rows reached VoiceOver as static text rather than table
+rows, and Slint cannot express the combobox pattern. The binaries were 9.7 and
+12.3 MB against 73 KB for a minimal AppKit panel, with about twice the memory.
+The author kept native panels (WD3, WD17; specification revision 16).

@@ -1,0 +1,6 @@
+# Tool state lives under the directory that uses it and is never tracked
+# (datum Part 3).
+/target/
+/corpus/
+/artifacts/
+/coverage/

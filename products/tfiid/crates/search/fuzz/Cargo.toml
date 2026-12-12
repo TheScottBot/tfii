@@ -1,0 +1,32 @@
+# The query grammar's fuzz target (datum 0.10, decision D5). cargo-fuzz needs a
+# nightly toolchain, so this crate is its own workspace, built only by the
+# nightly job:
+#     cargo +nightly fuzz run --fuzz-dir products/tfiid/crates/search/fuzz parse_query
+[package]
+name = "tfiid-search-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+# Not a new dependency: the search crate's own frizbee, named here only to turn
+# on safe_read. Without it frizbee deliberately reads past the end of a short
+# haystack when the read stays within one page, which AddressSanitizer reports
+# as a heap buffer overflow, hiding any fault of the search crate's own.
+frizbee = { version = "=0.13.0", features = ["safe_read"] }
+libfuzzer-sys = "=0.4.13"
+tfii-protocol = { path = "../../../../../shared/rust/tfii-protocol" }
+tfiid-search = { path = ".." }
+
+[[bin]]
+name = "parse_query"
+path = "fuzz_targets/parse_query.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]

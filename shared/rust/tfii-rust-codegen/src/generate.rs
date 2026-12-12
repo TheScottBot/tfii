@@ -18,8 +18,17 @@ pub fn generate_rust(schema: &Value) -> Result<String, String> {
         .and_then(Value::as_object)
         .ok_or("the schema has no $defs")?;
     let mut settings = typify::TypeSpaceSettings::default();
+    let mut bounded_aliases = String::new();
     for (name, definition) in definitions {
         if let Some(bounded_type) = bounded_type_for(definition) {
+            let description = definition
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("A bounded value from the schema.");
+            let _ = writeln!(
+                bounded_aliases,
+                "/// {description}\npub type {name} = {bounded_type};"
+            );
             settings.with_replacement(name, bounded_type, std::iter::empty());
         }
     }
@@ -33,6 +42,7 @@ pub fn generate_rust(schema: &Value) -> Result<String, String> {
         .to_stream()
         .map_err(|typify_error| format!("typify cannot write the types: {typify_error}"))?;
     let mut generated = types.to_string();
+    generated.push_str(&bounded_aliases);
     generated.push_str(&constants(schema, definitions)?);
     Ok(generated)
 }
@@ -197,6 +207,19 @@ mod tests {
         );
         assert!(
             generated.contains("crate::bounded::BoundedVec<Flag,2>"),
+            "{generated}"
+        );
+    }
+
+    #[test]
+    fn every_bounded_definition_is_named_by_a_type_alias() {
+        let generated = generated_without_spaces();
+        assert!(
+            generated.contains("pubtypeFlags=crate::bounded::BoundedVec<Flag,2>;"),
+            "{generated}"
+        );
+        assert!(
+            generated.contains("pubtypeOffset=crate::bounded::BoundedInteger<{-5},5>;"),
             "{generated}"
         );
     }

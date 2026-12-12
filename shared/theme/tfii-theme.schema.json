@@ -1,0 +1,292 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/TheScottBot/tfii/shared/theme/tfii-theme.schema.json",
+  "title": "tfii panel theme",
+  "description": "The one definition of the theme format's names and bounds; shared/theme/README.md says what each token means. A theme file is UTF-8 with no byte order mark. x-tfii-max-file-bytes is the largest theme file a panel reads, checked before parsing, since a schema cannot state a file size. format_version is read before anything else, so a file of another version is refused as such whatever else it holds.",
+  "x-tfii-max-file-bytes": 16384,
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format_version",
+    "name",
+    "tokens"
+  ],
+  "properties": {
+    "format_version": {
+      "const": 1
+    },
+    "name": {
+      "$ref": "#/$defs/visible_text",
+      "maxLength": 64
+    },
+    "tokens": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "panel_fill",
+        "primary_text",
+        "secondary_text",
+        "dim_text",
+        "divider_colour",
+        "selection_fill",
+        "selection_text",
+        "outline_colour",
+        "outline_width",
+        "glow_colour",
+        "glow_passes",
+        "glow_radius",
+        "glow_strength",
+        "corner_radius",
+        "font_family",
+        "query_font_size",
+        "title_font_size",
+        "detail_font_size",
+        "divider_width",
+        "panel_width",
+        "padding_horizontal",
+        "padding_vertical",
+        "query_to_divider",
+        "divider_to_list",
+        "row_pitch",
+        "title_to_context_baseline",
+        "icon_size",
+        "icon_to_text",
+        "selection_inset",
+        "selection_corner_radius",
+        "visible_rows"
+      ],
+      "properties": {
+        "panel_fill": {
+          "$ref": "#/$defs/colour"
+        },
+        "primary_text": {
+          "$ref": "#/$defs/colour"
+        },
+        "secondary_text": {
+          "$ref": "#/$defs/colour"
+        },
+        "dim_text": {
+          "$ref": "#/$defs/colour"
+        },
+        "divider_colour": {
+          "$ref": "#/$defs/colour"
+        },
+        "selection_fill": {
+          "$ref": "#/$defs/colour"
+        },
+        "selection_text": {
+          "$ref": "#/$defs/colour"
+        },
+        "outline_colour": {
+          "$ref": "#/$defs/colour"
+        },
+        "outline_width": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 8
+            },
+            {
+              "const": "system"
+            }
+          ]
+        },
+        "glow_colour": {
+          "$ref": "#/$defs/colour"
+        },
+        "glow_passes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "glow_radius": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "glow_strength": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "corner_radius": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 48
+            },
+            {
+              "const": "system"
+            }
+          ]
+        },
+        "font_family": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/visible_text",
+              "maxLength": 128,
+              "not": {
+                "const": "system"
+              }
+            },
+            {
+              "const": "system"
+            }
+          ]
+        },
+        "query_font_size": {
+          "$ref": "#/$defs/font_size"
+        },
+        "title_font_size": {
+          "$ref": "#/$defs/font_size"
+        },
+        "detail_font_size": {
+          "$ref": "#/$defs/font_size"
+        },
+        "divider_width": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 4
+        },
+        "panel_width": {
+          "type": "number",
+          "minimum": 320,
+          "maximum": 1600
+        },
+        "padding_horizontal": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "padding_vertical": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "query_to_divider": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "divider_to_list": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "row_pitch": {
+          "type": "number",
+          "minimum": 12,
+          "maximum": 160
+        },
+        "title_to_context_baseline": {
+          "type": "number",
+          "minimum": 6,
+          "maximum": 80
+        },
+        "icon_size": {
+          "type": "number",
+          "minimum": 8,
+          "maximum": 64
+        },
+        "icon_to_text": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "selection_inset": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "selection_corner_radius": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "visible_rows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      }
+    },
+    "notes": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/token_name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/visible_text",
+        "maxLength": 256
+      }
+    }
+  },
+  "$defs": {
+    "token_name": {
+      "enum": [
+        "panel_fill",
+        "primary_text",
+        "secondary_text",
+        "dim_text",
+        "divider_colour",
+        "selection_fill",
+        "selection_text",
+        "outline_colour",
+        "outline_width",
+        "glow_colour",
+        "glow_passes",
+        "glow_radius",
+        "glow_strength",
+        "corner_radius",
+        "font_family",
+        "query_font_size",
+        "title_font_size",
+        "detail_font_size",
+        "divider_width",
+        "panel_width",
+        "padding_horizontal",
+        "padding_vertical",
+        "query_to_divider",
+        "divider_to_list",
+        "row_pitch",
+        "title_to_context_baseline",
+        "icon_size",
+        "icon_to_text",
+        "selection_inset",
+        "selection_corner_radius",
+        "visible_rows"
+      ]
+    },
+    "visible_text": {
+      "description": "Text a person reads in a menu: at least one scalar that is not a space, and none that is a control, format character or line or paragraph separator (general categories Cc, Cf, Zl and Zp), nor an invisible filler, selector or blank of another category. Scalars beyond the basic plane are written as themselves, so a validator must read the pattern in Unicode mode, as ECMA-262's u flag does. Lengths count Unicode scalars.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u034f\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u115f-\\u1160\\u17b4-\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u2800\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb\ud804\udcbd\ud804\udccd\ud80d\udc30-\ud80d\udc5f\ud82f\udca0-\ud82f\udca3\ud834\udd73-\ud834\udd7a\udb40\udc00-\udb43\udfff]*[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u034f\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u115f-\\u1160\\u17b4-\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u2800\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb\ud804\udcbd\ud804\udccd\ud80d\udc30-\ud80d\udc5f\ud82f\udca0-\ud82f\udca3\ud834\udd73-\ud834\udd7a\udb40\udc00-\udb43\udfff\\u0020\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000][^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u034f\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u115f-\\u1160\\u17b4-\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u2800\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb\ud804\udcbd\ud804\udccd\ud80d\udc30-\ud80d\udc5f\ud82f\udca0-\ud82f\udca3\ud834\udd73-\ud834\udd7a\udb40\udc00-\udb43\udfff]*$"
+    },
+    "colour": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        {
+          "const": "system"
+        }
+      ]
+    },
+    "font_size": {
+      "oneOf": [
+        {
+          "type": "number",
+          "minimum": 6,
+          "maximum": 72
+        },
+        {
+          "const": "system"
+        }
+      ]
+    }
+  }
+}

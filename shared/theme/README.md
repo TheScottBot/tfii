@@ -1,0 +1,211 @@
+# The tfii panel theme format
+
+A theme is the set of named design tokens that gives the search panel its look
+(specification section 13). Both panels read the same files: the macOS panel in
+Swift and the Windows panel in C#, each with its standard JSON reader, so no
+colour or size is written in either panel's code.
+
+- `tfii-theme.schema.json` is the one definition of every name and bound.
+- `thyme.json` is the default theme, Thyme, from the author's Thyme clock.
+- `system.json` is the System theme: the platform's own appearance, accent
+  colour and font.
+- `name-confusables.json` is the table of look alike letters the built in name
+  rule compares by.
+
+A user adds a theme as another file of this format in the configuration folder
+(section 15) and chooses it by its `name`.
+
+## File rules
+
+A panel applies these in this order, and refuses the file at the first one
+broken, naming the problem and the field, for example `tokens.dim_text`. The
+last good theme stays in use.
+
+1. Size. A file larger than the schema's `x-tfii-max-file-bytes` is refused.
+   A panel reads at most one byte past the bound, so an oversized file is
+   refused before it is copied, and a file that cannot be read is refused as
+   unreadable. A panel reads regular files only, following links: a FIFO, a
+   device or a folder is refused as unreadable, and the file is opened
+   without waiting, so a FIFO with nothing writing to it cannot hold the read.
+2. Encoding. A theme file is UTF-8 with no byte order mark. UTF-16, UTF-32, a
+   byte order mark of any kind, and bytes that are not valid UTF-8 are
+   refused, whatever the platform's JSON reader would accept.
+3. Version. `format_version` is read before anything else: a file whose
+   version is not `1` is refused as an unsupported version, whatever else it
+   holds, so a later version is always counted as one. A file that writes
+   `format_version` twice, in any order and either way of writing the name, is
+   refused as a duplicate before the version is read, since it gives no one
+   version.
+4. Duplicates. A name appears once in its object; a duplicate is refused
+   rather than resolved, because JSON readers disagree on which copy wins.
+   Names are written plainly: a name written with an escape is no name of the
+   format.
+5. Fields. Every object is closed: an unknown name is refused, at every level.
+   Every required name must be present.
+6. Values. Every value has a bound in the schema, and a value outside it, or of
+   the wrong type, is refused.
+
+A refusal names the field and the rule it breaks, never a value from the file.
+
+| Field | Required | Value |
+|---|---|---|
+| `format_version` | yes | `1` |
+| `name` | yes | Visible text a user chooses the theme by |
+| `tokens` | yes | Every token below, each exactly once |
+| `notes` | no | A short note per token, saying where its value came from; keys must be token names |
+
+A user theme may not take a built in theme's name, `Thyme` or `System`; a name
+that looks like one is refused as a built in name. Names compare by their
+confusable skeletons, after Unicode Technical Standard 39: spaces anywhere in
+the name are removed, the name is put in Unicode normalisation form NFKD,
+which folds full width, mathematical and other variant letters, combining
+accents are removed, and each letter that looks like another is replaced by
+the letter it looks like, before and after lowercasing.
+
+What is caught is exactly this: the look alikes UTS 39 gives for the letters
+of the built in names' skeletons, the letters NFKD folds to those, and six
+small capitals UTS 39 leaves unmapped (U+1D1B, U+029C, U+1D0D, U+1D07,
+U+0280 and U+0274), with the letters UTS 39 maps to them. A look alike
+outside UTS 39 and these additions is not caught.
+
+`name-confusables.json` holds that table: each scalar and its final letters,
+so one pass of the table is enough. It was generated once from ICU 78.1's UTS
+39 skeletons for Unicode 17.0.0; the file records the source and the
+additions. The table is compiled into each panel and never read at run time;
+it holds at most 512 rows, a bound a test enforces, and a test keeps the
+macOS panel's copy equal to the file. The Windows panel must compile the same
+file in the same way and apply the same steps in the same order.
+
+The built in files themselves are read by the format's rules alone.
+
+## Values
+
+- A colour is `#rrggbb`, six hexadecimal digits, either case. Colours are
+  opaque: there is no alpha, so a contrast ratio is exact and an outline is
+  always solid.
+- A size is a number in design units: one unit is one point on macOS and one
+  device independent pixel on Windows, both one pixel at 100 percent scale.
+- A whole number may be written `3` or `3.0`, and nothing with a fraction.
+- Visible text, used for the name, the font family and each note, is one rule
+  in the schema's `$defs/visible_text`: it holds at least one scalar that is
+  not a space, and none that is a control (general category Cc), a format
+  character (Cf, which takes in the bidirectional marks, embeddings,
+  overrides and isolates, zero widths, tags and U+FEFF), or a line or
+  paragraph separator (Zl, Zp), by Unicode 17's tables. Nor may it hold the
+  invisible characters of other categories: the combining grapheme joiner,
+  the Hangul and half width fillers, the Khmer inherent vowels, the variation
+  selectors, the Braille blank U+2800, and the whole of the tags and variation
+  selectors supplement, the Egyptian format controls, the shorthand format
+  controls and the musical formatting controls. Such characters make a name
+  read differently from what it holds. This is a stated limit: refusing
+  every format character also refuses text that needs one, such as a word
+  written with the zero width non joiner U+200C, an emoji sequence joined
+  with U+200D, or an emoji written with the variation selector U+FE0F. Such
+  a name must be written without them. The pattern writes scalars beyond the
+  basic plane as themselves, so a validator reads it in Unicode mode. Lengths
+  count Unicode scalars.
+- A token whose schema allows it may be `system`, meaning the platform's own
+  value: its colour, font, size or panel geometry for the system's current
+  appearance. A panel resolves `system` at run time and resolves it again when
+  the system appearance changes. Glow and layout tokens never take `system`,
+  because no platform draws a glow or lays out this panel.
+
+## Tokens
+
+| Token | Value | Use |
+|---|---|---|
+| `panel_fill` | colour | The panel background |
+| `primary_text` | colour | The query as typed, and each result's title |
+| `secondary_text` | colour | Each result's context line: its application and parents |
+| `dim_text` | colour | The query placeholder, kind labels and the result count |
+| `divider_colour` | colour | The rule between the query and the results |
+| `selection_fill` | colour | The selected row's background |
+| `selection_text` | colour | Every piece of text in the selected row |
+| `outline_colour` | colour | The panel's edge |
+| `outline_width` | size | The edge's width; it is always drawn |
+| `glow_colour` | colour | The glow's colour |
+| `glow_passes` | whole number | How many box blurs spread the glow |
+| `glow_radius` | size | Each box blur's radius |
+| `glow_strength` | number from 0 to 1 | The glow's peak alpha; 0 draws no glow |
+| `corner_radius` | size | The panel's corner radius |
+| `font_family` | font family name | The one typeface for every line |
+| `query_font_size` | size | The query line |
+| `title_font_size` | size | Each result's title |
+| `detail_font_size` | size | Context lines, kind labels and the result count |
+| `divider_width` | size | The divider's thickness |
+| `panel_width` | size | The panel's width, outline centre line to centre line |
+| `padding_horizontal` | size | From the panel's edge to the query and the rows' text, left and right |
+| `padding_vertical` | size | From the panel's edge to the query above and the last row below |
+| `query_to_divider` | size | From the query line's bottom to the divider |
+| `divider_to_list` | size | From the divider to the first row's top |
+| `row_pitch` | size | From one row's top to the next row's top |
+| `title_to_context_baseline` | size | From a row's title baseline to its context line baseline |
+| `icon_size` | size | The width and height of a row's kind icon |
+| `icon_to_text` | size | From a row's icon to its title and context line |
+| `selection_inset` | size | How far the selection fill reaches beyond a row's icon and text, on each side |
+| `selection_corner_radius` | size | The selection fill's corner radius |
+| `visible_rows` | whole number | How many rows show before the list scrolls |
+
+Every piece of text is drawn at regular weight. The panel's height follows from
+the layout: the vertical padding twice, the query line, `query_to_divider`,
+`divider_width`, `divider_to_list` and `visible_rows` times `row_pitch`.
+
+## The glow
+
+The glow is drawn as Thyme draws it, beneath the panel:
+
+1. Take the panel's shape: the rounded rectangle whose edge is the outline's
+   centre line, with `corner_radius`, as coverage 1 inside and 0 outside.
+2. Blur it by `glow_passes` box blurs. Each pass blurs the rows, then the
+   columns: every value becomes the mean of the 2 × `glow_radius` + 1 values
+   centred on it, with everything beyond the image counted as 0.
+3. The glow's alpha at each point is the blurred coverage times
+   `glow_strength`, painted in `glow_colour`.
+
+So `glow_strength` is the glow's peak alpha, reached where the blur leaves
+coverage at 1, deep inside the panel. At the panel's edge the blurred coverage
+is about one half, so just outside the edge the glow's alpha is about half of
+`glow_strength`: Thyme's peak alpha of 0.4 is about 0.2 there.
+
+Each pass spreads the glow by exactly `glow_radius`, so it reaches
+`glow_passes` × `glow_radius` beyond the edge, Thyme's 3 × 8, 24 units, and
+every pixel beyond is fully transparent. A panel keeps that margin around
+itself clear. At a scale factor s a panel blurs by the floor of
+`glow_radius` × s pixels, and at least one, so the glow never reaches further.
+
+## Contrast
+
+Every built in theme meets WCAG 2.x level AA. Thyme's colours are its own, and
+a test proves they pass. The System theme's colours are the platform's, known
+only at run time, so the panel checks them once it has resolved them, with the
+same pairs and requirements, and warns as it would for a user theme. A user
+theme that falls short is still applied, with one warning per pair naming both
+tokens and the ratio, because the user chose it.
+
+The check uses WCAG 2.x relative luminance and contrast ratio, and these pairs:
+
+| Foreground | Background | Drawn at | Requirement |
+|---|---|---|---|
+| `primary_text` | `panel_fill` | `query_font_size`, `title_font_size` | text |
+| `secondary_text` | `panel_fill` | `detail_font_size` | text |
+| `dim_text` | `panel_fill` | `query_font_size`, `detail_font_size` | text |
+| `selection_text` | `selection_fill` | `title_font_size`, `detail_font_size` | text |
+| `outline_colour` | `panel_fill` | | non text, 3:1 |
+| `divider_colour` | `panel_fill` | | non text, 3:1 |
+| `selection_fill` | `panel_fill` | | non text, 3:1 |
+
+A text pair needs 4.5:1, or 3:1 when every size it is drawn at is large text.
+Large text is 24 units or more, which is WCAG's 18 point at regular weight; a
+size of `system` the panel has not resolved counts as normal text, the
+stricter case.
+
+A pair with an unresolved `system` colour on either side is skipped and
+reported as skipped. A ratio in a warning is cut, never rounded, to two places.
+
+## Accessibility overrides
+
+When the system asks for increased contrast or for reduced transparency, the
+panel draws the effective theme: `glow_strength` is 0, so no glow is drawn,
+and the outline is drawn solid, at least one unit wide. A `system` outline
+width is left to the platform, which already widens its edges for increased
+contrast.

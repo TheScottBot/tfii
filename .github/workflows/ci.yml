@@ -58,9 +58,8 @@ jobs:
       - run: swift build -Xswiftc -warnings-as-errors
 
   # Datum 0.10 analysis needs a nightly toolchain in Rust (decision D5). The
-  # date is pinned so a run is reproducible; Miri covers the codec and grammar
-  # crates, whose tests arrive in WE2 and WE4. The short fuzz run is added in
-  # WE2 with the first fuzz target.
+  # date is pinned so a run is reproducible. Miri covers the codec and grammar
+  # crates; the fuzz run gives the codec one minute.
   nightly-analysis:
     runs-on: macos-latest
     env:
@@ -69,3 +68,5 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install "$NIGHTLY_TOOLCHAIN" --profile minimal --component miri
       - run: cargo "+$NIGHTLY_TOOLCHAIN" miri test -p tfii-protocol -p tfiid-search
+      - run: cargo install cargo-fuzz --locked --version 0.13.2
+      - run: cargo "+$NIGHTLY_TOOLCHAIN" fuzz run --fuzz-dir shared/rust/tfii-protocol/fuzz decode_line -- -max_total_time=60

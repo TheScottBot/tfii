@@ -199,5 +199,18 @@ fn check_generated_files(repository_root: &Path) -> Result<Vec<Violation>, Strin
             &regenerated,
         ));
     }
+    let configuration_path = generated_drift::DUPLICATE_CODE_CONFIGURATION;
+    let configuration_text = std::fs::read_to_string(repository_root.join(configuration_path))
+        .map_err(|read_error| format!("{configuration_path}: {read_error}"))?;
+    let configuration = serde_json::from_str(&configuration_text)
+        .map_err(|parse_error| format!("{configuration_path} is not JSON: {parse_error}"))?;
+    let generated_paths: Vec<&str> = generated_drift::GENERATED_FILES
+        .iter()
+        .map(|generated| generated.committed_path)
+        .collect();
+    violations.extend(generated_drift::check_duplicate_code_exclusions(
+        &configuration,
+        &generated_paths,
+    ));
     Ok(violations)
 }

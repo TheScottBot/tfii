@@ -1,0 +1,1642 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/TheScottBot/tfii/shared/protocol/tfii-protocol.schema.json",
+  "description": "JSON-RPC 2.0, one message per line (WD4). The single source of every message and type (section 3). Provisional until frozen at WE5. Bounds are Appendix A values, provisional until the author confirms them.",
+  "x-tfii-protocol-version": {
+    "major": 0,
+    "minor": 1
+  },
+  "x-tfii-max-message-bytes": 4194304,
+  "$defs": {
+    "RequestId": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "description": "A JSON-RPC request id. Only integers are used, so every language reads them exactly."
+    },
+    "Epoch": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "A provider session's epoch, unique among the sessions this daemon has accepted."
+    },
+    "VersionNumber": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535,
+      "description": "One part of a protocol version."
+    },
+    "ThingId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "An opaque Thing id: the provider id, the session epoch for session kinds, and the local id. Consumers never take it apart."
+    },
+    "LocalId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "A provider's own id for a Thing, meaningful within its session, or across sessions for durable kinds."
+    },
+    "ProviderId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "A provider's id, the same for every session of that provider."
+    },
+    "Kind": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "A namespaced kind declared by its provider, such as macos.window. The core never interprets it."
+    },
+    "Title": {
+      "type": "string",
+      "maxLength": 1024,
+      "description": "What the user sees and searches first."
+    },
+    "DisplayName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "A name shown to the user."
+    },
+    "InstanceLabel": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "A label for one provider session, such as Firefox. Display only; untrusted."
+    },
+    "BundleIdentifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "description": "An application's bundle identifier, or on Windows its executable name."
+    },
+    "MethodName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "A protocol method name."
+    },
+    "FilterField": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "description": "A field name the query grammar accepts as a filter."
+    },
+    "Detail": {
+      "type": "string",
+      "maxLength": 512,
+      "description": "A short human readable explanation. Never parsed."
+    },
+    "ClientName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "The name a consumer gives itself, for diagnostics."
+    },
+    "Query": {
+      "type": "string",
+      "maxLength": 512,
+      "description": "The user's raw search text. Only the daemon parses it."
+    },
+    "ContextLine": {
+      "type": "string",
+      "maxLength": 512,
+      "description": "The context line the daemon built for a result."
+    },
+    "Cursor": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "An opaque position in a listing."
+    },
+    "MetadataName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "The name of a metadata value, such as url or path."
+    },
+    "MetadataValue": {
+      "type": "string",
+      "maxLength": 4096,
+      "description": "A metadata value."
+    },
+    "SymbolName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "A system symbol name."
+    },
+    "ImageBase64": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 22000,
+      "description": "A PNG image of at most 16 KiB, in base64."
+    },
+    "ProcessId": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295,
+      "description": "An operating system process id."
+    },
+    "WindowNumber": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "description": "A platform window number or handle."
+    },
+    "Coordinate": {
+      "type": "integer",
+      "minimum": -1000000,
+      "maximum": 1000000,
+      "description": "A screen coordinate in points."
+    },
+    "Extent": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000,
+      "description": "A width or height in points."
+    },
+    "SearchLimit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "description": "The most results a search returns."
+    },
+    "ListLimit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000,
+      "description": "The most Things one list response holds."
+    },
+    "SnapshotPart": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9999,
+      "description": "The index of one part of a snapshot; part 0 starts a new snapshot."
+    },
+    "Sequence": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "description": "A change feed position, increasing by one per change."
+    },
+    "ErrorCode": {
+      "type": "integer",
+      "minimum": -32768,
+      "maximum": 32767,
+      "description": "A JSON-RPC error code."
+    },
+    "ProtocolVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "major",
+        "minor"
+      ],
+      "properties": {
+        "major": {
+          "$ref": "#/$defs/VersionNumber"
+        },
+        "minor": {
+          "$ref": "#/$defs/VersionNumber"
+        }
+      },
+      "description": "A protocol version. Peers with different majors cannot talk; with the same major they use the lower minor."
+    },
+    "Role": {
+      "enum": [
+        "consumer",
+        "provider"
+      ],
+      "description": "What a connection is for."
+    },
+    "Continuity": {
+      "enum": [
+        "session",
+        "durable"
+      ],
+      "description": "Whether a kind's local ids survive a provider restart."
+    },
+    "KindDeclaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "continuity"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "continuity": {
+          "$ref": "#/$defs/Continuity"
+        }
+      }
+    },
+    "Application": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundle_identifier",
+        "display_name"
+      ],
+      "properties": {
+        "bundle_identifier": {
+          "$ref": "#/$defs/BundleIdentifier"
+        },
+        "display_name": {
+          "$ref": "#/$defs/DisplayName"
+        }
+      },
+      "description": "The application that owns a Thing."
+    },
+    "MetadataEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "value",
+        "searchable"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/MetadataName"
+        },
+        "value": {
+          "$ref": "#/$defs/MetadataValue"
+        },
+        "searchable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "Icon": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source",
+            "bundle_identifier"
+          ],
+          "properties": {
+            "source": {
+              "const": "bundle"
+            },
+            "bundle_identifier": {
+              "$ref": "#/$defs/BundleIdentifier"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source",
+            "symbol_name"
+          ],
+          "properties": {
+            "source": {
+              "const": "symbol"
+            },
+            "symbol_name": {
+              "$ref": "#/$defs/SymbolName"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source",
+            "png_base64"
+          ],
+          "properties": {
+            "source": {
+              "const": "image"
+            },
+            "png_base64": {
+              "$ref": "#/$defs/ImageBase64"
+            }
+          }
+        }
+      ],
+      "description": "Where a consumer finds a Thing's icon."
+    },
+    "NotFocusableReason": {
+      "enum": [
+        "permission_missing",
+        "provider_degraded",
+        "unsupported",
+        "other"
+      ],
+      "description": "Why a Thing cannot be focused now."
+    },
+    "Focusability": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "const": "focusable"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason"
+          ],
+          "properties": {
+            "state": {
+              "const": "not_focusable"
+            },
+            "reason": {
+              "$ref": "#/$defs/NotFocusableReason"
+            }
+          }
+        }
+      ],
+      "description": "Whether the provider can focus a Thing right now."
+    },
+    "Bounds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "properties": {
+        "x": {
+          "$ref": "#/$defs/Coordinate"
+        },
+        "y": {
+          "$ref": "#/$defs/Coordinate"
+        },
+        "width": {
+          "$ref": "#/$defs/Extent"
+        },
+        "height": {
+          "$ref": "#/$defs/Extent"
+        }
+      }
+    },
+    "Anchors": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "process_id": {
+          "$ref": "#/$defs/ProcessId"
+        },
+        "window_number": {
+          "$ref": "#/$defs/WindowNumber"
+        },
+        "window_title": {
+          "$ref": "#/$defs/Title"
+        },
+        "bounds": {
+          "$ref": "#/$defs/Bounds"
+        }
+      },
+      "description": "Facts the associator may use to link a Thing with another provider's Thing."
+    },
+    "MetadataList": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "$ref": "#/$defs/MetadataEntry"
+      },
+      "description": "A Thing's metadata."
+    },
+    "ThingDetails": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "kind",
+        "application",
+        "focusable"
+      ],
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/Title"
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "application": {
+          "$ref": "#/$defs/Application"
+        },
+        "focusable": {
+          "$ref": "#/$defs/Focusability"
+        },
+        "metadata": {
+          "$ref": "#/$defs/MetadataList"
+        },
+        "icon": {
+          "$ref": "#/$defs/Icon"
+        },
+        "anchors": {
+          "$ref": "#/$defs/Anchors"
+        }
+      },
+      "description": "Everything a provider says about a Thing, shared by the provider's and the daemon's views of it."
+    },
+    "ProvidedThing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "local_id",
+        "details"
+      ],
+      "properties": {
+        "local_id": {
+          "$ref": "#/$defs/LocalId"
+        },
+        "parent_local_id": {
+          "$ref": "#/$defs/LocalId"
+        },
+        "details": {
+          "$ref": "#/$defs/ThingDetails"
+        }
+      },
+      "description": "A Thing as its provider reports it."
+    },
+    "Thing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "provider",
+        "details"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ThingId"
+        },
+        "provider": {
+          "$ref": "#/$defs/ProviderId"
+        },
+        "parent": {
+          "$ref": "#/$defs/ThingId"
+        },
+        "details": {
+          "$ref": "#/$defs/ThingDetails"
+        }
+      },
+      "description": "A Thing as the daemon hands it to consumers."
+    },
+    "ThingList": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/Thing"
+      },
+      "description": "Things in one message."
+    },
+    "ProvidedThingList": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/ProvidedThing"
+      },
+      "description": "A provider's Things in one message."
+    },
+    "DegradedReason": {
+      "enum": [
+        "permission_missing",
+        "api_unavailable",
+        "internal_error",
+        "other"
+      ],
+      "description": "Why a provider is degraded."
+    },
+    "ProviderStatus": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "const": "healthy"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason"
+          ],
+          "properties": {
+            "state": {
+              "const": "degraded"
+            },
+            "reason": {
+              "$ref": "#/$defs/DegradedReason"
+            },
+            "detail": {
+              "$ref": "#/$defs/Detail"
+            }
+          }
+        }
+      ],
+      "description": "A provider session's own report of its health."
+    },
+    "FocusFailure": {
+      "enum": [
+        "timed_out",
+        "application_not_activated",
+        "foreground_refused",
+        "elevated_target",
+        "permission_missing",
+        "provider_unavailable",
+        "other"
+      ],
+      "description": "Why a focus attempt failed."
+    },
+    "FocusOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "result"
+          ],
+          "properties": {
+            "result": {
+              "const": "focused"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "result"
+          ],
+          "properties": {
+            "result": {
+              "const": "not_found"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "result",
+            "reason"
+          ],
+          "properties": {
+            "result": {
+              "const": "failed"
+            },
+            "reason": {
+              "$ref": "#/$defs/FocusFailure"
+            },
+            "detail": {
+              "$ref": "#/$defs/Detail"
+            }
+          }
+        }
+      ],
+      "description": "The result of a focus, passed to the consumer exactly as the provider reported it."
+    },
+    "SearchResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "thing",
+        "context"
+      ],
+      "properties": {
+        "thing": {
+          "$ref": "#/$defs/Thing"
+        },
+        "context": {
+          "$ref": "#/$defs/ContextLine"
+        }
+      }
+    },
+    "SearchResultList": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/SearchResult"
+      },
+      "description": "Search results, best first."
+    },
+    "SessionSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "instance_label",
+        "status"
+      ],
+      "properties": {
+        "instance_label": {
+          "$ref": "#/$defs/InstanceLabel"
+        },
+        "status": {
+          "$ref": "#/$defs/ProviderStatus"
+        }
+      }
+    },
+    "SessionSummaryList": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/SessionSummary"
+      },
+      "description": "The live sessions of one provider id."
+    },
+    "ProviderSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider_id",
+        "display_name",
+        "sessions"
+      ],
+      "properties": {
+        "provider_id": {
+          "$ref": "#/$defs/ProviderId"
+        },
+        "display_name": {
+          "$ref": "#/$defs/DisplayName"
+        },
+        "sessions": {
+          "$ref": "#/$defs/SessionSummaryList"
+        }
+      }
+    },
+    "ProviderSummaryList": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/ProviderSummary"
+      },
+      "description": "Every provider id with a live session."
+    },
+    "KindDeclarationList": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/KindDeclaration"
+      },
+      "description": "Kinds offered."
+    },
+    "MethodNameList": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "$ref": "#/$defs/MethodName"
+      },
+      "description": "Methods a role may call."
+    },
+    "FilterFieldList": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/FilterField"
+      },
+      "description": "Filter fields the query grammar accepts."
+    },
+    "HelloParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "role",
+            "protocol",
+            "client_name"
+          ],
+          "properties": {
+            "role": {
+              "const": "consumer"
+            },
+            "protocol": {
+              "$ref": "#/$defs/ProtocolVersion"
+            },
+            "client_name": {
+              "$ref": "#/$defs/ClientName"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "role",
+            "protocol",
+            "provider_id",
+            "display_name",
+            "instance_label",
+            "kinds",
+            "can_focus"
+          ],
+          "properties": {
+            "role": {
+              "const": "provider"
+            },
+            "protocol": {
+              "$ref": "#/$defs/ProtocolVersion"
+            },
+            "provider_id": {
+              "$ref": "#/$defs/ProviderId"
+            },
+            "display_name": {
+              "$ref": "#/$defs/DisplayName"
+            },
+            "instance_label": {
+              "$ref": "#/$defs/InstanceLabel"
+            },
+            "kinds": {
+              "$ref": "#/$defs/KindDeclarationList"
+            },
+            "can_focus": {
+              "type": "boolean"
+            }
+          }
+        }
+      ],
+      "description": "The first message on every connection."
+    },
+    "SessionGrant": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "role"
+          ],
+          "properties": {
+            "role": {
+              "const": "consumer"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "role",
+            "epoch"
+          ],
+          "properties": {
+            "role": {
+              "const": "provider"
+            },
+            "epoch": {
+              "$ref": "#/$defs/Epoch"
+            }
+          }
+        }
+      ],
+      "description": "What the daemon granted the connection."
+    },
+    "ProviderChange": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "change",
+            "thing"
+          ],
+          "properties": {
+            "change": {
+              "const": "added"
+            },
+            "thing": {
+              "$ref": "#/$defs/ProvidedThing"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "change",
+            "thing"
+          ],
+          "properties": {
+            "change": {
+              "const": "changed"
+            },
+            "thing": {
+              "$ref": "#/$defs/ProvidedThing"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "change",
+            "local_id"
+          ],
+          "properties": {
+            "change": {
+              "const": "removed"
+            },
+            "local_id": {
+              "$ref": "#/$defs/LocalId"
+            }
+          }
+        }
+      ],
+      "description": "One change a provider reports."
+    },
+    "ProviderChangeList": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/ProviderChange"
+      },
+      "description": "Changes in one message."
+    },
+    "FeedChange": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "change",
+            "part",
+            "last",
+            "things"
+          ],
+          "properties": {
+            "change": {
+              "const": "snapshot"
+            },
+            "part": {
+              "$ref": "#/$defs/SnapshotPart"
+            },
+            "last": {
+              "type": "boolean"
+            },
+            "things": {
+              "$ref": "#/$defs/ThingList"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "change",
+            "thing"
+          ],
+          "properties": {
+            "change": {
+              "const": "added"
+            },
+            "thing": {
+              "$ref": "#/$defs/Thing"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "change",
+            "thing"
+          ],
+          "properties": {
+            "change": {
+              "const": "changed"
+            },
+            "thing": {
+              "$ref": "#/$defs/Thing"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "change",
+            "id"
+          ],
+          "properties": {
+            "change": {
+              "const": "removed"
+            },
+            "id": {
+              "$ref": "#/$defs/ThingId"
+            }
+          }
+        }
+      ],
+      "description": "One entry in a subscriber's change feed. A subscription starts with a snapshot, in parts."
+    },
+    "RefusalReason": {
+      "enum": [
+        "unsupported_version",
+        "hello_required",
+        "role_not_permitted",
+        "provider_not_enabled",
+        "too_many_sessions",
+        "not_found",
+        "oversized",
+        "internal_error"
+      ],
+      "description": "Why the daemon refused a request."
+    },
+    "ErrorData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/RefusalReason"
+        }
+      }
+    },
+    "ErrorObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "$ref": "#/$defs/Detail"
+        },
+        "data": {
+          "$ref": "#/$defs/ErrorData"
+        }
+      },
+      "description": "A JSON-RPC error."
+    },
+    "Request": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "hello"
+            },
+            "params": {
+              "$ref": "#/$defs/HelloParams"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "things.list"
+            },
+            "params": {
+              "$ref": "#/$defs/ThingsListParams"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "things.search"
+            },
+            "params": {
+              "$ref": "#/$defs/ThingsSearchParams"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "things.get"
+            },
+            "params": {
+              "$ref": "#/$defs/ThingsGetParams"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "things.focus"
+            },
+            "params": {
+              "$ref": "#/$defs/ThingsFocusParams"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "providers.list"
+            },
+            "params": {
+              "$ref": "#/$defs/EmptyParams"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "changes.subscribe"
+            },
+            "params": {
+              "$ref": "#/$defs/EmptyParams"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "provider.focus"
+            },
+            "params": {
+              "$ref": "#/$defs/ProviderFocusParams"
+            }
+          }
+        }
+      ],
+      "description": "A call that expects a response."
+    },
+    "Notification": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "provider.snapshot"
+            },
+            "params": {
+              "$ref": "#/$defs/ProviderSnapshotParams"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "provider.changes"
+            },
+            "params": {
+              "$ref": "#/$defs/ProviderChangesParams"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "provider.status"
+            },
+            "params": {
+              "$ref": "#/$defs/ProviderStatusParams"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "changes.event"
+            },
+            "params": {
+              "$ref": "#/$defs/ChangesEventParams"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "goodbye"
+            },
+            "params": {
+              "$ref": "#/$defs/EmptyParams"
+            }
+          }
+        }
+      ],
+      "description": "A message that expects no response."
+    },
+    "ResultBody": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "method",
+            "protocol",
+            "session",
+            "operations",
+            "filter_fields",
+            "kinds"
+          ],
+          "properties": {
+            "method": {
+              "const": "hello"
+            },
+            "protocol": {
+              "$ref": "#/$defs/ProtocolVersion"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionGrant"
+            },
+            "operations": {
+              "$ref": "#/$defs/MethodNameList"
+            },
+            "filter_fields": {
+              "$ref": "#/$defs/FilterFieldList"
+            },
+            "kinds": {
+              "$ref": "#/$defs/KindDeclarationList"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "method",
+            "things"
+          ],
+          "properties": {
+            "method": {
+              "const": "things.list"
+            },
+            "things": {
+              "$ref": "#/$defs/ThingList"
+            },
+            "next_cursor": {
+              "$ref": "#/$defs/Cursor"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "method",
+            "results"
+          ],
+          "properties": {
+            "method": {
+              "const": "things.search"
+            },
+            "results": {
+              "$ref": "#/$defs/SearchResultList"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "method",
+            "thing"
+          ],
+          "properties": {
+            "method": {
+              "const": "things.get"
+            },
+            "thing": {
+              "$ref": "#/$defs/Thing"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "method",
+            "outcome"
+          ],
+          "properties": {
+            "method": {
+              "const": "things.focus"
+            },
+            "outcome": {
+              "$ref": "#/$defs/FocusOutcome"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "method",
+            "providers"
+          ],
+          "properties": {
+            "method": {
+              "const": "providers.list"
+            },
+            "providers": {
+              "$ref": "#/$defs/ProviderSummaryList"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "method"
+          ],
+          "properties": {
+            "method": {
+              "const": "changes.subscribe"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "method",
+            "outcome"
+          ],
+          "properties": {
+            "method": {
+              "const": "provider.focus"
+            },
+            "outcome": {
+              "$ref": "#/$defs/FocusOutcome"
+            }
+          }
+        }
+      ],
+      "description": "A successful result. It names the method it answers, so a response decodes without knowing the request."
+    },
+    "Response": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "id",
+            "result"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "result": {
+              "$ref": "#/$defs/ResultBody"
+            }
+          },
+          "title": "Success"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "id",
+            "error"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/NullableRequestId"
+            },
+            "error": {
+              "$ref": "#/$defs/ErrorObject"
+            }
+          },
+          "title": "Failure"
+        }
+      ],
+      "description": "The answer to a request. The id is null only when the request's id could not be read."
+    },
+    "NullableRequestId": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RequestId"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "A request id, or null when the request's id could not be read."
+    },
+    "ThingsListParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "limit"
+      ],
+      "properties": {
+        "limit": {
+          "$ref": "#/$defs/ListLimit"
+        },
+        "cursor": {
+          "$ref": "#/$defs/Cursor"
+        }
+      }
+    },
+    "ThingsSearchParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "query",
+        "limit"
+      ],
+      "properties": {
+        "query": {
+          "$ref": "#/$defs/Query"
+        },
+        "limit": {
+          "$ref": "#/$defs/SearchLimit"
+        }
+      }
+    },
+    "ThingsGetParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ThingId"
+        }
+      }
+    },
+    "ThingsFocusParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ThingId"
+        }
+      }
+    },
+    "EmptyParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {},
+      "description": "Parameters for a method that takes none."
+    },
+    "ProviderFocusParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "local_id"
+      ],
+      "properties": {
+        "local_id": {
+          "$ref": "#/$defs/LocalId"
+        }
+      }
+    },
+    "ProviderSnapshotParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "last",
+        "things"
+      ],
+      "properties": {
+        "part": {
+          "$ref": "#/$defs/SnapshotPart"
+        },
+        "last": {
+          "type": "boolean"
+        },
+        "things": {
+          "$ref": "#/$defs/ProvidedThingList"
+        }
+      }
+    },
+    "ProviderChangesParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "changes"
+      ],
+      "properties": {
+        "changes": {
+          "$ref": "#/$defs/ProviderChangeList"
+        }
+      }
+    },
+    "ProviderStatusParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/ProviderStatus"
+        }
+      }
+    },
+    "ChangesEventParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sequence",
+        "change"
+      ],
+      "properties": {
+        "sequence": {
+          "$ref": "#/$defs/Sequence"
+        },
+        "change": {
+          "$ref": "#/$defs/FeedChange"
+        }
+      }
+    }
+  }
+}

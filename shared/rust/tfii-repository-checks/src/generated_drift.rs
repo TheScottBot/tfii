@@ -12,9 +12,11 @@ pub struct GeneratedFile {
     pub generator_command: &'static [&'static str],
 }
 
-/// The generated files in the repository. Empty until WE2 adds the first
-/// generator; this check's unit tests prove it against planted content.
-pub const GENERATED_FILES: &[GeneratedFile] = &[];
+/// The generated files in the repository.
+pub const GENERATED_FILES: &[GeneratedFile] = &[GeneratedFile {
+    committed_path: "shared/rust/tfii-protocol/src/generated.rs",
+    generator_command: &["cargo", "run", "--quiet", "--package", "tfii-rust-codegen"],
+}];
 
 #[must_use]
 pub fn compare(committed_path: &str, committed: &str, regenerated: &str) -> Option<Violation> {
@@ -41,9 +43,75 @@ pub fn compare(committed_path: &str, committed: &str, regenerated: &str) -> Opti
     })
 }
 
+/// The duplicate code detector's configuration, from the repository root.
+pub const DUPLICATE_CODE_CONFIGURATION: &str = ".jscpd.json";
+
+/// Generated code repeats itself by design, so the duplicate code detector
+/// must skip every generated file, and only those. Its configuration is JSON
+/// that `jscpd` reads, so the list is checked here rather than shared.
+#[must_use]
+pub fn check_duplicate_code_exclusions(
+    configuration: &serde_json::Value,
+    generated_paths: &[&str],
+) -> Vec<Violation> {
+    // Glob patterns skip build output; a plain path names a single file.
+    let skipped_files: Vec<&str> = configuration
+        .get("ignore")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .filter(|pattern| !pattern.contains('*'))
+        .collect();
+    let report = |detail: String| Violation {
+        path: DUPLICATE_CODE_CONFIGURATION.to_owned(),
+        line_number: 0,
+        rule: RULE_NAME,
+        detail,
+    };
+    let unskipped = generated_paths
+        .iter()
+        .filter(|generated| !skipped_files.contains(generated))
+        .map(|generated| report(format!("add the generated file {generated} to ignore")));
+    let not_generated = skipped_files
+        .iter()
+        .filter(|skipped| !generated_paths.contains(skipped))
+        .map(|skipped| {
+            report(format!(
+                "{skipped} is skipped but not generated; remove it from ignore"
+            ))
+        });
+    unskipped.chain(not_generated).collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::compare;
+    use serde_json::json;
+
+    use super::{check_duplicate_code_exclusions, compare};
+
+    #[test]
+    fn a_generated_file_the_duplicate_detector_still_scans_is_reported() {
+        let configuration = json!({"ignore": ["**/target/**"]});
+        let found = check_duplicate_code_exclusions(&configuration, &["shared/generated.rs"]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].detail.contains("shared/generated.rs"));
+    }
+
+    #[test]
+    fn a_skipped_file_that_is_not_generated_is_reported() {
+        let configuration = json!({"ignore": ["**/target/**", "products/handwritten.rs"]});
+        let found = check_duplicate_code_exclusions(&configuration, &[]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].detail.contains("products/handwritten.rs"));
+    }
+
+    #[test]
+    fn exactly_the_generated_files_skipped_is_accepted() {
+        let configuration = json!({"ignore": ["**/target/**", "shared/generated.rs"]});
+        let found = check_duplicate_code_exclusions(&configuration, &["shared/generated.rs"]);
+        assert_eq!(found, Vec::new());
+    }
 
     #[test]
     fn a_hand_edit_to_a_generated_file_is_reported_at_the_first_differing_line() {

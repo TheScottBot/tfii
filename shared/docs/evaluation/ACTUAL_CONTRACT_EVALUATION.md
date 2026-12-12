@@ -635,9 +635,11 @@ both plants:
 
 On the real tree it reports no clones and exits 0.
 
-Not yet planted on a real tree: a hand edit to a generated type, because no
-generator exists until WE2. The drift check's unit test proves it against
-planted content.
+A hand edit to a generated type was planted once WE2 added the first generator
+(section 11): a field added to `Bounds` in a scratch copy's
+`shared/rust/tfii-protocol/src/generated.rs`. The drift check reported line 29,
+where the field was planted, and exited 1. Every planted violation WE1 lists
+has now been reported on a real tree.
 
 ### Dependency record (datum 0.13): `jscpd`
 
@@ -681,3 +683,155 @@ planted content.
   the owner of the documents: either an exemption in
   `DUPLICATE_FILE_NAME_EXEMPTIONS` with a deviation record, or product licences
   that differ (for example by naming the product).
+
+## 11. WE2: protocol schema and codec (in progress)
+
+### What was built
+
+- `shared/protocol/tfii-protocol.schema.json`: JSON Schema 2020-12, the source
+  of every message: hello for both roles, eight requests, five notifications,
+  eight results and the error object, with Things, providers, focus outcomes
+  and the change feed. Its rules, wire format and version rules are in
+  `shared/protocol/README.md`.
+- `shared/protocol/examples/valid-messages.ndjson`: 34 valid messages, every
+  method, every result and each alternative of every choice.
+- `shared/rust/tfii-rust-codegen`: checks the schema's rules, then generates
+  the Rust types with `typify` and formats them with rustfmt.
+- `shared/rust/tfii-protocol`: the generated types (committed, checked by the
+  drift check), the two bounded types, the codec and version negotiation.
+- `shared/rust/tfii-protocol/fuzz`: the codec's cargo-fuzz target, run by the
+  nightly CI job.
+
+### Tests first
+
+Each module's tests were written first and seen to fail against stubs:
+
+| Module | Failed against the stub | Passed against the stub, by coincidence |
+|---|---|---|
+| Schema rules | 9 of 11 | the committed schema, and constants needing no bound (the stub found nothing) |
+| Nested definitions rule | 1 of 2 | the accepted case |
+| Generator | 2 of 2 | |
+| Bounded types | 2 of 5 | the three acceptance cases |
+| Codec and version negotiation | 14 of 24 | refusals the stub's blanket refusal satisfied, fixture coverage, and equal versions |
+| Duplicate code exclusions | 2 of 3 | the accepted case |
+| Typography, end of options in configuration | 1 of 1 | |
+
+Then the real tree: 25 protocol tests, 15 generator tests and 42 repository
+check tests pass, clippy passes with warnings as errors, and the generator
+reproduces the committed file exactly.
+
+WE2's required tests:
+
+| Required | Test |
+|---|---|
+| Every message round trips | `every_valid_message_round_trips`, over every fixture, with `the_fixtures_cover_every_method_and_both_kinds_of_response` failing if a method has none |
+| Unknown fields refused | `unknown_fields_are_refused_at_every_level`: in params, in the envelope, and inside a Thing |
+| Unknown methods refused | `unknown_methods_are_refused_and_keep_the_request_id`, for a request and a notification |
+| Oversized lines refused | `a_line_over_the_limit_is_refused_before_parsing`, and `a_line_exactly_at_the_limit_is_parsed` |
+| Missing required fields refused | `missing_required_fields_are_refused` |
+| Version negotiation | equal, a minor ahead on either side, and a major mismatch |
+| A fuzz harness on the codec | the cargo-fuzz target `decode_line`; on stable, `truncated_and_corrupted_fixtures_never_panic` cuts every fixture at each byte and changes each byte |
+
+### Fuzz run and Miri (12 December 2026)
+
+With the author's approval, the pinned `nightly-2026-12-09` toolchain (rustc
+1.102.0-nightly, 438 MB with Miri) and `cargo-fuzz` 0.13.2 were installed.
+
+- Fuzz run: `cargo +nightly-2026-12-09 fuzz run --fuzz-dir
+  shared/rust/tfii-protocol/fuzz decode_line` with `-max_total_time=300`,
+  the corpus seeded with the 34 example messages. 20,340,904 inputs in 301
+  seconds, about 67,600 a second; coverage grew from 3,494 to 7,306 edges and
+  the corpus from 34 to 3,667 inputs. No crash, no failed assertion, and no
+  crash file written. The target asserts that anything decoded
+  encodes, and that decoding its encoding gives the same encoding.
+- Miri: `cargo +nightly-2026-12-09 miri test -p tfii-protocol -p
+  tfiid-search` passed 22 tests and found no undefined behaviour. The three
+  tests of the 4 MiB limit are ignored under Miri, with that reason in the
+  code: they test a size, not memory safety, and are too slow there.
+
+### Dependency records (datum 0.13)
+
+Each was shortlisted in section 7, with its reading in `reading/crates.md`.
+
+| Dependency | Where | Behaviour | Licence | Replacement cost |
+|---|---|---|---|---|
+| `typify` 0.10.2, pinned exactly | `tfii-rust-codegen`, a build tool | Schema to Rust types (WD5) | Apache 2.0 | The generator crate; the generated file stays |
+| `schemars` 0.8.22, pinned exactly | `tfii-rust-codegen` | The schema model `typify` 0.10 reads its input as | MIT | Goes with `typify` |
+| `serde` 1.0.230 with derive | `tfii-protocol` | The generated types' serialisation | MIT OR Apache 2.0 | None practical; every generator targets it |
+| `serde_json` 1.0.157 | `tfii-protocol`, `tfii-rust-codegen` | JSON reading and writing | MIT OR Apache 2.0 | As above |
+| `libfuzzer-sys` 0.4.13, pinned exactly | the fuzz crate only, never shipped | libFuzzer's driver for `cargo fuzz` | (MIT OR Apache 2.0) AND NCSA | The one fuzz target |
+
+None ships beyond `serde` and `serde_json`, which the daemon, providers and
+clients need anyway. `typify` brings `syn`, `quote`, `proc-macro2`, `heck`,
+`regress` and others into the generator's build only.
+
+### Bounds for the author (Appendix A)
+
+The schema holds these as provisional values. They need the author's
+confirmation before WE5 freezes the schema.
+
+| Value | Proposed | Why |
+|---|---|---|
+| Largest message | 4 MiB | A snapshot part of 1,000 ordinary Things fits many times over; a part at every maximum does not, and is refused when encoded |
+| Thing id | 512 characters | Provider id, epoch and local id, joined |
+| Local id | 256 characters | Room for a path as a durable id |
+| Provider id | 128 characters | |
+| Kind | 64 characters | Namespaced names such as `macos.window` |
+| Title, and an anchor's window title | 1,024 characters | Long window and tab titles |
+| Display name | 128 characters | |
+| Instance label, client name | 64 characters | |
+| Bundle identifier | 255 characters | Apple's limit for bundle identifiers |
+| Metadata entries per Thing | 32 | |
+| Metadata name | 64 characters | |
+| Metadata value | 4,096 characters | Most URLs; a longer one is cut by its provider |
+| Icon image | 16 KiB PNG, 22,000 characters of base64 | A small icon; larger icons are named by bundle or symbol |
+| System symbol name | 128 characters | |
+| Things or changes per message | 1,000 | Snapshots and subscriptions arrive in parts |
+| Snapshot parts | 10,000 | 10 million Things at most |
+| Search results | 1 to 200 | |
+| Things per list response | 1 to 1,000 | Lists page with an opaque cursor of up to 128 characters |
+| Query, context line, detail, error message | 512 characters | |
+| Kinds per provider | 256 in a hello result | |
+| Providers in a listing | 64 provider ids, 16 sessions each | The 16 waits on the concurrent session bound (WE5) |
+| Process id | 0 to 4,294,967,295 | Both platforms' process ids fit |
+| Screen coordinates | plus or minus 1,000,000 points | |
+| Request ids, epochs, sequence numbers, window numbers | 0 to 9,007,199,254,740,991 | The largest integer every JSON reader holds exactly |
+
+### Findings
+
+- `typify` 0.10.2 does not enforce `maxItems` (its source says "TODO enforce
+  size limitations"), and turns an integer `maximum` into the nearest Rust
+  type rather than checking it: a maximum of 200 became an unchecked
+  `NonZeroU64`. The generator substitutes `BoundedVec` and `BoundedInteger`,
+  with limits read from the schema, for every array and integer definition,
+  and the schema rules require each to be a definition so the substitution
+  always applies.
+- `typify` names a nested object after its parent and property, and gave all
+  eight inline `params` objects the one name `RequestParams`: every request
+  decoded with the `things.list` parameters. The generated code compiled, so
+  only reading it showed this. The schema rules now require every nested
+  object and choice to be a named definition, and the committed schema's
+  params are named definitions.
+- `typify` writes code that clippy's pedantic set rejects in two ways it
+  cannot be configured out of: a formatter named `f`, and enums whose
+  variants differ greatly in size. Those two lints are allowed on the
+  generated module only, with the reason beside the allowance. A `minLength`
+  of 0 produced comparisons that are always true, so the schema leaves
+  `minLength` out where it would be 0.
+- Generated types holding a bounded value do not derive `PartialEq`, because
+  `typify` cannot tell the substituted types support it. Tests compare
+  messages as JSON values instead.
+- serde_json does not check the UTF-8 of text it skips, so the codec checks
+  the whole line is UTF-8 before reading it.
+- A JSON-RPC response does not say which method it answers. Each result
+  carries its method's name in a `method` field, which JSON-RPC allows, so a
+  response decodes into the generated types on its own.
+- Once the method is known, any breach of the schema, in the envelope or the
+  params, is reported as `-32602`. The specification asks only that such
+  messages are refused.
+- The typography check now treats the code part of YAML, TOML and shell lines
+  as code, so the end of options marker that passes options to libFuzzer is
+  accepted; comments in those files are still checked.
+- The generated file is listed both in the drift check and in `.jscpd.json`,
+  which `jscpd` reads on its own. The drift check fails unless the two lists
+  match, so the second copy cannot drift.

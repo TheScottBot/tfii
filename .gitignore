@@ -5,3 +5,7 @@ node_modules/
 .build/
 .DS_Store
 /.idea/
+shared/rust/tfii-protocol/fuzz/target/
+shared/rust/tfii-protocol/fuzz/corpus/
+shared/rust/tfii-protocol/fuzz/artifacts/
+shared/rust/tfii-protocol/fuzz/coverage/

@@ -6,8 +6,8 @@ clears its author gate (datum Stage three).
 
 | Phase | Status | Notes |
 |---|---|---|
-| WE1: workspace and checks | In progress | Workspace, repository checks, duplicate code detector, macOS panel skeleton and CI written, every planted violation recorded; waits on CI going green and the author's reproduction |
-| WE2: protocol schema and codec | Not started | |
+| WE1: workspace and checks | In progress | Workspace, repository checks, duplicate code detector, macOS panel skeleton and CI written, every planted violation recorded, the last (a hand edit to a generated type) during WE2; waits on CI going green and the author's reproduction |
+| WE2: protocol schema and codec | In progress | Schema, generator, codec, version negotiation and fuzz target written and tested; fuzz run (20 million inputs, no crash) and Miri recorded; waits on the author's confirmation of the bounds, and CI |
 | WE3: registry | Not started | Experiment 5's anchor part is still open |
 | WE4: search | Not started | |
 | WE5: IPC server, client library and supervision | Not started | Windows transport waits on WD15 and experiment 11 |

@@ -8,6 +8,7 @@ members = [
     "shared/rust/tfii-protocol",
     "shared/rust/tfii-client",
     "shared/rust/tfii-swift-codegen",
+    "shared/rust/tfii-rust-codegen",
     "shared/rust/tfii-repository-checks",
     "products/tfiid",
     "products/tfiid/crates/registry",
@@ -29,7 +30,10 @@ publish = false
 
 # Versions are those recorded in the shared Plan record (datum 0.13).
 [workspace.dependencies]
+schemars = "=0.8.22"
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+typify = "=0.10.2"
 
 [workspace.lints.rust]
 # Denied rather than forbidden, so the crates on the unsafe allowlist can allow

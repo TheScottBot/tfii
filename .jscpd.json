@@ -1,9 +1,22 @@
 {
-  "format": ["rust", "swift", "typescript", "tsx", "csharp"],
-  "ignore": ["**/target/**", "**/.build/**", "**/node_modules/**"],
+  "format": [
+    "rust",
+    "swift",
+    "typescript",
+    "tsx",
+    "csharp"
+  ],
+  "ignore": [
+    "**/target/**",
+    "**/.build/**",
+    "**/node_modules/**",
+    "shared/rust/tfii-protocol/src/generated.rs"
+  ],
   "minTokens": 50,
   "exitCode": 1,
-  "reporters": ["console"],
+  "reporters": [
+    "console"
+  ],
   "noTips": true,
   "failOnEmpty": true
 }

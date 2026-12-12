@@ -43,6 +43,13 @@ pub fn scan_text_file(
                 vec![whole_line]
             }
             ProseKind::Markdown => markdown_code_span_ranges(line),
+            // A configuration or script line is code up to its comment.
+            ProseKind::HashComments => {
+                let comment_start = hash_comment_text(line)
+                    .map_or(line.len(), |comment| line.len() - comment.len() - 1);
+                let code_part = 0..comment_start;
+                vec![code_part]
+            }
             _ => Vec::new(),
         };
         for _ in hyphen_run_offsets(line, &code_ranges) {
@@ -270,6 +277,23 @@ mod tests {
             hyphens(2)
         );
         assert_eq!(rules_found("README.md", &contents), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn an_end_of_options_marker_in_configuration_code_is_accepted_but_not_in_its_comments() {
+        let command = format!(
+            "      - run: cargo fuzz run decode_line {} -runs=1\n",
+            hyphens(2)
+        );
+        assert_eq!(
+            rules_found(".github/workflows/ci.yml", &command),
+            Vec::<&str>::new()
+        );
+        let comment = format!("# one {} two\n", hyphens(2));
+        assert_eq!(
+            rules_found(".github/workflows/ci.yml", &comment),
+            vec![HYPHEN_RUN_RULE]
+        );
     }
 
     #[test]

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Checks exactly what is staged, in a temporary copy of the index (T15).
+# README.md says what runs.
+
+hook_name=pre-commit
+. "$(git rev-parse --show-toplevel)/.githooks/hook-library.sh"
+
+require_tools cargo jscpd
+copy_index
+say "checking the staged tree, copied to $tree_directory"
+checks_in_copy commit
+say "every check passed"

@@ -1,0 +1,118 @@
+#!/bin/sh
+# Trunk based pushes (T15): only main is pushed, only as a fast forward, main
+# is never deleted, a tag must mark a commit on main, and the pushed tip is
+# checked in a temporary copy of its tree before it leaves. README.md says
+# what runs.
+
+hook_name=pre-push
+. "$(git rev-parse --show-toplevel)/.githooks/hook-library.sh"
+
+remote_name=$1
+require_tools cargo jscpd
+
+# Git writes one line per ref to standard input: local ref, local id, remote
+# ref, remote id. All of it is read first, so no later step can consume it.
+pushed_refs=$(cat)
+
+# An all zero id means the ref does not exist on that side; SHA-256
+# repositories use a longer id, so the length is not assumed.
+is_absent() {
+    case $1 in
+        *[!0]*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+main_local_id=""
+main_remote_id=""
+while read -r local_ref local_id remote_ref remote_id; do
+    if [ "$remote_ref" = refs/heads/main ]; then
+        if is_absent "$local_id"; then
+            refuse "deleting main is not allowed: trunk based work keeps one branch, main"
+        fi
+        main_local_id=$local_id
+        main_remote_id=$remote_id
+    fi
+done <<PUSHED_REFS
+$pushed_refs
+PUSHED_REFS
+
+# Everything that can be refused without building is refused first.
+remote_main_id=""
+if [ -n "$main_local_id" ] && ! is_absent "$main_remote_id"; then
+    if ! git cat-file -e "$main_remote_id^{commit}" 2>/dev/null; then
+        refuse "the remote's main is at $main_remote_id, which is not here: fetch, rebase main on it, then push"
+    fi
+    if ! git merge-base --is-ancestor "$main_remote_id" "$main_local_id"; then
+        refuse "main would not fast forward from the remote's $main_remote_id: rebase on it rather than overwrite it"
+    fi
+    remote_main_id=$main_remote_id
+elif tracked_main_id=$(git rev-parse --verify --quiet "refs/remotes/$remote_name/main^{commit}"); then
+    remote_main_id=$tracked_main_id
+fi
+
+# A tag pushed to a URL has no tracking ref to judge it by, so the remote's
+# main is asked for, once, and must be present here.
+asked_remote=false
+is_on_main() {
+    if [ -n "$main_local_id" ] && git merge-base --is-ancestor "$1" "$main_local_id"; then
+        return 0
+    fi
+    if [ -z "$remote_main_id" ] && [ "$asked_remote" = false ]; then
+        asked_remote=true
+        say "asking $remote_name where its main is"
+        remote_main_id=$(git ls-remote "$remote_name" refs/heads/main | cut -f 1)
+        if [ -n "$remote_main_id" ] && ! git cat-file -e "$remote_main_id^{commit}" 2>/dev/null; then
+            refuse "the remote's main is at $remote_main_id, which is not here: fetch it, then push the tag"
+        fi
+    fi
+    [ -n "$remote_main_id" ] && git merge-base --is-ancestor "$1" "$remote_main_id"
+}
+
+while read -r local_ref local_id remote_ref remote_id; do
+    if [ -z "$remote_ref" ]; then
+        continue
+    fi
+    case $remote_ref in
+        refs/heads/main) ;;
+        refs/heads/*)
+            if is_absent "$local_id"; then
+                say "deleting $remote_ref: allowed"
+            else
+                refuse "only main is pushed: $local_ref was going to $remote_ref. Commit to main in small batches instead"
+            fi
+            ;;
+        refs/tags/*)
+            if is_absent "$local_id"; then
+                say "deleting $remote_ref: allowed"
+            elif ! tagged_commit=$(git rev-parse --verify --quiet "$local_id^{commit}"); then
+                refuse "$remote_ref does not mark a commit"
+            elif ! is_on_main "$tagged_commit"; then
+                refuse "$remote_ref marks $tagged_commit, which is neither on the remote's main nor in this push of main"
+            else
+                say "$remote_ref marks a commit on main: allowed"
+            fi
+            ;;
+        *)
+            refuse "only main and tags are pushed, not $remote_ref"
+            ;;
+    esac
+done <<PUSHED_REFS
+$pushed_refs
+PUSHED_REFS
+
+if [ -z "$main_local_id" ]; then
+    exit 0
+fi
+
+copy_commit "$main_local_id"
+say "checking main at $main_local_id, copied to $tree_directory"
+# The commits the remote lacks. When the remote has no main, the history
+# baseline in the copy marks where checked history begins.
+if is_absent "$main_remote_id"; then
+    checks_in_copy commit-messages "$main_local_id"
+else
+    checks_in_copy commit-messages "$main_local_id" "$main_remote_id"
+fi
+checks_in_copy push
+say "main passed every check"

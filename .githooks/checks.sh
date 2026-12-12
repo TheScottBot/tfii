@@ -1,0 +1,204 @@
+#!/bin/sh
+# The checks every commit and push must pass, as named stages (T15). The
+# hooks run them in a temporary copy of what is committed or pushed, and
+# continuous integration runs them in its checkout one stage per step, so
+# the list of checks is kept here once. POSIX sh, run from the root of the
+# tree to check:
+#
+#     sh .githooks/checks.sh STAGE [ARGUMENTS]
+#
+# Stages:
+#   format            cargo fmt, checking only
+#   repository        the tree wide repository checks
+#   duplicate-code    jscpd with .jscpd.json
+#   swift-format      swift format lint, strict, on the panel
+#   clippy            clippy over the workspace
+#   rust-tests        the workspace's tests
+#   swift-build       the panel
+#   swift-tests       the panel's tests
+#   commit-messages   the message of every commit after BASE up to TIP, as
+#                     recorded; TIP defaults to HEAD and BASE to the commit
+#                     in .githooks/history-baseline
+#   message-file      one message file, as the commit-msg hook is given it
+#   commit            format, repository, duplicate-code, and swift-format
+#                     where swift is installed
+#   push              commit, then clippy, rust-tests, and on macOS with
+#                     swift, swift-build and swift-tests
+#
+# Every Rust build treats warnings as errors through RUSTFLAGS, as in
+# continuous integration, so all stages share one build, and passes --locked,
+# so a lock file out of step with a manifest fails rather than being
+# rewritten. When the hooks set CHECKS_GIT_DIR and CHECKS_GIT_INDEX_FILE, the
+# values are taken and the variables cleared at once: only the stages that
+# read git are pointed at that repository and index, with this directory as
+# the work tree, and no other stage, and no test, inherits them.
+
+set -eu
+
+RUSTFLAGS="-D warnings"
+export RUSTFLAGS
+
+checks_git_directory=${CHECKS_GIT_DIR:-}
+checks_git_index_file=${CHECKS_GIT_INDEX_FILE:-}
+unset CHECKS_GIT_DIR CHECKS_GIT_INDEX_FILE
+
+checks_binary="${CARGO_TARGET_DIR:-target}/debug/tfii-repository-checks"
+history_baseline_file=.githooks/history-baseline
+panel_directory=products/tfii-panel
+
+say() {
+    printf 'checks: %s\n' "$*"
+}
+
+fail() {
+    printf 'checks: %s\n' "$*" >&2
+    exit 1
+}
+
+require() {
+    if ! command -v "$1" >/dev/null 2>&1; then
+        fail "$1 is not installed: $2"
+    fi
+}
+
+with_git_pointers() {
+    if [ -n "$checks_git_directory" ]; then
+        env GIT_DIR="$checks_git_directory" GIT_INDEX_FILE="$checks_git_index_file" \
+            GIT_WORK_TREE="$PWD" "$@"
+    else
+        "$@"
+    fi
+}
+
+swift_is_installed() {
+    command -v swift >/dev/null 2>&1
+}
+
+build_repository_checks() {
+    require cargo "install Rust through rustup"
+    say "building the repository checks"
+    if ! cargo build --quiet --locked -p tfii-repository-checks; then
+        fail "the repository checks did not build"
+    fi
+}
+
+check_stage() {
+    stage_name=$1
+    shift
+    case $stage_name in
+        format)
+            require cargo "install Rust through rustup"
+            say "format: cargo fmt"
+            cargo fmt --all --check
+            ;;
+        repository)
+            build_repository_checks
+            say "repository: the tree wide checks"
+            with_git_pointers "$checks_binary" all
+            ;;
+        duplicate-code)
+            duplicate_code_detector=${JSCPD:-node_modules/.bin/jscpd}
+            require node "install Node.js, then run pnpm install"
+            if [ ! -x "$duplicate_code_detector" ]; then
+                fail "jscpd is not at $duplicate_code_detector: run pnpm install"
+            fi
+            say "duplicate-code: jscpd"
+            "$duplicate_code_detector" .
+            ;;
+        swift-format)
+            require swift "install Xcode or a Swift toolchain"
+            say "swift-format: swift format lint"
+            (cd "$panel_directory" &&
+                swift format lint --strict --recursive Package.swift Sources)
+            ;;
+        clippy)
+            require cargo "install Rust through rustup"
+            say "clippy: the workspace"
+            cargo clippy --locked --workspace --all-targets
+            ;;
+        rust-tests)
+            require cargo "install Rust through rustup"
+            say "rust-tests: the workspace"
+            cargo test --locked --workspace
+            ;;
+        swift-build)
+            require swift "install Xcode or a Swift toolchain"
+            say "swift-build: the panel"
+            (cd "$panel_directory" && swift build -Xswiftc -warnings-as-errors)
+            ;;
+        swift-tests)
+            require swift "install Xcode or a Swift toolchain"
+            say "swift-tests: the panel"
+            (cd "$panel_directory" && swift test)
+            ;;
+        commit-messages)
+            require git "install git"
+            if [ $# -gt 2 ]; then
+                fail "commit-messages takes at most TIP and BASE, not: $*"
+            fi
+            message_tip=${1:-HEAD}
+            if [ -n "${2:-}" ]; then
+                message_base=$2
+            else
+                if [ ! -r "$history_baseline_file" ]; then
+                    fail "$history_baseline_file is missing"
+                fi
+                message_base=$(tr -d '[:space:]' <"$history_baseline_file")
+                if [ -z "$message_base" ]; then
+                    fail "$history_baseline_file is blank: it must hold one commit id"
+                fi
+            fi
+            if ! with_git_pointers git rev-parse --verify --quiet "$message_base^{commit}" >/dev/null; then
+                fail "the base $message_base is not a commit here"
+            fi
+            if ! with_git_pointers git rev-parse --verify --quiet "$message_tip^{commit}" >/dev/null; then
+                fail "the tip $message_tip is not a commit here"
+            fi
+            if ! with_git_pointers git merge-base --is-ancestor "$message_base" "$message_tip"; then
+                fail "the base $message_base is not an ancestor of $message_tip, so the commits between them are not a range"
+            fi
+            build_repository_checks
+            say "commit-messages: after $message_base up to $message_tip"
+            with_git_pointers "$checks_binary" commit-message \
+                --revisions "$message_base..$message_tip"
+            ;;
+        message-file)
+            if [ $# -ne 1 ] || [ -z "$1" ]; then
+                fail "message-file takes exactly the path of the message file"
+            fi
+            build_repository_checks
+            say "message-file: $1"
+            with_git_pointers "$checks_binary" commit-message --file "$1"
+            ;;
+        commit)
+            check_stage format
+            check_stage repository
+            check_stage duplicate-code
+            if swift_is_installed; then
+                check_stage swift-format
+            else
+                say "swift is not installed: swift-format skipped"
+            fi
+            ;;
+        push)
+            check_stage commit
+            check_stage clippy
+            check_stage rust-tests
+            if [ "$(uname -s)" = Darwin ] && swift_is_installed; then
+                check_stage swift-build
+                check_stage swift-tests
+            else
+                say "not macOS with swift: swift-build and swift-tests skipped"
+            fi
+            ;;
+        *)
+            printf 'usage: sh .githooks/checks.sh STAGE [ARGUMENTS]; see the comment at its top\n' >&2
+            exit 2
+            ;;
+    esac
+}
+
+if [ $# -eq 0 ]; then
+    check_stage usage
+fi
+check_stage "$@"

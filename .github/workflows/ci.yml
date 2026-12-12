@@ -14,12 +14,25 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  # Each check step runs one stage of .githooks/checks.sh, the one list of
+  # checks the git hooks also run (T15).
   repository-checks:
     runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
-      - run: cargo build -p tfii-repository-checks
-      - run: target/debug/tfii-repository-checks all
+        with:
+          # Full history, so every commit after the history baseline is there.
+          fetch-depth: 0
+      - run: sh .githooks/checks.sh repository
+      # Commit message rules over every commit after .githooks/history-baseline.
+      # A pull request is checked up to its own head, not the merge commit the
+      # runner makes for it.
+      - run: sh .githooks/checks.sh commit-messages "${PULL_REQUEST_HEAD:-HEAD}"
+        env:
+          PULL_REQUEST_HEAD: ${{ github.event.pull_request.head.sha }}
 
   # Duplicate code within each language (DV1). jscpd is a development tool
   # only, pinned in package.json and pnpm-lock.yaml.
@@ -33,7 +46,8 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run duplicate-code
+      - run: sh .githooks/checks.sh duplicate-code
+        shell: bash
 
   rust:
     strategy:
@@ -41,21 +55,25 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets
-      - run: cargo test --workspace
+      - run: sh .githooks/checks.sh format
+      - run: sh .githooks/checks.sh clippy
+      - run: sh .githooks/checks.sh rust-tests
 
   macos-panel:
     runs-on: macos-latest
     defaults:
       run:
-        working-directory: products/tfii-panel
+        shell: bash
     steps:
       - uses: actions/checkout@v7
-      - run: swift format lint --strict --recursive Package.swift Sources
-      - run: swift build -Xswiftc -warnings-as-errors
+      - run: sh .githooks/checks.sh swift-format
+      - run: sh .githooks/checks.sh swift-build
+      - run: sh .githooks/checks.sh swift-tests
 
   # Datum 0.10 analysis needs a nightly toolchain in Rust (decision D5). The
   # date is pinned so a run is reproducible. Miri covers the codec and grammar

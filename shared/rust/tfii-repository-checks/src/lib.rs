@@ -4,6 +4,7 @@
 //! directly with planted violations (datum 0.4 and Part 3); `main.rs` only
 //! gathers files and prints what these functions return.
 
+pub mod commit_message;
 pub mod dependency_direction;
 pub mod duplicate_files;
 pub mod generated_drift;

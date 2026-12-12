@@ -560,6 +560,7 @@ Each phase carries the datum's five headings.
   - the prose and typography scan
   - CI on a macOS runner and a Windows runner: every platform neutral crate builds and tests on both, and each platform's own code on its own runner
   - one CI job on a pinned nightly toolchain running Miri over the codec and grammar tests and a short fuzz run (datum 0.10); every other job builds on stable
+  - trunk based git hooks (pre-commit, commit-msg, pre-push) and a commit message check of the Conventional Commits rules with a required scope and body and no attribution line; every check is listed once in `.githooks/checks.sh`, which the hooks and CI both run, and commit messages are checked after a recorded history baseline
 - **Excluded:** behaviour.
 - **Assumptions to verify:** runner availability and tool versions.
 - **Tests first:** each check fails on a planted violation before it passes on the real tree. The planted violations are: `unsafe` in `registry`; `search` importing `ipc`; one product depending on another; a duplicated block; a hand edit to a generated type; and an en dash.

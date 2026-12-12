@@ -1,0 +1,15 @@
+#!/bin/sh
+# Checks the commit message against the house rules (T15), with the checks
+# built from what is staged. README.md lists the rules.
+
+hook_name=commit-msg
+. "$(git rev-parse --show-toplevel)/.githooks/hook-library.sh"
+
+case $1 in
+    /*) message_file=$1 ;;
+    *) message_file="$PWD/$1" ;;
+esac
+
+require_tools cargo
+copy_index
+checks_in_copy message-file "$message_file"

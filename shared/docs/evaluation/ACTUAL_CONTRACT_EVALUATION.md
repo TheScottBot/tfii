@@ -968,3 +968,27 @@ unless built; accessibility took 126 lines on macOS with 150 to 250 more
 estimated, and 400 to 700 for UI Automation on Windows. It would also need a
 change to section 13's native components rule. Recommendation: keep native
 panels; the pure renderer pattern may still serve theme previews.
+
+## 17. Swift protocol types and codec strictness (T3, T16; 12 December 2026)
+
+`tfii-swift-codegen` generates strict Swift Codable types from the schema,
+reusing the schema rules of `tfii-rust-codegen`, and the drift check covers
+`Generated.swift`. Independent parity testing between the two codecs found
+the Rust codec too lenient, so both now apply one rule: every decoded message
+must re-encode to the line it came from, compared as a JSON value, and a
+mismatch is refused with -32602, keeping the request id. This refuses unknown
+keys beside a unit alternative's tag and in Focusability, an integer tag, a
+list read as EmptyParams, an error response with no id, and null for any
+absent optional field. Null is allowed only as the id of an error response; a
+request with a null id is refused with -32600, answered with the null id, and
+is not a notification. Integers are written plainly, with no fraction,
+exponent or -0 (-32602). Swift adds a strict lexical pass before decoding,
+refusing as -32700 a byte order mark, any encoding but UTF-8, trailing commas,
+invalid escapes and leading zeros, with nesting bounded at 512 levels.
+
+Across 8,250 lines both codecs give the same verdict, code, id and
+notification flag, except for nesting deeper than either codec's limit, which
+both refuse with different codes; that difference is recorded in
+`shared/protocol/README.md`. The round trip roughly triples decode time on a
+4 MiB line, to about 30 ms for a dense one; accepted, since the 4 MiB limit
+bounds it.

@@ -13,10 +13,17 @@ pub struct GeneratedFile {
 }
 
 /// The generated files in the repository.
-pub const GENERATED_FILES: &[GeneratedFile] = &[GeneratedFile {
-    committed_path: "shared/rust/tfii-protocol/src/generated.rs",
-    generator_command: &["cargo", "run", "--quiet", "--package", "tfii-rust-codegen"],
-}];
+pub const GENERATED_FILES: &[GeneratedFile] = &[
+    GeneratedFile {
+        committed_path: "shared/rust/tfii-protocol/src/generated.rs",
+        generator_command: &["cargo", "run", "--quiet", "--package", "tfii-rust-codegen"],
+    },
+    // Its generator formats with swift format, so this check runs on macOS.
+    GeneratedFile {
+        committed_path: "products/tfii-panel/Sources/TfiiProtocol/Generated.swift",
+        generator_command: &["cargo", "run", "--quiet", "--package", "tfii-swift-codegen"],
+    },
+];
 
 #[must_use]
 pub fn compare(committed_path: &str, committed: &str, regenerated: &str) -> Option<Violation> {

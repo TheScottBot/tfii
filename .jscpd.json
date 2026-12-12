@@ -10,7 +10,8 @@
     "**/target/**",
     "**/.build/**",
     "**/node_modules/**",
-    "shared/rust/tfii-protocol/src/generated.rs"
+    "shared/rust/tfii-protocol/src/generated.rs",
+    "products/tfii-panel/Sources/TfiiProtocol/Generated.swift"
   ],
   "minTokens": 50,
   "exitCode": 1,

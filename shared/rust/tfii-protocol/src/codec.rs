@@ -1,16 +1,29 @@
 //! The bounded line codec (WD4). A message is one line of JSON-RPC 2.0. Its
 //! length is checked before any parsing, and every message is decoded into the
 //! generated types, which refuse unknown fields and enforce every bound.
+//!
+//! The generated types alone are more lenient than the schema in a few
+//! places: serde drops unknown keys beside the tag of a unit alternative,
+//! reads a tag written as an integer as the alternative at that index, reads
+//! a struct from a list, reads null as an absent optional field, and reads an
+//! absent error response id as the null id. So a decoded message is also
+//! encoded again and must equal the line it came from, compared as JSON
+//! values, which ignore key order and whitespace. The encoding is the schema's
+//! canonical form, so any difference is something the types accepted but
+//! could not have meant.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::generated::{
     MAX_MESSAGE_BYTES, NOTIFICATION_METHODS, Notification, NullableRequestId, REQUEST_METHODS,
     Request, Response,
 };
 
-/// One decoded message.
-#[derive(Debug, Clone)]
+/// One decoded message. It serialises as the message alone, with no tag of
+/// its own, since each kind is already told apart by its fields.
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
 pub enum ProtocolMessage {
     Request(Request),
     Notification(Notification),
@@ -28,8 +41,9 @@ pub enum DecodeFailure {
     InvalidRequest,
     /// A request or notification whose method the protocol does not have.
     MethodNotFound,
-    /// A known method whose message breaks the schema: an unknown or missing
-    /// field, or a value out of bounds.
+    /// A known method, or a response, whose message breaks the schema: an
+    /// unknown or missing field, a value out of bounds, or anything that does
+    /// not survive the round trip.
     InvalidParams,
 }
 
@@ -115,7 +129,16 @@ pub fn decode_line(line: &[u8]) -> Result<ProtocolMessage, DecodeError> {
             )
         }
     };
-    match (shape.method.as_deref(), shape.id.is_some()) {
+    let decoded = match (shape.method.as_deref(), shape.id.is_some()) {
+        // Only an error response may carry the null id. A request with one
+        // is answered, so it is not a notification, and refused before its
+        // method is looked up, since the envelope is already wrong.
+        (Some(_), true) if shape.id == Some(Value::Null) => Err(refuse(
+            DecodeFailure::InvalidRequest,
+            null_id(),
+            false,
+            "only an error response may carry the null id".to_owned(),
+        )),
         (Some(method), true) if REQUEST_METHODS.contains(&method) => serde_json::from_slice(line)
             .map(ProtocolMessage::Request)
             .map_err(schema_refusal(false)),
@@ -126,7 +149,7 @@ pub fn decode_line(line: &[u8]) -> Result<ProtocolMessage, DecodeError> {
         }
         (Some(method), has_id) => Err(refuse(
             DecodeFailure::MethodNotFound,
-            request_id,
+            request_id.clone(),
             !has_id,
             format!("the protocol has no method {method}"),
         )),
@@ -137,10 +160,30 @@ pub fn decode_line(line: &[u8]) -> Result<ProtocolMessage, DecodeError> {
         }
         (None, _) => Err(refuse(
             DecodeFailure::InvalidRequest,
-            request_id,
+            request_id.clone(),
             false,
             "neither a method nor a result nor an error".to_owned(),
         )),
+    }?;
+    // The round trip belongs to the same stage as the generated types: the
+    // line is already known to be a request, notification or response, so a
+    // difference breaks the schema (-32602), never the envelope (-32600).
+    let was_notification = matches!(decoded, ProtocolMessage::Notification(_));
+    require_round_trip(line, decoded).map_err(schema_refusal(was_notification))
+}
+
+/// The decoded message, when encoding it again gives the line it came from.
+fn require_round_trip(
+    line: &[u8],
+    decoded: ProtocolMessage,
+) -> Result<ProtocolMessage, serde_json::Error> {
+    let sent: Value = serde_json::from_slice(line)?;
+    if serde_json::to_value(&decoded)? == sent {
+        Ok(decoded)
+    } else {
+        Err(serde::de::Error::custom(
+            "the message holds a key, a null or a shape the schema does not allow",
+        ))
     }
 }
 
@@ -158,12 +201,7 @@ pub enum EncodeError {
 pub fn encode_line(message: &ProtocolMessage) -> Result<Vec<u8>, EncodeError> {
     // The generated types serialise only valid JSON, and compact JSON escapes
     // every line break inside a string, so the only failure is size.
-    let serialised = match message {
-        ProtocolMessage::Request(request) => serde_json::to_vec(request),
-        ProtocolMessage::Notification(notification) => serde_json::to_vec(notification),
-        ProtocolMessage::Response(response) => serde_json::to_vec(response),
-    };
-    let mut encoded = serialised.unwrap_or_else(|_| {
+    let mut encoded = serde_json::to_vec(message).unwrap_or_else(|_| {
         unreachable!("the generated types hold only strings, integers, booleans and nulls")
     });
     if encoded.len() > MAX_MESSAGE_BYTES {
@@ -179,10 +217,21 @@ pub fn encode_line(message: &ProtocolMessage) -> Result<Vec<u8>, EncodeError> {
 /// error it is. Any other field is left to the generated types.
 #[derive(Deserialize)]
 struct EnvelopeShape {
-    id: Option<serde_json::Value>,
+    /// `None` only when the key is absent: a present null is kept as
+    /// `Value::Null`, because a null id and no id mean different things.
+    #[serde(default, deserialize_with = "present_value")]
+    id: Option<Value>,
     method: Option<String>,
     result: Option<serde::de::IgnoredAny>,
     error: Option<serde::de::IgnoredAny>,
+}
+
+/// Reads a present key's value, null included. serde reads a null `Option`
+/// as `None`, which would make a present null id look absent.
+fn present_value<'de, ValueReader: serde::Deserializer<'de>>(
+    reader: ValueReader,
+) -> Result<Option<Value>, ValueReader::Error> {
+    Value::deserialize(reader).map(Some)
 }
 
 #[cfg(test)]
@@ -389,6 +438,216 @@ mod tests {
     fn duplicate_keys_are_refused() {
         let line = r#"{"jsonrpc":"2.0","id":1,"id":2,"method":"providers.list","params":{}}"#;
         assert!(decode_line(line.as_bytes()).is_err());
+    }
+
+    /// Lines the generated types read but the schema forbids, found by the
+    /// independent parity test (T3). Each decoded, and re-encoded as something
+    /// other than what was sent.
+    const LINES_THE_TYPES_ALONE_ACCEPT: [(&str, &str); 17] = [
+        (
+            "focusable with an unknown key",
+            r#"{"jsonrpc":"2.0","id":1,"result":{"method":"things.get","thing":{"id":"x","provider":"p","details":{"title":"t","kind":"k","application":{"bundle_identifier":"b","display_name":"d"},"focusable":{"state":"focusable","zz_unknown":1}}}}}"#,
+        ),
+        (
+            "not_focusable with an unknown key",
+            r#"{"jsonrpc":"2.0","id":1,"result":{"method":"things.get","thing":{"id":"x","provider":"p","details":{"title":"t","kind":"k","application":{"bundle_identifier":"b","display_name":"d"},"focusable":{"state":"not_focusable","reason":"other","zz_unknown":1}}}}}"#,
+        ),
+        (
+            "focusable with a null reason",
+            r#"{"jsonrpc":"2.0","id":1,"result":{"method":"things.get","thing":{"id":"x","provider":"p","details":{"title":"t","kind":"k","application":{"bundle_identifier":"b","display_name":"d"},"focusable":{"state":"focusable","reason":null}}}}}"#,
+        ),
+        (
+            "focused with a reason",
+            r#"{"jsonrpc":"2.0","id":6,"result":{"method":"things.focus","outcome":{"result":"focused","reason":"timed_out"}}}"#,
+        ),
+        (
+            "focused with an unknown key",
+            r#"{"jsonrpc":"2.0","id":6,"result":{"method":"things.focus","outcome":{"result":"focused","extra":1}}}"#,
+        ),
+        (
+            "not_found with a detail",
+            r#"{"jsonrpc":"2.0","id":6,"result":{"method":"things.focus","outcome":{"result":"not_found","detail":"x"}}}"#,
+        ),
+        (
+            "an integer tag",
+            r#"{"jsonrpc":"2.0","id":6,"result":{"method":"things.focus","outcome":{"result":0}}}"#,
+        ),
+        (
+            "an integer tag for the provider",
+            r#"{"jsonrpc":"2.0","id":9,"result":{"method":"provider.focus","outcome":{"result":1}}}"#,
+        ),
+        (
+            "healthy with a reason",
+            r#"{"jsonrpc":"2.0","method":"provider.status","params":{"status":{"state":"healthy","reason":"other"}}}"#,
+        ),
+        (
+            "changes.subscribe result with an unknown key",
+            r#"{"jsonrpc":"2.0","id":8,"result":{"method":"changes.subscribe","zz_unknown":1}}"#,
+        ),
+        (
+            "changes.subscribe result with things",
+            r#"{"jsonrpc":"2.0","id":8,"result":{"method":"changes.subscribe","things":[]}}"#,
+        ),
+        (
+            "empty params as a list",
+            r#"{"jsonrpc":"2.0","id":7,"method":"providers.list","params":[]}"#,
+        ),
+        (
+            "empty params as a list in a notification",
+            r#"{"jsonrpc":"2.0","method":"goodbye","params":[]}"#,
+        ),
+        (
+            "an error response without an id",
+            r#"{"jsonrpc":"2.0","error":{"code":-32700,"message":"m"}}"#,
+        ),
+        (
+            "a consumer session with an unknown key",
+            r#"{"jsonrpc":"2.0","id":1,"result":{"method":"hello","protocol":{"major":0,"minor":1},"session":{"role":"consumer","zz_unknown":1},"operations":[],"filter_fields":[],"kinds":[]}}"#,
+        ),
+        (
+            "a null optional cursor",
+            r#"{"jsonrpc":"2.0","id":3,"method":"things.list","params":{"limit":100,"cursor":null}}"#,
+        ),
+        (
+            "a null optional error data",
+            r#"{"jsonrpc":"2.0","id":10,"error":{"code":-32601,"message":"m","data":null}}"#,
+        ),
+    ];
+
+    #[test]
+    fn lines_the_schema_forbids_are_refused_as_invalid_params() {
+        let wrong_verdicts: Vec<String> = LINES_THE_TYPES_ALONE_ACCEPT
+            .iter()
+            .filter_map(|(name, line)| match decode_line(line.as_bytes()) {
+                Err(refusal) if refusal.failure == DecodeFailure::InvalidParams => None,
+                Err(refusal) => Some(format!("{name}: {:?}", refusal.failure)),
+                Ok(_) => Some(format!("{name}: accepted")),
+            })
+            .collect();
+        assert!(wrong_verdicts.is_empty(), "{wrong_verdicts:#?}");
+    }
+
+    #[test]
+    fn a_round_trip_refusal_keeps_the_request_id_and_the_notification_flag() {
+        let request =
+            decode_line(br#"{"jsonrpc":"2.0","id":7,"method":"providers.list","params":[]}"#)
+                .expect_err("refused");
+        assert_eq!(
+            serde_json::to_value(&request.request_id).ok(),
+            Some(json!(7))
+        );
+        assert!(!request.was_notification);
+        let notification = decode_line(br#"{"jsonrpc":"2.0","method":"goodbye","params":[]}"#)
+            .expect_err("refused");
+        assert!(notification.was_notification);
+    }
+
+    /// Every member and list element of every example, one at a time,
+    /// replaced with null.
+    fn lines_with_one_null(example: &Value) -> Vec<(String, Value)> {
+        fn visit(node: &Value, path: &str, root: &Value, found: &mut Vec<(String, Value)>) {
+            let children: Vec<(String, &Value)> = match node {
+                Value::Object(members) => members
+                    .iter()
+                    .map(|(key, child)| (format!("{path}/{key}"), child))
+                    .collect(),
+                Value::Array(elements) => elements
+                    .iter()
+                    .enumerate()
+                    .map(|(position, child)| (format!("{path}/{position}"), child))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for (child_path, child) in children {
+                let mut mutated = root.clone();
+                if let Some(slot) = mutated.pointer_mut(&child_path) {
+                    *slot = Value::Null;
+                }
+                found.push((child_path.clone(), mutated));
+                visit(child, &child_path, root, found);
+            }
+        }
+        let mut found = Vec::new();
+        visit(example, "", example, &mut found);
+        found
+    }
+
+    /// The schema allows null only for the id of an error response, where it
+    /// means the request's id could not be read.
+    #[test]
+    fn null_is_refused_wherever_the_schema_does_not_allow_it() {
+        // Under Miri a run is far slower, so it visits fewer paths.
+        let stride = if cfg!(miri) { 13 } else { 1 };
+        let mut accepted = Vec::new();
+        for (position, line) in valid_lines().enumerate() {
+            let example: Value = serde_json::from_str(line).expect("fixtures are JSON");
+            for (path, mutated) in lines_with_one_null(&example).into_iter().step_by(stride) {
+                if path == "/id" && example.get("error").is_some() {
+                    continue;
+                }
+                let mutated_line = serde_json::to_vec(&mutated).expect("JSON encodes");
+                if decode_line(&mutated_line).is_ok() {
+                    accepted.push(format!("example {position} {path}"));
+                }
+            }
+        }
+        assert!(
+            accepted.is_empty(),
+            "{} nulls accepted: {accepted:?}",
+            accepted.len()
+        );
+    }
+
+    #[test]
+    fn a_null_id_is_accepted_only_in_an_error_response() {
+        let error = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"m"}}"#;
+        let success = r#"{"jsonrpc":"2.0","id":null,"result":{"method":"changes.subscribe"}}"#;
+        assert!(decode_line(error.as_bytes()).is_ok());
+        assert!(decode_line(success.as_bytes()).is_err());
+    }
+
+    /// A null id says the sender could not read a request's id, which only an
+    /// error response can say. In a request it is neither an absent id, which
+    /// would make the line a notification left unanswered, nor an unknown
+    /// method: it is an envelope that is no kind of message.
+    #[test]
+    fn a_request_with_a_null_id_is_an_invalid_request_not_an_unknown_method_or_a_notification() {
+        let lines = [
+            r#"{"jsonrpc":"2.0","id":null,"method":"providers.list","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"method":"goodbye","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"method":"things.delete","params":{}}"#,
+        ];
+        for line in lines {
+            let refusal = decode_line(line.as_bytes()).expect_err("refused");
+            assert_eq!(refusal.failure, DecodeFailure::InvalidRequest, "{line}");
+            assert!(!refusal.was_notification, "{line}");
+            assert_eq!(
+                serde_json::to_value(&refusal.request_id).ok(),
+                Some(Value::Null),
+                "{line}"
+            );
+        }
+    }
+
+    /// The round trip compares JSON values, so key order, whitespace, string
+    /// escapes and the largest id never cause a refusal.
+    #[test]
+    fn equivalent_spellings_of_a_valid_message_still_decode() {
+        let spellings = [
+            r#"{"params":{"limit":100,"cursor":"page-2"},"method":"things.list","id":3,"jsonrpc":"2.0"}"#,
+            "{ \"jsonrpc\" : \"2.0\" ,\t\"id\" : 3 , \"method\" : \"things.list\" , \"params\" : { \"limit\" : 100 } }",
+            r#"{"jsonrpc":"2.0","id":5,"method":"things.get","params":{"id":"café\/\"x\"\n"}}"#,
+            r#"{"jsonrpc":"2.0","id":9007199254740991,"method":"providers.list","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":6,"result":{"outcome":{"detail":"d","reason":"timed_out","result":"failed"},"method":"things.focus"}}"#,
+            r#"{"error":{"message":"m","code":-32768},"id":null,"jsonrpc":"2.0"}"#,
+        ];
+        for line in spellings {
+            assert!(
+                decode_line(line.as_bytes()).is_ok(),
+                "{line}: {:?}",
+                decode_line(line.as_bytes()).err()
+            );
+        }
     }
 
     #[test]

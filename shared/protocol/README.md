@@ -14,6 +14,18 @@ JSON-RPC 2.0, one message per line, each line ending in a line feed (WD4).
 - A line must be UTF-8 and a single JSON object.
 - Unknown fields, unknown methods and missing required fields are refused at
   every level, and every value has a bound in the schema.
+- Null is allowed only as the id of an error response. An optional field is
+  left out, never written as null, and an error response always has an id.
+- A request whose id is null is refused with `-32600` and answered with the
+  null id. It is not a notification, which has no id at all.
+- An integer is written as a plain integer, with no fraction, no exponent and
+  never as `-0`, so `1.0`, `1e2` and `-0` are refused with `-32602`.
+- A decoded message must encode back to the line it came from, compared as
+  JSON values, so key order and whitespace do not matter. This catches what a
+  generated decoder can read but the schema forbids: an unknown key beside a
+  tag, a tag written as a number, a list where an object belongs, or null for
+  an absent field. A line that fails the round trip is refused with `-32602`,
+  like any other break of the schema in a request, notification or response.
 - Request ids are integers. A response to a line whose id could not be read
   carries a null id.
 - A successful result names the method it answers in its own `method` field,
@@ -23,6 +35,13 @@ JSON-RPC 2.0, one message per line, each line ending in a line feed (WD4).
   `-32601` for an unknown method, `-32602` for a known method whose message
   breaks the schema, and `-32000` for a refusal, with its `RefusalReason` in
   `data.reason`. Notifications are never answered, even when refused.
+- Known difference in refusal code only: the Rust and Swift codecs refuse
+  the same lines, but name different errors for very deep nesting. Swift
+  refuses nesting deeper than 512 levels as `-32700` before decoding, where
+  Rust reports the schema error it meets first, usually `-32602` for an
+  unknown member. Rust refuses an `id` nested 128 levels or more, counting
+  the message object, as `-32700` (serde_json's recursion limit), where
+  Swift gives `-32602`. No message the schema allows nests that deep.
 
 ## Version rules
 

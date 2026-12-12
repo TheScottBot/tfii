@@ -8,6 +8,11 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[dependencies]
+serde_json.workspace = true
+# The schema rules every generator enforces before generating (datum 0.7).
+tfii-rust-codegen = { path = "../tfii-rust-codegen" }
+
 [lints]
 workspace = true
 

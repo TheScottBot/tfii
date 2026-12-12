@@ -32,7 +32,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T14 | Panel themes: shared theme format, Thyme and System themes, Swift loader and contrast checks (section 13, part of WE9) | | dev-T14, test-T14 | Complete, 12 December 2026 |
 | T15 | Trunk based git hooks: commit message, pre-commit and pre-push checks, plus the same message check in CI | | dev-T15, test-T15 | Complete, 12 December 2026; hooks installed |
 | T16 | Rust codec strictness: refuse what the schema forbids, by round trip equality (found by the T3 parity test) | WE2 | dev-T16, test-T16 | Complete, 12 December 2026 |
-| T5 | WE5: IPC server, client library, contract suite | T1 | dev-T5 | In development |
+| T5 | WE5: IPC server, client library, contract suite | T1 | dev-T5, test-T5 | Dev complete; testing |
 | T6 | WE6: command line interface | T5 | | Waiting |
 | T7 | WE7: macOS window provider | T5 | | Waiting |
 | T8 | WE8: browser bridge | T5 | | Waiting; TypeScript packages need approval; Windows parts need experiments 15 and 14 |
@@ -47,6 +47,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | C1 | WE1: CI green on a pushed branch | | coordinator | Complete, 12 December 2026: CI green on macOS and Windows, including the nightly Miri job |
 | C2 | WE2: author confirms the bounds | | coordinator | Complete, 12 December 2026 |
 | C3 | Schema: optional `display_name` on KindDeclaration, and RefusalReason `invalid_query` (author approved 12 December 2026); regenerate Rust and Swift; registry fixture gains `display_name: None` | T1 testing done | coordinator, dev-T1 | Schema changed and regenerated; registry fixture line with dev-T1 |
+| C4 | Transport and sessions contract in `shared/protocol/`: socket location and permissions, peer check, session and line rules, timeouts, bounds and lifecycle, each value marked accepted or awaiting the author; author review freezes it (WE5 done when) | T5 | coordinator | Waiting on T5's test |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
 | S2 | Spike: a panel drawn into a pixel buffer, as Thyme draws, against S1's numbers | | spike-S2 | Done: both panels kept as an experiment (revision 18) |
 
@@ -188,6 +189,8 @@ Files: `products/tfiid/crates/ipc/`, `products/tfiid/src/` and its `Cargo.toml`,
 - 2026-12-12, dev-T16: fixed, null id, a request with `"id":null` is refused as -32600, not a notification, answered with the null id (test seen failing as -32601 first); null sweep covers /id on requests and success responses; fuzz asserts the re-decoded message is equal and encoding idempotent, its serde_json dependency removed; README gains the null id and plain integer rules. Green: `cargo test -p tfii-protocol --lib` (31), strict clippy, fmt, Miri (lib), fuzz 120 s (6,953,466 runs), typography, naming, registry and search tests. `tests/codec_independent.rs` probe still expects -32602, to be re-aimed by the test agent
 - 2026-12-12, coordinator: T3 and T16 complete, committed together: both codecs give the same verdicts over 8,250 lines apart from the recorded nesting difference
 - 2026-12-12, coordinator: the author asked for a tray icon matching Thyme and Punchline, an interrobang (spec revision 19). The pure renderer is T19; the menu and the platform icon join T9 and T12
+- 2026-12-12, dev-T5: dev complete, ipc, client, composition root and provider contract suite built tests first; all named checks pass; Windows transport is a loud refusal awaiting experiment 11; Windows build not checked locally (no Windows target installed)
+- 2026-12-12, test-T5: testing
 
 ### T19: Tray icon renderer
 
@@ -195,3 +198,5 @@ Files: `shared/rust/tfii-tray-icon/` (new), `shared/rust/tfii-drawn-panel-ffi/` 
 
 - 2026-12-12, dev-T19: claimed
 - 2026-12-12, coordinator: T15 complete, verified in a clean copy of the staged files; the hooks installed with core.hooksPath and this commit made through them
+- 2026-12-12, coordinator: the author asked for the transport and sessions contract to be written once T5 passes its test (C4)
+- 2026-12-12, coordinator: spec revision 20 adds the tfii://summon link and tfii summon; the link joins T9 and T12, the command joins T6. The Front Buttons gains a matching brick in its own repository

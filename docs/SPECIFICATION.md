@@ -57,6 +57,7 @@ Provisional, so revised in place, with each change recorded (datum 0.11).
 | 13 | 10 December 2026 | Windows decisions WD15 to WD19 opened, Windows Plan reading and experiments 9 to 14 added, findings WF17 to WF20 added, and Appendix A rows added; each blocks only the Windows phases | Windows has not been read or tried; the author's Windows machine is where the experiments run |
 | 13 | 10 December 2026 | Experiment 5's Chrome and Edge parts move to the Windows machine as experiment 14; WE1 runs CI on macOS and Windows runners | Author decision: Chrome and Edge are installed only on the author's Windows machine |
 | 14 | 10 December 2026 | The TypeScript project, its strict mode and its lint move from WE1 to WE8 (WE1, WE8) | No TypeScript exists before the extension, so the project would check nothing until then. Author decision |
+| 20 | 12 December 2026 | Each panel app answers the link `tfii://summon`, which summons the panel as the trigger does, and the command line gains `tfii summon`, which opens that link, so a macro pad such as The Front Buttons, a script or a shortcut can summon the panel (sections 12 and 13, WE6, WE9, WE12) | The author wants a key on The Front Buttons that opens the panel. Author decision |
 | 19 | 12 December 2026 | Each panel app shows a tray icon (the menu bar on macOS, the notification area on Windows): an interrobang drawn at run time in the theme's colours on a dark rounded tile, as Thyme and Punchline draw theirs, with a menu for searching, status, panel style, theme, login start and quitting (section 13, WE9, WE12) | The author asked for a tray icon matching Thyme and Punchline; it also gives the panel a discoverable, keyboard reachable way in besides the trigger. Author decision |
 | 18 | 12 December 2026 | A second, drawn panel joins the native one on both platforms as an opt in experiment: one shared pure Rust renderer draws the Thyme styled panel into a pixel buffer, as Thyme draws its clock, and a thin presenter in each panel app shows it. Native stays the default; the losing style is retired after a review (sections 3 and 13, WD21, WE14, WE15) | Spike S2 (Plan record): the drawn panel was fast and small (about 1 MB, 4.3 ms per keystroke, 0% idle CPU) and testable with golden images, but needs text shaping, font fallback, input and accessibility built by hand. The author wants to compare the two styles in daily use on both platforms before keeping one. Author decision |
 | 17 | 12 December 2026 | A clash warning is shown once, when the trigger is first set or changed, not on every start; the double tap interval is configurable from 100 to 1000 milliseconds; trigger text is at most 64 bytes, and a Shift only chord on a character key is refused (section 13, WE9) | The default trigger matches the clash table's optional Siri double Command entry, so every start would warn even with that shortcut off. Author decision |
@@ -384,9 +385,10 @@ Safari is outside this specification's delivery (WD10, section 20).
 | `providers` | nothing | Lists providers and their live sessions, each with its instance label, status and degraded reasons |
 | `kinds` | nothing | Lists registered kinds |
 | `watch` | an optional filter query | Streams changes, starting from a snapshot |
+| `summon` | nothing | Opens the link `tfii://summon`, so the panel appears as if the trigger were pressed (section 13). It needs no daemon, and fails with the panel unavailable exit code when no application answers the link |
 
 - **MUST:** focus by query refuses when the query matches more than one Thing, and lists the matches instead, so a macro pad never focuses a guess.
-- **MUST:** exit codes are fixed: success, not found, ambiguous, focus failed, and daemon unavailable, each distinct.
+- **MUST:** exit codes are fixed: success, not found, ambiguous, focus failed, daemon unavailable, and panel unavailable, each distinct.
 - **MUST:** human output strips terminal control characters from provider supplied text, because a tab title containing escape sequences could otherwise rewrite the user's terminal.
 
 ## 13. The search panel
@@ -419,6 +421,13 @@ The primary interface: a lightweight, keyboard driven search panel. It introduce
 - **MUST:** it is fully usable with VoiceOver, announces the result count as it changes, and respects reduced motion.
 - **MUST:** a failed focus is shown in the panel with the provider's reason, not swallowed.
 - **MUST:** it uses native components on each platform: Swift and AppKit on macOS (WD3), C# and WinUI 3 on Windows (WD17). Both panels are consumers of the same protocol and the same theme format, and follow every rule in this section.
+
+### The summon link
+
+- **MUST:** each panel app registers the URL scheme `tfii`, and opening `tfii://summon` summons the panel exactly as the trigger does: above the current desktop context, accepting typing at once, and dismissed the same ways. On macOS the scheme is declared in the app's information property list; on Windows it is registered under the user's own classes key, needing no administrator rights, by the installer (WE13).
+- **MUST:** the link takes nothing else. Any other host, a path, a query or a fragment is refused: the panel is not shown, and the refusal is counted with its category, never echoing the link's text. A link is untrusted input, since a web page or another application can open one, so it carries no search text, no Thing id and no action; it can only show the panel, which the user then drives.
+- **MUST:** opening the link while the panel is already shown leaves it shown and focused, and does not clear the query.
+- **MUST:** summoning by link is subject to the same rules as the trigger: if the panel cannot take focus, that is shown, not swallowed.
 
 ### Tray icon
 
@@ -636,6 +645,7 @@ Each phase carries the datum's five headings.
   - ambiguous focus is refused and the matches listed
   - machine output validated against the schema
   - a title with escape sequences printed safely
+  - `summon` opens exactly `tfii://summon` through the platform's link opener (behind a test double), and exits with the panel unavailable code when nothing answers it
 - **Done when:** green.
 
 ### WE7: macOS window provider
@@ -680,6 +690,7 @@ Each phase carries the datum's five headings.
   - increased contrast and reduced transparency turn the glow off
   - tray icon: golden images at 16, 18, 22, 32 and 44 pixels for each built in theme, active and muted; any size outside 8 to 256 refused; a planted change of one colour token seen to fail
   - tray menu: each item does what it says against a client double; the daemon unreachable mutes the icon and states why in the status line and the accessible description
+  - the link: `tfii://summon` summons; every other host, a path, a query, a fragment, upper case variants and oversized links are refused and counted without their text; opening it while shown keeps the query
 - **Done when:** green, plus an author gate: the author judges the tray icon beside Thyme's and Punchline's, opens its menu by mouse and by keyboard, and summons with a double tap of Right Command, then with a configured key chord, searches and focuses entirely by keyboard, then repeats with VoiceOver, judges the Thyme theme against Thyme itself, and switches to System and to a theme of their own.
 
 ### WE10: packaging, signing and documents

@@ -931,3 +931,23 @@ Each needed about 70 lines of objc2 that re-classes winit's window as an
 rows, and Slint cannot express the combobox pattern. The binaries were 9.7 and
 12.3 MB against 73 KB for a minimal AppKit panel, with about twice the memory.
 The author kept native panels (WD3, WD17; specification revision 16).
+
+## 15. WE9 panel core (12 December 2026)
+
+The summon trigger's configuration text is `double SIDE-FAMILY`, for example
+`double right-command`, or a chord of one or more modifier families without a
+side and one key joined by `+`, for example `option+space`. It is case
+insensitive in ASCII only, at most 64 UTF-8 bytes (accepted by the author), and
+allows no white space but the plain space. Key names follow the ANSI US layout
+and are listed with their macOS virtual key codes in `ChordKey.swift`, checked
+against the macOS 27.2 SDK's `kVK_` constants. The double tap interval is
+configurable from 100 to 1000 milliseconds, default 350 (accepted by the
+author); it bounds press to press and each hold, and the summon fires on the
+second release. A chord whose only modifier is Shift on a character key is
+refused (accepted by the author). The macOS clash table has seven entries, each
+with its source. The detector reads every event's modifier flags, so a held or
+lost modifier cannot cause a false summon or leave it deaf.
+
+Independent testing found four breaches of the datum: a Kelvin sign read as
+the letter k, an unrecorded bound, a refusal without a category, and
+explanations restating the grammar. All were fixed and verified.

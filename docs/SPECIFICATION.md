@@ -8,7 +8,7 @@ Applies: Engineering datum version 2, 20 September 2026
 Optional modules applied: Module B. Several products implement one contract (the tfii protocol) and share code: the daemon, the macOS window provider, the command line interface, the search panel, and the browser bridge. Module A is not applied, because Rust is memory safe; the project instead confines `unsafe` to the platform crates and forbids it everywhere else (section 3).
 Implementation log: `IMPLEMENTATION_LOG.md`
 Deviation records: `IMPLEMENTATION_DEVIATIONS.md`, one per product directory and one under `shared/`
-Identifiers: rules WR1 to WR15, phases WE1 to WE13, decisions WD1 to WD19, findings WF1 onward
+Identifiers: rules WR1 to WR15, phases WE1 to WE15, decisions WD1 to WD21, findings WF1 onward
 
 **The fuck is it? finds things that are already open. It does not open new things.**
 
@@ -57,6 +57,7 @@ Provisional, so revised in place, with each change recorded (datum 0.11).
 | 13 | 10 December 2026 | Windows decisions WD15 to WD19 opened, Windows Plan reading and experiments 9 to 14 added, findings WF17 to WF20 added, and Appendix A rows added; each blocks only the Windows phases | Windows has not been read or tried; the author's Windows machine is where the experiments run |
 | 13 | 10 December 2026 | Experiment 5's Chrome and Edge parts move to the Windows machine as experiment 14; WE1 runs CI on macOS and Windows runners | Author decision: Chrome and Edge are installed only on the author's Windows machine |
 | 14 | 10 December 2026 | The TypeScript project, its strict mode and its lint move from WE1 to WE8 (WE1, WE8) | No TypeScript exists before the extension, so the project would check nothing until then. Author decision |
+| 18 | 12 December 2026 | A second, drawn panel joins the native one on both platforms as an opt in experiment: one shared pure Rust renderer draws the Thyme styled panel into a pixel buffer, as Thyme draws its clock, and a thin presenter in each panel app shows it. Native stays the default; the losing style is retired after a review (sections 3 and 13, WD21, WE14, WE15) | Spike S2 (Plan record): the drawn panel was fast and small (about 1 MB, 4.3 ms per keystroke, 0% idle CPU) and testable with golden images, but needs text shaping, font fallback, input and accessibility built by hand. The author wants to compare the two styles in daily use on both platforms before keeping one. Author decision |
 | 17 | 12 December 2026 | A clash warning is shown once, when the trigger is first set or changed, not on every start; the double tap interval is configurable from 100 to 1000 milliseconds; trigger text is at most 64 bytes, and a Shift only chord on a character key is refused (section 13, WE9) | The default trigger matches the clash table's optional Siri double Command entry, so every start would warn even with that shortcut off. Author decision |
 | 16 | 12 December 2026 | Native panels kept on both platforms (WD3 reaffirmed, WD17 resolved); the panel's look follows the author's Thyme scheme as the default theme, and users may choose or write themes, defined once in a shared theme format (sections 13 and 15, WE9, WE12) | Spike S1 (Plan record): one Rust panel in egui or Slint behaved correctly but needed platform code anyway, fell short of native VoiceOver support, and cost 130 to 170 times the binary size. Author decisions |
 | 15 | 12 December 2026 | The Windows target is the author's managed work machine: finding WF21, decision WD20 (Windows code signing), experiment 15 on the machine's policies, WD18's recommendation leans to a chord, and Appendix A rows added (WD18, WD20, WE8, WE12, WE13) | Author statement: tfii is to run on the author's work Windows machine |
@@ -145,7 +146,7 @@ Settled by the author.
       providers      bridge       providers
 ```
 
-The core is Rust. That gives direct access to macOS and Windows platform APIs, predictable memory use without a garbage collector, and a small footprint for a service that never stops. Platform code stays out of the registry, search and protocol (WR12). Each platform's panel uses that platform's native components, not an embedded browser or web framework.
+The core is Rust. That gives direct access to macOS and Windows platform APIs, predictable memory use without a garbage collector, and a small footprint for a service that never stops. Platform code stays out of the registry, search and protocol (WR12). Each platform's panel uses that platform's native components, not an embedded browser or web framework. Each panel app can instead show the drawn panel, an opt in experiment drawn by one shared pure Rust renderer into a pixel buffer (section 13, WD21).
 
 ### Products and repository
 
@@ -154,6 +155,9 @@ shared/protocol/                 the protocol schema: the single source of every
 shared/rust/tfii-protocol/       Rust types generated from the schema, plus the bounded codec
 shared/rust/tfii-client/         the Rust client library: connect, hello, call, subscribe
 shared/rust/tfii-swift-codegen/  the generator of strict Swift Codable types from the schema (WD5)
+shared/rust/tfii-drawn-panel/    the drawn panel's pure renderer and model: theme, layout, text and pixels; no platform code (WD21)
+shared/rust/tfii-drawn-panel-ffi/ the C ABI over the renderer, linked into both panel apps (WD21)
+shared/theme/                    the theme format and the built in themes, read by every panel
 products/tfiid/                  the daemon
   crates/registry/               store, identity, lifecycle, associator, change feed; pure
   crates/search/                 index, matcher, query grammar, ranking, context; pure
@@ -170,7 +174,7 @@ products/browser-bridge/
 ```
 
 - **MUST:** the registry and search crates declare `#![forbid(unsafe_code)]` and depend on no platform, user interface or transport crate. A CI check fails if they import one (WE1).
-- **MUST:** `unsafe` appears only in an explicit list of platform code. Each block carries a comment explaining why it is sound (datum 0.6). A CI check enforces the list. As designed, the list holds `products/provider-macos-windows` and `products/provider-win32-windows`; any other entry, such as a peer credential call or a pipe security descriptor in `ipc`, is added when first needed with its reason recorded.
+- **MUST:** `unsafe` appears only in an explicit list of platform code. Each block carries a comment explaining why it is sound (datum 0.6). A CI check enforces the list. As designed, the list holds `products/provider-macos-windows`, `products/provider-win32-windows` and `shared/rust/tfii-drawn-panel-ffi` (WD21); any other entry, such as a peer credential call or a pipe security descriptor in `ipc`, is added when first needed with its reason recorded.
 - **MUST:** each window provider is its own product, depending only on `shared`: the protocol types, the client library and the provider contract suite. It never depends on the daemon's crates. That gives it its own executable and identifier (WD2, section 22) and keeps the Module B rule that products never depend on each other.
 - **MUST:** products depend on `shared` and never on each other (Module B).
 - **MUST:** every type that crosses a process boundary, in Rust, Swift (WD3), TypeScript and the Windows panel's language (WD17), is generated from `shared/protocol`. CI regenerates them and fails on any difference. No language writes those types by hand.
@@ -414,6 +418,20 @@ The primary interface: a lightweight, keyboard driven search panel. It introduce
 - **MUST:** a failed focus is shown in the panel with the provider's reason, not swallowed.
 - **MUST:** it uses native components on each platform: Swift and AppKit on macOS (WD3), C# and WinUI 3 on Windows (WD17). Both panels are consumers of the same protocol and the same theme format, and follow every rule in this section.
 
+### The drawn panel (experiment, WD21)
+
+Beside the native panel, each panel app offers a drawn panel: the same panel drawn by tfii itself into a pixel buffer, as the author's Thyme clock draws itself, so it looks the same on both platforms. It exists so the author can compare the two styles in daily use; one is retired afterwards (WD21).
+
+- **MUST:** the panel style is chosen in configuration, `native` or `drawn`. Native is the default. A change takes effect at the next summon, without a restart.
+- **MUST:** the drawn panel follows every rule in this section except where a rule below says otherwise. It reads the same theme files and tokens, takes the same trigger, talks to the daemon through the same view model and client, and dismisses and focuses the same way. Only the drawing and the presenting differ.
+- **MUST:** drawing is done by `shared/rust/tfii-drawn-panel`, a pure crate with no platform code that lays out a frame from the view model's state and the theme and returns a premultiplied BGRA buffer. It declares `#![forbid(unsafe_code)]`. Each panel app links it through `tfii-drawn-panel-ffi`, a C ABI crate on the unsafe list, and adds only a presenter: on macOS a non activating borderless panel whose layer shows the buffer as its contents; on Windows a layered window updated with `UpdateLayeredWindow`.
+- **MUST:** text in any script is drawn correctly: shaped (with `rustybuzz`), laid out in both directions (with `unicode-bidi`), and drawn from the theme's font with the system's fallback fonts for characters it lacks, found through CoreText on macOS and DirectWrite on Windows. No title is drawn as empty boxes. Spike S2 drew CJK, emoji and Arabic titles as boxes without these.
+- **MUST:** typing goes through the platform's text input system, so dead keys, input methods with marked text, dictation and the character viewer work: `NSTextInputClient` on macOS, and `WM_CHAR` with input method composition on Windows. Paste into the query works. Text selection within the query and the mouse are not required while the drawn panel is an experiment.
+- **MUST:** the drawn panel is tested with golden images: whole frames rendered on any host and compared with stored images, at 100% and 200% scale, for every built in theme and for every state the view model can be in. A planted change of one colour token is seen to fail them.
+- **MUST:** while it is an experiment, the drawn panel exposes the query field, the result count and the result list with the selected row to VoiceOver and Narrator, and announces the count and the selected row as they change. Full parity with the native panel (actions on rows, hit testing, scrolling into view) is required only if it is to replace the native panel (WD21). While a screen reader is running, the native panel is shown whatever the setting, with a notice saying why.
+- **MUST:** the drawn panel keeps its frame buffers only while shown, and releases them on dismissal, so it holds no more memory while hidden than the native panel does. It adds no more than 2 MB to either panel app's size (Appendix A).
+- **MUST NOT:** record which panel style is used or for how long. The comparison is the author's own judgement; WR8 rules out keeping a history of activity.
+
 ## 14. External consumers
 
 tfii is meant to be infrastructure for other desktop tools, but nothing in its normal operation depends on any of them.
@@ -465,6 +483,7 @@ Asked in the datum's five part form during Plan. Recommendations are labelled as
 | WD16 | Windows window enumeration | Win32 window enumeration with event hooks; UI Automation | Win32 enumeration and event hooks, with UI Automation only where Win32 gives too little. Choose after experiment 9 | WE11 |
 | WD17 | Windows panel technology | C# and WinUI 3 consuming generated C# types; Rust with the `windows` crate and native controls | **Resolved (revision 16):** C# and WinUI 3, by analogy with WD3: native components and first class Narrator support, with the protocol types generated by a C# generator beside `tfii-swift-codegen`. Author decision after spike S1; the Windows Plan reading and experiments may still raise findings against it | WE12 |
 | WD18 | Windows default summon trigger | A double tap of a modifier that exists on Windows keyboards; a chord | Open, leaning to a chord. Right Command does not exist on Windows keyboards, Right Alt is AltGr on many layouts, and JetBrains binds double Control and double Shift on Windows too (WF19, WF20). A double tap needs a low level keyboard hook, which endpoint security on a managed machine may report as a keylogger; a chord needs only the system hot key API (WF21). Choose after experiments 12 and 15 | WE12 |
+| WD21 | Panel style | Keep the native panel; keep the drawn panel; keep both | **Open until the retirement review:** both are built, native the default and drawn an opt in experiment (revision 18). The review is held when the author has used both styles daily on both platforms; the author chooses, and the other style, its code and its tests are removed. If the drawn panel is kept, its accessibility reaches full parity with the native panel's and section 13's native rule is rewritten before the native panel is removed | WE14, WE15 |
 | WD20 | Windows code signing | Sign every Windows executable with a certificate the work machine trusts; leave them unsigned | Open. Application control or SmartScreen on a managed machine may refuse unsigned executables, and The Front Buttons' certificate is a self signed macOS identity. Choose after experiment 15; tfii never asks for a policy exception on the author's behalf | WE13 |
 | WD19 | Windows login start and supervision | A per user scheduled task with a logon trigger and restart on failure; the user's Run registry key; the daemon supervising | A per user scheduled task for the daemon and for each owned provider, mirroring the LaunchAgents and needing no administrator rights. Choose after experiment 13 | WE13 |
 
@@ -693,6 +712,34 @@ Each phase carries the datum's five headings.
   - the daemon opens no network listener on Windows
 - **Done when:** green, plus an author gate: after a restart of the Windows machine the default trigger summons the panel, and the section 19 criteria hold there.
 
+### WE14: drawn panel renderer and macOS presenter
+
+- **Work:** section 13's drawn panel: the shared renderer crate and its C ABI, and the macOS presenter, input and accessibility inside the macOS panel app (WD21).
+- **Excluded:** the Windows presenter (WE15); text selection and the mouse.
+- **Assumptions to verify:** spike S2's numbers on the finished panel; that system font fallback through CoreText covers CJK, emoji and Arabic.
+- **Tests first:**
+  - golden images for every view model state, at 100% and 200%, for every built in theme, plus a planted colour change seen to fail
+  - shaping and direction: Latin, Cyrillic, combining accents, CJK, emoji and Arabic titles each produce no missing glyph boxes
+  - the layout reads every size from the theme's layout tokens
+  - the renderer is total: any view model state and any valid theme renders, with bounded time and memory, under a property test and a fuzz target
+  - the setting switches style at the next summon; a running screen reader forces the native panel with a notice
+  - buffers are released on dismissal
+  - the accessibility tree holds the field, count, list and selected row
+- **Done when:** green, plus an author gate: the author uses the drawn panel by keyboard, types a dead key and a CJK word, judges it against Thyme and against the native panel, and runs the VoiceOver script from the Plan record.
+
+### WE15: drawn panel on Windows
+
+- **Work:** the Windows presenter, input and UI Automation exposure for the drawn panel inside the Windows panel app, reusing WE14's renderer unchanged (WD21).
+- **Excluded:** text selection and the mouse.
+- **Assumptions to verify:** experiment 15's policies allow a layered window and a Rust library loaded by the panel; system font fallback through DirectWrite.
+- **Tests first:**
+  - WE14's golden images pass unchanged on Windows
+  - the presenter shows exactly the renderer's pixels
+  - input method composition and `WM_CHAR` reach the query
+  - the UI Automation tree holds the field, count, list and selected row
+  - a running screen reader forces the native panel with a notice
+- **Done when:** green, plus an author gate: the author uses the drawn panel on the Windows machine by keyboard and with Narrator, and judges it against the native Windows panel.
+
 ## 19. Success criteria and verification
 
 tfii succeeds when each criterion below holds, verified as shown:
@@ -782,6 +829,7 @@ The status of every provider, including degraded reasons, is visible through the
 | Field bounds: id, title, kind, metadata count and lengths, icon bytes, anchors | WE2, author | Yes: the values in `shared/protocol/tfii-protocol.schema.json`, accepted by the author on 12 December 2026 |
 | Maximum message size | WE2 | Yes: 4 MiB, accepted by the author on 12 December 2026 |
 | Maximum concurrent sessions per provider id | WE5, author | No |
+| Drawn panel: added binary size at most 2 MB, keystroke to screen under 16 milliseconds at the 99th percentile, buffers released while hidden | Spike S2, WE14, WE15 | No: spike S2 measured about 1 MB, 5.9 milliseconds at the 99th percentile, and 12 MB hidden with buffers released, on macOS only |
 | Focus timeout | Experiment 2, WE5 | No |
 | Search latency target (GUIDANCE starting point: 95th percentile under 20 milliseconds at 5,000 Things) | Experiment 6 | No |
 | Idle CPU and memory targets | Experiment 6, author | No |

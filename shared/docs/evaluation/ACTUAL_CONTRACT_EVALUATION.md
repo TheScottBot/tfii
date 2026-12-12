@@ -951,3 +951,20 @@ lost modifier cannot cause a false summon or leave it deaf.
 Independent testing found four breaches of the datum: a Kelvin sign read as
 the letter k, an unrecorded bound, a refusal without a category, and
 explanations restating the grammar. All were fixed and verified.
+
+## 16. Spike S2: a panel drawn into a pixel buffer (12 December 2026)
+
+A pure Rust renderer drew the Thyme styled panel into a premultiplied BGRA
+buffer, presented as layer contents of a non activating NSPanel, as Thyme
+presents its frames. Release binary 0.98 MB (egui 9.71 MB, Slint 12.29 MB,
+AppKit 73 KB); warm start about 125 ms; idle 0% CPU and 31 MB, or 12 MB with
+buffers released on hide; 4.3 ms median and 5.9 ms p99 from keystroke to
+screen, of which 0.7 ms is drawing; clean build 7.2 s. Golden image tests of
+whole frames work on any host and caught a planted colour change. Against it:
+without shaping, bidirectional layout and font fallback, CJK, emoji and Arabic
+titles draw as boxes, and adding them brings back the platform text stacks or
+tens of megabytes of fonts; text selection, paste and mouse input are lost
+unless built; accessibility took 126 lines on macOS with 150 to 250 more
+estimated, and 400 to 700 for UI Automation on Windows. It would also need a
+change to section 13's native components rule. Recommendation: keep native
+panels; the pure renderer pattern may still serve theme previews.

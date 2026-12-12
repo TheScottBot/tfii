@@ -998,3 +998,52 @@ both refuse with different codes; that difference is recorded in
 `shared/protocol/README.md`. The round trip roughly triples decode time on a
 4 MiB line, to about 30 ms for a dense one; accepted, since the 4 MiB limit
 bounds it.
+
+## 18. Experiment 16: Firefox tabs through the Accessibility API (12 December 2026)
+
+Run on the author's Mac, macOS 27.2.1, with the author's Firefox, from the
+experiment kit's provider probe as its own launchd job, granted Accessibility
+only (WD22). The probe walks each window's tree and stops at every web area,
+so page content is never read.
+
+- **Windows:** every Firefox window on the current Space is listed, including
+  a private window and a minimised one, which Firefox reports with the subrole
+  AXDialog. A full screen window, on its own Space, is not listed at all,
+  though the window list shows it; the Accessibility API gives no way to reach
+  it without private interfaces. This is the first coverage gap.
+- **Tabs:** each window has one AXTabGroup at depth 3, holding every tab as an
+  AXRadioButton with subrole AXTabButton at depth 4, including tabs scrolled
+  out of the strip. Each gives its full title, whether it is selected (AXValue
+  0 or 1), and the actions AXPress, AXShowMenu and AXScrollToVisible. A walk
+  visits 40 to 100 nodes per window and takes 6 to 40 ms; 101 tabs in one
+  window took 9 ms.
+- **URLs:** none are exposed on the tabs. The address field (an AXComboBox
+  described as "Search with Google or enter address") holds only the active
+  tab's address, and only while the user is not typing into it.
+- **Private windows:** told apart only by the window title, which ends with
+  Private Browsing after a dash. Nothing on the window or its tabs marks them otherwise,
+  so detection depends on Firefox's language and version.
+- **Notifications,** watched for 90 seconds while the author opened, navigated,
+  dragged, switched and closed tabs: tab switches arrive as
+  AXSelectedChildrenChanged on the tab group; additions and closures only
+  indirectly, as a selection change or an AXUIElementDestroyed whose element
+  can no longer be read; a tab's title change arrived twice; a drag gave
+  nothing specific. Subscribing on the application element also delivers
+  notifications from page content (links, headings, static text), so a
+  provider must subscribe on the tab groups only, and re-read a window's strip
+  when it signals, with a slow poll as the fallback.
+- **Focus:** pressing a background tab (AXPress) selected it, and raising its
+  window brought Firefox to the front with that tab showing.
+- **Cost:** with 167 tabs in 11 windows, a full read of every window took a
+  median of 81 ms (worst 150 ms). Reading every second for 28 seconds changed
+  Firefox's total CPU use by less than the noise between idle runs (52 to 62%
+  of one core across 42 processes) and its memory by less than the noise of
+  tabs loading. Firefox's accessibility service may already have been active
+  from earlier reads, so the cost of first switching it on was not measured.
+- **Not covered:** a window on another Space that is not full screen, and
+  pressing a tab in a minimised window.
+
+So on the Mac the source finds every tab on the current Space and minimised
+windows cheaply, focuses reliably, but misses full screen and other Space
+windows, carries no URLs, and detects private windows only by a localised
+title. WD22 stays open until experiment 17 on the Windows machine.

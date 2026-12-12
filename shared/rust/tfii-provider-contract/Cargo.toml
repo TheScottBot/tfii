@@ -1,0 +1,18 @@
+[package]
+name = "tfii-provider-contract"
+description = "The provider contract suite, with the daemon double every provider runs against and the provider double the daemon runs against"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+tfii-client = { path = "../tfii-client" }
+tfii-protocol = { path = "../tfii-protocol" }
+tokio.workspace = true
+
+[lints]
+workspace = true

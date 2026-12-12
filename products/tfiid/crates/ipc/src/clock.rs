@@ -1,0 +1,156 @@
+//! Time for the daemon's waits, behind one interface so tests control it. The
+//! focus, hello and write timeouts all wait on a [`DaemonClock`]: the running
+//! daemon uses the runtime's timer, and tests a [`ManualClock`] that moves
+//! only when told, so a timeout is tested at its exact value and never by
+//! waiting for it.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use tokio::sync::{Notify, oneshot};
+
+/// A source of sleeps.
+pub trait DaemonClock: Send + Sync + 'static {
+    /// A future that completes once `duration` has passed on this clock.
+    fn sleep(&self, duration: Duration) -> Pin<Box<dyn Future<Output = ()> + Send>>;
+}
+
+/// The runtime's own timer, for the running daemon.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RuntimeClock;
+
+impl DaemonClock for RuntimeClock {
+    fn sleep(&self, duration: Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(tokio::time::sleep(duration))
+    }
+}
+
+/// How long [`ManualClock::wait_for_sleeper`] waits, in real time, for the
+/// daemon to start the sleep a test expects.
+pub const SLEEPER_WAIT_BOUND: Duration = Duration::from_secs(5);
+
+struct Sleeper {
+    wakes_at: Duration,
+    requested: Duration,
+    wake: oneshot::Sender<()>,
+}
+
+/// A clock that moves only when a test advances it.
+#[derive(Default)]
+pub struct ManualClock {
+    state: Mutex<ManualState>,
+    sleeper_added: Notify,
+}
+
+#[derive(Default)]
+struct ManualState {
+    now: Duration,
+    sleepers: Vec<Sleeper>,
+}
+
+impl ManualClock {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Moves the clock on, waking every sleep that has come due.
+    pub fn advance(&self, by: Duration) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.now += by;
+        let now = state.now;
+        let sleepers = std::mem::take(&mut state.sleepers);
+        for sleeper in sleepers {
+            if sleeper.wakes_at <= now {
+                // A sleep dropped before it was due has nobody to wake.
+                let _ = sleeper.wake.send(());
+            } else if !sleeper.wake.is_closed() {
+                state.sleepers.push(sleeper);
+            }
+        }
+    }
+
+    /// Waits, at most [`SLEEPER_WAIT_BOUND`] of real time, until something
+    /// is sleeping for exactly `requested`. Returns whether it appeared.
+    pub async fn wait_for_sleeper(&self, requested: Duration) -> bool {
+        self.wait_for_sleeper_within(requested, SLEEPER_WAIT_BOUND)
+            .await
+    }
+
+    /// As [`ManualClock::wait_for_sleeper`], waiting at most `bound`.
+    pub async fn wait_for_sleeper_within(&self, requested: Duration, bound: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + bound;
+        loop {
+            let added = self.sleeper_added.notified();
+            if self.has_sleeper(requested) {
+                return true;
+            }
+            if tokio::time::timeout_at(deadline, added).await.is_err() {
+                return self.has_sleeper(requested);
+            }
+        }
+    }
+
+    fn has_sleeper(&self, requested: Duration) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sleepers
+            .iter()
+            .any(|sleeper| sleeper.requested == requested && !sleeper.wake.is_closed())
+    }
+}
+
+impl DaemonClock for ManualClock {
+    fn sleep(&self, duration: Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        let (wake, woken) = oneshot::channel();
+        {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            // Sleeps already dropped are pruned here, so the list holds only
+            // live waits, each bounded by the daemon's own bounds.
+            state.sleepers.retain(|sleeper| !sleeper.wake.is_closed());
+            let wakes_at = state.now + duration;
+            state.sleepers.push(Sleeper {
+                wakes_at,
+                requested: duration,
+                wake,
+            });
+        }
+        self.sleeper_added.notify_waiters();
+        Box::pin(async move {
+            // A clock dropped mid sleep ends the sleep too.
+            let _ = woken.await;
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{DaemonClock, ManualClock};
+
+    #[tokio::test]
+    async fn a_manual_sleep_ends_exactly_when_the_clock_reaches_it() {
+        let clock = ManualClock::new();
+        let sleeping = tokio::spawn(clock.sleep(Duration::from_secs(2)));
+        assert!(clock.wait_for_sleeper(Duration::from_secs(2)).await);
+        clock.advance(Duration::from_millis(1999));
+        tokio::task::yield_now().await;
+        assert!(!sleeping.is_finished());
+        clock.advance(Duration::from_millis(1));
+        sleeping.await.expect("woken");
+    }
+
+    #[tokio::test]
+    async fn waiting_for_a_sleeper_that_never_comes_gives_up() {
+        let clock = ManualClock::new();
+        assert!(
+            !clock
+                .wait_for_sleeper_within(Duration::from_secs(1), Duration::from_millis(20))
+                .await
+        );
+    }
+}

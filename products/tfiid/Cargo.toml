@@ -8,6 +8,16 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[dependencies]
+serde_json.workspace = true
+tfii-client = { path = "../../shared/rust/tfii-client" }
+tfii-protocol = { path = "../../shared/rust/tfii-protocol" }
+tfiid-ipc = { path = "crates/ipc" }
+tokio.workspace = true
+
+[dev-dependencies]
+tfii-provider-contract = { path = "../../shared/rust/tfii-provider-contract" }
+
 [lints]
 workspace = true
 

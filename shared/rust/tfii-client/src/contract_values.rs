@@ -1,0 +1,17 @@
+//! Values both sides of the provider contract rely on, held once so the
+//! daemon that enforces them and every provider tested against them read the
+//! same number (datum 0.7). Each is open for the author (Appendix A), and
+//! could move into the schema's own values when the protocol is frozen.
+
+use std::time::Duration;
+
+/// How long the daemon waits for a provider's focus result before it answers
+/// the consumer `failed` with `timed_out` (section 8).
+///
+/// Two seconds. Experiment 2 raised windows on other Spaces and from the Dock
+/// on every attempt, and the slowest step it exercises is the Space switch
+/// animation, well under a second. A browser tab focused through the native
+/// host and the extension adds two local message hops. Past two seconds a
+/// user who pressed Return has already concluded nothing happened, so a
+/// longer wait only delays the failure they need to see (WR11).
+pub const FOCUS_TIMEOUT: Duration = Duration::from_secs(2);

@@ -1088,3 +1088,40 @@ maths library could in principle choose another share where two contrasts
 differ by one rounding step. Thyme and System are far from such ties; a table
 of the 256 linear channel values would remove the risk, and is to be checked
 when the Windows panel (T12) renders the icon.
+
+## 20. WE5: the daemon's transport, the client library and the contract suite (T5; 12 December 2026)
+
+`tfiid-ipc` serves the protocol over a Unix domain socket at
+`~/Library/Application Support/tfii/socket/tfiid.sock`, in a directory of mode
+0700 owned by the user, refusing any peer whose user id differs. The daemon
+holds an exclusive lock on `tfiid.lock` in that directory for its lifetime and
+binds or replaces the socket only while holding it, so a second daemon fails
+loudly with `daemon_already_listening`. `tfii-client` is the Rust client, and
+`tfii-provider-contract` is the suite every provider must pass, now with 13
+checks. tokio 1.54.1 is the one new dependency, recorded in section 7, area 5.
+Windows' named pipe waits on experiment 11 and refuses loudly until then.
+
+Bounds are by items and by bytes, and each is a named value awaiting the
+author's acceptance with the transport contract (C4): 8 sessions per provider,
+5,000 Things per session and 7,500 in all, 16 MiB of Things per session and
+64 MiB in all, 64 connections with 8 kept for providers, a 2 s focus timeout,
+5 s hello and write timeouts, 10 s to finish a line once begun, subscriber
+queues of 1,024 events or 4 MiB, 16 outstanding focus requests per session,
+and an event log queue of 4,096 lines. Things are accounted incrementally:
+each Thing a report touched is recounted from the version the registry kept,
+a replacing snapshot is measured without the Things it replaces, and byte
+budgets apply on every admission; a one Thing batch costs about 13 µs against
+7,501 Things. A change to a Thing a session never reported is refused.
+
+Listing cursors carry the registry generation, so a forged or stale cursor is
+refused. The event log is written off the state lock through a bounded queue,
+and dropped lines are counted, so a blocked standard error cannot stall the
+daemon. Start lines are structured JSON and carry no paths; an operating
+system error gives only its kind. Five rounds of independent testing, with
+property tests that check the accounts against a recount after every step,
+found and closed 3 transport findings, 8 suggestions, and 6 accounting
+findings.
+
+Found in passing: search latency rises from about p99 1.5 ms to 5.6 ms while a
+provider sends 100 changes a second, because the search index is rebuilt on
+every change; a follow-up for WE4.

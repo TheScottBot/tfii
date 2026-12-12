@@ -1,0 +1,581 @@
+//! A consumer session (section 11): list, search, get, focus, list providers
+//! and subscribe. A subscription starts with a snapshot and then carries
+//! changes; it never replays, so a subscriber that falls behind is sent a
+//! fresh snapshot instead (section 6).
+
+use std::collections::BTreeMap;
+use std::marker::PhantomData;
+use std::sync::Arc;
+use std::time::Instant;
+
+use tfii_client::bounds::list_capacity;
+use tfii_client::envelope::{INVALID_PARAMS, changes_event, success_response};
+use tfii_client::transport::TransportStream;
+use tfii_client::wire_budget::{leading_items_within_budget, list_byte_budget};
+use tfii_protocol::bounded::BoundedVec;
+use tfii_protocol::codec::ProtocolMessage;
+use tfii_protocol::generated::{
+    Cursor, DisplayName, FocusFailure, FocusOutcome, KindDeclaration, MethodName, Notification,
+    ProtocolVersion, ProviderSummary, ProviderSummaryList, RefusalReason, Request, RequestId,
+    ResultBody, SearchResultList, SessionGrant, SessionSummary, Thing, ThingId, ThingList,
+    ThingsListParams, ThingsSearchParams,
+};
+use tfiid_registry::FocusRoute;
+
+use crate::connection::{
+    Incoming, LineDeadline, PeerLink, next_line, refuse_repeated_hello, request_id_of,
+};
+use crate::events::{ConnectionRole, DaemonEvent, FocusResultCategory, RefusalCategory};
+use crate::state::{DaemonShared, FocusAssignment};
+use crate::subscription::{QueueTake, SubscriberQueue};
+
+/// The operations a consumer may call, offered in its hello result.
+pub const CONSUMER_OPERATIONS: [&str; 6] = [
+    "things.list",
+    "things.search",
+    "things.get",
+    "things.focus",
+    "providers.list",
+    "changes.subscribe",
+];
+
+/// A consumer's place, among those not held for providers, given back when
+/// the connection ends.
+struct ConsumerPlace {
+    shared: Arc<DaemonShared>,
+}
+
+impl ConsumerPlace {
+    fn claim(shared: &Arc<DaemonShared>) -> Option<Self> {
+        let open_to_consumers = shared
+            .bounds
+            .maximum_connections
+            .saturating_sub(shared.bounds.reserved_provider_connections);
+        let mut state = shared.lock();
+        if state.open_consumers >= open_to_consumers {
+            return None;
+        }
+        state.open_consumers += 1;
+        Some(Self {
+            shared: Arc::clone(shared),
+        })
+    }
+}
+
+impl Drop for ConsumerPlace {
+    fn drop(&mut self) {
+        let mut state = self.shared.lock();
+        state.open_consumers = state.open_consumers.saturating_sub(1);
+    }
+}
+
+/// Serves a consumer whose hello was accepted, from its welcome to its end.
+pub(crate) async fn serve_consumer<Stream: TransportStream>(
+    mut link: PeerLink<Stream>,
+    hello_request_id: RequestId,
+    protocol: ProtocolVersion,
+) {
+    let Some(_place) = ConsumerPlace::claim(&link.shared) else {
+        // The connection closes after a refusal whether or not it arrives.
+        let _ = link
+            .refuse_request(
+                hello_request_id,
+                RefusalCategory::ConsumerPlacesFull,
+                RefusalReason::TooManySessions,
+                "every place open to consumers is taken",
+            )
+            .await;
+        link.close().await;
+        return;
+    };
+    let welcome = consumer_welcome(&link, hello_request_id, protocol);
+    if !link.send(&welcome).await {
+        link.close().await;
+        return;
+    }
+    link.shared.note_unlocked(&DaemonEvent::Connected {
+        role: ConnectionRole::Consumer,
+    });
+    let mut subscription: Option<Arc<SubscriberQueue>> = None;
+    let mut line_deadline: LineDeadline = None;
+    loop {
+        let carry_on = tokio::select! {
+            next = next_line(&mut link.lines, &mut line_deadline, &link.shared) => {
+                match link.after_hello(next).await {
+                    Incoming::Message(message) => {
+                        handle_consumer_message(&mut link, &mut subscription, message).await
+                    }
+                    Incoming::Refused => true,
+                    Incoming::Finished => false,
+                }
+            }
+            () = subscriber_ready(subscription.as_deref()) => {
+                match subscription.clone() {
+                    Some(queue) => deliver_queued(&mut link, &queue).await,
+                    None => true,
+                }
+            }
+        };
+        if !carry_on {
+            break;
+        }
+    }
+    link.close().await;
+}
+
+async fn subscriber_ready(subscription: Option<&SubscriberQueue>) {
+    match subscription {
+        Some(queue) => queue.ready().await,
+        None => std::future::pending().await,
+    }
+}
+
+fn consumer_welcome<Stream>(
+    link: &PeerLink<Stream>,
+    request_id: RequestId,
+    protocol: ProtocolVersion,
+) -> ProtocolMessage {
+    let operations = CONSUMER_OPERATIONS
+        .iter()
+        .filter_map(|operation| MethodName::try_from(*operation).ok())
+        .collect();
+    // Every kind a live provider declared, once, the earliest session's
+    // declaration first, within the list's bound.
+    let mut kinds: Vec<KindDeclaration> = Vec::new();
+    for session in link.shared.lock().sessions.values() {
+        for declaration in &session.kinds {
+            if !kinds.iter().any(|known| known.kind == declaration.kind) {
+                kinds.push(declaration.clone());
+            }
+        }
+    }
+    kinds.truncate(list_capacity(
+        PhantomData::<tfii_protocol::generated::KindDeclarationList>,
+    ));
+    success_response(
+        request_id,
+        ResultBody::Hello {
+            filter_fields: BoundedVec::new(tfiid_search::filter_fields()).unwrap_or_default(),
+            kinds: BoundedVec::new(kinds).unwrap_or_default(),
+            operations: BoundedVec::new(operations).unwrap_or_default(),
+            protocol,
+            session: SessionGrant::Consumer,
+        },
+    )
+}
+
+/// Handles one message; returns whether the connection carries on.
+async fn handle_consumer_message<Stream: TransportStream>(
+    link: &mut PeerLink<Stream>,
+    subscription: &mut Option<Arc<SubscriberQueue>>,
+    message: ProtocolMessage,
+) -> bool {
+    match message {
+        ProtocolMessage::Request(Request::ThingsList { id, params, .. }) => {
+            list_things(link, id, &params).await
+        }
+        ProtocolMessage::Request(Request::ThingsSearch { id, params, .. }) => {
+            search_things(link, id, &params).await
+        }
+        ProtocolMessage::Request(Request::ThingsGet { id, params, .. }) => {
+            let found = link.shared.lock().registry.thing(&params.id).cloned();
+            match found {
+                Some(thing) => {
+                    link.send(&success_response(id, ResultBody::ThingsGet { thing }))
+                        .await
+                }
+                None => {
+                    link.refuse_request(
+                        id,
+                        RefusalCategory::ThingNotFound,
+                        RefusalReason::NotFound,
+                        "no live Thing has this id",
+                    )
+                    .await
+                }
+            }
+        }
+        ProtocolMessage::Request(Request::ThingsFocus { id, params, .. }) => {
+            let outcome = focus_thing(link, params.id).await;
+            link.send(&success_response(id, ResultBody::ThingsFocus { outcome }))
+                .await
+        }
+        ProtocolMessage::Request(Request::ProvidersList { id, .. }) => {
+            list_providers(link, id).await
+        }
+        ProtocolMessage::Request(Request::ChangesSubscribe { id, .. }) => {
+            subscribe(link, subscription, id).await
+        }
+        ProtocolMessage::Request(Request::Hello { id, .. }) => {
+            refuse_repeated_hello(link, id).await
+        }
+        ProtocolMessage::Request(request @ Request::ProviderFocus { .. }) => {
+            link.refuse_request(
+                request_id_of(&request),
+                RefusalCategory::RoleNotPermitted,
+                RefusalReason::RoleNotPermitted,
+                "a consumer session may not make this request",
+            )
+            .await
+        }
+        ProtocolMessage::Notification(Notification::Goodbye { .. }) => false,
+        ProtocolMessage::Notification(_) => {
+            // Provider notifications from a consumer: refused, and as
+            // notifications, never answered.
+            link.shared.refuse(RefusalCategory::RoleNotPermitted);
+            true
+        }
+        ProtocolMessage::Response(_) => {
+            link.shared.refuse(RefusalCategory::UnexpectedResponse);
+            true
+        }
+    }
+}
+
+/// Lists Things in a stable order, a page at a time. The cursor is opaque
+/// to consumers: it is the registry's generation and the offset of the next
+/// page, `generation.offset`. A cursor this daemon did not give, one from
+/// before a change to the Things, or one past the end is refused with
+/// -32602 and counted, and the consumer lists again from the start.
+async fn list_things<Stream: TransportStream>(
+    link: &mut PeerLink<Stream>,
+    request_id: RequestId,
+    params: &ThingsListParams,
+) -> bool {
+    let (generation, mut things) = {
+        let state = link.shared.lock();
+        let things: Vec<Thing> = state.registry.things().cloned().collect();
+        (state.generation, things)
+    };
+    things.sort_by(|first, second| first.id.as_str().cmp(second.id.as_str()));
+    let total = things.len();
+    let offset = match &params.cursor {
+        None => Some(0),
+        Some(cursor) => offset_of_cursor(cursor, generation).filter(|offset| *offset < total),
+    };
+    let Some(offset) = offset else {
+        return link
+            .refuse_with_code(
+                request_id,
+                RefusalCategory::InvalidCursor,
+                INVALID_PARAMS,
+                "the cursor is not a current one this daemon gave; list again from the start",
+            )
+            .await;
+    };
+    let limit = usize::try_from(params.limit.get())
+        .unwrap_or(usize::MAX)
+        .min(list_capacity(PhantomData::<ThingList>));
+    let page = leading_items_within_budget(
+        things.into_iter().skip(offset).collect(),
+        limit,
+        list_byte_budget(),
+    );
+    let next_offset = offset.saturating_add(page.len());
+    let next_cursor = if next_offset < total && !page.is_empty() {
+        Cursor::try_from(format!("{generation}.{next_offset}")).ok()
+    } else {
+        None
+    };
+    let things = BoundedVec::new(page).unwrap_or_default();
+    link.send(&success_response(
+        request_id,
+        ResultBody::ThingsList {
+            next_cursor,
+            things,
+        },
+    ))
+    .await
+}
+
+/// The offset a cursor names, if it was given at `generation`.
+fn offset_of_cursor(cursor: &Cursor, generation: u64) -> Option<usize> {
+    let (given_generation, offset) = cursor.split_once('.')?;
+    (given_generation.parse::<u64>().ok()? == generation)
+        .then(|| offset.parse::<usize>().ok())
+        .flatten()
+}
+
+async fn search_things<Stream: TransportStream>(
+    link: &mut PeerLink<Stream>,
+    request_id: RequestId,
+    params: &ThingsSearchParams,
+) -> bool {
+    let started = Instant::now();
+    let shared = Arc::clone(&link.shared);
+    let searched = {
+        let mut state = shared.lock();
+        match state.search_index() {
+            Err(_) => Err(SearchFailure::Index),
+            Ok(index) => index
+                .search(params, shared.configuration.recency())
+                .map_err(|refusal| SearchFailure::Query(refusal.detail().as_str().to_owned())),
+        }
+    };
+    match searched {
+        Ok(results) => {
+            let results = leading_items_within_budget(
+                results,
+                list_capacity(PhantomData::<SearchResultList>),
+                list_byte_budget(),
+            );
+            shared.note_unlocked(&DaemonEvent::Searched {
+                latency_microseconds: u64::try_from(started.elapsed().as_micros())
+                    .unwrap_or(u64::MAX),
+                results: results.len(),
+            });
+            let results = BoundedVec::new(results).unwrap_or_default();
+            link.send(&success_response(
+                request_id,
+                ResultBody::ThingsSearch { results },
+            ))
+            .await
+        }
+        Err(SearchFailure::Query(detail)) => {
+            link.refuse_request(
+                request_id,
+                RefusalCategory::InvalidQuery,
+                RefusalReason::InvalidQuery,
+                &detail,
+            )
+            .await
+        }
+        Err(SearchFailure::Index) => {
+            link.refuse_request(
+                request_id,
+                RefusalCategory::SearchIndexRefused,
+                RefusalReason::InternalError,
+                "the search index could not be built",
+            )
+            .await
+        }
+    }
+}
+
+enum SearchFailure {
+    Query(String),
+    Index,
+}
+
+/// Routes a focus to the session that owns the Thing and waits, at most the
+/// focus timeout, for its outcome (section 8). An id naming no live Thing is
+/// not found without asking any provider.
+async fn focus_thing<Stream>(link: &PeerLink<Stream>, id: ThingId) -> FocusOutcome {
+    let shared = Arc::clone(&link.shared);
+    let route = {
+        let state = shared.lock();
+        match state.registry.route_focus(&id) {
+            FocusRoute::NotFound => None,
+            FocusRoute::Session { epoch, local_id } => state
+                .sessions
+                .get(&epoch)
+                .map(|session| (session.can_focus, session.focus_route.clone(), local_id)),
+        }
+    };
+    let outcome = match route {
+        None => FocusOutcome::NotFound,
+        Some((false, _, _)) => FocusOutcome::Failed {
+            detail: tfii_protocol::generated::Detail::try_from("this provider cannot focus").ok(),
+            reason: FocusFailure::Other,
+        },
+        Some((true, focus_route, local_id)) => {
+            let (reply, answer) = tokio::sync::oneshot::channel();
+            match focus_route.try_send(FocusAssignment { local_id, reply }) {
+                Ok(()) => {
+                    let timeout = shared.clock.sleep(shared.bounds.focus_timeout);
+                    tokio::select! {
+                        answered = answer => answered.unwrap_or_else(|_| provider_unavailable()),
+                        () = timeout => FocusOutcome::Failed {
+                            detail: None,
+                            reason: FocusFailure::TimedOut,
+                        },
+                    }
+                }
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                    shared.refuse(RefusalCategory::FocusQueueFull);
+                    provider_unavailable()
+                }
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => provider_unavailable(),
+            }
+        }
+    };
+    let category = match &outcome {
+        FocusOutcome::Focused => FocusResultCategory::Focused,
+        FocusOutcome::NotFound => FocusResultCategory::NotFound,
+        FocusOutcome::Failed { reason, .. } => FocusResultCategory::Failed(*reason),
+    };
+    let mut state = shared.lock();
+    if matches!(outcome, FocusOutcome::Focused) {
+        state.note_focused(id);
+    }
+    shared.note(&mut state, &DaemonEvent::FocusAnswered { result: category });
+    outcome
+}
+
+const fn provider_unavailable() -> FocusOutcome {
+    FocusOutcome::Failed {
+        detail: None,
+        reason: FocusFailure::ProviderUnavailable,
+    }
+}
+
+/// Lists each enabled provider with a live session, in provider id order,
+/// its sessions in the order they began.
+async fn list_providers<Stream: TransportStream>(
+    link: &mut PeerLink<Stream>,
+    request_id: RequestId,
+) -> bool {
+    let summaries = {
+        let state = link.shared.lock();
+        // Every enabled provider, so one that is down is listed with no
+        // sessions; by its last display name, or its id if it never came.
+        let mut grouped: BTreeMap<String, (ProviderSummary, Vec<SessionSummary>)> = link
+            .shared
+            .configuration
+            .enabled_providers()
+            .filter_map(|provider_id| {
+                let display_name = match state.display_names.get(provider_id) {
+                    Some(display_name) => display_name.clone(),
+                    None => DisplayName::try_from(provider_id.as_str()).ok()?,
+                };
+                Some((
+                    provider_id.to_string(),
+                    (
+                        ProviderSummary {
+                            display_name,
+                            provider_id: provider_id.clone(),
+                            sessions: BoundedVec::default(),
+                        },
+                        Vec::new(),
+                    ),
+                ))
+            })
+            .collect();
+        for session in state.sessions.values() {
+            let Some(entry) = grouped.get_mut(session.provider_id.as_str()) else {
+                continue;
+            };
+            entry.0.display_name = session.display_name.clone();
+            entry.1.push(SessionSummary {
+                instance_label: session.instance_label.clone(),
+                status: session.status.clone(),
+            });
+        }
+        grouped
+            .into_values()
+            .map(|(mut summary, sessions)| {
+                // The configuration bounds sessions per provider to what a
+                // summary holds, so none is ever cut here.
+                summary.sessions = BoundedVec::new(sessions).unwrap_or_default();
+                summary
+            })
+            .collect::<Vec<_>>()
+    };
+    match BoundedVec::<ProviderSummary, { list_capacity(PhantomData::<ProviderSummaryList>) }>::new(
+        summaries,
+    ) {
+        Some(providers) => {
+            link.send(&success_response(
+                request_id,
+                ResultBody::ProvidersList { providers },
+            ))
+            .await
+        }
+        None => {
+            link.refuse_request(
+                request_id,
+                RefusalCategory::SnapshotTooLarge,
+                RefusalReason::InternalError,
+                "more providers are live than a listing holds",
+            )
+            .await
+        }
+    }
+}
+
+/// Starts or restarts a subscription: registers the queue and takes the
+/// snapshot under one lock, so every change after the snapshot is queued and
+/// none before it is.
+async fn subscribe<Stream: TransportStream>(
+    link: &mut PeerLink<Stream>,
+    subscription: &mut Option<Arc<SubscriberQueue>>,
+    request_id: RequestId,
+) -> bool {
+    let shared = Arc::clone(&link.shared);
+    let started = {
+        let mut state = shared.lock();
+        let queue = Arc::new(SubscriberQueue::new(
+            shared.bounds.subscriber_queue_events,
+            shared.bounds.subscriber_queue_bytes,
+        ));
+        state.subscription_snapshot().map(|snapshot| {
+            state.add_subscriber(&queue);
+            (queue, snapshot)
+        })
+    };
+    match started {
+        Ok((queue, snapshot)) => {
+            *subscription = Some(queue);
+            if !link
+                .send(&success_response(request_id, ResultBody::ChangesSubscribe))
+                .await
+            {
+                return false;
+            }
+            send_events(link, snapshot).await
+        }
+        Err(category) => {
+            link.refuse_request(
+                request_id,
+                category,
+                RefusalReason::InternalError,
+                "the snapshot could not be made",
+            )
+            .await
+        }
+    }
+}
+
+/// Sends what the subscriber's queue holds, or a fresh snapshot if it fell
+/// behind.
+async fn deliver_queued<Stream: TransportStream>(
+    link: &mut PeerLink<Stream>,
+    queue: &SubscriberQueue,
+) -> bool {
+    match queue.take() {
+        QueueTake::Events(events) => send_events(link, events).await,
+        QueueTake::Empty => true,
+        QueueTake::Lagging => {
+            let shared = Arc::clone(&link.shared);
+            let snapshot = {
+                let state = shared.lock();
+                let snapshot = state.subscription_snapshot();
+                if snapshot.is_ok() {
+                    queue.restart_after_lag();
+                }
+                snapshot
+            };
+            match snapshot {
+                Ok(events) => send_events(link, events).await,
+                Err(category) => {
+                    // Without a snapshot the subscriber cannot be brought up
+                    // to date, and a feed with a gap would mislead it.
+                    shared.refuse(category);
+                    false
+                }
+            }
+        }
+    }
+}
+
+async fn send_events<Stream: TransportStream>(
+    link: &mut PeerLink<Stream>,
+    events: Vec<tfii_protocol::generated::ChangesEventParams>,
+) -> bool {
+    for event in events {
+        if !link.send(&changes_event(event)).await {
+            return false;
+        }
+    }
+    true
+}

@@ -26,9 +26,11 @@ pub const WINDOW_KIND: &str = "macos.window";
 pub const WINDOW_KIND_DISPLAY_NAME: &str = "Window";
 
 /// The subrole of an ordinary document or application window. Section 9
-/// publishes only these, with a title: experiment 1 found Finder reporting an
-/// untitled window of another subrole, which is not a window a user would
-/// search for.
+/// publishes only these, with a title, and titled windows that report
+/// themselves minimised whatever their subrole: experiment 1 found Finder
+/// reporting an untitled window of another subrole, which is not a window a
+/// user would search for, and experiment 16 a minimised Firefox window
+/// reporting `AXDialog` (T7a).
 pub const STANDARD_WINDOW_SUBROLE: &str = "AXStandardWindow";
 
 /// The metadata entry that says whether a window is minimised. Not searchable:

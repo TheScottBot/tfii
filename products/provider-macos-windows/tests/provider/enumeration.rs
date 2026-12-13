@@ -1,5 +1,6 @@
-//! Enumeration (section 9): every standard, titled window of every regular
-//! application is published, with its title, application, minimised state
+//! Enumeration (section 9): every titled window of every regular
+//! application that is a standard window or minimised, whatever its subrole
+//! then (T7a), is published, with its title, application, minimised state
 //! and anchors.
 
 use std::collections::BTreeSet;

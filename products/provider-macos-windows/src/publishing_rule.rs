@@ -1,7 +1,16 @@
 //! Which windows are published, and what is said about each (sections 4 and
-//! 9). The rule lives here once: a window is published only with the standard
-//! window subrole and a title, from an application with a bundle identifier
+//! 9). The rule lives here once: a window is published only with a title and
+//! either the standard window subrole or a report that it is minimised,
+//! whatever its subrole then, from an application with a bundle identifier
 //! and a name, every value within the schema's bounds.
+//!
+//! The minimised case is the author's decision of 13 December 2026 (T7a):
+//! experiment 16 found a minimised Firefox window reporting the subrole
+//! `AXDialog`, so the standard subrole alone dropped it from search while
+//! minimised, and the window experiment 2 restores could not be found. A
+//! dialog, sheet or panel that is not minimised is still withheld; one that
+//! reports itself minimised, which is rare, is published like any other
+//! titled minimised window.
 //!
 //! A value past its bound is refused, never truncated (datum 0.10): a
 //! shortened title would be a title the window never had.
@@ -23,6 +32,9 @@ use crate::window_system::{ProcessIdentifier, RunningApplication, WindowFrame, W
 /// counter category (datum 0.15), never a log of the window itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Unpublishable {
+    /// Neither a standard window nor minimised (T7a): a window of another
+    /// subrole that reports itself minimised is not this. Its counter,
+    /// `not_a_standard_window`, means the same.
     NotAStandardWindow,
     Untitled,
     TitlePastBound,
@@ -159,13 +171,13 @@ fn draws_nothing(character: char) -> bool {
 ///
 /// # Errors
 ///
-/// When it is not a standard window, has no title, or its title is past the
-/// bound.
+/// When it is neither a standard window nor minimised, has no title, or its
+/// title is past the bound.
 pub fn window_facts<Window>(
     application: &PublishedApplication,
     reading: &WindowReading<Window>,
 ) -> Result<WindowFacts, Unpublishable> {
-    if reading.subrole.as_deref() != Some(STANDARD_WINDOW_SUBROLE) {
+    if !reading.minimised && reading.subrole.as_deref() != Some(STANDARD_WINDOW_SUBROLE) {
         return Err(Unpublishable::NotAStandardWindow);
     }
     let title = reading

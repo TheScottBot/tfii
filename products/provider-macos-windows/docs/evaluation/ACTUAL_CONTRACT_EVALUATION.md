@@ -41,7 +41,9 @@ author's gate.
   absent for an application Launch Services did not start, as for two of
   fourteen regular applications on the development machine.
 - `src/publishing_rule.rs`: section 9's rule. A window is published when its
-  subrole is `AXStandardWindow` and its title shows something: a title of
+  title shows something and either its subrole is `AXStandardWindow` or it
+  reports itself minimised (`AXMinimized` true), whatever its subrole then
+  (T7a, the author's decision of 13 December 2026): a title of
   only white space, control characters or characters that draw nothing (zero
   width spaces and joiners, direction marks, the byte order mark, the soft
   hyphen, the Hangul fillers) is untitled. The command line's terminal
@@ -123,9 +125,25 @@ author's gate.
 ### Findings
 
 - Experiment 16 found a minimised Firefox window reporting subrole
-  `AXDialog`. Section 9's rule publishes standard windows only, so a
-  minimised Firefox window is not published until it is restored. The rule is
-  kept as specified; widening it is the author's decision.
+  `AXDialog`. Under the standard subrole alone it dropped out of search when
+  minimised, and the window experiment 2 restores could not be found. The
+  author decided on 13 December 2026 to list it (T7a): a titled window that
+  reports itself minimised is published whatever its subrole. Untitled
+  windows are still never published, and a window of another subrole that is
+  not minimised is still withheld and counted as `not_a_standard_window`.
+  The window keeps its local id while minimised; minimising and restoring
+  each publish one change of its `minimised` value, never a removal and an
+  addition. Experiment 16 did not record the subrole after a restore; the
+  provider assumes `AXStandardWindow` again. A read during a restore that
+  finds the window no longer minimised but still `AXDialog` holds its removal
+  for the coalescing interval, so a subrole that settles within a second
+  publishes nothing extra, and one that stays `AXDialog` is withdrawn after
+  the interval, as any dialog is. A real dialog, sheet or panel that reports
+  itself minimised, which is rare, is published while it is minimised and
+  focused by the same steps as any window: unminimise, raise, activate.
+  Experiment 16 did not check whether Firefox keeps the same accessibility
+  element across a minimise; if it replaced it, the window would be removed
+  and added afresh under a new local id, with or without this change.
 - No public mapping from an accessibility element to a window number exists,
   so the `window_number` anchor is never sent. Anchors carry the frame, the
   process identifier and the title.
@@ -210,7 +228,9 @@ all 42 of its tests pass.
   Accessibility in System Settings.
 - With at least ten regular applications open, the providers list shows the
   provider healthy and every titled standard window, and focusing each one
-  brings it to the front, a minimised one restored.
+  brings it to the front, a minimised one restored. A minimised Firefox
+  window stays listed, and is restored and raised by focusing it; record the
+  subrole Firefox reports once it is restored.
 - Revoking the grant turns the provider degraded with `permission_missing`
   within one resync, and every window is withdrawn.
 - Firefox, Discord or another page that retitles constantly stays at most one

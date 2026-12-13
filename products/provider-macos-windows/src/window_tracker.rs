@@ -21,7 +21,8 @@ use crate::window_system::{ProcessIdentifier, RunningApplication, WindowReading}
 /// A change among published windows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowEvent {
-    /// A window became publishable: new, or newly titled or standard.
+    /// A window became publishable: new, or newly titled, standard or
+    /// minimised.
     Appeared {
         local_id: LocalId,
         facts: WindowFacts,

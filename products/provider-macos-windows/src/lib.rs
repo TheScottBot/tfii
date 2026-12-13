@@ -2,11 +2,12 @@
 //!
 //! It lists regular applications through the workspace, reads each one's
 //! windows through the Accessibility API (never the window list's names,
-//! which need Screen Recording: WF1, WR15), publishes the standard, titled
-//! ones as Things of kind `macos.window`, follows changes through
-//! accessibility observers and application launch and termination with a
-//! periodic resync behind them, coalesces rapid retitles, and focuses a
-//! window by unminimising and raising it, then activating its application.
+//! which need Screen Recording: WF1, WR15), publishes the titled ones that
+//! are standard windows or minimised as Things of kind `macos.window`,
+//! follows changes through accessibility observers and application launch
+//! and termination with a periodic resync behind them, coalesces rapid
+//! retitles, and focuses a window by unminimising and raising it, then
+//! activating its application.
 //!
 //! The logic is portable and free of `unsafe`; it reaches the platform only
 //! through [`window_system::WindowSystem`]. The one implementation of that

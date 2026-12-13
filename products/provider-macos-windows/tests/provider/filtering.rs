@@ -1,18 +1,23 @@
-//! The publishing rule (section 9): only windows with the standard window
-//! subrole and a title, from an application with a bundle identifier and a
-//! name, each within the schema's bounds. Experiment 1 found a Finder window
-//! with neither, which is not a window anyone searches for.
+//! The publishing rule (section 9): only titled windows with the standard
+//! window subrole, or that report themselves minimised whatever their subrole
+//! (T7a), from an application with a bundle identifier and a name, each
+//! within the schema's bounds. Experiment 1 found a Finder window with
+//! neither a standard subrole nor a title, which is not a window anyone
+//! searches for; experiment 16 found a minimised Firefox window reporting
+//! `AXDialog`.
 
+use tfii_protocol::generated::{FocusOutcome, LocalId, ProvidedThing, ProviderChange};
 use tfii_provider_macos_windows::provider_values::STANDARD_WINDOW_SUBROLE;
 use tfii_provider_macos_windows::publishing_rule::Unpublishable;
-use tfii_provider_macos_windows::window_system::RunningApplication;
+use tfii_provider_macos_windows::window_provider::{Outgoing, WindowProvider};
+use tfii_provider_macos_windows::window_system::{PlatformSignal, RunningApplication};
 
 use crate::fixtures::{
     ChangeSummary, EDITOR, EDITOR_BUNDLE, EDITOR_NAME, FILES, FILES_BUNDLE, FILES_NAME, TestClock,
-    changes_in, editor_signalled, local_id_titled, provider_over, snapshot_in,
+    as_json, changes_in, editor_signalled, local_id_titled, provider_over, snapshot_in,
     started_with_snapshot, titles_of,
 };
-use crate::window_system_double::{DoubleWindowState, WindowSystemDouble};
+use crate::window_system_double::{DoubleWindowState, FocusStep, WindowSystemDouble};
 
 fn window(window: u64, title: Option<&str>, subrole: Option<&str>) -> DoubleWindowState {
     DoubleWindowState {
@@ -168,4 +173,320 @@ fn windows_left_unpublished_are_counted_by_reason() {
     let _ = provider.start(TestClock::new().at(0));
     assert_eq!(provider.counters().count("not_a_standard_window"), 1);
     assert_eq!(provider.counters().count("untitled"), 1);
+}
+
+// A titled window that reports itself minimised is published whatever its
+// subrole (T7a, the author's decision of 13 December 2026): experiment 16
+// found a minimised Firefox window reporting `AXDialog`, which the standard
+// subrole alone would drop from search while minimised. Every name below is
+// invented; the browser stands for any application that changes a window's
+// subrole as it minimises it.
+
+const BROWSER: u32 = 104;
+const BROWSER_BUNDLE: &str = "org.example.browser";
+const BROWSER_NAME: &str = "Browser";
+const DIALOG_SUBROLE: &str = "AXDialog";
+
+fn window_reporting(
+    number: u64,
+    title: Option<&str>,
+    subrole: Option<&str>,
+    minimised: bool,
+) -> DoubleWindowState {
+    DoubleWindowState {
+        minimised,
+        ..window(number, title, subrole)
+    }
+}
+
+fn browser_with(windows: Vec<DoubleWindowState>) -> WindowSystemDouble {
+    let double = WindowSystemDouble::trusted();
+    double.launch(BROWSER, BROWSER_BUNDLE, BROWSER_NAME);
+    for state in windows {
+        double.open_window(BROWSER, state);
+    }
+    double
+}
+
+fn set_subrole(double: &WindowSystemDouble, window: u64, subrole: Option<&str>) {
+    double.change(|state| {
+        for candidate in state
+            .applications
+            .iter_mut()
+            .flat_map(|application| application.windows.iter_mut())
+            .filter(|candidate| candidate.window == window)
+        {
+            candidate.subrole = subrole.map(str::to_owned);
+        }
+    });
+}
+
+/// Minimises a window as experiment 16 saw Firefox do it: minimised, and
+/// reporting the dialog subrole while it is.
+fn minimise_as_the_browser_does(double: &WindowSystemDouble, window: u64) {
+    double.set_minimised(window, true);
+    set_subrole(double, window, Some(DIALOG_SUBROLE));
+}
+
+/// Restores a window minimised by [`minimise_as_the_browser_does`] to the
+/// standard window it was.
+fn restore_as_the_browser_does(double: &WindowSystemDouble, window: u64) {
+    double.set_minimised(window, false);
+    set_subrole(double, window, Some(STANDARD_WINDOW_SUBROLE));
+}
+
+/// The browser's observer reports a change at `signalled`; returns what the
+/// provider publishes when it reads 100 milliseconds later.
+fn browser_read(
+    provider: &mut WindowProvider<WindowSystemDouble>,
+    clock: TestClock,
+    signalled: u64,
+) -> Vec<Outgoing> {
+    provider.note_signals(
+        vec![PlatformSignal::WindowsChanged(BROWSER)],
+        clock.at(signalled),
+    );
+    provider.due_work(clock.at(signalled + 100))
+}
+
+fn minimised_value(thing: &ProvidedThing) -> String {
+    as_json(thing)["details"]["metadata"][0]["value"]
+        .as_str()
+        .expect("every window says whether it is minimised")
+        .to_owned()
+}
+
+/// Each added or changed window's minimised value, in order.
+fn minimised_values_in(outgoing: &[Outgoing]) -> Vec<String> {
+    let mut values = Vec::new();
+    for message in outgoing {
+        let Outgoing::Changes(changes) = message else {
+            continue;
+        };
+        for change in changes {
+            if let ProviderChange::Added { thing } | ProviderChange::Changed { thing } = change {
+                values.push(minimised_value(thing));
+            }
+        }
+    }
+    values
+}
+
+/// The browser with one standard window, "Reading list", published at the
+/// start, with the provider, its clock and the window's local id.
+fn reading_list_published() -> (
+    WindowSystemDouble,
+    WindowProvider<WindowSystemDouble>,
+    TestClock,
+    String,
+) {
+    let double = browser_with(vec![]);
+    double.open(BROWSER, 1, "Reading list");
+    let (provider, clock, snapshot) = started_with_snapshot(&double);
+    let reading_list = local_id_titled(&snapshot, "Reading list");
+    (double, provider, clock, reading_list)
+}
+
+/// As [`reading_list_published`], then minimised as the browser does and read
+/// at 5 seconds.
+fn reading_list_minimised_as_the_browser_does() -> (
+    WindowSystemDouble,
+    WindowProvider<WindowSystemDouble>,
+    TestClock,
+    String,
+) {
+    let (double, mut provider, clock, reading_list) = reading_list_published();
+    minimise_as_the_browser_does(&double, 1);
+    let _ = browser_read(&mut provider, clock, 5_000);
+    (double, provider, clock, reading_list)
+}
+
+/// The messages publish exactly one change, to the window `local_id` titled
+/// "Reading list", saying whether it is now `minimised`.
+fn assert_reading_list_changed(outgoing: &[Outgoing], local_id: &str, minimised: &str) {
+    assert_eq!(
+        changes_in(outgoing),
+        vec![ChangeSummary::Changed {
+            local_id: local_id.to_owned(),
+            title: "Reading list".to_owned(),
+        }]
+    );
+    assert_eq!(minimised_values_in(outgoing), vec![minimised]);
+}
+
+/// The browser's observer reports a change at `signalled` and the read 100
+/// milliseconds later publishes nothing.
+fn assert_browser_read_publishes_nothing(
+    provider: &mut WindowProvider<WindowSystemDouble>,
+    clock: TestClock,
+    signalled: u64,
+) {
+    assert_eq!(
+        changes_in(&browser_read(provider, clock, signalled)),
+        vec![]
+    );
+}
+
+#[test]
+fn a_titled_window_that_reports_itself_minimised_is_published_whatever_its_subrole() {
+    let double = browser_with(vec![
+        window_reporting(1, Some("Reading list"), Some(DIALOG_SUBROLE), true),
+        window_reporting(2, Some("Recipes to try"), None, true),
+        window_reporting(3, Some("Colour picker"), Some("AXFloatingWindow"), true),
+        window_reporting(4, Some("Save changes?"), Some("AXSystemDialog"), true),
+    ]);
+    let (provider, _, snapshot) = started_with_snapshot(&double);
+    assert_eq!(
+        titles_of(&snapshot),
+        vec![
+            "Reading list",
+            "Recipes to try",
+            "Colour picker",
+            "Save changes?"
+        ]
+    );
+    assert!(
+        snapshot.iter().all(|thing| minimised_value(thing) == "yes"),
+        "each says it is minimised"
+    );
+    assert_eq!(
+        provider
+            .counters()
+            .count(Unpublishable::NotAStandardWindow.category()),
+        0
+    );
+}
+
+#[test]
+fn a_titled_window_of_another_subrole_that_is_not_minimised_is_still_withheld_and_counted() {
+    let double = browser_with(vec![
+        window_reporting(1, Some("Preferences"), Some(DIALOG_SUBROLE), false),
+        window_reporting(2, Some("Palette"), None, false),
+        window_reporting(3, Some("Reading list"), Some(DIALOG_SUBROLE), true),
+    ]);
+    let (provider, _, snapshot) = started_with_snapshot(&double);
+    assert_eq!(titles_of(&snapshot), vec!["Reading list"]);
+    assert_eq!(
+        provider
+            .counters()
+            .count(Unpublishable::NotAStandardWindow.category()),
+        2
+    );
+}
+
+#[test]
+fn an_untitled_or_blank_minimised_window_is_never_published_whatever_its_subrole() {
+    let double = browser_with(vec![
+        window_reporting(1, None, Some(DIALOG_SUBROLE), true),
+        window_reporting(2, Some(" \u{200b} "), Some(DIALOG_SUBROLE), true),
+        window_reporting(3, Some(""), None, true),
+        window_reporting(4, None, Some(STANDARD_WINDOW_SUBROLE), true),
+    ]);
+    let (provider, _, snapshot) = started_with_snapshot(&double);
+    assert_eq!(titles_of(&snapshot), Vec::<String>::new());
+    assert_eq!(
+        provider
+            .counters()
+            .count(Unpublishable::Untitled.category()),
+        4
+    );
+}
+
+#[test]
+fn a_window_minimised_and_restored_as_the_browser_does_stays_published_and_says_which_it_is() {
+    let (double, mut provider, clock, reading_list) = reading_list_published();
+
+    minimise_as_the_browser_does(&double, 1);
+    let minimised = browser_read(&mut provider, clock, 5_000);
+    assert_reading_list_changed(&minimised, &reading_list, "yes");
+    assert_eq!(
+        changes_in(&provider.due_work(clock.at(7_000))),
+        vec![],
+        "no removal follows once the interval has passed"
+    );
+
+    restore_as_the_browser_does(&double, 1);
+    let restored = browser_read(&mut provider, clock, 10_000);
+    assert_reading_list_changed(&restored, &reading_list, "no");
+    assert_eq!(changes_in(&provider.due_work(clock.at(12_000))), vec![]);
+}
+
+#[test]
+fn a_restore_that_reports_the_dialog_subrole_for_a_moment_publishes_no_removal() {
+    let (double, mut provider, clock, reading_list) = reading_list_minimised_as_the_browser_does();
+
+    // Restored, but still a dialog for a moment before it says it is standard.
+    double.set_minimised(1, false);
+    assert_browser_read_publishes_nothing(&mut provider, clock, 10_000);
+    set_subrole(&double, 1, Some(STANDARD_WINDOW_SUBROLE));
+    let restored = browser_read(&mut provider, clock, 10_400);
+    assert_reading_list_changed(&restored, &reading_list, "no");
+    assert_eq!(changes_in(&provider.due_work(clock.at(12_000))), vec![]);
+}
+
+#[test]
+fn a_minimise_that_reports_the_dialog_subrole_before_it_reports_minimised_publishes_no_removal() {
+    let (double, mut provider, clock, reading_list) = reading_list_published();
+
+    set_subrole(&double, 1, Some(DIALOG_SUBROLE));
+    assert_browser_read_publishes_nothing(&mut provider, clock, 5_000);
+    double.set_minimised(1, true);
+    let minimised = browser_read(&mut provider, clock, 5_400);
+    assert_reading_list_changed(&minimised, &reading_list, "yes");
+    assert_eq!(changes_in(&provider.due_work(clock.at(7_000))), vec![]);
+}
+
+#[test]
+fn a_window_restored_as_a_dialog_is_withdrawn_once_the_interval_passes() {
+    let (double, mut provider, clock, reading_list) = reading_list_minimised_as_the_browser_does();
+
+    double.set_minimised(1, false);
+    assert_browser_read_publishes_nothing(&mut provider, clock, 10_000);
+    assert_eq!(
+        changes_in(&provider.due_work(clock.at(11_200))),
+        vec![ChangeSummary::Removed {
+            local_id: reading_list
+        }],
+        "a dialog that is not minimised is withheld, as before"
+    );
+}
+
+#[test]
+fn a_window_first_seen_minimised_as_a_dialog_keeps_its_local_id_when_restored() {
+    let double = browser_with(vec![window_reporting(
+        1,
+        Some("Reading list"),
+        Some(DIALOG_SUBROLE),
+        true,
+    )]);
+    let (mut provider, clock, snapshot) = started_with_snapshot(&double);
+    let reading_list = local_id_titled(&snapshot, "Reading list");
+    restore_as_the_browser_does(&double, 1);
+    let restored = browser_read(&mut provider, clock, 5_000);
+    assert_reading_list_changed(&restored, &reading_list, "no");
+}
+
+#[test]
+fn focusing_a_minimised_window_of_another_subrole_unminimises_raises_then_activates() {
+    let double = browser_with(vec![window_reporting(
+        1,
+        Some("Reading list"),
+        Some(DIALOG_SUBROLE),
+        true,
+    )]);
+    let (mut provider, _, snapshot) = started_with_snapshot(&double);
+    let reading_list =
+        LocalId::try_from(local_id_titled(&snapshot, "Reading list")).expect("a short local id");
+    let outcome = provider.focus(&reading_list);
+    assert!(matches!(outcome, FocusOutcome::Focused), "{outcome:?}");
+    assert_eq!(
+        double.focus_steps(),
+        vec![
+            FocusStep::Unminimised(1),
+            FocusStep::Raised(1),
+            FocusStep::Activated(BROWSER),
+            FocusStep::AwaitedActivation(BROWSER),
+        ]
+    );
+    assert!(!double.minimised(1), "the minimised window is restored");
 }

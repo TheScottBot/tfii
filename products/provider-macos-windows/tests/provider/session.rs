@@ -154,6 +154,10 @@ async fn a_focus_held_up_by_one_long_read_is_answered_timed_out_by_its_deadline_
     double.change(|state| state.read_delay = Duration::from_millis(2_500));
     double.signal(PlatformSignal::WindowsChanged(EDITOR));
     tokio::time::sleep(Duration::from_millis(250)).await;
+    // The session answers at its own deadline, the budget from the request,
+    // and the answer reaches the daemon inside its focus timeout, which is
+    // the bound the contract sets; the budget leaves the difference for the
+    // line to travel.
     let answer = daemon.request_focus(local_id).await;
     assert!(
         matches!(
@@ -164,7 +168,8 @@ async fn a_focus_held_up_by_one_long_read_is_answered_timed_out_by_its_deadline_
                     ..
                 },
                 elapsed
-            )) if elapsed <= FOCUS_ANSWER_BUDGET + Duration::from_millis(100)
+            )) if (FOCUS_ANSWER_BUDGET..tfii_client::contract_values::FOCUS_TIMEOUT)
+                .contains(&elapsed)
         ),
         "{answer:?}"
     );

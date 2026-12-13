@@ -37,12 +37,14 @@ final class InMemoryByteStream: DaemonByteStream, @unchecked Sendable {
       while let lineFeed = pendingSentBytes.firstIndex(of: UInt8(ascii: "\n")) {
         let line = pendingSentBytes[pendingSentBytes.startIndex..<lineFeed]
         completedLines.append(Data(line))
-        sentLines.append(Data(line))
         pendingSentBytes.removeSubrange(pendingSentBytes.startIndex...lineFeed)
       }
     }
+    // A line is recorded only once answered, so a test that sees a request
+    // in `linesSent` and then feeds more knows the answer is ahead of it.
     for line in completedLines {
       answerSentLine(line, self)
+      lock.withLock { sentLines.append(line) }
     }
   }
 

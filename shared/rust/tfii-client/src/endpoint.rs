@@ -137,23 +137,39 @@ mod tests {
 
     use super::{DaemonEndpoint, EndpointError, MAXIMUM_SOCKET_PATH_BYTES};
 
+    /// The root an absolute path starts from on this platform: a path with
+    /// no drive is not absolute on Windows, so `/` alone would be refused
+    /// there as relative.
+    #[cfg(unix)]
+    const ABSOLUTE_ROOT: &str = "/";
+    #[cfg(windows)]
+    const ABSOLUTE_ROOT: &str = "C:\\";
+
+    /// This platform's separator, so a path built here has exactly the
+    /// bytes counted.
+    const SEPARATOR: char = std::path::MAIN_SEPARATOR;
+
     #[test]
     fn the_home_endpoint_is_the_socket_in_its_own_directory_under_application_support() {
-        let endpoint =
-            DaemonEndpoint::for_home_directory(Path::new("/Users/someone")).expect("short");
+        let home = PathBuf::from(format!("{ABSOLUTE_ROOT}Users{SEPARATOR}someone"));
+        let endpoint = DaemonEndpoint::for_home_directory(&home).expect("short");
+        let expected_directory = home
+            .join("Library")
+            .join("Application Support")
+            .join("tfii")
+            .join("socket");
         assert_eq!(
             endpoint.socket_path(),
-            Path::new("/Users/someone/Library/Application Support/tfii/socket/tfiid.sock")
+            expected_directory.join("tfiid.sock")
         );
-        assert_eq!(
-            endpoint.socket_directory(),
-            Path::new("/Users/someone/Library/Application Support/tfii/socket")
-        );
+        assert_eq!(endpoint.socket_directory(), expected_directory);
     }
 
     #[test]
     fn a_path_at_the_limit_is_accepted_and_one_byte_more_is_refused() {
-        let at_limit = format!("/{}", "a".repeat(MAXIMUM_SOCKET_PATH_BYTES - 3)) + "/s";
+        // The root, a directory of `a`, a separator and the file `s`.
+        let directory_bytes = MAXIMUM_SOCKET_PATH_BYTES - ABSOLUTE_ROOT.len() - 2;
+        let at_limit = format!("{ABSOLUTE_ROOT}{}{SEPARATOR}s", "a".repeat(directory_bytes));
         assert_eq!(at_limit.len(), MAXIMUM_SOCKET_PATH_BYTES);
         assert!(DaemonEndpoint::at_socket_path(PathBuf::from(&at_limit)).is_ok());
         let over_limit = format!("{at_limit}x");
@@ -172,14 +188,14 @@ mod tests {
             Err(EndpointError::NotAbsolute)
         );
         assert_eq!(
-            DaemonEndpoint::at_socket_path(PathBuf::from("/")),
+            DaemonEndpoint::at_socket_path(PathBuf::from(ABSOLUTE_ROOT)),
             Err(EndpointError::NoParentDirectory)
         );
     }
 
     #[test]
     fn a_long_home_directory_is_refused_by_name_not_by_the_operating_system() {
-        let long_home = format!("/Users/{}", "h".repeat(80));
+        let long_home = format!("{ABSOLUTE_ROOT}Users{SEPARATOR}{}", "h".repeat(80));
         assert!(matches!(
             DaemonEndpoint::for_home_directory(Path::new(&long_home)),
             Err(EndpointError::PathTooLong { .. })

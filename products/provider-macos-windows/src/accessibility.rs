@@ -223,6 +223,17 @@ impl ProviderWaker for RunLoopWaker {
     }
 }
 
+/// Whether this process is a trusted Accessibility client now. Never prompts.
+/// Asked when a call fails for a reason other than the API being disabled:
+/// an untrusted process's message can also come back as the messaging
+/// timeout on a busy machine, and the cause is then the permission, not the
+/// application.
+fn process_trusted() -> bool {
+    // SAFETY: the function has no preconditions; it only reads whether this
+    // process is trusted, and never prompts.
+    unsafe { AXIsProcessTrusted() }
+}
+
 /// Frees an observer target made in `watch_application`.
 fn release_target(target: *mut ObserverTarget) {
     // SAFETY: the target was made by `Box::into_raw` in `watch_application` and
@@ -523,23 +534,34 @@ impl AccessibilityWindowSystem {
         }))
     }
 
-    fn read_failure(error: AXError) -> ReadFailure {
+    /// What a failed read means. Any failure but the API disabled or the
+    /// element gone asks `trusted`, since an untrusted process's message can
+    /// come back as the messaging timeout on a busy machine: the permission
+    /// is then the cause, reported at once, not an application taken for
+    /// unresponsive.
+    fn read_failure(error: AXError, trusted: impl FnOnce() -> bool) -> ReadFailure {
         if error == AXError::APIDisabled {
+            ReadFailure::PermissionMissing
+        } else if error == AXError::InvalidUIElement {
+            ReadFailure::ApplicationGone
+        } else if !trusted() {
             ReadFailure::PermissionMissing
         } else if error == AXError::CannotComplete {
             ReadFailure::ApplicationUnresponsive
-        } else if error == AXError::InvalidUIElement {
-            ReadFailure::ApplicationGone
         } else {
             ReadFailure::Other
         }
     }
 
-    fn step_failure(error: AXError) -> StepFailure {
+    /// What a failed focus step means, asking `trusted` as
+    /// [`Self::read_failure`] does.
+    fn step_failure(error: AXError, trusted: impl FnOnce() -> bool) -> StepFailure {
         if error == AXError::APIDisabled {
             StepFailure::PermissionMissing
         } else if error == AXError::InvalidUIElement {
             StepFailure::WindowGone
+        } else if !trusted() {
+            StepFailure::PermissionMissing
         } else {
             StepFailure::Refused
         }
@@ -669,7 +691,7 @@ impl AccessibilityWindowSystem {
         };
         let list = match Self::attribute(&element, &self.names.windows) {
             Ok(list) => list,
-            Err(error) => return Some(Err(Self::read_failure(error))),
+            Err(error) => return Some(Err(Self::read_failure(error, process_trusted))),
         };
         let Some(list) = list.and_then(|value| value.downcast::<CFArray>().ok()) else {
             return Some(Ok(Vec::new()));
@@ -689,7 +711,7 @@ impl AccessibilityWindowSystem {
                 Ok(WindowRead::Read(reading)) => readings.push(reading),
                 Ok(WindowRead::Closed) => {}
                 Ok(WindowRead::Interrupted) => return None,
-                Err(error) => return Some(Err(Self::read_failure(error))),
+                Err(error) => return Some(Err(Self::read_failure(error, process_trusted))),
             }
         }
         Some(Ok(readings))
@@ -716,7 +738,7 @@ impl AccessibilityWindowSystem {
             )
         };
         if error != AXError::Success {
-            return Err(Self::read_failure(error));
+            return Err(Self::read_failure(error, process_trusted));
         }
         // SAFETY: a successful create stores an observer the caller owns.
         let observer = NonNull::new(created)
@@ -740,7 +762,7 @@ impl AccessibilityWindowSystem {
                 // it cannot call back: the observer goes, then the target.
                 drop(observer);
                 release_target(target);
-                return Err(Self::read_failure(error));
+                return Err(Self::read_failure(error, process_trusted));
             }
         }
         // SAFETY: the observer is valid.
@@ -773,7 +795,7 @@ impl AccessibilityWindowSystem {
         if error == AXError::Success {
             Ok(())
         } else {
-            Err(Self::step_failure(error))
+            Err(Self::step_failure(error, process_trusted))
         }
     }
 
@@ -787,7 +809,7 @@ impl AccessibilityWindowSystem {
         // SAFETY: the element and action name are valid for the call.
         let error = unsafe { window.0.perform_action(&self.names.raise) };
         if error != AXError::Success {
-            return Err(Self::step_failure(error));
+            return Err(Self::step_failure(error, process_trusted));
         }
         // Making the window main moves keyboard focus to it within its
         // application (experiment 2). An application with no such attribute
@@ -797,7 +819,7 @@ impl AccessibilityWindowSystem {
         if error == AXError::Success || absent {
             Ok(())
         } else {
-            Err(Self::step_failure(error))
+            Err(Self::step_failure(error, process_trusted))
         }
     }
 
@@ -923,5 +945,66 @@ impl Drop for AccessibilityWindowSystem {
         self.run_loop
             .remove_source(Some(&self.wake_source), default_mode);
         self.wake_source.invalidate();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const UNTRUSTED: fn() -> bool = || false;
+    const TRUSTED: fn() -> bool = || true;
+
+    #[test]
+    fn a_read_timing_out_in_an_untrusted_process_is_the_permission_missing() {
+        assert_eq!(
+            AccessibilityWindowSystem::read_failure(AXError::CannotComplete, UNTRUSTED),
+            ReadFailure::PermissionMissing
+        );
+        assert_eq!(
+            AccessibilityWindowSystem::read_failure(AXError::Failure, UNTRUSTED),
+            ReadFailure::PermissionMissing
+        );
+    }
+
+    #[test]
+    fn a_read_timing_out_in_a_trusted_process_is_the_application_unresponsive() {
+        assert_eq!(
+            AccessibilityWindowSystem::read_failure(AXError::CannotComplete, TRUSTED),
+            ReadFailure::ApplicationUnresponsive
+        );
+        assert_eq!(
+            AccessibilityWindowSystem::read_failure(AXError::Failure, TRUSTED),
+            ReadFailure::Other
+        );
+    }
+
+    #[test]
+    fn a_disabled_api_or_a_gone_element_needs_no_trust_check() {
+        let asked = || -> bool { panic!("the trust check was asked") };
+        assert_eq!(
+            AccessibilityWindowSystem::read_failure(AXError::APIDisabled, asked),
+            ReadFailure::PermissionMissing
+        );
+        assert_eq!(
+            AccessibilityWindowSystem::read_failure(AXError::InvalidUIElement, asked),
+            ReadFailure::ApplicationGone
+        );
+        assert_eq!(
+            AccessibilityWindowSystem::step_failure(AXError::InvalidUIElement, asked),
+            StepFailure::WindowGone
+        );
+    }
+
+    #[test]
+    fn a_focus_step_failing_in_an_untrusted_process_is_the_permission_missing() {
+        assert_eq!(
+            AccessibilityWindowSystem::step_failure(AXError::CannotComplete, UNTRUSTED),
+            StepFailure::PermissionMissing
+        );
+        assert_eq!(
+            AccessibilityWindowSystem::step_failure(AXError::CannotComplete, TRUSTED),
+            StepFailure::Refused
+        );
     }
 }

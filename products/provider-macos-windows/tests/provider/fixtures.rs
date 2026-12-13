@@ -3,14 +3,18 @@
 
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use tfii_client::DaemonEndpoint;
 use tfii_protocol::generated::{DegradedReason, ProvidedThing, ProviderChange, ProviderStatus};
+#[cfg(unix)]
 use tfii_provider_macos_windows::provider_session::{
     SessionEnd, drive_provider, link_pair, serve_session_until,
 };
 use tfii_provider_macos_windows::provider_values::{ProviderBounds, ProviderTimings};
 use tfii_provider_macos_windows::window_provider::{Outgoing, WindowProvider};
-use tfii_provider_macos_windows::window_system::{PlatformSignal, WindowSystem};
+use tfii_provider_macos_windows::window_system::PlatformSignal;
+#[cfg(unix)]
+use tfii_provider_macos_windows::window_system::WindowSystem;
 
 use crate::window_system_double::WindowSystemDouble;
 
@@ -95,16 +99,21 @@ pub fn provider_with_bounds(
     WindowProvider::new(double.clone(), ProviderTimings::STANDARD, bounds)
 }
 
+// The two sessions below connect to the daemon double, which is built on
+// Unix alone until the Windows transport of WD15 exists.
+
 /// One session of the provider over the double, connected to `endpoint`,
 /// with the same session code and driver the executable uses: the driver on
 /// a thread of its own, as on the main thread in the executable, and the
 /// session on the async runtime. It ends when the session does.
+#[cfg(unix)]
 pub async fn provider_session(double: WindowSystemDouble, endpoint: DaemonEndpoint) {
     let _ = provider_session_until(double, endpoint, std::future::pending()).await;
 }
 
 /// As [`provider_session`], asked to stop when `shutdown` completes, giving
 /// how the session ended.
+#[cfg(unix)]
 pub async fn provider_session_until(
     double: WindowSystemDouble,
     endpoint: DaemonEndpoint,

@@ -526,8 +526,13 @@ final class IndependentDaemonClientTests: XCTestCase {
     let (client, sleeper, observations) = await Self.started(connector)
     for attempt in 1...8 {
       await eventually("retry \(attempt) waits") { sleeper.requestedDelays.count == attempt }
-      sleeper.wakeAll()
+      // The last retry is left waiting: woken, it would try a ninth time and
+      // schedule a ninth delay, racing the assertions below.
+      if attempt < 8 {
+        sleeper.wakeAll()
+      }
     }
+    XCTAssertEqual(connector.attemptsMade, 8, "no attempt after the last retry")
     XCTAssertEqual(
       sleeper.requestedDelays,
       [

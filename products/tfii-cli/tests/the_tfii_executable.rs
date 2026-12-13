@@ -46,6 +46,9 @@ fn no_daemon_at_the_users_endpoint_exits_with_the_daemon_unavailable_code() {
     }
 }
 
+/// `HOME` names the endpoint on Unix only; on Windows every daemon command
+/// is refused first because the named pipe transport is not built (WD15).
+#[cfg(unix)]
 #[test]
 fn no_home_directory_exits_with_the_daemon_unavailable_code() {
     let finished = tfii(&["providers"], None);

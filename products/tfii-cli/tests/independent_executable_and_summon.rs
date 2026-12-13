@@ -3,6 +3,12 @@
 //! and `summon` through an opener double and through the real macOS opener
 //! with a scheme nothing claims. No test here opens `tfii://summon` for
 //! real, since that would show the panel.
+//!
+//! Unix only: the shell it plays is a Unix shell, with `HOME`, signals, Unix
+//! domain sockets and byte string arguments. The Windows transport and
+//! opener are not built yet (WD15, WE13); the portable summon and closed
+//! pipe cases are also in `summon.rs` and `the_tfii_executable.rs`.
+#![cfg(unix)]
 
 mod common;
 #[path = "independent_doubles.rs"]

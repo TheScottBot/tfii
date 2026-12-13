@@ -14,9 +14,7 @@ use independent_doubles::{
 use serde_json::json;
 use tfii_cli::arguments::{Command, OutputFormat, UsageError, parse_command_line};
 use tfii_cli::command_outcome::CommandOutcome;
-use tfii_cli::daemon_connector::EndpointConnector;
 use tfii_cli::summon_link::LinkOpenFailure;
-use tfii_client::DaemonEndpoint;
 use tfii_protocol::generated::{RefusalReason, Request};
 
 /// Every command that asks the daemon something.
@@ -339,8 +337,13 @@ async fn the_daemon_leaving_mid_call_is_daemon_unavailable_for_every_command() {
     }
 }
 
+/// A Unix domain socket file left behind is a Unix case: the Windows
+/// transport is a named pipe (WD15), which leaves no file to go stale.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_socket_path_with_nothing_listening_and_a_stale_socket_file_are_daemon_unavailable() {
+    use tfii_cli::daemon_connector::EndpointConnector;
+    use tfii_client::DaemonEndpoint;
     let directory = std::path::PathBuf::from(format!("/tmp/tfii-t6-{}", std::process::id()));
     std::fs::create_dir_all(&directory).expect("scratch directory");
     let missing = DaemonEndpoint::at_socket_path(directory.join("missing.sock")).expect("short");

@@ -17,7 +17,8 @@ use tfii_protocol::generated::{
 use crate::change_coalescer::{ChangeCoalescer, Publication};
 use crate::observability::{ProviderCounters, category};
 use crate::provider_values::{
-    FOCUS_ANSWER_BUDGET, ProviderBounds, ProviderTimings, READS_GIVEN_UP_BEFORE_FINISHING,
+    FOCUS_ANSWER_BUDGET, MESSAGES_TO_RAISE, ProviderBounds, ProviderTimings,
+    READS_GIVEN_UP_BEFORE_FINISHING,
 };
 use crate::publishing_rule::{WindowFacts, constant_text, provided_thing};
 use crate::read_queue::ReadQueue;
@@ -195,6 +196,16 @@ impl<System: WindowSystem> WindowProvider<System> {
     /// windows forward (WR11). A focus that cannot start with time to finish
     /// by `deadline` is answered `timed_out` and never performed, and the
     /// wait for activation never runs past it.
+    ///
+    /// A step can still overrun, as on a busy machine, so the time is checked
+    /// again around each one: the raise is sent only while the messaging
+    /// timeout for each of its messages is left, the activation only before
+    /// the deadline, and the wait for it only for what is left once the
+    /// request returns. Otherwise the focus stops there, answered `timed_out`
+    /// at once, and nothing more is performed. A platform call that itself
+    /// returns past the deadline makes the answer late, which nothing here
+    /// can prevent; that answer is then always `timed_out`, never focused nor
+    /// another reason, as the daemon will have told the consumer.
     pub fn focus_before(&mut self, local_id: &LocalId, deadline: Instant) -> FocusOutcome {
         let Some((process_id, window, facts)) = self.tracker.published_window(local_id) else {
             return FocusOutcome::NotFound;
@@ -208,14 +219,32 @@ impl<System: WindowSystem> WindowProvider<System> {
         {
             return self.step_failed(process_id, failure);
         }
+        if Instant::now() + self.timings.messaging_timeout * MESSAGES_TO_RAISE > deadline {
+            self.counters.add(category::FOCUS_TIMED_OUT);
+            return focus_ran_out_of_time();
+        }
         if let Err(failure) = self.system.raise(&window) {
             return self.step_failed(process_id, failure);
         }
-        let within = self
-            .timings
-            .activation_wait
-            .min(deadline.saturating_duration_since(Instant::now()));
-        if !self.system.activate(process_id) || !self.system.wait_until_active(process_id, within) {
+        if Instant::now() >= deadline {
+            self.counters.add(category::FOCUS_TIMED_OUT);
+            return focus_ran_out_of_time();
+        }
+        let sent = self.system.activate(process_id);
+        // The wait is bounded by what is left once the request returns: a
+        // request stalled in the window server would otherwise push it past
+        // the deadline.
+        let left = deadline.saturating_duration_since(Instant::now());
+        let active = sent
+            && !left.is_zero()
+            && self
+                .system
+                .wait_until_active(process_id, self.timings.activation_wait.min(left));
+        if Instant::now() > deadline {
+            self.counters.add(category::FOCUS_TIMED_OUT);
+            return focus_unconfirmed_by_the_deadline();
+        }
+        if !active {
             return FocusOutcome::Failed {
                 detail: Some(constant_text(
                     "the window was raised but its application did not become active",
@@ -610,6 +639,29 @@ pub fn focus_timed_out() -> FocusOutcome {
     FocusOutcome::Failed {
         detail: Some(constant_text(
             "the focus could not start in time to answer before the daemon's timeout",
+        )),
+        reason: FocusFailure::TimedOut,
+    }
+}
+
+/// The answer to a focus whose earlier steps took so long that the next could
+/// not finish before the deadline: the window may have been unminimised or
+/// raised, but its application was not activated.
+fn focus_ran_out_of_time() -> FocusOutcome {
+    FocusOutcome::Failed {
+        detail: Some(constant_text(
+            "the focus ran out of time before its application could be activated",
+        )),
+        reason: FocusFailure::TimedOut,
+    }
+}
+
+/// The answer to a focus whose application was asked to activate but whose
+/// activation could not be confirmed, or refused, before the deadline.
+fn focus_unconfirmed_by_the_deadline() -> FocusOutcome {
+    FocusOutcome::Failed {
+        detail: Some(constant_text(
+            "the focus could not confirm its application active before the daemon's timeout",
         )),
         reason: FocusFailure::TimedOut,
     }

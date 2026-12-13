@@ -121,9 +121,14 @@ extension IndependentDaemonClientTests {
     stream.endStream()
     for attempt in 1...3 {
       await eventually("retry \(attempt)") { sleeper.requestedDelays.count == attempt }
-      sleeper.wakeAll()
+      // The last retry is left waiting: woken, it would try a fourth time and
+      // schedule a fourth delay, racing the assertions below.
+      if attempt < 3 {
+        sleeper.wakeAll()
+      }
     }
     XCTAssertEqual(sleeper.requestedDelays, [.seconds(1), .seconds(1), .seconds(2)])
+    XCTAssertEqual(connector.attemptsMade, 3, "no attempt after the last retry")
     await client.stop()
   }
 

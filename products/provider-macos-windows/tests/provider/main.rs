@@ -5,11 +5,16 @@
 mod bounds;
 mod change_publishing;
 mod coalescing;
+// The contract suite and the session tests run against the provider
+// contract's daemon double, which listens on a Unix domain socket and is built
+// on Unix alone until the Windows transport of WD15 exists.
+#[cfg(unix)]
 mod contract_suite;
 mod degraded_status;
 mod enumeration;
 mod filtering;
 mod fixtures;
 mod focus;
+#[cfg(unix)]
 mod session;
 mod window_system_double;

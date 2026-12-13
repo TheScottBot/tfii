@@ -75,7 +75,16 @@ pub struct ProviderTimings {
 /// The Accessibility messages a focus sends its application before
 /// activating it: unminimising, the raise action, and making the window main.
 /// The start margin is counted from this, so the two cannot drift apart.
-pub const MESSAGES_BEFORE_ACTIVATION: u32 = 3;
+pub const MESSAGES_BEFORE_ACTIVATION: u32 = MESSAGES_TO_UNMINIMISE + MESSAGES_TO_RAISE;
+
+/// The Accessibility messages unminimising a window sends: one, setting its
+/// minimised attribute.
+pub const MESSAGES_TO_UNMINIMISE: u32 = 1;
+
+/// The Accessibility messages raising a window sends: the raise action, then
+/// making the window main. A focus sends them only while the messaging
+/// timeout for each is left before its deadline.
+pub const MESSAGES_TO_RAISE: u32 = 2;
 
 impl ProviderTimings {
     pub const STANDARD: Self = Self {

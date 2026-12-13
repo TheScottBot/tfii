@@ -256,7 +256,9 @@ impl WindowSystemDouble {
         });
     }
 
-    /// Queues a signal as an observer or the workspace would deliver it.
+    /// Queues a signal as an observer or the workspace would deliver it. Only
+    /// the session tests send one, and they run on Unix alone.
+    #[cfg(unix)]
     pub fn signal(&self, signal: PlatformSignal) {
         self.change(|state| state.signals.push(signal));
         self.shared.woken.notify_all();

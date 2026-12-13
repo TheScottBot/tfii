@@ -156,8 +156,15 @@ final class DaemonSessionTests: XCTestCase {
   func testTheEndOfTheStreamEndsAWaitingCallAndEveryLaterOne() async throws {
     let stream = daemonStream { _ in nil }
     let session = try await openSession(on: stream)
-    async let waiting = Result { () async throws(DaemonCallFailure) in try await session.providers()
-    }
+    // Result's asynchronous initialiser is newer than the Swift on CI, so the
+    // call's outcome is caught by hand.
+    async let waiting: Result<[ProviderSummary], DaemonCallFailure> = {
+      do throws(DaemonCallFailure) {
+        return .success(try await session.providers())
+      } catch {
+        return .failure(error)
+      }
+    }()
     await eventually("the providers request is sent") { stream.linesSent.count == 2 }
     stream.endStream()
     let outcome = await waiting

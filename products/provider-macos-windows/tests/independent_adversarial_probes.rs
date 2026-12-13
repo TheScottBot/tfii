@@ -6,6 +6,11 @@
 //! one that quits while still listed, an activation that never comes, and a
 //! process id reused by another application. Every name is invented (datum
 //! 0.17 item 17).
+//!
+//! Unix only: many probes run the session against the provider contract's
+//! daemon double or a stalled daemon on a Unix domain socket, and the double
+//! is built on Unix alone until the Windows transport of WD15 exists.
+#![cfg(unix)]
 
 #[allow(
     dead_code,
@@ -75,10 +80,22 @@ struct Hazards {
     /// How long unminimising takes: one message, answered just inside the
     /// messaging timeout by a slow application.
     unminimise_takes: Duration,
+    /// When each unminimising finished.
+    unminimisations: Vec<Instant>,
     /// How long raising takes: the raise action and making the window main,
     /// two messages.
     raise_takes: Duration,
     activations: Vec<Instant>,
+    /// How long asking an application to activate takes, as a window server
+    /// call stalled on a busy machine can.
+    activation_takes: Duration,
+    /// When each activation request returned.
+    activations_ended: Vec<Instant>,
+    /// The bound each wait for activation was given.
+    activation_waits: Vec<Duration>,
+    /// How far each wait for activation runs past its bound, as a run loop
+    /// turn returning late can make it; the activation then comes.
+    activation_wait_overshoot: Duration,
     /// Applications that answer every message, slowly: each window of a read
     /// takes this long, and the read is given up between windows when asked.
     per_window: BTreeMap<ProcessIdentifier, Duration>,
@@ -175,12 +192,17 @@ impl WindowSystem for HazardousSystem {
     fn unminimise(&mut self, window: &DoubleWindow) -> Result<(), StepFailure> {
         let takes = self.hazards().unminimise_takes;
         std::thread::sleep(takes);
+        self.hazards().unminimisations.push(Instant::now());
         self.double.unminimise(window)
     }
 
     fn activate(&mut self, process_id: ProcessIdentifier) -> bool {
         self.hazards().activations.push(Instant::now());
-        self.double.activate(process_id)
+        let takes = self.hazards().activation_takes;
+        std::thread::sleep(takes);
+        let sent = self.double.activate(process_id);
+        self.hazards().activations_ended.push(Instant::now());
+        sent
     }
 
     fn raise(&mut self, window: &DoubleWindow) -> Result<(), StepFailure> {
@@ -191,9 +213,20 @@ impl WindowSystem for HazardousSystem {
     }
 
     fn wait_until_active(&mut self, process_id: ProcessIdentifier, within: Duration) -> bool {
-        if self.hazards().activation_never_comes {
+        let (never_comes, overshoot) = {
+            let mut hazards = self.hazards();
+            hazards.activation_waits.push(within);
+            (
+                hazards.activation_never_comes,
+                hazards.activation_wait_overshoot,
+            )
+        };
+        if never_comes {
             std::thread::sleep(within);
             return false;
+        }
+        if !overshoot.is_zero() {
+            std::thread::sleep(within + overshoot);
         }
         self.double.wait_until_active(process_id, within)
     }
@@ -1125,17 +1158,218 @@ fn a_minimised_window_of_a_slow_application_focused_at_its_start_margin_is_answe
     let deadline = Instant::now() + focus_start_margin() + Duration::from_millis(20);
     let outcome = provider.focus_before(&target, deadline);
     let answered = Instant::now();
-    let activated_late = system
-        .hazards()
+    let hazards = system.hazards();
+    let activated_late = hazards
         .activations
         .iter()
         .filter(|activated| **activated > deadline)
         .count();
+    assert_eq!(
+        activated_late, 0,
+        "an activation was sent after the deadline ({outcome:?})"
+    );
+    // A busy machine can stretch a step's sleep past the deadline, which no
+    // provider can answer before. The provider's part is then to perform
+    // nothing more and answer timed out, never focused; a late answer with
+    // every step ended by the deadline is its own fault.
+    let a_step_ended_past_the_deadline = hazards
+        .unminimisations
+        .iter()
+        .chain(&hazards.raises)
+        .any(|ended| *ended > deadline);
+    if answered > deadline {
+        assert!(
+            a_step_ended_past_the_deadline,
+            "answered {:?} past its deadline ({outcome:?}) though every step ended by it",
+            answered.saturating_duration_since(deadline)
+        );
+        assert!(
+            matches!(
+                outcome,
+                FocusOutcome::Failed {
+                    reason: FocusFailure::TimedOut,
+                    ..
+                }
+            ),
+            "a step overran the deadline, yet the focus was answered {outcome:?}"
+        );
+    }
+}
+
+#[test]
+fn a_raise_that_ends_past_the_deadline_is_answered_timed_out_and_its_application_is_never_activated()
+ {
+    // The raise answers only after the deadline, as a busy machine's
+    // scheduling can make it. It ends at least the overrun past the
+    // deadline however fast the machine, so nothing here depends on speed.
+    let double = desk_with_three_windows();
+    let (system, mut provider, target) = focus_target(&double);
+    let left_at_start = focus_start_margin() + Duration::from_millis(20);
+    let overrun = Duration::from_millis(100);
+    system.hazards().raise_takes = left_at_start + overrun;
+    let deadline = Instant::now() + left_at_start;
+    let outcome = provider.focus_before(&target, deadline);
     assert!(
-        answered <= deadline && activated_late == 0,
-        "answered {:?} past its deadline ({outcome:?}), with {activated_late} activation sent after it",
+        matches!(
+            outcome,
+            FocusOutcome::Failed {
+                reason: FocusFailure::TimedOut,
+                ..
+            }
+        ),
+        "the raise ended past the deadline, yet the focus was answered {outcome:?}"
+    );
+    assert!(
+        system.hazards().activations.is_empty(),
+        "an activation was sent after the deadline"
+    );
+    assert!(
+        !double
+            .focus_steps()
+            .iter()
+            .any(|step| matches!(step, FocusStep::Activated(_))),
+        "{:?}",
+        double.focus_steps()
+    );
+    assert_eq!(provider.counters().count(category::FOCUS_TIMED_OUT), 1);
+}
+
+#[test]
+fn a_minimised_window_whose_unminimising_leaves_too_little_time_to_raise_is_answered_timed_out_at_once_and_never_raised()
+ {
+    // Unminimising is slow but ends well before the deadline, leaving less
+    // than the two messages of the raise may take: the provider answers at
+    // once rather than raise and activate past its deadline. The time left
+    // after unminimising is at most 700 ms, short of the raise's 800 ms by
+    // 100 ms however fast the machine; the answer is before the deadline
+    // unless the machine stalls for a further 700 ms.
+    let double = desk_with_three_windows();
+    double.set_minimised(1, true);
+    let (system, mut provider, target) = focus_target(&double);
+    let messaging_timeout = ProviderTimings::STANDARD.messaging_timeout;
+    let left_at_start = focus_start_margin() + Duration::from_millis(20);
+    let left_after_unminimising =
+        (messaging_timeout * 2).saturating_sub(Duration::from_millis(100));
+    system.hazards().unminimise_takes = left_at_start.saturating_sub(left_after_unminimising);
+    let deadline = Instant::now() + left_at_start;
+    let outcome = provider.focus_before(&target, deadline);
+    let answered = Instant::now();
+    assert!(
+        matches!(
+            outcome,
+            FocusOutcome::Failed {
+                reason: FocusFailure::TimedOut,
+                ..
+            }
+        ),
+        "too little time was left to raise, yet the focus was answered {outcome:?}"
+    );
+    let hazards = system.hazards();
+    assert!(hazards.raises.is_empty(), "the window was raised");
+    assert!(
+        hazards.activations.is_empty(),
+        "the application was activated"
+    );
+    assert!(
+        answered < deadline,
+        "answered {:?} past its deadline",
         answered.saturating_duration_since(deadline)
     );
+    assert_eq!(provider.counters().count(category::FOCUS_TIMED_OUT), 1);
+}
+
+fn is_timed_out(outcome: &FocusOutcome) -> bool {
+    matches!(
+        outcome,
+        FocusOutcome::Failed {
+            reason: FocusFailure::TimedOut,
+            ..
+        }
+    )
+}
+
+#[test]
+fn a_slow_activation_never_confirmed_is_waited_for_only_in_the_time_left_after_it() {
+    // Asking the application to activate stalls for a second, leaving about
+    // 220 ms before the deadline, and the activation never comes. The wait
+    // must be bounded by what is left once the request returns, not by what
+    // was left before it, or the answer comes after the deadline.
+    let double = desk_with_three_windows();
+    let (system, mut provider, target) = focus_target(&double);
+    {
+        let mut hazards = system.hazards();
+        hazards.activation_never_comes = true;
+        hazards.activation_takes = Duration::from_secs(1);
+    }
+    let deadline = Instant::now() + focus_start_margin() + Duration::from_millis(20);
+    let outcome = provider.focus_before(&target, deadline);
+    assert!(
+        !matches!(outcome, FocusOutcome::Focused),
+        "an activation never confirmed was answered {outcome:?}"
+    );
+    let hazards = system.hazards();
+    let activation_ended = *hazards
+        .activations_ended
+        .first()
+        .expect("the application was asked to activate");
+    let left_after_activation = deadline.saturating_duration_since(activation_ended);
+    // Whatever the machine's speed: a wait, if any, fits in what was left
+    // when the activation request returned, and none follows a request that
+    // returned past the deadline.
+    for within in &hazards.activation_waits {
+        assert!(
+            *within <= left_after_activation,
+            "waited up to {within:?} for activation with {left_after_activation:?} left after asking"
+        );
+    }
+    if activation_ended >= deadline {
+        assert_eq!(hazards.activation_waits, Vec::<Duration>::new());
+        assert!(is_timed_out(&outcome), "{outcome:?}");
+    }
+}
+
+#[test]
+fn an_activation_request_returning_past_the_deadline_is_answered_timed_out_and_never_waited_for() {
+    let double = desk_with_three_windows();
+    let (system, mut provider, target) = focus_target(&double);
+    let left_at_start = focus_start_margin() + Duration::from_millis(20);
+    // However fast the machine, the request returns at least 100 ms past the
+    // deadline; the activation itself comes.
+    system.hazards().activation_takes = left_at_start + Duration::from_millis(100);
+    let deadline = Instant::now() + left_at_start;
+    let outcome = provider.focus_before(&target, deadline);
+    assert!(
+        is_timed_out(&outcome),
+        "the activation request returned past the deadline, yet the focus was answered {outcome:?}"
+    );
+    assert!(
+        system.hazards().activation_waits.is_empty(),
+        "the provider waited for activation past its deadline"
+    );
+    assert_eq!(provider.counters().count(category::FOCUS_TIMED_OUT), 1);
+}
+
+#[test]
+fn an_activation_confirmed_only_after_the_deadline_is_answered_timed_out_not_focused() {
+    // The request takes 900 ms, leaving about 320 ms, less than the 500 ms
+    // activation wait, so the wait is bounded by the deadline; it then runs
+    // 100 ms past its bound before the activation is seen, as a run loop turn
+    // returning late can. The confirmation comes after the deadline however
+    // fast the machine.
+    let double = desk_with_three_windows();
+    let (system, mut provider, target) = focus_target(&double);
+    {
+        let mut hazards = system.hazards();
+        hazards.activation_takes = Duration::from_millis(900);
+        hazards.activation_wait_overshoot = Duration::from_millis(100);
+    }
+    let deadline = Instant::now() + focus_start_margin() + Duration::from_millis(20);
+    let outcome = provider.focus_before(&target, deadline);
+    assert!(
+        is_timed_out(&outcome),
+        "the activation was confirmed only after the deadline, yet the focus was answered {outcome:?}"
+    );
+    assert_eq!(provider.counters().count(category::FOCUS_TIMED_OUT), 1);
 }
 
 #[tokio::test]

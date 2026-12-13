@@ -160,6 +160,9 @@ final class ReconnectingDaemonClientTests: XCTestCase {
       providerRefreshInterval: .seconds(30))
     await start(client, observations)
     await eventually("connected") { observations.latestLinkState == .connected(providers: first) }
+    // The refresh runs on its own task, which may reach its wait after the
+    // connection is made.
+    await eventually("the refresh waits") { sleeper.requestedDelays.count == 1 }
     XCTAssertEqual(sleeper.requestedDelays, [.seconds(30)])
     sleeper.wakeAll()
     await eventually("read again") { observations.latestLinkState == .connected(providers: later) }
@@ -269,9 +272,14 @@ final class ReconnectingDaemonClientTests: XCTestCase {
       }
       stream.endStream()
       await eventually("retry \(index + 1) waits") { sleeper.requestedDelays.count == index + 1 }
-      sleeper.wakeAll()
+      // The last retry is left waiting: woken, it would find no daemon and
+      // schedule a fourth delay, racing the assertion below.
+      if index < streams.count - 1 {
+        sleeper.wakeAll()
+      }
     }
     XCTAssertEqual(sleeper.requestedDelays, [.seconds(1), .seconds(2), .seconds(1)])
+    XCTAssertEqual(connector.attemptsMade, streams.count, "no attempt after the last retry")
     await client.stop()
   }
 
@@ -282,6 +290,10 @@ final class ReconnectingDaemonClientTests: XCTestCase {
     await eventually("the link says why it ended") {
       observations.latestLinkState
         == .unreachable(explanation: SessionEndReason.lineTooLong.explanation)
+    }
+    // The state is published before the retry is logged.
+    await eventually("the retry is logged") {
+      observations.logLines.contains { line in line.event == "daemon_retry_scheduled" }
     }
     let retry = observations.logLines.first { line in line.event == "daemon_retry_scheduled" }
     XCTAssertEqual(retry?.fields["reason"], "line_too_long")

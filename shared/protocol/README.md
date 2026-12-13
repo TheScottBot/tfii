@@ -3,7 +3,8 @@
 `tfii-protocol.schema.json` is the single source of every message and type
 that crosses a process boundary (specification section 3). Every language's
 types are generated from it, and CI fails when a generated file differs from
-its generator's output. The schema is provisional until it is frozen at WE5.
+its generator's output. The schema was frozen at WE5 on 13 December 2026; a change needs a
+specification revision and, where it breaks a peer, a new protocol version.
 
 Where the socket lives, who may connect, the session lifecycles of both roles
 and every bound are in [TRANSPORT.md](TRANSPORT.md).

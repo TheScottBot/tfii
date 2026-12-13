@@ -57,6 +57,7 @@ Provisional, so revised in place, with each change recorded (datum 0.11).
 | 13 | 10 December 2026 | Windows decisions WD15 to WD19 opened, Windows Plan reading and experiments 9 to 14 added, findings WF17 to WF20 added, and Appendix A rows added; each blocks only the Windows phases | Windows has not been read or tried; the author's Windows machine is where the experiments run |
 | 13 | 10 December 2026 | Experiment 5's Chrome and Edge parts move to the Windows machine as experiment 14; WE1 runs CI on macOS and Windows runners | Author decision: Chrome and Edge are installed only on the author's Windows machine |
 | 14 | 10 December 2026 | The TypeScript project, its strict mode and its lint move from WE1 to WE8 (WE1, WE8) | No TypeScript exists before the extension, so the project would check nothing until then. Author decision |
+| 23 | 13 December 2026 | The Thing and protocol contracts are frozen: the schema, and every macOS value in `shared/protocol/TRANSPORT.md`, including the socket path, every transport and session bound, the operations each role is offered, the cursor and identity rules, and the logged event names; the daemon never sends a goodbye, and a hello declaring a kind twice is answered `-32602` with no refusal reason. The Windows transport stays open on WD15 and experiment 11 (sections 4 and 11, WE5, Appendix A) | Author decision: every proposed value accepted as built |
 | 22 | 12 December 2026 | The command line's exit codes gain failure (1) and usage (2), fixing the full set at eight, and a change subscription takes an optional filter query that the daemon applies, so `tfii watch` can filter without the client parsing queries (sections 6, 11 and 12, WE5, WE6) | The command line work found no code for a bad command line or an unexpected failure, and that the protocol's subscription could not carry the watch filter. Author decisions |
 | 21 | 12 December 2026 | An accessibility tab source is evaluated beside the extension bridge: experiments 16 and 17 read each browser's tab strip through the Accessibility API and UI Automation, which tfii already has or needs no permission for, and decision WD22 chooses the extension, the accessibility source, or both. On Windows, Edge is the browser in daily use and comes first; Chrome and Firefox are used occasionally (section 10, WE8, experiments 14, 16 and 17) | The author asked for a way to find tabs without further permissions; a managed work machine may also refuse the extension. Author statement on Windows browsers |
 | 20 | 12 December 2026 | Each panel app answers the link `tfii://summon`, which summons the panel as the trigger does, and the command line gains `tfii summon`, which opens that link, so a macro pad such as The Front Buttons, a script or a shortcut can summon the panel (sections 12 and 13, WE6, WE9, WE12) | The author wants a key on The Front Buttons that opens the panel. Author decision |
@@ -199,7 +200,7 @@ products/browser-bridge/
 
 Consumers never parse queries, build context lines or rank results. They send the user's text, and the daemon returns ordered results with context already made. The panel, the CLI and any external consumer therefore behave identically, and none of them holds a copy of the search logic.
 
-## 4. The Thing (provisional contract)
+## 4. The Thing (contract frozen at WE5)
 
 A Thing is an independently discoverable and focusable resource. Examples:
 
@@ -212,7 +213,7 @@ A Thing is an independently discoverable and focusable resource. Examples:
 - AI conversation and coding sessions
 - anything a third party application registers
 
-The core never needs to understand how a kind of Thing works. The schema is owned by `shared/protocol` and is provisional until the author freezes it at WE5 (datum 0.11).
+The core never needs to understand how a kind of Thing works. The schema is owned by `shared/protocol` and was frozen by the author at WE5 on 13 December 2026 (datum 0.11, revision 23).
 
 ### Fields
 
@@ -267,7 +268,7 @@ A provider discovers, monitors and focuses Things in one domain. It may use oper
 | Neovim | Editor instances and buffers | Neovim's RPC | Section 20 |
 | AI sessions | Conversation and coding sessions | Per application | Section 20 |
 
-### Provider contract (provisional)
+### Provider contract (frozen at WE5)
 
 - **MUST:** every provider, built in or external, speaks the same protocol over the daemon's socket. The registry knows exactly one kind of provider session. Built in providers run as their own executables, each with its own signing identifier, so each holds only the permissions it needs (WD2, section 22). One session implementation also gives crash isolation (WR10) without a second code path.
 - **MUST:** a provider session follows this lifecycle:
@@ -879,12 +880,12 @@ The status of every provider, including degraded reasons, is visible through the
 |---|---|---|
 | Field bounds: id, title, kind, metadata count and lengths, icon bytes, anchors | WE2, author | Yes: the values in `shared/protocol/tfii-protocol.schema.json`, accepted by the author on 12 December 2026 |
 | Maximum message size | WE2 | Yes: 4 MiB, accepted by the author on 12 December 2026 |
-| Maximum concurrent sessions per provider id | WE5, author | No |
+| Maximum concurrent sessions per provider id | WE5, author | Yes: 8, accepted by the author on 13 December 2026 |
 | Drawn panel: added binary size at most 2 MB, keystroke to screen under 16 milliseconds at the 99th percentile, buffers released while hidden | Spike S2, WE14, WE15 | No: spike S2 measured about 1 MB, 5.9 milliseconds at the 99th percentile, and 12 MB hidden with buffers released, on macOS only |
-| Focus timeout | Experiment 2, WE5 | No |
+| Focus timeout | Experiment 2, WE5 | Yes: 2 seconds, accepted by the author on 13 December 2026 |
 | Search latency target (GUIDANCE starting point: 95th percentile under 20 milliseconds at 5,000 Things) | Experiment 6 | No |
 | Idle CPU and memory targets | Experiment 6, author | No |
-| Socket directory and file path | WE5 | No |
+| Socket directory and file path | WE5 | Yes: `$HOME/Library/Application Support/tfii/socket/tfiid.sock`, accepted by the author on 13 December 2026 |
 | Accessibility coverage of windows on other Spaces, full screen and minimised | Experiments 1 and 2 | Yes, macOS 27.2.1: all three are listed and raised |
 | Which executable a permission grant attaches to when a provider is launched by the daemon or by its own LaunchAgent, and whether grants persist across rebuilds | Experiments 3 and 4 | Yes: the daemon when it launches the provider; the provider under its own job; grants survive rebuilds |
 | Title change coalescing interval | WE7 | No |

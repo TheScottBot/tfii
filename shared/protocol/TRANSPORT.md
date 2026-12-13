@@ -13,17 +13,20 @@ repeat them.
 
 ## Status of each value
 
-The author freezes the Thing and protocol contracts at WE5's sign off
-(specification, WE5). Until then every value here carries one of two marks:
+The Thing and protocol contracts were frozen on 13 December 2026, at WE5
+(specification, WE5 and revision 23). Every value here carries one of two
+marks:
 
-- **Accepted:** the author has accepted it. Only the schema's field and list
-  bounds and the maximum message size of 4 MiB are accepted (specification,
-  Appendix A, 12 December 2026).
-- **Awaiting the author:** proposed and built, not yet accepted. Everything in
-  this document not marked accepted is awaiting the author, including the
-  socket path, every bound in the bounds table, the operations each role is
-  offered, the cursor and identity rules, and the names of logged events and
-  categories.
+- **Accepted:** the author has accepted it, and it is frozen. A change needs a
+  specification revision and, where it breaks a peer, a new protocol version.
+  The schema's field and list bounds and the maximum message size of 4 MiB
+  were accepted on 12 December 2026; everything else in this document for
+  macOS, including the socket path, every bound in the bounds table, the
+  operations each role is offered, the cursor and identity rules, and the
+  names of logged events and categories, was accepted on 13 December 2026.
+- **Awaiting the author:** the Windows transport only: the pipe name, its
+  security descriptor and the token check (section 1, Windows), which wait for
+  WD15 and experiment 11.
 
 Where a behaviour is specified and not yet built, it says so and names the
 item that builds it.
@@ -36,12 +39,12 @@ The daemon listens on a Unix domain stream socket.
 
 | Value | Content | Status |
 |---|---|---|
-| Socket directory | `$HOME/Library/Application Support/tfii/socket` | Awaiting the author |
-| Socket file | `tfiid.sock` in that directory | Awaiting the author |
-| Lock file | `tfiid.lock` in that directory | Awaiting the author |
-| Longest socket path | 103 bytes | Awaiting the author |
-| Directory mode | 0700 | Awaiting the author |
-| Socket mode | 0600 | Awaiting the author |
+| Socket directory | `$HOME/Library/Application Support/tfii/socket` | Accepted |
+| Socket file | `tfiid.sock` in that directory | Accepted |
+| Lock file | `tfiid.lock` in that directory | Accepted |
+| Longest socket path | 103 bytes | Accepted |
+| Directory mode | 0700 | Accepted |
+| Socket mode | 0600 | Accepted |
 
 How a client finds the socket:
 
@@ -128,7 +131,7 @@ which names no path either.
 | `daemon_already_listening` | Another daemon holds the lock |
 | `bind_failed` | Any other operating system error while preparing or binding |
 
-The category names are awaiting the author.
+The category names are accepted.
 
 ## 2. Who may connect
 
@@ -155,8 +158,7 @@ specification states in section 22.
 
 If accepting a connection fails, for example when the process has run out of
 file descriptors, the daemon counts `accept_failed`, pauses 100 milliseconds
-so a lasting failure is retried at a bounded rate, and accepts again
-(awaiting the author).
+so a lasting failure is retried at a bounded rate, and accepts again.
 
 For each accepted connection the daemon:
 
@@ -219,8 +221,7 @@ and `session` is `{"role":"consumer"}` or
 | `kinds` | Every kind declared by a live provider session, once each, the earliest session's declaration first, at most 256 | The kinds this provider declared, as it declared them |
 
 A provider also answers the daemon's `provider.focus` requests, which are not
-listed because the provider does not call them. All of these are awaiting the
-author.
+listed because the provider does not call them. All of these are accepted.
 
 A consumer's hello is refused with `too_many_sessions`, and the connection
 closed, when the consumer places are full: 56 of the 64 places are open to
@@ -242,7 +243,7 @@ request, such as a focus waiting on its provider, holds up those behind it,
 and change events wait too. A focus can take up to the 2 second focus
 timeout, so a client should wait longer than that for any answer: the Rust
 client waits 6 seconds, three times the focus timeout, before giving up on a
-call (awaiting the author).
+call.
 
 Request ids are the client's own. The daemon echoes each in its answer and
 does not check that they are unique; since answers come in order, a client
@@ -300,7 +301,7 @@ line, the same value as the daemon's write timeout. A daemon that takes no
 line for that long ends the connection on the client's side; the timeout is
 counted, waiting calls and readers see the end, and every later write fails at
 once. A client in another language should do the same, so that a daemon that
-stops reading never holds its writer for ever (awaiting the author).
+stops reading never holds its writer for ever.
 
 ## 4. Consumer operations
 
@@ -459,14 +460,14 @@ The daemon refuses the hello, answers once and closes the connection when:
 | The provider id is not enabled in configuration | Refusal, `provider_not_enabled` | `provider_not_enabled` |
 | The provider is owned by tfii as a single instance and a session of it is live | Refusal, `too_many_sessions` | `single_instance_already_live` |
 | The provider id already holds 8 live sessions | Refusal, `too_many_sessions` | `too_many_sessions_for_provider` |
-| The hello declares a kind more than once | `-32602`, no refusal reason (awaiting the author) | `kind_declared_twice` |
+| The hello declares a kind more than once | `-32602`, no refusal reason | `kind_declared_twice` |
 | The daemon has used every epoch the protocol can express | Refusal, `internal_error` | `epochs_exhausted` |
 
 Whether a provider is owned by tfii comes only from a table built into the
 daemon, never from its hello. Today the daemon enables `macos-windows`,
 `win32-windows` and `browser-bridge`, and owns the two window providers as
 single instances; the configuration file that will set this is not built
-(specification section 15). These ids are awaiting the author.
+(specification section 15). These ids are accepted.
 
 Otherwise the session opens with a new epoch, unique among every session the
 daemon has accepted since it started, across all provider ids, and the
@@ -648,28 +649,28 @@ maximum message size, 4 MiB, is accepted.
 
 | Bound | Value | At the bound | Counted as | Status | Why this value |
 |---|---|---|---|---|---|
-| Socket path length | 103 bytes, the whole joined path | No socket path; the daemon does not start, a client must not connect | `endpoint_unknown` at start | Awaiting the author | macOS `sun_path` holds 104 bytes with its terminating zero |
-| Open connections, either role | 64 | A new connection takes the place of the one waiting longest for its hello, which is closed unanswered; with every place past hello, the new connection is closed unanswered | `place_taken_before_hello`; `too_many_connections` | Awaiting the author | The panel, a few command line calls and a handful of providers and browser hosts need about twenty |
-| Places held for providers | 8 of the 64; 0 allowed, never all 64 | A consumer hello past the other 56 refused, `too_many_sessions`; connections not yet past hello may take any place, and are displaced as above | `consumer_places_full` | Awaiting the author | The window provider and several browser hosts restarting at once always get in |
-| Hello timeout | 5 s from the connection's place being taken | Connection closed, unanswered | `hello_timed_out` | Awaiting the author | A local peer that takes longer is hung, and it holds a place |
-| Line completion timeout | 10 s from a line's first byte, after hello | Connection closed, unanswered | `line_never_finished` | Awaiting the author | A local peer writes 4 MiB in milliseconds, so only a stuck or hostile peer is slower; twice the write timeout |
-| Accept retry pause | 100 ms | The daemon waits before accepting again after a failed accept | `accept_failed` | Awaiting the author | A lasting failure, such as no file descriptors, is retried at a bounded rate, not in a tight loop |
-| Daemon write timeout | 5 s per line | Connection closed | `write_timed_out` | Awaiting the author | A peer that takes no line for that long is stuck |
-| Client write timeout | 5 s per line | The client ends the connection | The client's own count | Awaiting the author | The daemon's own value: a daemon that stops reading must not hold a client for ever |
-| Rust client call timeout | 6 s | The Rust client gives up waiting for an answer | The client's own | Awaiting the author | Three times the focus timeout, since a focus is answered only after its provider, and requests are answered in order |
-| Focus timeout | 2 s | The consumer is answered `failed`, `timed_out`; a later result is dropped | `late_focus_result` for the late result | Awaiting the author | Raising a window across Spaces takes well under a second; past two the user has concluded nothing happened |
-| Outstanding focus requests per provider session | 16 | The consumer is answered `failed`, `provider_unavailable` | `focus_queue_full` | Awaiting the author | Nobody presses Return sixteen times faster than a provider answers |
-| Sessions per provider id | 8 | The next hello refused, `too_many_sessions` | `too_many_sessions_for_provider` | Awaiting the author | Three browsers with two profiles each is six; 16 is the most a listing reports |
-| Things per session | 5,000 | The Thing refused | Registry counter `TooManyThingsInSession` | Awaiting the author | The search target is 5,000 Things in all; a browser with a few thousand tabs fits |
-| Thing bytes per session | 16 MiB | The Thing refused | `session_byte_budget_reached` | Awaiting the author | 5,000 Things of about 3 KiB each |
-| Things across all sessions | 7,500 | The Thing refused | `total_thing_bound_reached` | Awaiting the author | Half again the search target of 5,000, room for several browsers |
-| Thing bytes across all sessions | 64 MiB | The Thing refused | `total_thing_bytes_reached` | Awaiting the author | 7,500 Things of about 3 KiB is 22 MiB; four sessions at their budget fill it |
-| Subscriber queue, events | 1,024 | The subscriber's queue dropped and a fresh snapshot sent | `subscriber_resnapshot` | Awaiting the author | The same as the Rust client holds, so neither side lags first |
-| Subscriber queue, bytes | 4 MiB | As above | `subscriber_resnapshot` | Awaiting the author | One largest message, the least that always holds one event |
-| Message byte budget for a list | 4 MiB less 4,096 bytes | The page, result list or snapshot part is cut, and the rest follows in the next | Not counted | Awaiting the author | The largest envelope around a list is under a kilobyte |
-| Event log queue | 4,096 events | Further events dropped from the log, never from the counters | Dropped log events | Awaiting the author | A burst is absorbed, and a blocked standard error costs only counted log lines |
-| Snapshot after the welcome, in the contract suite | 5 s | The suite records a breach | Not counted by the daemon | Awaiting the author | Far beyond what reading a few hundred windows or tabs takes |
-| Close after a refused hello, in the contract suite | 2 s | The suite records a breach | Not counted by the daemon | Awaiting the author | A refused provider has nothing left to do |
+| Socket path length | 103 bytes, the whole joined path | No socket path; the daemon does not start, a client must not connect | `endpoint_unknown` at start | Accepted | macOS `sun_path` holds 104 bytes with its terminating zero |
+| Open connections, either role | 64 | A new connection takes the place of the one waiting longest for its hello, which is closed unanswered; with every place past hello, the new connection is closed unanswered | `place_taken_before_hello`; `too_many_connections` | Accepted | The panel, a few command line calls and a handful of providers and browser hosts need about twenty |
+| Places held for providers | 8 of the 64; 0 allowed, never all 64 | A consumer hello past the other 56 refused, `too_many_sessions`; connections not yet past hello may take any place, and are displaced as above | `consumer_places_full` | Accepted | The window provider and several browser hosts restarting at once always get in |
+| Hello timeout | 5 s from the connection's place being taken | Connection closed, unanswered | `hello_timed_out` | Accepted | A local peer that takes longer is hung, and it holds a place |
+| Line completion timeout | 10 s from a line's first byte, after hello | Connection closed, unanswered | `line_never_finished` | Accepted | A local peer writes 4 MiB in milliseconds, so only a stuck or hostile peer is slower; twice the write timeout |
+| Accept retry pause | 100 ms | The daemon waits before accepting again after a failed accept | `accept_failed` | Accepted | A lasting failure, such as no file descriptors, is retried at a bounded rate, not in a tight loop |
+| Daemon write timeout | 5 s per line | Connection closed | `write_timed_out` | Accepted | A peer that takes no line for that long is stuck |
+| Client write timeout | 5 s per line | The client ends the connection | The client's own count | Accepted | The daemon's own value: a daemon that stops reading must not hold a client for ever |
+| Rust client call timeout | 6 s | The Rust client gives up waiting for an answer | The client's own | Accepted | Three times the focus timeout, since a focus is answered only after its provider, and requests are answered in order |
+| Focus timeout | 2 s | The consumer is answered `failed`, `timed_out`; a later result is dropped | `late_focus_result` for the late result | Accepted | Raising a window across Spaces takes well under a second; past two the user has concluded nothing happened |
+| Outstanding focus requests per provider session | 16 | The consumer is answered `failed`, `provider_unavailable` | `focus_queue_full` | Accepted | Nobody presses Return sixteen times faster than a provider answers |
+| Sessions per provider id | 8 | The next hello refused, `too_many_sessions` | `too_many_sessions_for_provider` | Accepted | Three browsers with two profiles each is six; 16 is the most a listing reports |
+| Things per session | 5,000 | The Thing refused | Registry counter `TooManyThingsInSession` | Accepted | The search target is 5,000 Things in all; a browser with a few thousand tabs fits |
+| Thing bytes per session | 16 MiB | The Thing refused | `session_byte_budget_reached` | Accepted | 5,000 Things of about 3 KiB each |
+| Things across all sessions | 7,500 | The Thing refused | `total_thing_bound_reached` | Accepted | Half again the search target of 5,000, room for several browsers |
+| Thing bytes across all sessions | 64 MiB | The Thing refused | `total_thing_bytes_reached` | Accepted | 7,500 Things of about 3 KiB is 22 MiB; four sessions at their budget fill it |
+| Subscriber queue, events | 1,024 | The subscriber's queue dropped and a fresh snapshot sent | `subscriber_resnapshot` | Accepted | The same as the Rust client holds, so neither side lags first |
+| Subscriber queue, bytes | 4 MiB | As above | `subscriber_resnapshot` | Accepted | One largest message, the least that always holds one event |
+| Message byte budget for a list | 4 MiB less 4,096 bytes | The page, result list or snapshot part is cut, and the rest follows in the next | Not counted | Accepted | The largest envelope around a list is under a kilobyte |
+| Event log queue | 4,096 events | Further events dropped from the log, never from the counters | Dropped log events | Accepted | A burst is absorbed, and a blocked standard error costs only counted log lines |
+| Snapshot after the welcome, in the contract suite | 5 s | The suite records a breach | Not counted by the daemon | Accepted | Far beyond what reading a few hundred windows or tabs takes |
+| Close after a refused hello, in the contract suite | 2 s | The suite records a breach | Not counted by the daemon | Accepted | A refused provider has nothing left to do |
 
 The daemon refuses to start with a bound of zero (except the places held for
 providers, which may be 0), with more sessions per provider than a listing

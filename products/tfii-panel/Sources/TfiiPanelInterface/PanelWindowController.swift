@@ -209,6 +209,11 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     scrollView.autohidesScrollers = true
     scrollView.borderType = .noBorder
     scrollView.setAccessibilityLabel("Results")
+    // Shown at all times without a trackpad or with "Show scroll bars:
+    // Always", so VoiceOver reads it by name like every other element
+    // (section 13). The scroll view keeps this scroller when the style
+    // changes.
+    scrollView.verticalScroller?.setAccessibilityLabel("Results")
     backgroundView.addSubview(scrollView)
 
     noticeStack.orientation = .vertical

@@ -149,6 +149,41 @@ final class TrayIconRendererTests: XCTestCase {
     let colouredImage = try TrayIconRenderer.menuBarImage(
       points: 18, scale: 2, style: .coloured(try thymeColours()), state: .muted)
     XCTAssertFalse(colouredImage.isTemplate)
-    XCTAssertEqual(colouredImage.representations.first?.pixelsWide, 36)
+    XCTAssertEqual(Set(colouredImage.representations.map(\.pixelsWide)), [18, 36])
+  }
+
+  /// The pixels a representation of the image holds, as the renderer wrote
+  /// them.
+  private func representedPixels(_ representation: NSImageRep) throws -> [UInt8] {
+    let bitmap = try XCTUnwrap(representation as? NSBitmapImageRep)
+    let data = try XCTUnwrap(bitmap.cgImage?.dataProvider?.data as Data?)
+    return [UInt8](data)
+  }
+
+  /// A Mac can have a 1x and a 2x display at once, and the menu bar is on
+  /// each of them, so the image carries both whatever display the panel
+  /// started on, and the display's own scale when it is neither: no test
+  /// or user depends on the scale of this machine's screen.
+  func testTheMenuBarImageCarriesOneAndTwoTimesPixelsWhateverTheDisplaysScale() throws {
+    let colours = try thymeColours()
+    for (scale, expectedPixelWidths) in [(1.0, [18, 36]), (2.0, [18, 36]), (3.0, [18, 36, 54])] {
+      for style in [TrayIconStyle.template, .coloured(colours)] {
+        let image = try TrayIconRenderer.menuBarImage(
+          points: 18, scale: scale, style: style, state: .active)
+        XCTAssertEqual(image.size, NSSize(width: 18, height: 18))
+        XCTAssertEqual(
+          image.representations.map(\.pixelsWide).sorted(), expectedPixelWidths,
+          "scale \(scale), \(style)")
+        for representation in image.representations {
+          XCTAssertEqual(representation.size, NSSize(width: 18, height: 18))
+          XCTAssertEqual(representation.pixelsHigh, representation.pixelsWide)
+          XCTAssertEqual(
+            try representedPixels(representation),
+            try TrayIconRenderer.pixels(
+              sizePixels: representation.pixelsWide, style: style, state: .active),
+            "scale \(scale), \(representation.pixelsWide) pixels drawn at their own size")
+        }
+      }
+    }
   }
 }

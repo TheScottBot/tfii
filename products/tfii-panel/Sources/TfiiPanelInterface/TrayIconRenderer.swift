@@ -118,12 +118,38 @@ public enum TrayIconRenderer {
     return buffer
   }
 
-  /// The icon as the menu bar shows it: `points` square, drawn at the
-  /// display's scale, marked as a template for the System theme only.
+  /// The scales every menu bar image carries whatever the display: a Mac
+  /// can have a 1x and a 2x display at once, with the menu bar on each.
+  public static let menuBarScales: [Double] = [1, 2]
+
+  /// The icon as the menu bar shows it: `points` square, marked as a
+  /// template for the System theme only. It carries pixels drawn at 1x and
+  /// at 2x, and at the display's own `scale` when that is neither, so
+  /// AppKit picks the one drawn for whichever display it is shown on and
+  /// never scales another; the display's scale is drawn first, so a scale
+  /// out of range is refused by name.
   public static func menuBarImage(
     points: Int, scale: Double, style: TrayIconStyle, state: TrayIconState
   ) throws(TrayIconRenderFailure) -> NSImage {
-    let sizePixels = Int((Double(points) * scale).rounded())
+    let pointSize = NSSize(width: points, height: points)
+    let image = NSImage(size: pointSize)
+    var drawnPixelSizes: Set<Int> = []
+    for eachScale in [scale] + menuBarScales {
+      let sizePixels = Int((Double(points) * eachScale).rounded())
+      guard drawnPixelSizes.insert(sizePixels).inserted else { continue }
+      let representation = NSBitmapImageRep(
+        cgImage: try cgImage(sizePixels: sizePixels, style: style, state: state))
+      representation.size = pointSize
+      image.addRepresentation(representation)
+    }
+    image.isTemplate = style == .template
+    return image
+  }
+
+  /// The icon's pixels at one size as an image, its bytes as written.
+  private static func cgImage(sizePixels: Int, style: TrayIconStyle, state: TrayIconState)
+    throws(TrayIconRenderFailure) -> CGImage
+  {
     let bytes = try pixels(sizePixels: sizePixels, style: style, state: state)
     guard let provider = CGDataProvider(data: Data(bytes) as CFData),
       let cgImage = CGImage(
@@ -137,9 +163,7 @@ public enum TrayIconRenderer {
     else {
       throw .imageNotCreated
     }
-    let image = NSImage(cgImage: cgImage, size: NSSize(width: points, height: points))
-    image.isTemplate = style == .template
-    return image
+    return cgImage
   }
 
   private static func packed(_ colour: ThemeColour) -> UInt32 {

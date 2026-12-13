@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::marker::PhantomData;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
@@ -62,6 +63,16 @@ fn thing_kept<'registry>(
         })
 }
 
+/// A connection yet to say hello, whose place a newer connection may take.
+pub(crate) struct AwaitingHello {
+    pub(crate) ticket: u64,
+    /// Tells the connection its place was taken.
+    pub(crate) place_taken: tokio::sync::oneshot::Sender<()>,
+    /// Set when the place passes to another connection, so the one leaving
+    /// does not give it back as well.
+    pub(crate) place_handed_on: Arc<AtomicBool>,
+}
+
 /// The bytes a value takes encoded, as it goes on the wire. A value that
 /// cannot be encoded counts as past every budget.
 pub(crate) fn encoded_bytes(value: &impl serde::Serialize) -> usize {
@@ -96,6 +107,12 @@ pub(crate) struct DaemonState {
     pub(crate) recently_focused: VecDeque<ThingId>,
     search_index: Option<SearchIndex>,
     pub(crate) open_connections: usize,
+    /// Connections yet to say hello, oldest first: when every place is
+    /// taken, a new connection takes the oldest one's place. Bounded by the
+    /// open connections.
+    pub(crate) awaiting_hello: VecDeque<AwaitingHello>,
+    /// Names the next connection to wait for its hello.
+    pub(crate) next_awaiting_ticket: u64,
     /// Connections whose consumer hello was accepted and that are open.
     pub(crate) open_consumers: usize,
     /// The Things counted against the bounds, per session and in all.
@@ -158,6 +175,8 @@ impl DaemonShared {
                 recently_focused: VecDeque::new(),
                 search_index: None,
                 open_connections: 0,
+                awaiting_hello: VecDeque::new(),
+                next_awaiting_ticket: 0,
                 open_consumers: 0,
                 thing_accounts: ThingAccounts::default(),
                 generation: 0,

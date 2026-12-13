@@ -2,8 +2,8 @@
 
 use tfii_protocol::generated::{Continuity, HelloParams, PROTOCOL_VERSION, SessionGrant};
 use tfiid_registry::{
-    ProviderSessionHello, RefusalCategory, SessionDescription, SessionEpoch, SessionRefusal,
-    UnknownSession,
+    AliasRuleSet, ProviderSessionHello, RefusalCategory, Registry, SessionDescription,
+    SessionEpoch, SessionRefusal, UnknownSession,
 };
 
 use crate::fixtures::{
@@ -26,6 +26,22 @@ fn epochs_begin_at_one_and_are_unique_across_providers_and_never_reused() {
         [browser_epoch, window_epoch, reconnected_epoch].map(SessionEpoch::get),
         [1, 2, 3]
     );
+}
+
+#[test]
+fn a_registry_given_an_epoch_base_issues_epochs_only_above_it() {
+    let mut registry =
+        Registry::issuing_epochs_after(FIXTURE_LIMITS, AliasRuleSet::default(), 4_000_000_000);
+    let first = open(&mut registry, BROWSER_PROVIDER, "Firefox", BROWSER_KINDS);
+    let second = open(&mut registry, WINDOW_PROVIDER, "macOS", WINDOW_KINDS);
+    assert_eq!(
+        [first, second].map(SessionEpoch::get),
+        [4_000_000_001, 4_000_000_002]
+    );
+    // A base outside the epoch bound is taken as no base at all.
+    let mut unbounded = Registry::issuing_epochs_after(FIXTURE_LIMITS, AliasRuleSet::default(), -5);
+    let from_one = open(&mut unbounded, BROWSER_PROVIDER, "Firefox", BROWSER_KINDS);
+    assert_eq!(from_one.get(), 1);
 }
 
 #[test]

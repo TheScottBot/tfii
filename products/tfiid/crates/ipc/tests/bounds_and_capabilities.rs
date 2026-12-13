@@ -13,7 +13,7 @@ use common::{
     start_daemon_with, test_bounds,
 };
 use serde_json::json;
-use tfii_client::{CallError, ClientError};
+use tfii_client::{CallError, ClientError, ConsumerClient};
 use tfii_protocol::generated::{ListLimit, MAX_MESSAGE_BYTES, ProviderChange, RefusalReason};
 use tfii_provider_contract::fixtures::{ScratchDirectory, provided_thing, provider_id};
 use tfii_provider_contract::provider_double::ProviderDouble;
@@ -88,10 +88,17 @@ async fn a_cursor_from_before_a_change_is_refused_and_counted() {
     );
 }
 
-#[tokio::test]
-async fn a_cursor_past_the_end_of_the_listing_is_refused_and_counted() {
+/// A daemon holding two Things, its provider, and a consumer that listed the
+/// first, with the generation and offset of the cursor it was given.
+async fn listed_one_of_two() -> (
+    common::TestDaemon,
+    ProviderDouble,
+    ConsumerClient,
+    String,
+    String,
+) {
     let test = start_daemon();
-    let _double = test
+    let double = test
         .provider(
             BROWSER_LIKE,
             "Firefox",
@@ -106,8 +113,15 @@ async fn a_cursor_past_the_end_of_the_listing_is_refused_and_counted() {
         .await
         .expect("listed");
     let given = cursor.expect("more remain").to_string();
+    let (generation, offset) = given.split_once('.').expect("generation and offset");
+    let (generation, offset) = (generation.to_owned(), offset.to_owned());
+    (test, double, consumer, generation, offset)
+}
+
+#[tokio::test]
+async fn a_cursor_past_the_end_of_the_listing_is_refused_and_counted() {
+    let (test, _double, mut consumer, generation, _) = listed_one_of_two().await;
     // The cursor's generation, with an offset no listing reaches.
-    let (generation, _) = given.split_once('.').expect("generation and offset");
     let past_the_end =
         tfii_protocol::generated::Cursor::try_from(format!("{generation}.999")).expect("short");
     assert!(matches!(
@@ -121,6 +135,28 @@ async fn a_cursor_past_the_end_of_the_listing_is_refused_and_counted() {
             .counters()
             .refusals(RefusalCategory::InvalidCursor),
         1
+    );
+}
+
+#[tokio::test]
+async fn a_cursor_whose_parts_are_signed_is_refused_and_counted() {
+    let (test, _double, mut consumer, generation, offset) = listed_one_of_two().await;
+    // The same place, written with a sign the daemon never writes.
+    for signed in [
+        format!("+{generation}.{offset}"),
+        format!("{generation}.+{offset}"),
+    ] {
+        let signed = tfii_protocol::generated::Cursor::try_from(signed).expect("short");
+        assert!(matches!(
+            consumer.list(ListLimit::new_const(1), Some(signed)).await,
+            Err(CallError::Refused { code: -32_602, .. })
+        ));
+    }
+    assert_eq!(
+        test.daemon
+            .counters()
+            .refusals(RefusalCategory::InvalidCursor),
+        2
     );
 }
 
@@ -150,6 +186,70 @@ async fn consumers_never_take_the_places_held_for_providers() {
         .provider(OWNED_SINGLE, "Windows", &[])
         .await
         .expect("the held place is the provider's");
+}
+
+#[tokio::test]
+async fn a_provider_gets_in_past_full_consumer_places_and_any_number_yet_to_say_hello() {
+    let bounds = DaemonBounds {
+        maximum_connections: 6,
+        reserved_provider_connections: 2,
+        ..test_bounds()
+    };
+    let test = start_daemon_with(bounds, None);
+    let mut consumers = Vec::new();
+    for _ in 0..4 {
+        consumers.push(test.consumer().await);
+    }
+    // Far more connections than places, none saying hello: each takes the
+    // place of the longest waiting one.
+    let mut waiting = Vec::new();
+    for _ in 0..9 {
+        waiting.push(test.raw_peer().await);
+    }
+    test.wait_for(|daemon| {
+        daemon
+            .counters()
+            .refusals(RefusalCategory::PlaceTakenBeforeHello)
+            == 7
+    })
+    .await;
+    let _window = test
+        .provider(OWNED_SINGLE, "Windows", &[])
+        .await
+        .expect("a provider always finds a place");
+    assert_eq!(
+        test.daemon
+            .counters()
+            .refusals(RefusalCategory::TooManyConnections),
+        0
+    );
+    // The consumer places stay full.
+    assert!(test.try_consumer().await.is_err());
+}
+
+#[tokio::test]
+async fn a_thing_id_from_an_earlier_run_never_resolves() {
+    let earlier = start_daemon();
+    let _firefox = earlier
+        .provider(BROWSER_LIKE, "Firefox", &[("tab-1", "Kept tab")])
+        .await
+        .expect("session");
+    earlier.wait_for_thing_count(1).await;
+    let mut consumer = earlier.consumer().await;
+    let earlier_id = common::id_of_title(&mut consumer, "Kept tab").await;
+    drop(consumer);
+    drop(earlier);
+    // The next run: the same provider reports the same local id.
+    let later = start_daemon();
+    let _firefox = later
+        .provider(BROWSER_LIKE, "Firefox", &[("tab-1", "Kept tab")])
+        .await
+        .expect("session");
+    later.wait_for_thing_count(1).await;
+    let mut consumer = later.consumer().await;
+    let later_id = common::id_of_title(&mut consumer, "Kept tab").await;
+    assert_ne!(earlier_id, later_id);
+    assert!(consumer.get(earlier_id).await.is_err());
 }
 
 #[tokio::test]

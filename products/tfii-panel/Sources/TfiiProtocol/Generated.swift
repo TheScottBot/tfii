@@ -1868,7 +1868,8 @@ public struct ProviderSummary: Sendable, Hashable, Codable {
   }
 }
 
-/// Every provider id with a live session.
+/// Every enabled provider id, including those with no live session, whose session list is
+/// then empty.
 public struct ProviderSummaryList: Sendable, Hashable, Codable {
   public static let maximumCount = 64
 

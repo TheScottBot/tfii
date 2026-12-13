@@ -38,6 +38,9 @@ pub enum RefusalCategory {
     TotalThingBoundReached,
     /// A Thing past the byte bound across all sessions.
     TotalThingBytesReached,
+    /// A connection yet to say hello whose place went to a newer
+    /// connection, when every place was taken; closed.
+    PlaceTakenBeforeHello,
     /// A `changed` naming a local id the session does not hold; a provider
     /// reports a Thing before it changes it.
     ChangedThingNeverReported,

@@ -113,8 +113,29 @@ pub struct Registry {
 }
 
 impl Registry {
+    /// A registry whose first epoch is 1. For one that must never repeat an
+    /// earlier run's epochs, see [`Registry::issuing_epochs_after`].
     #[must_use]
     pub fn new(limits: RegistryLimits, alias_rules: AliasRuleSet) -> Self {
+        Self::issuing_epochs_after(limits, alias_rules, 0)
+    }
+
+    /// A registry whose epochs all lie above `epoch_base`, so a daemon run
+    /// given a base no earlier run used never issues an earlier run's epoch,
+    /// and a session continuity id kept across a restart never resolves to
+    /// another session's Thing (section 4). A base outside the epoch bound
+    /// is taken as 0.
+    #[must_use]
+    pub fn issuing_epochs_after(
+        limits: RegistryLimits,
+        alias_rules: AliasRuleSet,
+        epoch_base: i64,
+    ) -> Self {
+        let last_epoch = if SessionEpoch::new(epoch_base).is_some() {
+            epoch_base
+        } else {
+            0
+        };
         Self {
             limits,
             alias_rules,
@@ -122,7 +143,7 @@ impl Registry {
             things: BTreeMap::new(),
             children: BTreeMap::new(),
             sessions: BTreeMap::new(),
-            last_epoch: 0,
+            last_epoch,
             feed: FeedSequencer::default(),
             association_decisions: AssociationDecisions::default(),
         }

@@ -291,9 +291,15 @@ async fn list_things<Stream: TransportStream>(
 /// The offset a cursor names, if it was given at `generation`.
 fn offset_of_cursor(cursor: &Cursor, generation: u64) -> Option<usize> {
     let (given_generation, offset) = cursor.split_once('.')?;
-    (given_generation.parse::<u64>().ok()? == generation)
-        .then(|| offset.parse::<usize>().ok())
+    (decimal_digits(given_generation)?.parse::<u64>().ok()? == generation)
+        .then(|| decimal_digits(offset)?.parse::<usize>().ok())
         .flatten()
+}
+
+/// The text, if it is only ASCII digits, as the daemon writes a cursor's
+/// parts; integer parsing alone would also take a leading `+`.
+fn decimal_digits(text: &str) -> Option<&str> {
+    (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())).then_some(text)
 }
 
 async fn search_things<Stream: TransportStream>(

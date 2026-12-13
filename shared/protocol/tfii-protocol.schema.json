@@ -697,7 +697,7 @@
       "items": {
         "$ref": "#/$defs/ProviderSummary"
       },
-      "description": "Every provider id with a live session."
+      "description": "Every enabled provider id, including those with no live session, whose session list is then empty."
     },
     "KindDeclarationList": {
       "type": "array",

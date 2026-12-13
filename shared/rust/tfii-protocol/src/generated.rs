@@ -2107,7 +2107,7 @@ pub type ProcessId = crate::bounded::BoundedInteger<0, 4_294_967_295>;
 pub type ProvidedThingList = crate::bounded::BoundedVec<ProvidedThing, 1000>;
 /// Changes in one message.
 pub type ProviderChangeList = crate::bounded::BoundedVec<ProviderChange, 1000>;
-/// Every provider id with a live session.
+/// Every enabled provider id, including those with no live session, whose session list is then empty.
 pub type ProviderSummaryList = crate::bounded::BoundedVec<ProviderSummary, 64>;
 /// A JSON-RPC request id. Only integers are used, so every language reads them exactly.
 pub type RequestId = crate::bounded::BoundedInteger<0, 9_007_199_254_740_991>;

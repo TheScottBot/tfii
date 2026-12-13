@@ -39,13 +39,33 @@ pub struct Daemon {
     shared: Arc<DaemonShared>,
 }
 
+/// Epoch bases are drawn below this, leaving as many epochs again above
+/// every base: 2 to the 52, half the protocol's epoch bound.
+const EPOCH_BASE_RANGE: u64 = 1 << 52;
+
+/// This run's epoch base, drawn from the operating system's random
+/// generator through the standard library's hasher seed, so no dependency
+/// is added.
+///
+/// Random rather than the start time: a clock can be set back, by hand or
+/// by time synchronisation, and a run would then repeat an earlier run's
+/// epochs, while a random base repeats only by chance. Two runs' epochs
+/// overlap only if one base falls within the other run's issued epochs, a
+/// chance of the epochs issued over 2 to the 52; a run that opens a million
+/// sessions makes it about one in four thousand million.
+fn run_epoch_base() -> i64 {
+    use std::hash::{BuildHasher, Hasher};
+    let drawn = std::hash::RandomState::new().build_hasher().finish() % EPOCH_BASE_RANGE;
+    i64::try_from(drawn).unwrap_or_else(|_| unreachable!("below 2 to the 52"))
+}
+
 impl Daemon {
     /// # Errors
     ///
     /// When a bound is invalid.
     pub fn new(settings: DaemonSettings) -> Result<Self, ConfigurationError> {
         settings.bounds.validate()?;
-        let registry = Registry::new(
+        let registry = Registry::issuing_epochs_after(
             RegistryLimits {
                 maximum_sessions_per_provider: settings.bounds.maximum_sessions_per_provider,
                 maximum_things_per_session: settings.bounds.maximum_things_per_session,
@@ -53,6 +73,7 @@ impl Daemon {
             // Alias rules come from the configuration file, whose format is
             // not settled (see the configuration seam); none until then.
             AliasRuleSet::default(),
+            run_epoch_base(),
         );
         Ok(Self {
             shared: Arc::new(DaemonShared::new(

@@ -161,20 +161,28 @@ so a lasting failure is retried at a bounded rate, and accepts again
 For each accepted connection the daemon:
 
 1. checks the peer's user (section 2);
-2. takes a place under the bound on open connections, 64; with none free it
-   closes the connection, sending nothing, and counts `too_many_connections`;
+2. takes one of the 64 places on open connections (below);
 3. waits for hello, at most the hello timeout, 5 seconds, counted from this
    point;
 4. negotiates the version and the role, and sends the welcome or a refusal.
 
-A connection waiting for hello already holds one of the 64 places.
+A connection that has not yet said hello may take any of the 64 places. When
+every place is taken, a new connection takes the place of the connection that
+has waited longest for its hello; that one is closed, sent nothing, and
+counted as `place_taken_before_hello`. A connection that has said hello is
+never displaced, so only when all 64 places are held by connections past
+their hello is a new connection closed, sent nothing, and counted as
+`too_many_connections`. Consumers are limited at their hello to 64 less the
+8 places held for providers (below). Together these mean that peers which
+connect and never say hello cannot keep out a provider that says hello
+promptly: each new connection displaces the oldest of them, and the hello
+timeout ends the rest.
 
-**Coming in a follow-up commit:** a connection that has not yet said hello
-also counts against the 56 places open to consumers (below), so peers that
-never say hello cannot take the 8 places held for providers, and a provider
-always finds one of those 8 free. Today a connection waiting for hello counts
-only against the 64, so enough of them can fill the places held for
-providers.
+Under a flood of connections the kernel's listen queue may fill before the
+daemon accepts, and a connect is then refused by the kernel
+(`ECONNREFUSED`) without the daemon seeing it. A refused connect looks the
+same as no daemon running, so a provider retries a refused connect with
+backoff rather than giving up at the first refusal.
 
 ### Hello first
 
@@ -191,6 +199,9 @@ Until it arrives:
 - An oversized line closes the connection as below.
 - No hello within 5 seconds closes the connection, with no answer, counted as
   `hello_timed_out`.
+- If a newer connection takes its place first, the connection is closed with
+  no answer, counted as `place_taken_before_hello`, even when its hello had
+  just been read.
 
 A hello at another major version is refused with `unsupported_version` and the
 connection is closed.
@@ -264,7 +275,8 @@ There is no idle timeout: a connection that sends nothing may stay open.
 | Event | Answer before closing | Counted as |
 |---|---|---|
 | Peer of another user, or unknown | None | `peer_user_mismatch`, `peer_user_unknown`, `connection_closed_before_check` |
-| No place free | None | `too_many_connections` |
+| Every place held by a connection past its hello | None | `too_many_connections` |
+| Its place taken by a newer connection before it said hello, all places being taken | None | `place_taken_before_hello` |
 | No hello within 5 s | None | `hello_timed_out` |
 | A request other than hello first | Refusal, `hello_required` | `hello_required` |
 | A notification or response first | None | `hello_required` |
@@ -283,13 +295,12 @@ peer closes is not a message and is dropped.
 
 ### The client's write timeout
 
-Coming in a follow-up commit to `tfii-client`: the Rust client also waits at
-most 5 seconds to write one line, the same value as the daemon's write
-timeout. A daemon that takes no line for that long ends the connection on the
-client's side; the timeout is counted, waiting calls and readers see the end,
-and every later write fails at once. A client in another language should do
-the same, so that a daemon that stops reading never holds its writer for ever
-(awaiting the author).
+The Rust client in `tfii-client` also waits at most 5 seconds to write one
+line, the same value as the daemon's write timeout. A daemon that takes no
+line for that long ends the connection on the client's side; the timeout is
+counted, waiting calls and readers see the end, and every later write fails at
+once. A client in another language should do the same, so that a daemon that
+stops reading never holds its writer for ever (awaiting the author).
 
 ## 4. Consumer operations
 
@@ -313,14 +324,15 @@ time.
   `generation.offset`. The generation starts at 0 each time the daemon starts
   and moves on with every change to the Things, so a cursor from an earlier
   run can match by chance and must not be kept across a daemon restart.
-- The daemon accepts a cursor when the text before its first `.` reads as an
-  unsigned decimal integer equal to the current generation, and the text after
-  it reads as an unsigned decimal integer less than the number of Things now
-  held; that integer is the offset of the page. Any other cursor, including
-  one given before the Things last changed and one at or past the end, is
-  refused with `-32602` and no reason, counted as `invalid_cursor`. List
-  again from the start. Today a leading `+` on either integer is accepted;
-  coming in a follow-up commit, a cursor with one is refused.
+- The daemon splits a cursor at its first `.`. It accepts the cursor when
+  both parts are non-empty and made only of the ASCII digits `0` to `9`, the
+  first part's value equals the current generation, and the second part's
+  value is less than the number of Things now held; that value is the offset
+  of the page. Leading zeros are accepted; a sign, any other character and
+  any other kind of digit are refused. Any other cursor, including one given
+  before the Things last changed and one at or past the end, is refused with
+  `-32602` and no reason, counted as `invalid_cursor`. List again from the
+  start.
 
 So a listing is consistent: a client either reads every page of one state or
 is told to start again.
@@ -458,9 +470,8 @@ single instances; the configuration file that will set this is not built
 
 Otherwise the session opens with a new epoch, unique among every session the
 daemon has accepted since it started, across all provider ids, and the
-welcome carries it. Its status starts as healthy. Today the first epoch of
-each run is 1; coming in a follow-up commit, epochs start from a base chosen
-for each run (see Reconnecting and continuity).
+welcome carries it. Its status starts as healthy. Epochs do not start at 1:
+each run starts from its own random base (see Reconnecting and continuity).
 
 ### What a provider sends
 
@@ -598,12 +609,13 @@ that continuity works this way:
   cannot.
 
 An id with session continuity is meaningful only within one run of the
-daemon. Today epochs start again at 1 when the daemon restarts, so such an id
-kept from an earlier run can resolve to a Thing of another session. **Coming
-in a follow-up commit:** epochs start from a base chosen for each run, so an
-id from an earlier run never resolves to a Thing of another session; it is
-not found. A consumer that keeps ids over time, such as a macro pad, keeps
-durable ids.
+daemon. Each run draws a random base below 2^52 from the operating system's
+random generator, and every epoch it issues lies above that base, rising by
+one per session. So an id kept from an earlier run does not resolve to a
+Thing of another session; it is not found. Two runs could overlap only if one
+run's base fell among the epochs the other had issued, a chance of the
+epochs issued over 2^52. A consumer that keeps ids over time, such as a macro
+pad, keeps durable ids.
 
 ### The contract suite
 
@@ -637,13 +649,13 @@ maximum message size, 4 MiB, is accepted.
 | Bound | Value | At the bound | Counted as | Status | Why this value |
 |---|---|---|---|---|---|
 | Socket path length | 103 bytes, the whole joined path | No socket path; the daemon does not start, a client must not connect | `endpoint_unknown` at start | Awaiting the author | macOS `sun_path` holds 104 bytes with its terminating zero |
-| Open connections, either role | 64 | Further connections closed before hello, unanswered | `too_many_connections` | Awaiting the author | The panel, a few command line calls and a handful of providers and browser hosts need about twenty |
-| Places held for providers | 8 of the 64; 0 allowed, never all 64 | A consumer hello past the other 56 refused, `too_many_sessions`. Coming in a follow-up commit: connections not yet past hello count against the 56 too | `consumer_places_full` | Awaiting the author | The window provider and several browser hosts restarting at once always get in |
+| Open connections, either role | 64 | A new connection takes the place of the one waiting longest for its hello, which is closed unanswered; with every place past hello, the new connection is closed unanswered | `place_taken_before_hello`; `too_many_connections` | Awaiting the author | The panel, a few command line calls and a handful of providers and browser hosts need about twenty |
+| Places held for providers | 8 of the 64; 0 allowed, never all 64 | A consumer hello past the other 56 refused, `too_many_sessions`; connections not yet past hello may take any place, and are displaced as above | `consumer_places_full` | Awaiting the author | The window provider and several browser hosts restarting at once always get in |
 | Hello timeout | 5 s from the connection's place being taken | Connection closed, unanswered | `hello_timed_out` | Awaiting the author | A local peer that takes longer is hung, and it holds a place |
 | Line completion timeout | 10 s from a line's first byte, after hello | Connection closed, unanswered | `line_never_finished` | Awaiting the author | A local peer writes 4 MiB in milliseconds, so only a stuck or hostile peer is slower; twice the write timeout |
 | Accept retry pause | 100 ms | The daemon waits before accepting again after a failed accept | `accept_failed` | Awaiting the author | A lasting failure, such as no file descriptors, is retried at a bounded rate, not in a tight loop |
 | Daemon write timeout | 5 s per line | Connection closed | `write_timed_out` | Awaiting the author | A peer that takes no line for that long is stuck |
-| Client write timeout | 5 s per line | The client ends the connection | The client's own count | Awaiting the author; coming in a follow-up commit | The daemon's own value: a daemon that stops reading must not hold a client for ever |
+| Client write timeout | 5 s per line | The client ends the connection | The client's own count | Awaiting the author | The daemon's own value: a daemon that stops reading must not hold a client for ever |
 | Rust client call timeout | 6 s | The Rust client gives up waiting for an answer | The client's own | Awaiting the author | Three times the focus timeout, since a focus is answered only after its provider, and requests are answered in order |
 | Focus timeout | 2 s | The consumer is answered `failed`, `timed_out`; a later result is dropped | `late_focus_result` for the late result | Awaiting the author | Raising a window across Spaces takes well under a second; past two the user has concluded nothing happened |
 | Outstanding focus requests per provider session | 16 | The consumer is answered `failed`, `provider_unavailable` | `focus_queue_full` | Awaiting the author | Nobody presses Return sixteen times faster than a provider answers |
@@ -707,9 +719,10 @@ A provider for Firefox's tabs and a consumer, against a daemon with
 the socket, and each is valid against the schema; they were recorded from
 the daemon (key order aside, which carries no meaning) and decoded by the
 codec. Ids such as `14:browser-bridge/s1/tab-31` are shown as the daemon
-composes them today; a consumer treats them as opaque. The epoch shown, 1,
-is today's first epoch of a run; after the follow-up commit on epochs it will
-be another number.
+composes them today; a consumer treats them as opaque. The lines were
+recorded when the first epoch of a run was 1; a run now starts from a random
+base, so a real session shows a larger epoch, such as
+`14:browser-bridge/s3141592653589/tab-31`, and everything else is the same.
 
 The provider says hello and is welcomed with epoch 1:
 

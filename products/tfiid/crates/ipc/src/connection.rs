@@ -9,6 +9,7 @@
 //! and the connection closed, as is a hello that is refused.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::future::Future;
 use std::pin::Pin;
@@ -26,37 +27,86 @@ use tfii_protocol::generated::{
 };
 use tfii_protocol::version::negotiate;
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::sync::oneshot;
 
 use crate::consumer_session::serve_consumer;
 use crate::events::RefusalCategory;
 use crate::peer::PeerRefusal;
 use crate::provider_session::{open_provider_session, serve_provider};
-use crate::state::DaemonShared;
+use crate::state::{AwaitingHello, DaemonShared};
 use crate::transport::AcceptedConnection;
 
 /// One open connection's place under the bound on open connections, given
 /// back when the connection ends however it ends.
+///
+/// Consumers never hold more than the places not reserved for providers,
+/// checked at their hello. A connection yet to say hello may take any
+/// place; when every place is taken, a new connection takes the place of
+/// the one that has waited longest for its hello, which is closed and
+/// counted. So whatever the connections that never say hello, a provider
+/// that says hello promptly always gets in; the hello timeout ends those
+/// that wait.
 struct ConnectionSlot {
     shared: Arc<DaemonShared>,
+    ticket: u64,
+    place_handed_on: Arc<AtomicBool>,
 }
 
 impl ConnectionSlot {
-    fn claim(shared: &Arc<DaemonShared>) -> Option<Self> {
+    /// A place, and the signal that a newer connection took it before this
+    /// one said hello; `None` when every place is held by a connection that
+    /// has said hello.
+    fn claim(shared: &Arc<DaemonShared>) -> Option<(Self, oneshot::Receiver<()>)> {
         let mut state = shared.lock();
-        if state.open_connections >= shared.bounds.maximum_connections {
-            return None;
+        if state.open_connections < shared.bounds.maximum_connections {
+            state.open_connections += 1;
+        } else {
+            let oldest = state.awaiting_hello.pop_front()?;
+            oldest.place_handed_on.store(true, Ordering::SeqCst);
+            // A connection already gone has given its place back to no one.
+            let _ = oldest.place_taken.send(());
         }
-        state.open_connections += 1;
-        Some(Self {
-            shared: Arc::clone(shared),
-        })
+        let ticket = state.next_awaiting_ticket;
+        state.next_awaiting_ticket = ticket.wrapping_add(1);
+        let (place_taken, taken) = oneshot::channel();
+        let place_handed_on = Arc::new(AtomicBool::new(false));
+        state.awaiting_hello.push_back(AwaitingHello {
+            ticket,
+            place_taken,
+            place_handed_on: Arc::clone(&place_handed_on),
+        });
+        Some((
+            Self {
+                shared: Arc::clone(shared),
+                ticket,
+                place_handed_on,
+            },
+            taken,
+        ))
+    }
+
+    /// Keeps the place for good once hello is read, or says it was taken.
+    fn keep_after_hello(&self) -> bool {
+        let mut state = self.shared.lock();
+        let position = state
+            .awaiting_hello
+            .iter()
+            .position(|awaiting| awaiting.ticket == self.ticket);
+        position
+            .and_then(|position| state.awaiting_hello.remove(position))
+            .is_some()
     }
 }
 
 impl Drop for ConnectionSlot {
     fn drop(&mut self) {
         let mut state = self.shared.lock();
-        state.open_connections = state.open_connections.saturating_sub(1);
+        state
+            .awaiting_hello
+            .retain(|awaiting| awaiting.ticket != self.ticket);
+        if !self.place_handed_on.load(Ordering::SeqCst) {
+            state.open_connections = state.open_connections.saturating_sub(1);
+        }
     }
 }
 
@@ -239,7 +289,7 @@ pub(crate) async fn serve_connection<Stream: TransportStream + Sync>(
         });
         return;
     }
-    let Some(_slot) = ConnectionSlot::claim(&shared) else {
+    let Some((slot, place_taken)) = ConnectionSlot::claim(&shared) else {
         shared.refuse(RefusalCategory::TooManyConnections);
         return;
     };
@@ -249,10 +299,15 @@ pub(crate) async fn serve_connection<Stream: TransportStream + Sync>(
         writer,
         shared,
     };
-    let Some((request_id, hello)) = await_hello(&mut link).await else {
+    let Some((request_id, hello)) = await_hello(&mut link, place_taken).await else {
         link.close().await;
         return;
     };
+    if !slot.keep_after_hello() {
+        link.shared.refuse(RefusalCategory::PlaceTakenBeforeHello);
+        link.close().await;
+        return;
+    }
     let Ok(protocol) = negotiate(&PROTOCOL_VERSION, hello_protocol(&hello)) else {
         let _ = link
             .refuse_request(
@@ -300,6 +355,7 @@ const fn hello_protocol(hello: &HelloParams) -> &ProtocolVersion {
 /// hello. `None` means the connection is to close.
 async fn await_hello<Stream: TransportStream>(
     link: &mut PeerLink<Stream>,
+    mut place_taken: oneshot::Receiver<()>,
 ) -> Option<(RequestId, HelloParams)> {
     let mut deadline = link.shared.clock.sleep(link.shared.bounds.hello_timeout);
     loop {
@@ -307,6 +363,12 @@ async fn await_hello<Stream: TransportStream>(
             read = link.lines.read_line() => read,
             () = &mut deadline => {
                 link.shared.refuse(RefusalCategory::HelloTimedOut);
+                return None;
+            }
+            // Its sender is only ever dropped after sending, or by this
+            // connection's own slot, so the branch never completes empty.
+            Ok(()) = &mut place_taken => {
+                link.shared.refuse(RefusalCategory::PlaceTakenBeforeHello);
                 return None;
             }
         };

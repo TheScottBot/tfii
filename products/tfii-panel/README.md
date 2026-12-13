@@ -119,8 +119,12 @@ are read from `~/Library/Application Support/tfii/themes/*.json`, at most 64.
   detected at registration (experiment 8), so the clash table warns instead.
 - The drawn panel style is WE14's. Until then choosing it shows the native
   panel with a notice saying so.
-- The System theme's platform colours fall short of AA in places
-  (IMPLEMENTATION_DEVIATIONS.md DP3).
+- The System theme follows the platform's colours, light and dark, Increase
+  Contrast and the accent, but strengthens each one that falls short of AA
+  by the least change that meets it, so it can look a little stronger than
+  other applications: in light the secondary and dim text are the same grey,
+  and the outline and divider are a mid grey (IMPLEMENTATION_DEVIATIONS.md
+  DP3, resolved 13 December 2026).
 - Whether the window becomes key when summoned is checked on the window
   itself, and a summon of a panel already shown but without focus asks for
   focus again. Tests cover that decision with a window double, since a test

@@ -53,30 +53,64 @@ when it is settled.
 
 ## DP3: the System theme falls short of AA with the platform's colours
 
-Recorded 12 December 2026.
+Recorded 12 December 2026. Resolved 13 December 2026: the System theme now
+draws stronger colours that meet AA, so nothing departs from section 13's
+contrast rule; the history is kept below.
 
 **Rule departed from:** section 13, "every built in theme meets WCAG AA
 contrast for every text size and for the outline and selection", together
 with "System uses the platform's own appearance".
 
-**What is done instead:** the System theme uses the platform colours
-`shared/theme/system.json` names, which measured on macOS 27.2 fall short:
-secondary text 3.94:1 in light, dim text 1.87:1 in light and 2.27:1 in dark,
-white on the accent 4.01:1, and the separator as divider and outline 1.24:1
-in light and 1.44:1 in dark (against 4.5:1 for normal text and 3:1 for non
-text).
+**What was done instead, until 13 December 2026:** the System theme used the
+platform colours `shared/theme/system.json` names, which measured on macOS
+27.2 fall short: secondary text 3.94:1 in light, dim text 1.87:1 in light and
+2.27:1 in dark, white on the accent 4.01:1, and the separator as divider and
+outline 1.24:1 in light and 1.44:1 in dark (against 4.5:1 for normal text and
+3:1 for non text).
 
 **Reason:** the two requirements conflict on this macOS; the panel cannot
 meet both without choosing other colours than the platform's, which is the
 author's decision.
 
-**Author's decision:** pending. Options: use stronger platform colours for
-System (label for secondary and dim text, a darker accent fill or label
-colour on the selection, and a darker outline); accept the platform's
-colours as an exception for System; or drop the outline and divider from
-the contrast requirement for System.
+**Author's decision:** 13 December 2026, option 1, stronger colours. The
+options were: use stronger platform colours for System (label for secondary
+and dim text, a darker accent fill or label colour on the selection, and a
+darker outline); accept the platform's colours as an exception for System; or
+drop the outline and divider from the contrast requirement for System.
 
-**Covering test:**
-`ThemeContrastAtRunTimeTests.testTheSystemThemeMeetsAAWithThePlatformsColoursInLightAndDark`,
-an expected failure marked strict, so it fails the suite as soon as the
-colours meet AA and the mark must be removed.
+**What is done now:** each `system` colour starts as the platform resolves it
+in the current appearance, so System still follows light and dark, Increase
+Contrast and the user's accent colour. Where one falls short of its pair's
+requirement it is moved straight towards black or white by the least change
+that meets the requirement with 0.05 to spare
+(`ThemeContrastStrengthening`, in `TfiiPanelCore`). The accent is kept when
+both its pairs meet; otherwise it is darkened or lightened, away from the
+selected row's text, by the least change that makes both meet, keeping its
+hue and the platform's text colour; if no shade of it does, the selection
+falls back to the primary text colour as the fill with the panel colour as
+the text. A theme's own colours are never changed. The layer colours (panel
+fill, outline, divider) are resolved again whenever the panel's effective
+appearance changes, as well as on every restyle. On macOS 27.2, light then
+dark:
+
+| Pair | Before | After |
+|---|---|---|
+| secondary text on panel | 3.94, 5.92 | 4.60 (`#757575`), 5.92 unchanged |
+| dim text on panel | 1.87, 2.27 | 4.60 (`#757575`), 4.57 (`#868686`) |
+| selection text on selection | 4.01, 4.01 | 4.58, 4.58 (accent `#007aff` to `#0071ed`) |
+| outline on panel | 1.24, 1.44 | 3.07 (`#939393`), 3.08 (`#6a6a6a`) |
+| divider on panel | 1.24, 1.44 | 3.07 (`#939393`), 3.08 (`#6a6a6a`) |
+| selection on panel | 4.01, 4.15 | 4.58, 3.63 |
+| primary text on panel | 14.93, 12.27 | unchanged |
+
+**Covering tests:** `ThemeContrastAtRunTimeTests`: the System theme meets AA
+in light and dark both as checked and as the style sheet draws it, its text
+still follows light and dark, the panel fill, outline and divider layers are
+resolved again when an open panel switches between light and dark, and the
+remembered strengthenings are kept apart by accent; until 13 December 2026 the first was an
+expected failure marked strict. `ThemeContrastStrengtheningTests`: the least
+change for one colour, a colour already strong enough under Increase
+Contrast kept, an accent that meets kept, the system blue and a yellow
+accent that would fail strengthened, the fall back where no shade meets, the
+whole theme in light and dark, a theme's own colour left alone, and the
+0.05 margin.

@@ -1,10 +1,12 @@
 // A theme as AppKit draws it: each `system` token resolved to the platform's
-// value, as shared/theme/system.json's notes name them, the fonts made, and
-// the accessibility preferences applied (section 13). No colour or size is
+// value, as shared/theme/system.json's notes name them, a `system` colour
+// strengthened where it falls short of AA (DP3), the fonts made, and the
+// accessibility preferences applied (section 13). No colour or size is
 // written here except the platform's own: the theme supplies the rest.
 
 import AppKit
 import CoreText
+import Synchronization
 import TfiiPanelCore
 import TfiiPanelModel
 
@@ -13,7 +15,6 @@ public enum PlatformTheme {
   /// The platform colour each `system` colour token names
   /// (shared/theme/system.json, notes). Dynamic, so they follow the
   /// appearance as it changes.
-  @MainActor
   static func colour(for tokenName: ThemeTokenName) -> NSColor {
     switch tokenName {
     case .panelFill: .windowBackgroundColor
@@ -49,38 +50,125 @@ public enum PlatformTheme {
   static let fontSizeTokens: [ThemeTokenName] = [.queryFontSize, .titleFontSize, .detailFontSize]
 
   /// The theme's contrast with its `system` values resolved in the given
-  /// appearance: a translucent platform colour is composited over the colour
-  /// it is drawn on, as it is seen.
-  @MainActor
+  /// appearance, as the panel draws them: a translucent platform colour is
+  /// composited over the colour it is drawn on, and strengthened where it
+  /// falls short (DP3).
   public static func contrast(of theme: Theme, in appearance: NSAppearance) -> ThemeContrastReport {
-    var colours: [ThemeTokenName: ThemeColour] = [:]
+    ThemeContrast.check(
+      theme, platformColours: resolvedColours(of: theme, in: appearance),
+      platformFontSizes: fontSizes)
+  }
+
+  /// Each of the theme's `system` colours as the panel draws it in the
+  /// appearance: the platform's colour, opaque, composited over what it is
+  /// drawn on, then strengthened by the least change that meets its pair's
+  /// AA requirement (`ThemeContrastStrengthening`). `accent` stands in for
+  /// the system accent colour when given, so a test can choose one.
+  public static func resolvedColours(
+    of theme: Theme, in appearance: NSAppearance,
+    remembering strengthenings: StrengtheningMemory? = nil, accent: NSColor? = nil
+  ) -> [ThemeTokenName: ThemeColour] {
+    func platformColour(_ tokenName: ThemeTokenName) -> NSColor {
+      if tokenName == .selectionFill, let accent { return accent }
+      return colour(for: tokenName)
+    }
+    var platformColours: [ThemeTokenName: ThemeColour] = [:]
     appearance.performAsCurrentDrawingAppearance {
-      let panelFill = opaque(colour(for: .panelFill), over: nil)
-      let selectionFill = opaque(colour(for: .selectionFill), over: panelFill)
+      let panelFill = drawnBackground(theme.panelFill, .panelFill, over: nil)
+      let selectionFill: (Double, Double, Double)
+      if case .specified = theme.selectionFill {
+        selectionFill = drawnBackground(theme.selectionFill, .selectionFill, over: panelFill)
+      } else {
+        selectionFill = opaque(platformColour(.selectionFill), over: panelFill)
+      }
       for tokenName in colourTokens {
         let background = tokenName == .selectionText ? selectionFill : panelFill
-        colours[tokenName] = themeColour(opaque(colour(for: tokenName), over: background))
+        platformColours[tokenName] = themeColour(
+          opaque(platformColour(tokenName), over: tokenName == .panelFill ? nil : background))
       }
     }
+    if let remembered = strengthenings?.colours(for: platformColours) { return remembered }
+    let strengthened = ThemeContrastStrengthening.strengthenedPlatformColours(
+      of: theme, platformColours: platformColours, platformFontSizes: fontSizes)
+    strengthenings?.remember(strengthened, for: platformColours)
+    return strengthened
+  }
+
+  /// One `system` colour of the theme as the panel draws it in the
+  /// appearance, as `resolvedColours(of:in:)` gives it.
+  static func resolvedColour(
+    _ tokenName: ThemeTokenName, of theme: Theme, in appearance: NSAppearance
+  ) -> ThemeColour {
+    if let colour = resolvedColours(of: theme, in: appearance)[tokenName] { return colour }
+    var components = (0.0, 0.0, 0.0)
+    appearance.performAsCurrentDrawingAppearance {
+      components = opaque(colour(for: tokenName), over: nil)
+    }
+    return themeColour(components)
+  }
+
+  /// The strengthened colours already worked out for a theme, by the
+  /// platform colours they came from, so a colour resolved at every redraw
+  /// does not search afresh. The platform colours change only with the
+  /// appearance, Increase Contrast and the accent, so it stays small.
+  public final class StrengtheningMemory: Sendable {
+    static let maximumRemembered = 16
+    private let remembered = Mutex<[[ThemeTokenName: ThemeColour]: [ThemeTokenName: ThemeColour]]>(
+      [:])
+
+    public init() {}
+
+    public func colours(for platformColours: [ThemeTokenName: ThemeColour])
+      -> [ThemeTokenName: ThemeColour]?
+    {
+      remembered.withLock { remembered in remembered[platformColours] }
+    }
+
+    public func remember(
+      _ strengthened: [ThemeTokenName: ThemeColour],
+      for platformColours: [ThemeTokenName: ThemeColour]
+    ) {
+      remembered.withLock { remembered in
+        if remembered.count >= Self.maximumRemembered { remembered.removeAll() }
+        remembered[platformColours] = strengthened
+      }
+    }
+  }
+
+  /// A `system` colour token as a colour that resolves itself afresh in
+  /// whatever appearance it is drawn in, so it still follows light and dark,
+  /// Increase Contrast and the accent colour, strengthened as
+  /// `resolvedColours(of:in:)` gives it.
+  static func drawnColour(
+    for tokenName: ThemeTokenName, of theme: Theme, remembering strengthenings: StrengtheningMemory
+  ) -> NSColor {
+    NSColor(name: nil) { appearance in
+      let resolved = resolvedColours(of: theme, in: appearance, remembering: strengthenings)
+      guard let colour = resolved[tokenName] else { return colour(for: tokenName) }
+      return NSColor(
+        srgbRed: CGFloat(colour.red) / 255, green: CGFloat(colour.green) / 255,
+        blue: CGFloat(colour.blue) / 255, alpha: 1)
+    }
+  }
+
+  private static var fontSizes: [ThemeTokenName: Double] {
     var sizes: [ThemeTokenName: Double] = [:]
     for tokenName in fontSizeTokens {
       sizes[tokenName] = fontSize(for: tokenName)
     }
-    return ThemeContrast.check(theme, platformColours: colours, platformFontSizes: sizes)
+    return sizes
   }
 
-  /// One `system` colour as drawn in the appearance, composited over the
-  /// panel fill where it is translucent, as `contrast(of:in:)` reads it.
-  @MainActor
-  static func resolvedColour(_ tokenName: ThemeTokenName, in appearance: NSAppearance)
-    -> ThemeColour
-  {
-    var components = (0.0, 0.0, 0.0)
-    appearance.performAsCurrentDrawingAppearance {
-      let panelFill = opaque(colour(for: .panelFill), over: nil)
-      components = opaque(colour(for: tokenName), over: panelFill)
+  /// A background as drawn: the theme's own colour, or the platform's
+  /// composited over what is beneath it.
+  private static func drawnBackground(
+    _ setting: ThemeSetting<ThemeColour>, _ tokenName: ThemeTokenName,
+    over background: (Double, Double, Double)?
+  ) -> (Double, Double, Double) {
+    if case .specified(let colour) = setting {
+      return (Double(colour.red) / 255, Double(colour.green) / 255, Double(colour.blue) / 255)
     }
-    return themeColour(components)
+    return opaque(colour(for: tokenName), over: background)
   }
 
   /// sRGB components with any transparency composited over the background.
@@ -131,6 +219,7 @@ public struct PanelStyleSheet {
 
   public init(theme: Theme, preferences: ThemeAccessibilityPreferences) {
     let effective = theme.effective(under: preferences)
+    let strengthenings = PlatformTheme.StrengtheningMemory()
     func resolved(_ setting: ThemeSetting<ThemeColour>, _ tokenName: ThemeTokenName) -> NSColor {
       switch setting {
       case .specified(let colour):
@@ -138,7 +227,8 @@ public struct PanelStyleSheet {
           srgbRed: CGFloat(colour.red) / 255, green: CGFloat(colour.green) / 255,
           blue: CGFloat(colour.blue) / 255, alpha: 1)
       case .system:
-        PlatformTheme.colour(for: tokenName)
+        PlatformTheme.drawnColour(
+          for: tokenName, of: effective, remembering: strengthenings)
       }
     }
     func resolved(_ setting: ThemeSetting<Double>, system: Double) -> Double {

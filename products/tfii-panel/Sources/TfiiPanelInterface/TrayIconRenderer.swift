@@ -37,7 +37,7 @@ public struct TrayIconColours: Equatable, Sendable {
       -> ThemeColour
     {
       if case .specified(let colour) = setting { return colour }
-      return PlatformTheme.resolvedColour(tokenName, in: appearance)
+      return PlatformTheme.resolvedColour(tokenName, of: theme, in: appearance)
     }
     self.init(
       panelFill: resolved(theme.panelFill, .panelFill),

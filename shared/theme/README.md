@@ -177,10 +177,29 @@ itself clear. At a scale factor s a panel blurs by the floor of
 
 Every built in theme meets WCAG 2.x level AA. Thyme's colours are its own, and
 a test proves they pass. The System theme's colours are the platform's, known
-only at run time, so the panel checks them once it has resolved them, with the
-same pairs and requirements, and warns as it would for a user theme. A user
-theme that falls short is still applied, with one warning per pair naming both
-tokens and the ratio, because the user chose it.
+only at run time, and some platform colours fall short (on macOS 27.2 the
+secondary and tertiary labels, the separator, and white on the accent). So a
+panel strengthens each `system` colour it draws, in whatever theme:
+
+1. Resolve the platform's colour in the current appearance, a translucent one
+   composited over what it is drawn on, so the colour still follows light and
+   dark, increased contrast and the user's accent colour.
+2. If its pair below meets its requirement, draw it as it is.
+3. Otherwise move it straight towards black or towards white, each sRGB
+   channel alike in steps of one part in 255, whichever end needs fewer
+   steps, to the first step that meets the requirement with 0.05 to spare.
+4. The selection fill, when the accent falls short against the panel or
+   under the selection text, is moved away from the selection text's
+   lightness to the first step at which both its pairs meet with 0.05 to
+   spare, the text kept as the platform gives it. If no step does, the
+   selection fill becomes the primary text colour and the selection text the
+   panel colour, as Thyme's selection inverts.
+
+A colour the theme specifies is never changed, and the panel fill is never
+changed. The panel then checks the colours it draws, with the same pairs and
+requirements, and warns as it would for a user theme. A user theme that falls
+short is still applied, with one warning per pair naming both tokens and the
+ratio, because the user chose it.
 
 The check uses WCAG 2.x relative luminance and contrast ratio, and these pairs:
 

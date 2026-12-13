@@ -86,7 +86,7 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
   public let panel: PanelWindow
   public let queryField: NSTextField
   public let resultsTable = NSTableView()
-  private let backgroundView = NSView()
+  private let backgroundView = AppearanceFollowingView()
   private let divider = NSView()
   private let scrollView = NSScrollView()
   private let noticeStack = NSStackView()
@@ -169,6 +169,9 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     content.wantsLayer = true
     panel.contentView = content
     backgroundView.wantsLayer = true
+    backgroundView.onEffectiveAppearanceChange = { [weak self] in
+      self?.applyLayerColours()
+    }
     content.addSubview(backgroundView)
 
     queryField.isBordered = false
@@ -220,16 +223,13 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
   public func apply(_ newStyleSheet: PanelStyleSheet) {
     styleSheet = newStyleSheet
     guard let layer = backgroundView.layer else { return }
-    layer.backgroundColor = styleSheet.panelFill.cgColor
     layer.cornerRadius = styleSheet.cornerRadius
     layer.borderWidth = styleSheet.outlineWidth
-    layer.borderColor = styleSheet.outline.cgColor
     layer.masksToBounds = false
-    layer.shadowColor = styleSheet.glow.cgColor
     layer.shadowOpacity = Float(styleSheet.glowOpacity)
     layer.shadowRadius = styleSheet.glowRadius
     layer.shadowOffset = .zero
-    divider.layer?.backgroundColor = styleSheet.divider.cgColor
+    applyLayerColours()
     queryField.font = styleSheet.queryFont
     queryField.textColor = styleSheet.primaryText
     if let placeholder = queryField.placeholderString {
@@ -240,6 +240,20 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     resultsTable.rowHeight = styleSheet.layout.rowPitch
     resultsTable.reloadData()
     render()
+  }
+
+  /// Sets the layer colours, which a layer keeps as resolved, in the
+  /// panel's appearance as it is now: on every restyle (a theme change, or
+  /// a change of increased contrast) and whenever the appearance changes,
+  /// so the panel fill, the outline and the divider follow light and dark
+  /// as the text does.
+  private func applyLayerColours() {
+    backgroundView.effectiveAppearance.performAsCurrentDrawingAppearance {
+      backgroundView.layer?.backgroundColor = styleSheet.panelFill.cgColor
+      backgroundView.layer?.borderColor = styleSheet.outline.cgColor
+      backgroundView.layer?.shadowColor = styleSheet.glow.cgColor
+      divider.layer?.backgroundColor = styleSheet.divider.cgColor
+    }
   }
 
   // MARK: Rendering
@@ -589,5 +603,17 @@ final class NoticeLineView: NSStackView {
 
   required init?(coder: NSCoder) {
     nil
+  }
+}
+
+/// A view that says when its effective appearance changes, such as on a
+/// switch between light and dark, so colours held by layers can be resolved
+/// again.
+final class AppearanceFollowingView: NSView {
+  var onEffectiveAppearanceChange: (@MainActor () -> Void)?
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    onEffectiveAppearanceChange?()
   }
 }

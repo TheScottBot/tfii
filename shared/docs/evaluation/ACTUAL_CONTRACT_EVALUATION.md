@@ -1047,6 +1047,7 @@ So on the Mac the source finds every tab on the current Space and minimised
 windows cheaply, focuses reliably, but misses full screen and other Space
 windows, carries no URLs, and detects private windows only by a localised
 title. WD22 stays open until experiment 17 on the Windows machine.
+WD22 was decided on 13 December 2026 (specification revision 26).
 
 ## 19. Tray icon renderer (T19; 12 December 2026)
 

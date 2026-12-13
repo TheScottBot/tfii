@@ -1,0 +1,129 @@
+//! The macOS window system on the main thread, where it lives in the
+//! executable. Libtest runs tests on other threads, so this file is its own
+//! harness (`harness = false` in `Cargo.toml`) and `main` is the test.
+//!
+//! It runs in an untrusted process, as on a build machine: every read is
+//! refused as the API being disabled, and nothing prompts. It never activates
+//! or raises anything. It checks that the window system starts, lists
+//! applications, refuses reads without the permission, wakes from another
+//! thread, and holds its memory flat over thousands of passes, which an
+//! autorelease pool missing from any platform pass would not.
+
+#[cfg(target_os = "macos")]
+fn main() {
+    use std::time::{Duration, Instant};
+
+    use objc2::MainThreadMarker;
+    use tfii_provider_macos_windows::accessibility::{
+        AccessibilityWindowSystem, process_launch_identity,
+    };
+    use tfii_provider_macos_windows::provider_values::ProviderTimings;
+    use tfii_provider_macos_windows::window_system::{ReadFailure, WindowSystem};
+
+    /// Passes over every call, after a warm up, and the growth allowed over
+    /// them. Without the pools, listing applications alone grew about 550
+    /// bytes a pass, and with a run loop turn about 7 kilobytes.
+    const WARM_UP_PASSES: usize = 200;
+    const MEASURED_PASSES: usize = 5_000;
+    const GROWTH_ALLOWED_KILOBYTES: i64 = 1_024;
+
+    let main_thread = MainThreadMarker::new().expect("a harness free test runs on the main thread");
+    let mut system = AccessibilityWindowSystem::new(main_thread, &ProviderTimings::STANDARD)
+        .expect("the window system starts");
+    let trusted = system.accessibility_trusted();
+    let applications = system.regular_applications();
+    println!(
+        "main thread accessibility: trusted {trusted}, {} regular applications",
+        applications.len()
+    );
+    assert!(
+        applications
+            .iter()
+            .all(|application| application.launch_identity != 0),
+        "every application has a launch identity, with or without a launch date"
+    );
+    let own = process_launch_identity(std::process::id());
+    assert!(
+        own != 0 && own == process_launch_identity(std::process::id()),
+        "a process's launch identity is its start time, the same each time asked"
+    );
+    assert_eq!(
+        process_launch_identity(u32::MAX),
+        0,
+        "no process, no identity"
+    );
+    if !trusted {
+        for application in &applications {
+            assert_eq!(
+                system
+                    .windows_of(application.process_id, 1)
+                    .map(|windows| windows.len()),
+                Err(ReadFailure::PermissionMissing),
+                "an untrusted read is refused as the permission missing"
+            );
+        }
+    }
+    assert_eq!(
+        system.windows_of(u32::MAX, 1).map(|windows| windows.len()),
+        Err(ReadFailure::ApplicationGone),
+        "a process id past the platform's range names no application"
+    );
+
+    let waker = system.waker();
+    let waking = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        waker.wake();
+    });
+    let waited = Instant::now();
+    let _ = system.wait_for_signals(Duration::from_secs(5));
+    waking.join().expect("the waking thread ends");
+    assert!(
+        waited.elapsed() < Duration::from_secs(2),
+        "a wake from another thread ends the wait: {:?}",
+        waited.elapsed()
+    );
+
+    let pass = |system: &mut AccessibilityWindowSystem| {
+        let _ = system.accessibility_trusted();
+        for application in system.regular_applications() {
+            let _ = system.windows_of(application.process_id, 257);
+            let _ = system.windows_of_until(application.process_id, 257, &mut || true);
+            let _ = system.watch_application(application.process_id);
+            system.forget_application(application.process_id);
+        }
+        let _ = system.wait_for_signals(Duration::ZERO);
+    };
+    for _ in 0..WARM_UP_PASSES {
+        pass(&mut system);
+    }
+    let before = resident_kilobytes();
+    for _ in 0..MEASURED_PASSES {
+        pass(&mut system);
+    }
+    let growth = resident_kilobytes() - before;
+    println!("main thread accessibility: {MEASURED_PASSES} passes grew {growth} kB");
+    assert!(
+        growth <= GROWTH_ALLOWED_KILOBYTES,
+        "{MEASURED_PASSES} passes grew {growth} kB, past {GROWTH_ALLOWED_KILOBYTES} kB"
+    );
+    drop(system);
+    println!("main thread accessibility: ok");
+}
+
+/// This process's resident memory, as `ps` reports it.
+#[cfg(target_os = "macos")]
+fn resident_kilobytes() -> i64 {
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+        .output()
+        .expect("ps runs");
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .expect("ps prints a number")
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    println!("main thread accessibility: macOS only, nothing to check here");
+}

@@ -5,6 +5,9 @@ that crosses a process boundary (specification section 3). Every language's
 types are generated from it, and CI fails when a generated file differs from
 its generator's output. The schema is provisional until it is frozen at WE5.
 
+Where the socket lives, who may connect, the session lifecycles of both roles
+and every bound are in [TRANSPORT.md](TRANSPORT.md).
+
 ## Wire format
 
 JSON-RPC 2.0, one message per line, each line ending in a line feed (WD4).

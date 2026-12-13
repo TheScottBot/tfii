@@ -1,0 +1,854 @@
+# The tfii transport and sessions contract
+
+How a client or a provider reaches the tfii daemon, `tfiid`, and what the
+daemon does with each connection from its first byte to its end. It is written
+from what the daemon does, so that an author in Swift, C#, TypeScript, shell
+or any other language can write a correct consumer or provider without
+reading Rust.
+
+The wire format, the version rules, the JSON-RPC error codes and the refusal
+reasons are in [README.md](README.md), and every message and field bound is in
+[tfii-protocol.schema.json](tfii-protocol.schema.json). This document does not
+repeat them.
+
+## Status of each value
+
+The author freezes the Thing and protocol contracts at WE5's sign off
+(specification, WE5). Until then every value here carries one of two marks:
+
+- **Accepted:** the author has accepted it. Only the schema's field and list
+  bounds and the maximum message size of 4 MiB are accepted (specification,
+  Appendix A, 12 December 2026).
+- **Awaiting the author:** proposed and built, not yet accepted. Everything in
+  this document not marked accepted is awaiting the author, including the
+  socket path, every bound in the bounds table, the operations each role is
+  offered, the cursor and identity rules, and the names of logged events and
+  categories.
+
+Where a behaviour is specified and not yet built, it says so and names the
+item that builds it.
+
+## 1. Where the socket lives
+
+### macOS
+
+The daemon listens on a Unix domain stream socket.
+
+| Value | Content | Status |
+|---|---|---|
+| Socket directory | `$HOME/Library/Application Support/tfii/socket` | Awaiting the author |
+| Socket file | `tfiid.sock` in that directory | Awaiting the author |
+| Lock file | `tfiid.lock` in that directory | Awaiting the author |
+| Longest socket path | 103 bytes | Awaiting the author |
+| Directory mode | 0700 | Awaiting the author |
+| Socket mode | 0600 | Awaiting the author |
+
+How a client finds the socket:
+
+1. Read the environment variable `HOME`. If it is unset or empty, there is no
+   socket path; do not guess one, and do not look the user up in the user
+   database instead, since the daemon does not either.
+2. Join `Library/Application Support/tfii/socket/tfiid.sock` to it with one
+   `/` between them, or none if `HOME` already ends in `/`.
+3. The joined path must be absolute and at most 103 bytes, counted as bytes
+   of the whole path, not characters. macOS holds a socket path in
+   `sun_path`, 104 bytes with its terminating zero, so a longer path cannot
+   be bound or connected to. Refuse a longer path by name rather than passing
+   it to the operating system.
+
+`HOME` is used rather than `TMPDIR` because a client started over a remote
+login, or by a browser for its native host, may not see the daemon's
+`TMPDIR`, while every process of the user sees the same home. A process run
+with another `HOME`, such as under `sudo`, looks for a different socket.
+
+`tfiid` takes no arguments and has no socket path override: it is started by
+its `LaunchAgent`, or by hand, and always derives its path from its own
+`HOME` as above. A daemon for testing is started with `HOME` set to another
+directory.
+
+What the daemon does when it starts, in order:
+
+1. Creates the directories above the socket directory if they are missing,
+   with the default mode.
+2. Creates the socket directory with mode 0700 if it is missing, and sets that
+   mode exactly, whatever the umask.
+3. Checks the socket directory, without following a link: it must not be a
+   symbolic link, must be a directory, must belong to the daemon's user, and
+   must have mode 0700 exactly. An existing directory is never loosened or
+   tightened; any other state stops the daemon. Only the socket directory is
+   checked, not the directories above it.
+4. Takes an exclusive lock on `tfiid.lock`, created with mode 0600 if missing,
+   and holds it for its lifetime. The kernel releases it when the process
+   ends, however it ends. Anything at that path other than a plain file, such
+   as a link or a directory, is never followed or deleted, and stops the
+   daemon. If another process holds the lock, another daemon is running, and
+   this one stops. So at most one daemon per socket directory listens.
+5. Removes a stale socket. With the lock held no other daemon is listening, so
+   a socket at the path is left from one that is gone, and is removed, but
+   only if it is a socket owned by the daemon's user. Anything else at the
+   path is never deleted, and stops the daemon.
+6. Binds the socket and sets its mode to 0600. Between the bind and the mode
+   change only the user can enter the directory, so nobody else can reach it.
+
+The daemon removes neither the socket nor the lock file when it ends. A client
+that finds the socket but has its connection refused is talking to a stale
+socket: the daemon is not running.
+
+### Windows
+
+Not built. WD15 chooses a named pipe whose security descriptor admits only the
+user's security identifier, with the client's user read from its process
+token. The pipe name, its security descriptor and the token check wait for
+experiment 11 on the author's Windows machine (awaiting the author). Until
+then the daemon refuses to start on Windows with `endpoint_unknown`, since no
+socket path can be formed there, and the Rust client refuses to connect, by
+name, with no fallback.
+
+### Start failures
+
+When the daemon cannot start it writes one JSON line to standard error and
+exits with status 1. The line is
+`{"event":"daemon_start_failed","category":...,"detail":...}`, where the
+detail is a fixed phrase, or for an operating system error only its kind,
+never its message, since those often name paths. When it starts listening it
+writes `{"event":"daemon_started","protocol":{...},"configuration":...}`,
+which names no path either.
+
+| Category | Cause |
+|---|---|
+| `endpoint_unknown` | No socket path: `HOME` unset or empty, the joined path over 103 bytes, or Windows, until WD15 is built |
+| `user_unknown` | The daemon's own user id could not be read |
+| `runtime_unavailable` | The asynchronous runtime could not start |
+| `configuration_refused` | A bound in the daemon's configuration is invalid |
+| `directory_not_private` | The socket directory's mode is not 0700; the detail gives the mode |
+| `directory_owned_by_another_user` | The socket directory belongs to another user |
+| `directory_is_a_link` | The socket directory is a symbolic link |
+| `socket_path_taken` | Something other than the user's socket is at the socket path, or the socket directory's path is not a directory |
+| `lock_path_taken` | Something other than a plain file is at the lock file's path |
+| `daemon_already_listening` | Another daemon holds the lock |
+| `bind_failed` | Any other operating system error while preparing or binding |
+
+The category names are awaiting the author.
+
+## 2. Who may connect
+
+The daemon accepts only peers running as its own user. On every accepted
+connection it reads the peer's effective user id from the kernel
+(`getpeereid`, as captured at connection time) and compares it with its own.
+The process id is never used, because it can be reused.
+
+- Another user's peer is refused.
+- A peer whose credentials cannot be read is refused, since it cannot be shown
+  to be the user.
+- A peer already gone before its credentials are read is counted apart.
+
+A refused peer is sent nothing: the daemon closes the connection at once and
+counts the refusal (`peer_user_mismatch`, `peer_user_unknown` or
+`connection_closed_before_check`). Same user is the boundary WD6 settles on;
+code signature checks are later hardening. Any process of the user can
+therefore connect as a consumer and read every Thing, an accepted risk the
+specification states in section 22.
+
+## 3. Connection lifecycle
+
+### Order of checks
+
+If accepting a connection fails, for example when the process has run out of
+file descriptors, the daemon counts `accept_failed`, pauses 100 milliseconds
+so a lasting failure is retried at a bounded rate, and accepts again
+(awaiting the author).
+
+For each accepted connection the daemon:
+
+1. checks the peer's user (section 2);
+2. takes a place under the bound on open connections, 64; with none free it
+   closes the connection, sending nothing, and counts `too_many_connections`;
+3. waits for hello, at most the hello timeout, 5 seconds, counted from this
+   point;
+4. negotiates the version and the role, and sends the welcome or a refusal.
+
+A connection waiting for hello already holds one of the 64 places.
+
+**Coming in a follow-up commit:** a connection that has not yet said hello
+also counts against the 56 places open to consumers (below), so peers that
+never say hello cannot take the 8 places held for providers, and a provider
+always finds one of those 8 free. Today a connection waiting for hello counts
+only against the 64, so enough of them can fill the places held for
+providers.
+
+### Hello first
+
+The first message must be a `hello` request (see the README's version rules).
+Until it arrives:
+
+- A line the codec refuses is answered as the README says, and the daemon
+  keeps waiting for hello within the same timeout. Notifications are never
+  answered.
+- Any other request is refused with `hello_required` and the connection is
+  closed.
+- A notification or a response is counted as `hello_required` and the
+  connection is closed, with no answer, since it has no id to answer.
+- An oversized line closes the connection as below.
+- No hello within 5 seconds closes the connection, with no answer, counted as
+  `hello_timed_out`.
+
+A hello at another major version is refused with `unsupported_version` and the
+connection is closed.
+
+### The welcome
+
+The welcome is the `hello` result. Its `protocol` is the negotiated version,
+and `session` is `{"role":"consumer"}` or
+`{"role":"provider","epoch":N}`.
+
+| Field | Consumer welcome | Provider welcome |
+|---|---|---|
+| `operations` | `things.list`, `things.search`, `things.get`, `things.focus`, `providers.list`, `changes.subscribe` | `provider.snapshot`, `provider.changes`, `provider.status`, `goodbye` |
+| `filter_fields` | The search grammar's filter fields: `kind`, `app`, `provider` | The same |
+| `kinds` | Every kind declared by a live provider session, once each, the earliest session's declaration first, at most 256 | The kinds this provider declared, as it declared them |
+
+A provider also answers the daemon's `provider.focus` requests, which are not
+listed because the provider does not call them. All of these are awaiting the
+author.
+
+A consumer's hello is refused with `too_many_sessions`, and the connection
+closed, when the consumer places are full: 56 of the 64 places are open to
+consumers, and 8 are held so that a restarting provider always gets in
+(counted as `consumer_places_full`). Providers have no bound of their own
+beyond the 64 places and the per provider bounds in section 5. The number
+held for providers may be set to 0, which holds none back; it must be less
+than the 64 places, so consumers always keep at least one.
+
+A provider's hello is refused, and the connection closed, as section 5 sets
+out.
+
+### Requests on an open connection
+
+The daemon reads one line at a time and handles each message before reading
+the next. Answers to a connection's requests therefore come in the order the
+requests were sent; a client may send several before reading, but a slow
+request, such as a focus waiting on its provider, holds up those behind it,
+and change events wait too. A focus can take up to the 2 second focus
+timeout, so a client should wait longer than that for any answer: the Rust
+client waits 6 seconds, three times the focus timeout, before giving up on a
+call (awaiting the author).
+
+Request ids are the client's own. The daemon echoes each in its answer and
+does not check that they are unique; since answers come in order, a client
+that reuses an id still matches answers, but unique ids, such as a counter
+from 1, keep a log readable and are recommended.
+
+After the welcome:
+
+- A line the codec refuses is answered as the README says, unless it was a
+  notification, and **the connection stays open**. It is counted by the
+  codec's category: `unparseable_line`, `invalid_request`,
+  `method_not_found` or `invalid_params`.
+- A second `hello` is answered with `-32600` and no reason, and the connection
+  stays open (`hello_repeated`).
+- A request the role may not make is refused with `role_not_permitted`, and
+  the connection stays open. A notification the role may not send, such as a
+  provider notification from a consumer or a `changes.event` from a provider,
+  is counted as `role_not_permitted` and ignored. A response the daemon did
+  not ask for is counted as `unexpected_response` and ignored, except a
+  provider's `provider.focus` result for a request id it does not know or
+  has stopped waiting for, which is counted as `late_focus_result`
+  (section 5).
+- `goodbye` from either role ends the connection. The daemon never sends a
+  goodbye itself; it closes.
+
+There is no idle timeout: a connection that sends nothing may stay open.
+
+### What closes a connection
+
+| Event | Answer before closing | Counted as |
+|---|---|---|
+| Peer of another user, or unknown | None | `peer_user_mismatch`, `peer_user_unknown`, `connection_closed_before_check` |
+| No place free | None | `too_many_connections` |
+| No hello within 5 s | None | `hello_timed_out` |
+| A request other than hello first | Refusal, `hello_required` | `hello_required` |
+| A notification or response first | None | `hello_required` |
+| A refused hello: another major version, consumer places full, any provider refusal | The refusal | As the refusal |
+| A line longer than the maximum message size, at any time | One error, `-32600` with the reason `oversized` and a null id, since the line was never kept to read its id | `oversized_line` |
+| A line begun after hello and not finished within 10 s | None | `line_never_finished` |
+| A line the daemon cannot write within 5 s | None | `write_timed_out` |
+| A lagging subscriber whose fresh snapshot cannot be made | None | As the snapshot's failure |
+| `goodbye`, or the peer closing | None | Nothing, or for a provider the session's end (section 5) |
+
+An oversized line closes the connection because the stream is no longer at a
+line boundary. The line completion deadline stops a peer that trickles bytes
+to hold a place; it applies once hello is accepted, and before then the hello
+timeout covers the same case. A trailing fragment with no line feed when the
+peer closes is not a message and is dropped.
+
+### The client's write timeout
+
+Coming in a follow-up commit to `tfii-client`: the Rust client also waits at
+most 5 seconds to write one line, the same value as the daemon's write
+timeout. A daemon that takes no line for that long ends the connection on the
+client's side; the timeout is counted, waiting calls and readers see the end,
+and every later write fails at once. A client in another language should do
+the same, so that a daemon that stops reading never holds its writer for ever
+(awaiting the author).
+
+## 4. Consumer operations
+
+Results that carry a list are cut by two bounds: the schema's count bound for
+the list, and a byte budget of the maximum message size less 4,096 bytes kept
+for the envelope (4,190,208 bytes). A page or result list takes the leading
+items that fit both.
+
+### `things.list`
+
+Things in a stable order, ascending by Thing id compared as bytes, a page at a
+time.
+
+- `limit` is at most 1,000 by the schema, and a page may hold fewer when the
+  byte budget is reached first.
+- When more Things follow, the result carries `next_cursor`; pass it back
+  unchanged as `cursor` for the next page. Its absence means the listing is
+  complete.
+- A cursor is opaque, and a client must not build or parse one. Today it is
+  the daemon's generation and the offset of the next page,
+  `generation.offset`. The generation starts at 0 each time the daemon starts
+  and moves on with every change to the Things, so a cursor from an earlier
+  run can match by chance and must not be kept across a daemon restart.
+- The daemon accepts a cursor when the text before its first `.` reads as an
+  unsigned decimal integer equal to the current generation, and the text after
+  it reads as an unsigned decimal integer less than the number of Things now
+  held; that integer is the offset of the page. Any other cursor, including
+  one given before the Things last changed and one at or past the end, is
+  refused with `-32602` and no reason, counted as `invalid_cursor`. List
+  again from the start. Today a leading `+` on either integer is accepted;
+  coming in a follow-up commit, a cursor with one is refused.
+
+So a listing is consistent: a client either reads every page of one state or
+is told to start again.
+
+### `things.search`
+
+Ranked results with their context lines, from the in memory index, never by
+asking providers. `limit` is at most 200. A query the grammar refuses is
+refused with `invalid_query`, its message explaining why. That message is
+the only place the daemon sends a peer's own text back, and only to the same
+peer: for an unknown filter field it names the field as the peer wrote it,
+when the field is at most 32 characters, and otherwise gives only its
+length. Other query refusals give a position or a fixed sentence. If the
+index cannot be built the request is refused with `internal_error`
+(`search_index_refused`).
+
+### `things.get`
+
+The live Thing with this id, or a refusal with `not_found`
+(`thing_not_found`). An id from a session that has ended is not found.
+
+### `things.focus`
+
+The daemon routes the focus to the provider session that owns the Thing and
+answers with its outcome, exactly as the provider reported it. The answer is
+always a success result carrying an `outcome`:
+
+| Case | Outcome |
+|---|---|
+| No live Thing has the id, including any id from an ended session | `not_found`, without asking any provider |
+| The owning session said `can_focus: false` in its hello | `failed`, `other`, detail `this provider cannot focus` |
+| The session already has 16 focus requests outstanding | `failed`, `provider_unavailable`, counted as `focus_queue_full` |
+| The provider does not answer within 2 seconds | `failed`, `timed_out` |
+| The provider's session ends before it answers | `failed`, `provider_unavailable` |
+| The provider answers with a JSON-RPC error | `failed`, `other`, detail `the provider answered with an error`; the provider's own text is not passed on |
+| The provider answers | Its outcome, unchanged |
+
+A result that arrives after the 2 second timeout is dropped and counted as
+`late_focus_result`. Each outcome is counted by result and reason. A focused
+Thing is remembered in memory for recency ranking when that is turned on.
+
+### `providers.list`
+
+Every provider enabled in the daemon's configuration, in provider id order,
+each with its live sessions in the order they began, each session with its
+instance label and its status. A provider with no live session is listed with
+`sessions: []`, under the display name its last session gave, or under its
+provider id if it has not connected since the daemon started. At most 64
+providers are enabled and at most 16 sessions listed for one provider, which
+the configuration checks when the daemon starts; were the listing ever too
+long, it would be refused with `internal_error` (`snapshot_too_large`).
+
+### `changes.subscribe`
+
+A subscription carries the registry's change feed.
+
+1. The daemon answers the request with `{"method":"changes.subscribe"}`.
+2. It then sends the whole registry as `changes.event` notifications whose
+   change is `snapshot`: parts numbered from 0, each within 1,000 Things and
+   the byte budget, the last marked `last: true`. An empty registry is one
+   empty part marked last. Every part carries the same `sequence`: that of the
+   last change the snapshot reflects, or 0 before any change.
+3. After the last part come `added`, `changed` and `removed` changes, each
+   with the next `sequence`, rising by one.
+
+The snapshot is taken and the subscription registered at one instant, so no
+change is missed and none is sent twice. If the snapshot cannot be made, the
+request is refused with `internal_error` instead, counted as
+`snapshot_too_large` (more Things than the snapshot's parts can number) or
+`thing_past_message_budget` (one Thing too large for any message, which the
+schema's bounds rule out).
+
+The changes are each provider report's net effect, not a replay of what the
+provider sent. When a report is applied, every Thing it touched is compared
+with how it stood before, and each is published at most once, in its final
+state. Every Thing still present comes first, ordered by its depth in the
+tree as it now stands, shallowest first, so a parent comes before its
+children; then every removal, ordered by depth in the tree as it stood
+before, deepest first. Only between Things of the same depth does the order
+follow the order the report first touched them. So:
+
+- the provider's snapshot in section 8 reports a window and its tab, and the
+  feed carries two `added` changes, the window first, then the tab;
+- a report that adds a Thing and removes it again, or a snapshot that sends
+  a Thing again unchanged, publishes nothing for it.
+
+There is never a replay. When a subscriber falls behind, so that more than
+1,024 events or more than 4 MiB of encoded events wait for it, everything
+queued for it is dropped and it is sent a fresh snapshot, from part 0, in
+place of what it missed (counted as `subscriber_resnapshot`). There is no
+other marker. **A client must treat every `snapshot` part 0 as the start of a
+new picture**: discard what it holds and rebuild from the parts. The sequence
+numbers jump across the gap. A subscriber that disconnects and returns
+subscribes again and gets a fresh snapshot; one that subscribes again on the
+same connection replaces its subscription the same way. One subscription per
+connection.
+
+If the fresh snapshot cannot be made, the connection is closed rather than
+leave a feed with a gap, and counted as above.
+
+**Specified, coming in T20:** a subscription may carry a filter query in the
+search grammar (specification revision 22, section 6). The daemon parses it
+once, refuses an invalid one as search does, and then sends only matching
+Things: the snapshot holds the matches, a Thing that stops matching arrives as
+`removed`, and one that starts matching arrives as `added`. Today the
+schema's `changes.subscribe` takes empty parameters and every subscription
+carries every Thing.
+
+## 5. Provider lifecycle
+
+A provider is a separate process with its own connection. Every provider,
+built in or external, speaks the same protocol.
+
+### Hello and the welcome
+
+A provider's hello names its `provider_id`, a `display_name`, an
+`instance_label` for this session (display only, untrusted), its `kinds`, each
+with a continuity of `session` or `durable`, and `can_focus`.
+
+The daemon refuses the hello, answers once and closes the connection when:
+
+| Cause | Answer | Counted as |
+|---|---|---|
+| The provider id is not enabled in configuration | Refusal, `provider_not_enabled` | `provider_not_enabled` |
+| The provider is owned by tfii as a single instance and a session of it is live | Refusal, `too_many_sessions` | `single_instance_already_live` |
+| The provider id already holds 8 live sessions | Refusal, `too_many_sessions` | `too_many_sessions_for_provider` |
+| The hello declares a kind more than once | `-32602`, no refusal reason (awaiting the author) | `kind_declared_twice` |
+| The daemon has used every epoch the protocol can express | Refusal, `internal_error` | `epochs_exhausted` |
+
+Whether a provider is owned by tfii comes only from a table built into the
+daemon, never from its hello. Today the daemon enables `macos-windows`,
+`win32-windows` and `browser-bridge`, and owns the two window providers as
+single instances; the configuration file that will set this is not built
+(specification section 15). These ids are awaiting the author.
+
+Otherwise the session opens with a new epoch, unique among every session the
+daemon has accepted since it started, across all provider ids, and the
+welcome carries it. Its status starts as healthy. Today the first epoch of
+each run is 1; coming in a follow-up commit, epochs start from a base chosen
+for each run (see Reconnecting and continuity).
+
+### What a provider sends
+
+| Message | Content | Rules |
+|---|---|---|
+| `provider.snapshot` | One part of a full snapshot | Parts numbered from 0, each next in order, the final one `last: true`. Send one after the welcome, and again at any time |
+| `provider.changes` | `added`, `changed`, `removed` | In order, after the Things they name were reported |
+| `provider.status` | `healthy`, or `degraded` with a reason category | Send on every change; report failures here, never by going quiet |
+| Result of `provider.focus` | `focused`, `not_found`, or `failed` with a reason | Within 2 seconds of the request |
+| `goodbye` | Nothing | The last message; then close |
+
+Each line is at most 4 MiB, so a large snapshot or batch of changes is split
+into several messages, each within 1,000 items and the byte budget of
+section 4.
+
+These are all notifications except the focus result, so **the daemon never
+answers them, even when it refuses part or all of one, and even when the line
+is not a valid message at all**. What it refuses shows only in the daemon's
+counters and its log; the provider is never told.
+
+A provider in any language can check itself three ways:
+
+- **The daemon's log.** `tfiid` takes no arguments; it is started by its
+  `LaunchAgent`, or by hand from a shell, and writes its log to standard
+  error. A refusal of a whole line or hello appears as `refused` with its
+  category, and refusals inside a report appear as `report_partly_refused`
+  with the provider id and a count (section 7). The log never names the
+  Thing, so compare the count with what was sent.
+- **`providers.list`.** A consumer connection shows whether the session is
+  live, with its instance label and the status the provider last reported,
+  and `things.list` or a subscription shows which Things the daemon holds.
+- **The contract suite.** `tfii-provider-contract` runs a provider against a
+  double of the daemon and judges the 13 checks below. It is a Rust library:
+  a provider in another language is run from a small Rust test that
+  implements `ProviderUnderTest`, whose `start` is handed a `DaemonEndpoint`
+  and starts the provider, for example as a child process, told the
+  endpoint's socket path by an argument or environment variable of the
+  provider's own choosing. The test passes a scratch directory to
+  `run_provider_contract_suite`, and the suite binds one double at
+  `<scratch>/welcomed/double.sock` and another at
+  `<scratch>/refused/double.sock`. The longer of these adds 21 bytes to the
+  scratch directory's path, so under the 103 byte limit that path may be at
+  most 82 bytes.
+
+The daemon itself has no socket path override: it always listens at the path
+derived from its own `HOME`. To run a second daemon for testing, start it
+with `HOME` set to another directory whose joined path fits 103 bytes, and
+point the provider at that socket.
+
+### Snapshots
+
+- Part 0 starts a new snapshot and abandons any snapshot in progress.
+- Every other part must be the next in order. A part out of order, repeated,
+  or after a missing part is refused, nothing in it is applied, and the
+  snapshot in progress is abandoned, so later parts are refused too until a
+  fresh part 0 (registry counter `SnapshotPartOutOfOrder`).
+- The Things of each accepted part are added or changed at once.
+- Only the part marked last removes anything: every Thing of the session that
+  no part of this snapshot and no change during it reported.
+- Abandoning a snapshot removes nothing itself.
+
+### What the daemon refuses or tolerates in a report
+
+| A provider reports | The daemon | Counted as |
+|---|---|---|
+| A Thing whose kind its hello did not declare | Refuses the Thing | Registry counter `UndeclaredKind` |
+| `changed` for a local id the session does not hold | Refuses the change | `changed_thing_never_reported` |
+| `removed` for a local id the session does not hold | Refuses the removal | Registry counter `UnknownLocalIdRemoved` |
+| `added` for a local id the session already holds | Treats it as a change to that Thing | Not counted |
+| The same local id twice in one snapshot, or again in a later report | Keeps the last version; a local id names one Thing in its session | Not counted |
+| A durable local id already held by another live session of the same provider id | Refuses it; the first session keeps it | Registry counter `DurableIdHeldByAnotherSession` |
+| A local id whose kind's continuity differs from the Thing it named before | Replaces the old Thing, which gets a new id | Not counted |
+| A parent that is not a live Thing of the session | Keeps the Thing without a parent, and links it if that parent is reported later | Not counted |
+| A parent that would make a cycle | Keeps the Thing without a parent | Registry counter `ParentWouldFormCycle` |
+| A Thing whose composed id would pass 512 characters | Refuses the Thing | Registry counter `ThingIdTooLong` |
+| A Thing past the session's 5,000 | Refuses the Thing | Registry counter `TooManyThingsInSession` |
+| A Thing past 16 MiB of Things for the session | Refuses the Thing | `session_byte_budget_reached` |
+| A Thing past 7,500 Things across all sessions | Refuses the Thing | `total_thing_bound_reached` |
+| A Thing past 64 MiB of Things across all sessions | Refuses the Thing | `total_thing_bytes_reached` |
+
+A Thing's bytes are its size encoded as compact JSON, as the daemon re-encodes
+it. A change to a Thing already held counts only the difference. While a
+snapshot is in progress, the bounds apply to the set the snapshot will leave,
+so a full session can replace every Thing it holds; a session never holds more
+than twice its count bound, and to stay within that the registry may remove an
+unreported Thing early (registry counter `EvictedAtBound`). Registry counters
+are kept in memory and logged only as a total per report
+(`report_partly_refused`, section 7). That total counts every registry refusal
+in the report, including each Thing removed early under `EvictedAtBound` and a
+snapshot part refused for arriving out of order.
+
+The contract suite asks more of a provider than the daemon enforces: unique
+local ids in a snapshot, no `added` for a live id, and only live parents are
+breaches there, though the daemon tolerates them.
+
+### Focus requests
+
+The daemon sends `provider.focus` as a request with `local_id`. Its request
+ids start at 1 for each session and rise by one. Answer with a success result
+whose `method` is `provider.focus` and whose `outcome` is the provider's own,
+with the same id. A success result for an id the daemon does not know, or one
+it has stopped waiting for after the focus timeout, is dropped and counted as
+`late_focus_result`; an error response for such an id is counted as
+`unexpected_response`. For a durable kind, confirm the Thing's identity before
+acting (specification section 4). At most 16 requests are outstanding at once
+per session; past that the consumer is told `provider_unavailable` without the
+provider being asked. A request the consumer has stopped waiting for no longer
+counts.
+
+### The end of a session
+
+A session ends when the provider sends `goodbye` or its connection ends for
+any reason. The registry then removes every Thing of that session at once,
+and only that session's, and subscribers see each as `removed`. Nothing waits
+for a reconnect.
+
+| How it ended | Counted as |
+|---|---|
+| `goodbye` | Ended by goodbye |
+| No goodbye, a provider tfii owns | An unexpected end; its next session of the same provider id is counted as a restart. The daemon starts nothing itself: the provider's own `LaunchAgent` restarts it (WD2) |
+| No goodbye, a provider whose lifecycle belongs to another application, such as the browser bridge's native host | Ended by its owning application, never a failure and never restarted |
+
+### Reconnecting and continuity
+
+A provider that reconnects is a new session, with a new epoch and a fresh
+snapshot. Thing ids are opaque to consumers, but the daemon composes them so
+that continuity works this way:
+
+- A kind with `session` continuity gets ids that include the epoch. After the
+  session ends, its ids are stale: `things.get` and `things.focus` answer not
+  found, and the new session's Things have new ids.
+- A kind with `durable` continuity gets ids without the epoch. When a new
+  session reports the same local id, the Thing has the same id as before.
+  While a session holds it, another live session of the same provider id
+  cannot.
+
+An id with session continuity is meaningful only within one run of the
+daemon. Today epochs start again at 1 when the daemon restarts, so such an id
+kept from an earlier run can resolve to a Thing of another session. **Coming
+in a follow-up commit:** epochs start from a base chosen for each run, so an
+id from an earlier run never resolves to a Thing of another session; it is
+not found. A consumer that keeps ids over time, such as a macro pad, keeps
+durable ids.
+
+### The contract suite
+
+`tfii-provider-contract` runs a provider against a double of the daemon in
+two scenarios, one welcoming its hello and one refusing it, and judges 13
+checks. A provider is expected to pass all of them; the two focus checks do
+not apply to a provider that cannot focus or reports nothing.
+
+| Check | What the provider must do |
+|---|---|
+| Hello first | Its first message is a provider hello at the daemon's major version |
+| Kinds declared once | Its hello declares each kind once |
+| Snapshot in order | After the welcome, it sends a complete snapshot within 5 seconds: parts from 0 in order, ending with one marked last |
+| Things of declared kinds | Every Thing it reports has a kind its hello declared |
+| Local ids unique in a snapshot | No local id appears twice in one snapshot |
+| Removals name reported Things | A removal names a Thing that is live |
+| Changes name reported Things | A change names a Thing that is live |
+| Additions name new local ids | An addition names a local id that is not live |
+| Parents are live Things | Every parent it names is a live Thing of its own, judged once a snapshot is whole and after each batch of changes |
+| Provider messages only | It sends only provider messages, each decodable and within the size limit, one hello, and nothing after goodbye |
+| Focus answered in time | A focus of a Thing it reported is answered within 2 seconds |
+| Unknown focus not found | A focus of a local id it never reported is answered `not_found` |
+| A refused hello ends the session | After its hello is refused it sends nothing more and closes within 2 seconds |
+
+## 6. Bounds
+
+Every bound the transport and sessions enforce. The schema's own bounds, the
+lengths of fields and the sizes of lists, are in the schema and accepted; the
+maximum message size, 4 MiB, is accepted.
+
+| Bound | Value | At the bound | Counted as | Status | Why this value |
+|---|---|---|---|---|---|
+| Socket path length | 103 bytes, the whole joined path | No socket path; the daemon does not start, a client must not connect | `endpoint_unknown` at start | Awaiting the author | macOS `sun_path` holds 104 bytes with its terminating zero |
+| Open connections, either role | 64 | Further connections closed before hello, unanswered | `too_many_connections` | Awaiting the author | The panel, a few command line calls and a handful of providers and browser hosts need about twenty |
+| Places held for providers | 8 of the 64; 0 allowed, never all 64 | A consumer hello past the other 56 refused, `too_many_sessions`. Coming in a follow-up commit: connections not yet past hello count against the 56 too | `consumer_places_full` | Awaiting the author | The window provider and several browser hosts restarting at once always get in |
+| Hello timeout | 5 s from the connection's place being taken | Connection closed, unanswered | `hello_timed_out` | Awaiting the author | A local peer that takes longer is hung, and it holds a place |
+| Line completion timeout | 10 s from a line's first byte, after hello | Connection closed, unanswered | `line_never_finished` | Awaiting the author | A local peer writes 4 MiB in milliseconds, so only a stuck or hostile peer is slower; twice the write timeout |
+| Accept retry pause | 100 ms | The daemon waits before accepting again after a failed accept | `accept_failed` | Awaiting the author | A lasting failure, such as no file descriptors, is retried at a bounded rate, not in a tight loop |
+| Daemon write timeout | 5 s per line | Connection closed | `write_timed_out` | Awaiting the author | A peer that takes no line for that long is stuck |
+| Client write timeout | 5 s per line | The client ends the connection | The client's own count | Awaiting the author; coming in a follow-up commit | The daemon's own value: a daemon that stops reading must not hold a client for ever |
+| Rust client call timeout | 6 s | The Rust client gives up waiting for an answer | The client's own | Awaiting the author | Three times the focus timeout, since a focus is answered only after its provider, and requests are answered in order |
+| Focus timeout | 2 s | The consumer is answered `failed`, `timed_out`; a later result is dropped | `late_focus_result` for the late result | Awaiting the author | Raising a window across Spaces takes well under a second; past two the user has concluded nothing happened |
+| Outstanding focus requests per provider session | 16 | The consumer is answered `failed`, `provider_unavailable` | `focus_queue_full` | Awaiting the author | Nobody presses Return sixteen times faster than a provider answers |
+| Sessions per provider id | 8 | The next hello refused, `too_many_sessions` | `too_many_sessions_for_provider` | Awaiting the author | Three browsers with two profiles each is six; 16 is the most a listing reports |
+| Things per session | 5,000 | The Thing refused | Registry counter `TooManyThingsInSession` | Awaiting the author | The search target is 5,000 Things in all; a browser with a few thousand tabs fits |
+| Thing bytes per session | 16 MiB | The Thing refused | `session_byte_budget_reached` | Awaiting the author | 5,000 Things of about 3 KiB each |
+| Things across all sessions | 7,500 | The Thing refused | `total_thing_bound_reached` | Awaiting the author | Half again the search target of 5,000, room for several browsers |
+| Thing bytes across all sessions | 64 MiB | The Thing refused | `total_thing_bytes_reached` | Awaiting the author | 7,500 Things of about 3 KiB is 22 MiB; four sessions at their budget fill it |
+| Subscriber queue, events | 1,024 | The subscriber's queue dropped and a fresh snapshot sent | `subscriber_resnapshot` | Awaiting the author | The same as the Rust client holds, so neither side lags first |
+| Subscriber queue, bytes | 4 MiB | As above | `subscriber_resnapshot` | Awaiting the author | One largest message, the least that always holds one event |
+| Message byte budget for a list | 4 MiB less 4,096 bytes | The page, result list or snapshot part is cut, and the rest follows in the next | Not counted | Awaiting the author | The largest envelope around a list is under a kilobyte |
+| Event log queue | 4,096 events | Further events dropped from the log, never from the counters | Dropped log events | Awaiting the author | A burst is absorbed, and a blocked standard error costs only counted log lines |
+| Snapshot after the welcome, in the contract suite | 5 s | The suite records a breach | Not counted by the daemon | Awaiting the author | Far beyond what reading a few hundred windows or tabs takes |
+| Close after a refused hello, in the contract suite | 2 s | The suite records a breach | Not counted by the daemon | Awaiting the author | A refused provider has nothing left to do |
+
+The daemon refuses to start with a bound of zero (except the places held for
+providers, which may be 0), with more sessions per provider than a listing
+reports (16), with no place left for consumers, or with a subscriber queue
+smaller than one largest message.
+
+## 7. Observability
+
+The daemon writes one JSON object per line to standard error, which launchd
+keeps, and counts each event in memory. The log is written on its own thread
+through the bounded queue above, so a standard error that blocks never stalls
+the daemon; dropped lines are counted.
+
+| Event | Fields |
+|---|---|
+| `connected` | `role` |
+| `refused` | `category`: one of the categories named in this document, such as `peer_user_mismatch` or `accept_failed` |
+| `session_started` | `provider_id`, `epoch`, `lifecycle`: `owned_single_instance`, `owned_multiple_instances` or `owned_by_another_application` |
+| `session_ended` | `provider_id`, `epoch`, `reason`: `goodbye`, `unexpected_end` or `ended_by_owning_application`, and `things_removed` |
+| `provider_restarted` | `provider_id` |
+| `status_changed` | `provider_id`, `epoch`, `degraded`: the reason category, or null for healthy |
+| `searched` | `latency_microseconds`, `results` |
+| `focus_answered` | `result`: `"focused"`, `"not_found"`, or `{"failed":reason}` with the failure's reason |
+| `subscriber_resnapshot` | None |
+| `report_partly_refused` | `provider_id`, `refusals`: how many registry refusals the report caused, counting refused Things and changes, each Thing removed early under `EvictedAtBound`, and a snapshot part refused for arriving out of order |
+
+Plus `daemon_started` and `daemon_start_failed` (section 1). A consumer is
+logged as connected once its welcome is sent, a provider once its session
+opens. The registry keeps its own counts by category, of refusals,
+associations and sessions, in memory; no protocol operation exposes the
+counters.
+
+Never logged: titles, URLs, paths, metadata values, queries, local ids, Thing
+ids, client names, display names, instance labels, a degraded status's or a
+focus failure's detail text, a provider's error text, an operating system
+error's message, or the socket path.
+
+A peer's own text is not echoed back in an error either: a line the codec
+refuses is answered with a fixed sentence. The one exception is a refused
+search query, whose message may name, to the same peer only, an unknown
+filter field that peer wrote, of at most 32 characters (section 4).
+
+## 8. A minimal worked session
+
+A provider for Firefox's tabs and a consumer, against a daemon with
+`browser-bridge` enabled. Each line below is one NDJSON line as it crosses
+the socket, and each is valid against the schema; they were recorded from
+the daemon (key order aside, which carries no meaning) and decoded by the
+codec. Ids such as `14:browser-bridge/s1/tab-31` are shown as the daemon
+composes them today; a consumer treats them as opaque. The epoch shown, 1,
+is today's first epoch of a run; after the follow-up commit on epochs it will
+be another number.
+
+The provider says hello and is welcomed with epoch 1:
+
+```
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"role":"provider","protocol":{"major":0,"minor":1},"provider_id":"browser-bridge","display_name":"Browser bridge","instance_label":"Firefox","kinds":[{"kind":"browser.window","continuity":"session","display_name":"Browser window"},{"kind":"browser.tab","continuity":"session","display_name":"Browser tab"}],"can_focus":true}}
+```
+
+```
+{"jsonrpc":"2.0","id":1,"result":{"method":"hello","protocol":{"major":0,"minor":1},"session":{"role":"provider","epoch":1},"operations":["provider.snapshot","provider.changes","provider.status","goodbye"],"filter_fields":["kind","app","provider"],"kinds":[{"kind":"browser.window","continuity":"session","display_name":"Browser window"},{"kind":"browser.tab","continuity":"session","display_name":"Browser tab"}]}}
+```
+
+It sends its snapshot, one part, and its status. Neither is answered:
+
+```
+{"jsonrpc":"2.0","method":"provider.snapshot","params":{"part":0,"last":true,"things":[{"local_id":"window-2","details":{"title":"StopBath","kind":"browser.window","application":{"bundle_identifier":"org.mozilla.firefox","display_name":"Firefox"},"focusable":{"state":"focusable"}}},{"local_id":"tab-31","parent_local_id":"window-2","details":{"title":"StopBath / Actions","kind":"browser.tab","application":{"bundle_identifier":"org.mozilla.firefox","display_name":"Firefox"},"focusable":{"state":"focusable"},"metadata":[{"name":"url","value":"https://github.com/example/stopbath/actions","searchable":true}]}}]}}
+{"jsonrpc":"2.0","method":"provider.status","params":{"status":{"state":"healthy"}}}
+```
+
+A consumer says hello. Its welcome lists the kinds the live provider declared:
+
+```
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"role":"consumer","protocol":{"major":0,"minor":1},"client_name":"tfii"}}
+```
+
+```
+{"jsonrpc":"2.0","id":1,"result":{"method":"hello","protocol":{"major":0,"minor":1},"session":{"role":"consumer"},"operations":["things.list","things.search","things.get","things.focus","providers.list","changes.subscribe"],"filter_fields":["kind","app","provider"],"kinds":[{"kind":"browser.window","continuity":"session","display_name":"Browser window"},{"kind":"browser.tab","continuity":"session","display_name":"Browser tab"}]}}
+```
+
+It subscribes, and receives the answer, then the snapshot at sequence 2,
+since the provider's snapshot made two changes:
+
+```
+{"jsonrpc":"2.0","id":2,"method":"changes.subscribe","params":{}}
+```
+
+```
+{"jsonrpc":"2.0","id":2,"result":{"method":"changes.subscribe"}}
+{"jsonrpc":"2.0","method":"changes.event","params":{"sequence":2,"change":{"change":"snapshot","part":0,"last":true,"things":[{"id":"14:browser-bridge/s1/tab-31","provider":"browser-bridge","parent":"14:browser-bridge/s1/window-2","details":{"title":"StopBath / Actions","kind":"browser.tab","application":{"bundle_identifier":"org.mozilla.firefox","display_name":"Firefox"},"focusable":{"state":"focusable"},"metadata":[{"name":"url","value":"https://github.com/example/stopbath/actions","searchable":true}]}},{"id":"14:browser-bridge/s1/window-2","provider":"browser-bridge","details":{"title":"StopBath","kind":"browser.window","application":{"bundle_identifier":"org.mozilla.firefox","display_name":"Firefox"},"focusable":{"state":"focusable"}}}]}}}
+```
+
+It searches, then lists one Thing at a time with a cursor:
+
+```
+{"jsonrpc":"2.0","id":3,"method":"things.search","params":{"query":"actions","limit":5}}
+```
+
+```
+{"jsonrpc":"2.0","id":3,"result":{"method":"things.search","results":[{"thing":{"id":"14:browser-bridge/s1/tab-31","provider":"browser-bridge","parent":"14:browser-bridge/s1/window-2","details":{"title":"StopBath / Actions","kind":"browser.tab","application":{"bundle_identifier":"org.mozilla.firefox","display_name":"Firefox"},"focusable":{"state":"focusable"},"metadata":[{"name":"url","value":"https://github.com/example/stopbath/actions","searchable":true}]}},"context":"Firefox · StopBath · Browser tab"}]}}
+```
+
+```
+{"jsonrpc":"2.0","id":4,"method":"things.list","params":{"limit":1}}
+```
+
+```
+{"jsonrpc":"2.0","id":4,"result":{"method":"things.list","things":[{"id":"14:browser-bridge/s1/tab-31","provider":"browser-bridge","parent":"14:browser-bridge/s1/window-2","details":{"title":"StopBath / Actions","kind":"browser.tab","application":{"bundle_identifier":"org.mozilla.firefox","display_name":"Firefox"},"focusable":{"state":"focusable"},"metadata":[{"name":"url","value":"https://github.com/example/stopbath/actions","searchable":true}]}}],"next_cursor":"1.1"}}
+```
+
+```
+{"jsonrpc":"2.0","id":5,"method":"things.list","params":{"limit":1,"cursor":"1.1"}}
+```
+
+```
+{"jsonrpc":"2.0","id":5,"result":{"method":"things.list","things":[{"id":"14:browser-bridge/s1/window-2","provider":"browser-bridge","details":{"title":"StopBath","kind":"browser.window","application":{"bundle_identifier":"org.mozilla.firefox","display_name":"Firefox"},"focusable":{"state":"focusable"}}}]}}
+```
+
+No `next_cursor` in the last answer: the listing is complete.
+
+The consumer focuses the tab. The daemon asks the provider, which answers, and
+the daemon passes the outcome on:
+
+```
+{"jsonrpc":"2.0","id":6,"method":"things.focus","params":{"id":"14:browser-bridge/s1/tab-31"}}
+```
+
+```
+{"jsonrpc":"2.0","id":1,"method":"provider.focus","params":{"local_id":"tab-31"}}
+```
+
+```
+{"jsonrpc":"2.0","id":1,"result":{"method":"provider.focus","outcome":{"result":"focused"}}}
+```
+
+```
+{"jsonrpc":"2.0","id":6,"result":{"method":"things.focus","outcome":{"result":"focused"}}}
+```
+
+The consumer lists providers. The two enabled window providers have never
+connected, so they are listed by id with no sessions:
+
+```
+{"jsonrpc":"2.0","id":7,"method":"providers.list","params":{}}
+```
+
+```
+{"jsonrpc":"2.0","id":7,"result":{"method":"providers.list","providers":[{"provider_id":"browser-bridge","display_name":"Browser bridge","sessions":[{"instance_label":"Firefox","status":{"state":"healthy"}}]},{"provider_id":"macos-windows","display_name":"macos-windows","sessions":[]},{"provider_id":"win32-windows","display_name":"win32-windows","sessions":[]}]}}
+```
+
+The provider reports the tab closed, and the subscriber sees it removed:
+
+```
+{"jsonrpc":"2.0","method":"provider.changes","params":{"changes":[{"change":"removed","local_id":"tab-31"}]}}
+```
+
+```
+{"jsonrpc":"2.0","method":"changes.event","params":{"sequence":3,"change":{"change":"removed","id":"14:browser-bridge/s1/tab-31"}}}
+```
+
+The provider says goodbye; the daemon closes its connection and removes its
+remaining Thing:
+
+```
+{"jsonrpc":"2.0","method":"goodbye","params":{}}
+```
+
+```
+{"jsonrpc":"2.0","method":"changes.event","params":{"sequence":4,"change":{"change":"removed","id":"14:browser-bridge/s1/window-2"}}}
+```
+
+The tab's id is now not found, and the earlier cursor is no longer current:
+
+```
+{"jsonrpc":"2.0","id":8,"method":"things.get","params":{"id":"14:browser-bridge/s1/tab-31"}}
+```
+
+```
+{"jsonrpc":"2.0","id":8,"error":{"code":-32000,"message":"no live Thing has this id","data":{"reason":"not_found"}}}
+```
+
+```
+{"jsonrpc":"2.0","id":9,"method":"things.list","params":{"limit":1,"cursor":"1.1"}}
+```
+
+```
+{"jsonrpc":"2.0","id":9,"error":{"code":-32602,"message":"the cursor is not a current one this daemon gave; list again from the start"}}
+```
+
+The consumer says goodbye and the daemon closes the connection:
+
+```
+{"jsonrpc":"2.0","method":"goodbye","params":{}}
+```

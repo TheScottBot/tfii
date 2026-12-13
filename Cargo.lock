@@ -1187,6 +1187,14 @@ dependencies = [
 [[package]]
 name = "tfii-browser-native-host"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tfii-client",
+ "tfii-protocol",
+ "tfii-provider-contract",
+ "tokio",
+]
 
 [[package]]
 name = "tfii-cli"

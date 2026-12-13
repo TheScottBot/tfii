@@ -12,6 +12,8 @@
 #   repository        the tree wide repository checks
 #   duplicate-code    jscpd with .jscpd.json
 #   swift-format      swift format lint, strict, on the panel
+#   typescript        the browser extension: tsc, eslint with no warnings,
+#                     its tests, and its build for each browser family
 #   clippy            clippy over the workspace
 #   rust-tests        the workspace's tests
 #   swift-build       the panel
@@ -24,8 +26,9 @@
 #   message-file      one message file, as the commit-msg hook is given it
 #   commit            format, repository, duplicate-code, and swift-format
 #                     where swift is installed
-#   push              commit, then clippy, rust-tests, and on macOS with
-#                     swift, swift-build, swift-tests and swift-release
+#   push              commit, then clippy, rust-tests, typescript, and on
+#                     macOS with swift, swift-build, swift-tests and
+#                     swift-release
 #
 # Every Rust build treats warnings as errors through RUSTFLAGS, as in
 # continuous integration, so all stages share one build, and passes --locked,
@@ -47,6 +50,7 @@ unset CHECKS_GIT_DIR CHECKS_GIT_INDEX_FILE
 checks_binary="${CARGO_TARGET_DIR:-target}/debug/tfii-repository-checks"
 history_baseline_file=.githooks/history-baseline
 panel_directory=products/tfii-panel
+extension_directory=products/browser-bridge/extension
 
 say() {
     printf 'checks: %s\n' "$*"
@@ -106,6 +110,22 @@ check_stage() {
             fi
             say "duplicate-code: jscpd"
             "$duplicate_code_detector" .
+            ;;
+        typescript)
+            require node "install Node.js, then run pnpm install"
+            node_tools="$PWD/node_modules/.bin"
+            if [ ! -x "$node_tools/tsc" ] || [ ! -x "$node_tools/eslint" ]; then
+                fail "tsc and eslint are not in $node_tools: run pnpm install"
+            fi
+            say "typescript: the browser extension"
+            # A fresh build, so no compiled file left from a removed source is
+            # tested or packaged.
+            (cd "$extension_directory" &&
+                rm -rf build &&
+                "$node_tools/tsc" -p tsconfig.json &&
+                "$node_tools/eslint" --max-warnings 0 . &&
+                node --test 'build/compiled/tests/**/*.test.js' &&
+                node scripts/build-extension.mjs)
             ;;
         swift-format)
             require swift "install Xcode or a Swift toolchain"
@@ -201,6 +221,7 @@ check_stage() {
             check_stage commit
             check_stage clippy
             check_stage rust-tests
+            check_stage typescript
             if [ "$(uname -s)" = Darwin ] && swift_is_installed; then
                 check_stage swift-build
                 check_stage swift-tests

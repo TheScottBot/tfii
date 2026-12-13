@@ -27,6 +27,13 @@ jobs:
         with:
           # Full history, so every commit after the history baseline is there.
           fetch-depth: 0
+      # The generated file checks run the TypeScript generators on Node.js.
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - run: sh .githooks/checks.sh repository
       # Commit message rules over every commit after .githooks/history-baseline.
       # A pull request is checked up to its own head, not the merge commit the
@@ -48,6 +55,21 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: sh .githooks/checks.sh duplicate-code
+        shell: bash
+
+  # The browser extension (WE8): strict tsc, eslint with warnings as errors,
+  # its tests against a fake browser, and its build for each browser family.
+  typescript:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: sh .githooks/checks.sh typescript
         shell: bash
 
   rust:

@@ -2,6 +2,7 @@
 # (datum Part 3).
 /target/
 node_modules/
+products/browser-bridge/extension/build/
 .build/
 .DS_Store
 /.idea/

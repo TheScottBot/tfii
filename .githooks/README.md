@@ -12,14 +12,15 @@ From the repository root, once per clone:
 git config core.hooksPath .githooks
 ```
 
-The hooks need `cargo`, and Node.js with `pnpm install` run once for `jscpd`.
+The hooks need `cargo`, and Node.js with `pnpm install` run once for `jscpd`,
+the generated TypeScript checks and the browser extension's checks.
 Where `swift` is installed they also check the panel. A missing tool is named
 before any check starts.
 
 ## The checks, listed once
 
 `checks.sh` lists every check as a named stage: `format`, `repository`,
-`duplicate-code`, `swift-format`, `clippy`, `rust-tests`, `swift-build`,
+`duplicate-code`, `swift-format`, `typescript`, `clippy`, `rust-tests`, `swift-build`,
 `swift-tests`, `commit-messages` and `message-file`, with the groups `commit`
 and `push`. The hooks run its stages, and each continuous integration step runs
 one stage with `sh .githooks/checks.sh`, so a check is added or changed in one
@@ -31,7 +32,7 @@ place. Every Rust build treats warnings as errors.
 |---|---|---|
 | `pre-commit` | the index, through `git checkout-index` | `commit`: `cargo fmt --all --check`, the repository checks `all`, `jscpd`, and `swift format lint --strict` on the panel where `swift` is installed |
 | `commit-msg` | the index, to build the checks | `message-file` on the message git is about to record |
-| `pre-push` | the pushed tip, read into a temporary index | trunk rules, then `commit-messages` over the commits the remote lacks, then `push`: the `commit` stages, strict clippy, `cargo test --workspace`, and on macOS `swift build` and `swift test` for the panel |
+| `pre-push` | the pushed tip, read into a temporary index | trunk rules, then `commit-messages` over the commits the remote lacks, then `push`: the `commit` stages, strict clippy, `cargo test --workspace`, the browser extension's `typescript` stage, and on macOS `swift build` and `swift test` for the panel |
 
 ### What the copy guarantees, and what it does not
 
@@ -43,8 +44,8 @@ included. No hook changes a file in the repository.
 The files checked are the staged or pushed files and nothing else, so
 unfinished files others have left in this checkout cannot pass or fail a
 commit. Other things still come from outside the copy: the hook scripts and
-`hook-library.sh` run from the working tree, `jscpd` from the working tree's
-`node_modules`, and the toolchains and git configuration from the machine.
+`hook-library.sh` run from the working tree, `jscpd` and every other Node.js
+package from the working tree's `node_modules`, linked into the copy, and the toolchains and git configuration from the machine.
 Hooks can also be skipped with `git commit --no-verify`, which is why
 `pre-push` and continuous integration check the commits again.
 

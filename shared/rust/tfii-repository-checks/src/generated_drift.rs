@@ -23,7 +23,43 @@ pub const GENERATED_FILES: &[GeneratedFile] = &[
         committed_path: "products/tfii-panel/Sources/TfiiProtocol/Generated.swift",
         generator_command: &["cargo", "run", "--quiet", "--package", "tfii-swift-codegen"],
     },
+    // The browser extension's types, validators and bridge values; their
+    // generator runs on Node.js with the packages pnpm installs.
+    GeneratedFile {
+        committed_path: "products/browser-bridge/extension/src/generated/protocol.ts",
+        generator_command: &[
+            "node",
+            "products/browser-bridge/extension/scripts/generate.mjs",
+            "protocol-types",
+        ],
+    },
+    GeneratedFile {
+        committed_path: "products/browser-bridge/extension/src/generated/protocol-validators.ts",
+        generator_command: &[
+            "node",
+            "products/browser-bridge/extension/scripts/generate.mjs",
+            "protocol-validators",
+        ],
+    },
+    GeneratedFile {
+        committed_path: "products/browser-bridge/extension/src/generated/bridge-values.ts",
+        generator_command: &[
+            "node",
+            "products/browser-bridge/extension/scripts/generate.mjs",
+            "bridge-values",
+        ],
+    },
 ];
+
+/// What to report when a generator does not succeed: its path, and what it
+/// wrote to standard error, which says why.
+#[must_use]
+pub fn generator_failure(committed_path: &str, standard_error: &[u8]) -> String {
+    format!(
+        "the generator for {committed_path} failed: {}",
+        String::from_utf8_lossy(standard_error).trim_end()
+    )
+}
 
 #[must_use]
 pub fn compare(committed_path: &str, committed: &str, regenerated: &str) -> Option<Violation> {
@@ -95,7 +131,7 @@ pub fn check_duplicate_code_exclusions(
 mod tests {
     use serde_json::json;
 
-    use super::{check_duplicate_code_exclusions, compare};
+    use super::{check_duplicate_code_exclusions, compare, generator_failure};
 
     #[test]
     fn a_generated_file_the_duplicate_detector_still_scans_is_reported() {
@@ -130,6 +166,16 @@ mod tests {
             regenerated,
         );
         assert_eq!(found.map(|violation| violation.line_number), Some(3));
+    }
+
+    #[test]
+    fn a_failed_generator_is_reported_with_what_it_said() {
+        let reported = generator_failure(
+            "products/x/generated.ts",
+            b"Error: Cannot find package 'ajv'\n",
+        );
+        assert!(reported.contains("products/x/generated.ts"), "{reported}");
+        assert!(reported.contains("Cannot find package 'ajv'"), "{reported}");
     }
 
     #[test]

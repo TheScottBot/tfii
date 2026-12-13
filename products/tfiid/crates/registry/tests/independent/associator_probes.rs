@@ -232,6 +232,33 @@ fn disagreeing_process_ids_rule_out_an_otherwise_full_match() {
     );
 }
 
+/// Pinned on purpose (browser bridge, DB6): a process id one side carries
+/// and the other does not neither helps nor hinders, so a browser bridge
+/// window, which carries the browser's process id and its bounds and nothing
+/// else, links to a window from a provider that sends equal bounds and no
+/// process id. The bridge's trust in its bounds depends on every window
+/// provider sending a process id; change this only together with DB6.
+#[test]
+fn a_bridge_window_links_to_a_window_with_equal_bounds_and_no_process_id() {
+    let bridge_window = |local_id: &str| {
+        let mut thing = browser_window(local_id, 0);
+        let anchors = thing.details.anchors.get_or_insert_with(Anchors::default);
+        anchors.window_title = None;
+        anchors.process_id = Some(BoundedInteger::new(500).expect("fits"));
+        thing
+    };
+    let state = setup(
+        vec![native("41", 0)],
+        vec![bridge_window("w1"), tab("t1", "w1")],
+    );
+    assert_eq!(
+        state.registry.associations().len(),
+        1,
+        "{:?}",
+        state.registry.associations()
+    );
+}
+
 #[test]
 fn a_one_sided_window_number_neither_helps_nor_hinders() {
     let with_number = |mut thing: ProvidedThing| {

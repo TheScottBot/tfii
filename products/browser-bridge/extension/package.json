@@ -1,0 +1,6 @@
+{
+  "name": "tfii-browser-bridge-extension",
+  "private": true,
+  "description": "The tfii browser bridge extension; built with the tools in the repository root package.json.",
+  "type": "module"
+}

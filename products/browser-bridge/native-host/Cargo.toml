@@ -8,9 +8,27 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-[lints]
-workspace = true
+# The relay, the caller check and the manifests are a library, so their tests
+# reach them without a browser; the executable only wires standard input and
+# output to the daemon's socket (section 10, WE8).
+[lib]
+name = "tfii_browser_native_host"
+path = "src/lib.rs"
 
 [[bin]]
 name = "tfii-browser-native-host"
 path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tfii-client = { path = "../../../shared/rust/tfii-client" }
+tfii-protocol = { path = "../../../shared/rust/tfii-protocol" }
+# Standard input and output carry the browser's native messages.
+tokio = { workspace = true, features = ["io-std"] }
+
+[dev-dependencies]
+tfii-provider-contract = { path = "../../../shared/rust/tfii-provider-contract" }
+
+[lints]
+workspace = true

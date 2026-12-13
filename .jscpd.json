@@ -11,7 +11,10 @@
     "**/.build/**",
     "**/node_modules/**",
     "shared/rust/tfii-protocol/src/generated.rs",
-    "products/tfii-panel/Sources/TfiiProtocol/Generated.swift"
+    "products/tfii-panel/Sources/TfiiProtocol/Generated.swift",
+    "products/browser-bridge/extension/src/generated/protocol.ts",
+    "products/browser-bridge/extension/src/generated/protocol-validators.ts",
+    "products/browser-bridge/extension/src/generated/bridge-values.ts"
   ],
   "minTokens": 50,
   "exitCode": 1,

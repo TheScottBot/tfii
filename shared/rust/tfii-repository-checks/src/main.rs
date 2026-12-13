@@ -267,9 +267,26 @@ fn run_named_check(check_name: &str, repository_root: &Path) -> Result<Vec<Viola
                 repository_rules::UNSAFE_ALLOWED_PATH_PREFIXES,
             )
         }),
-        "naming" => check_each_rust_file(repository_root, |relative_path, contents| {
-            naming::check_rust_source(relative_path, contents, repository_rules::FORBIDDEN_NAMES)
-        }),
+        "naming" => {
+            let mut violations =
+                check_each_rust_file(repository_root, |relative_path, contents| {
+                    naming::check_rust_source(
+                        relative_path,
+                        contents,
+                        repository_rules::FORBIDDEN_NAMES,
+                    )
+                })?;
+            let eslint_path = repository_rules::ESLINT_CONFIGURATION_WITH_FORBIDDEN_NAMES;
+            let eslint_configuration =
+                std::fs::read_to_string(repository_root.join(eslint_path))
+                    .map_err(|read_error| format!("{eslint_path}: {read_error}"))?;
+            violations.extend(naming::check_eslint_name_list(
+                eslint_path,
+                &eslint_configuration,
+                repository_rules::FORBIDDEN_NAMES,
+            ));
+            Ok(violations)
+        }
         "duplicate-files" => {
             let files = content_files(repository_root)?
                 .into_iter()
@@ -376,9 +393,9 @@ fn check_generated_files(repository_root: &Path) -> Result<Vec<Violation>, Strin
             .output()
             .map_err(|launch_error| format!("could not run {program}: {launch_error}"))?;
         if !generator_output.status.success() {
-            return Err(format!(
-                "the generator for {} failed",
-                generated.committed_path
+            return Err(generated_drift::generator_failure(
+                generated.committed_path,
+                &generator_output.stderr,
             ));
         }
         let committed = std::fs::read_to_string(repository_root.join(generated.committed_path))

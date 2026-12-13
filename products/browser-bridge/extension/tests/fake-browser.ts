@@ -1,0 +1,384 @@
+// A fake browser for the extension's tests (WE8: extension logic is tested
+// against a fake browser API). It keeps windows and tabs, fires the events a
+// real browser fires when a test opens, retitles, moves or closes them, and
+// hands out fake native ports a test speaks to as the native host would.
+
+import type {
+  BrowserApi,
+  BrowserEvent,
+  BrowserTab,
+  BrowserWindow,
+  NativePort,
+  TabActiveInfo,
+  TabAttachInfo,
+  TabMoveInfo,
+  TabRemoveInfo,
+} from "../src/browser-api.js";
+import type { BridgeEnvironment, Scheduler } from "../src/browser-bridge.js";
+import { defaultBridgeSettings, type BridgeSettings } from "../src/bridge-settings.js";
+
+class FakeEvent<Arguments extends unknown[]> implements BrowserEvent<(...values: Arguments) => void> {
+  private readonly listeners: ((...values: Arguments) => void)[] = [];
+
+  addListener(listener: (...values: Arguments) => void): void {
+    this.listeners.push(listener);
+  }
+
+  fire(...values: Arguments): void {
+    for (const listener of this.listeners) {
+      listener(...values);
+    }
+  }
+}
+
+/** A native port; the test plays the native host on its far side. */
+export class FakePort implements NativePort {
+  readonly posted: unknown[] = [];
+  disconnected = false;
+  readonly onMessage = new FakeEvent<[unknown]>();
+  readonly onDisconnect = new FakeEvent<[]>();
+
+  postMessage(message: unknown): void {
+    // The browser serialises each message, so a later change to the object
+    // cannot alter what was sent.
+    this.posted.push(JSON.parse(JSON.stringify(message)));
+  }
+
+  disconnect(): void {
+    this.disconnected = true;
+  }
+
+  hostSends(message: unknown): void {
+    this.onMessage.fire(message);
+  }
+
+  hostCloses(): void {
+    this.onDisconnect.fire();
+  }
+}
+
+interface FakeWindowState {
+  readonly id: number;
+  readonly incognito: boolean;
+  readonly bounds: { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
+}
+
+interface FakeTabState {
+  readonly id: number;
+  windowId: number;
+  title: string;
+  url: string;
+  active: boolean;
+  readonly incognito: boolean;
+}
+
+export type BrowserFamilyUnderTest = "firefox" | "chrome" | "edge";
+
+/** What a focus call does in the fake. */
+export type FocusCallBehaviour = "succeeds" | "never-settles" | "fails" | "settles-when-released";
+
+export class FakeBrowser implements BrowserApi {
+  readonly ports: FakePort[] = [];
+  readonly connectedHostNames: string[] = [];
+  readonly tabActivations: number[] = [];
+  readonly windowFocuses: number[] = [];
+  focusCallBehaviour: FocusCallBehaviour = "succeeds";
+  private readonly windowStates = new Map<number, FakeWindowState>();
+  private readonly tabStates = new Map<number, FakeTabState>();
+  private nextId = 1;
+
+  readonly tabs = {
+    onCreated: new FakeEvent<[BrowserTab]>(),
+    onUpdated: new FakeEvent<[number, object, BrowserTab]>(),
+    onMoved: new FakeEvent<[number, TabMoveInfo]>(),
+    onAttached: new FakeEvent<[number, TabAttachInfo]>(),
+    onActivated: new FakeEvent<[TabActiveInfo]>(),
+    onRemoved: new FakeEvent<[number, TabRemoveInfo]>(),
+    onReplaced: new FakeEvent<[number, number]>(),
+    get: (tabId: number): Promise<BrowserTab> => {
+      const tab = this.tabStates.get(tabId);
+      return tab === undefined ? Promise.reject(new Error("no such tab")) : Promise.resolve(this.describeTab(tab));
+    },
+    update: (tabId: number, properties: { readonly active: true }): Promise<unknown> => {
+      this.tabActivations.push(tabId);
+      return this.focusCall(properties);
+    },
+  };
+
+  readonly windows = {
+    onCreated: new FakeEvent<[BrowserWindow]>(),
+    onRemoved: new FakeEvent<[number]>(),
+    getAll: (): Promise<BrowserWindow[]> => {
+      const windows = [...this.windowStates.values()].map((window) => ({
+        ...this.describeWindow(window),
+        tabs: this.tabsOf(window.id).map((tab) => this.describeTab(tab)),
+      }));
+      return Promise.resolve(windows);
+    },
+    update: (windowId: number, properties: { readonly focused: true }): Promise<unknown> => {
+      this.windowFocuses.push(windowId);
+      return this.focusCall(properties);
+    },
+  };
+
+  readonly runtime: BrowserApi["runtime"];
+
+  constructor(
+    readonly family: BrowserFamilyUnderTest,
+    readonly operatingSystem: "mac" | "win",
+  ) {
+    const common = {
+      connectNative: (application: string): NativePort => {
+        this.connectedHostNames.push(application);
+        const port = new FakePort();
+        this.ports.push(port);
+        return port;
+      },
+      getPlatformInfo: () => Promise.resolve({ os: this.operatingSystem }),
+    };
+    this.runtime =
+      family === "firefox" ? { ...common, getBrowserInfo: () => Promise.resolve({ name: "Firefox" }) } : common;
+  }
+
+  /** The brands a Chromium browser reports in its user agent data. */
+  userAgentBrands(): readonly string[] {
+    switch (this.family) {
+      case "chrome":
+        return ["Chromium", "Google Chrome", "Not=A?Brand"];
+      case "edge":
+        return ["Chromium", "Microsoft Edge", "Not=A?Brand"];
+      case "firefox":
+        return [];
+    }
+  }
+
+  private readonly heldFocusCalls: (() => void)[] = [];
+
+  /** Lets every focus call held by `settles-when-released` succeed now. */
+  releaseFocusCalls(): void {
+    for (const release of this.heldFocusCalls.splice(0)) {
+      release();
+    }
+  }
+
+  private focusCall(properties: object): Promise<unknown> {
+    switch (this.focusCallBehaviour) {
+      case "settles-when-released":
+        return new Promise((resolve) => {
+          this.heldFocusCalls.push(() => {
+            resolve(properties);
+          });
+        });
+      case "succeeds":
+        return Promise.resolve(properties);
+      case "never-settles":
+        return new Promise(() => undefined);
+      case "fails":
+        return Promise.reject(new Error("refused"));
+    }
+  }
+
+  private takeId(): number {
+    const id = this.nextId;
+    this.nextId += 1;
+    return id;
+  }
+
+  private tabsOf(windowId: number): FakeTabState[] {
+    return [...this.tabStates.values()].filter((tab) => tab.windowId === windowId);
+  }
+
+  private describeWindow(window: FakeWindowState): BrowserWindow {
+    return { id: window.id, incognito: window.incognito, ...window.bounds };
+  }
+
+  private describeTab(tab: FakeTabState): BrowserTab {
+    return { ...tab };
+  }
+
+  /** Opens a window, firing the event unless the browser has not started the extension yet. */
+  openWindow(options: { readonly incognito?: boolean; readonly quietly?: boolean } = {}): number {
+    const window: FakeWindowState = {
+      id: this.takeId(),
+      incognito: options.incognito ?? false,
+      bounds: { left: 40, top: 30, width: 1200, height: 800 },
+    };
+    this.windowStates.set(window.id, window);
+    if (options.quietly !== true) {
+      this.windows.onCreated.fire(this.describeWindow(window));
+    }
+    return window.id;
+  }
+
+  openTab(
+    windowId: number,
+    title: string,
+    url: string,
+    options: { readonly active?: boolean; readonly quietly?: boolean; readonly incognito?: boolean } = {},
+  ): number {
+    const window = this.windowStates.get(windowId);
+    if (window === undefined) {
+      throw new Error(`no window ${String(windowId)}`);
+    }
+    const tab: FakeTabState = {
+      id: this.takeId(),
+      windowId,
+      title,
+      url,
+      active: options.active ?? false,
+      incognito: options.incognito ?? window.incognito,
+    };
+    if (tab.active) {
+      for (const sibling of this.tabsOf(windowId)) {
+        sibling.active = false;
+      }
+    }
+    this.tabStates.set(tab.id, tab);
+    if (options.quietly !== true) {
+      this.tabs.onCreated.fire(this.describeTab(tab));
+    }
+    return tab.id;
+  }
+
+  private existingTab(tabId: number): FakeTabState {
+    const tab = this.tabStates.get(tabId);
+    if (tab === undefined) {
+      throw new Error(`no tab ${String(tabId)}`);
+    }
+    return tab;
+  }
+
+  retitleTab(tabId: number, title: string): void {
+    const tab = this.existingTab(tabId);
+    tab.title = title;
+    this.tabs.onUpdated.fire(tabId, { title }, this.describeTab(tab));
+  }
+
+  navigateTab(tabId: number, url: string): void {
+    const tab = this.existingTab(tabId);
+    tab.url = url;
+    this.tabs.onUpdated.fire(tabId, { url }, this.describeTab(tab));
+  }
+
+  activateTab(tabId: number): void {
+    const tab = this.existingTab(tabId);
+    for (const sibling of this.tabsOf(tab.windowId)) {
+      sibling.active = false;
+    }
+    tab.active = true;
+    this.tabs.onActivated.fire({ tabId, windowId: tab.windowId });
+  }
+
+  moveTabWithinItsWindow(tabId: number): void {
+    const tab = this.existingTab(tabId);
+    this.tabs.onMoved.fire(tabId, { windowId: tab.windowId, fromIndex: 0, toIndex: 1 });
+  }
+
+  moveTabToWindow(tabId: number, newWindowId: number): void {
+    const tab = this.existingTab(tabId);
+    tab.windowId = newWindowId;
+    tab.active = false;
+    this.tabs.onAttached.fire(tabId, { newWindowId, newPosition: 0 });
+  }
+
+  closeTab(tabId: number): void {
+    const tab = this.existingTab(tabId);
+    this.tabStates.delete(tabId);
+    this.tabs.onRemoved.fire(tabId, { windowId: tab.windowId, isWindowClosing: false });
+  }
+
+  /** Closes a tab without its event, as when an event is lost. */
+  closeTabSilently(tabId: number): void {
+    this.existingTab(tabId);
+    this.tabStates.delete(tabId);
+  }
+
+  closeWindow(windowId: number): void {
+    for (const tab of this.tabsOf(windowId)) {
+      this.tabStates.delete(tab.id);
+      this.tabs.onRemoved.fire(tab.id, { windowId, isWindowClosing: true });
+    }
+    this.windowStates.delete(windowId);
+    this.windows.onRemoved.fire(windowId);
+  }
+}
+
+interface ScheduledCallback {
+  readonly dueAt: number;
+  readonly order: number;
+  readonly callback: () => void;
+}
+
+/** A clock the test moves by hand, so no test waits in real time. */
+export class ManualScheduler implements Scheduler {
+  private now = 0;
+  private order = 0;
+  private readonly waiting = new Map<number, ScheduledCallback>();
+
+  schedule(callback: () => void, milliseconds: number): unknown {
+    this.order += 1;
+    this.waiting.set(this.order, { dueAt: this.now + milliseconds, order: this.order, callback });
+    return this.order;
+  }
+
+  cancel(timer: unknown): void {
+    if (typeof timer === "number") {
+      this.waiting.delete(timer);
+    }
+  }
+
+  /** Moves the clock on, running each callback that falls due, in order. */
+  async advance(milliseconds: number): Promise<void> {
+    const until = this.now + milliseconds;
+    for (;;) {
+      const due = [...this.waiting.values()]
+        .filter((scheduled) => scheduled.dueAt <= until)
+        .sort((first, second) => first.dueAt - second.dueAt || first.order - second.order)[0];
+      if (due === undefined) {
+        break;
+      }
+      this.waiting.delete(due.order);
+      this.now = due.dueAt;
+      due.callback();
+      await settled();
+    }
+    this.now = until;
+  }
+
+  pendingCount(): number {
+    return this.waiting.size;
+  }
+}
+
+/** Lets every promise already resolved run its continuations. */
+export function settled(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+/** What the bridge logged, so a test can see a failure was reported. */
+export class RecordingLog {
+  readonly lines: unknown[][] = [];
+
+  error(...values: unknown[]): void {
+    this.lines.push(["error", ...values]);
+  }
+
+  warn(...values: unknown[]): void {
+    this.lines.push(["warn", ...values]);
+  }
+
+  info(...values: unknown[]): void {
+    this.lines.push(["info", ...values]);
+  }
+}
+
+export function environmentFor(
+  browser: FakeBrowser,
+  scheduler: ManualScheduler,
+  log: RecordingLog,
+  settings: BridgeSettings = defaultBridgeSettings,
+): BridgeEnvironment {
+  return { api: browser, scheduler, log, settings, userAgentBrands: browser.userAgentBrands() };
+}

@@ -38,11 +38,18 @@ pub const VENDORED_PATHS: &[&str] = &[
 /// yet; an entry needs its reason in `IMPLEMENTATION_DEVIATIONS.md`.
 pub const DUPLICATE_FILE_NAME_EXEMPTIONS: &[&str] = &[];
 
-/// Names datum 0.5 forbids.
+/// Names datum 0.5 forbids. The browser extension's eslint configuration
+/// repeats this list, since eslint cannot read it, and the naming check
+/// reports any difference.
 pub const FORBIDDEN_NAMES: &[&str] = &[
     "mgr", "svc", "util", "helper", "data", "item", "tmp", "buf", "msg", "cb", "handle", "process",
     "run", "execute", "ctx",
 ];
+
+/// The eslint configuration whose `forbiddenNames` list must equal
+/// `FORBIDDEN_NAMES`.
+pub const ESLINT_CONFIGURATION_WITH_FORBIDDEN_NAMES: &str =
+    "products/browser-bridge/extension/eslint.config.mjs";
 
 /// United States spellings and their United Kingdom forms (datum 0.8). Words
 /// whose United Kingdom form depends on use, such as license and program, are

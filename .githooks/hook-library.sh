@@ -170,9 +170,16 @@ copy_commit() {
     GIT_INDEX_FILE="$copy_index_file" git checkout-index --all --prefix="$tree_directory/"
 }
 
-# Runs stages of the copy's checks.sh inside the copy. Input comes from
+# Runs stages of the copy's checks.sh inside the copy, with the working
+# tree's node_modules linked in. Input comes from
 # nowhere, so no check can swallow what git writes to a hook.
 checks_in_copy() {
+    # The copy has no node_modules, and the generated file checks and the
+    # extension's checks load packages by walking up from the tree, so the
+    # working tree's installed packages are linked in, read only in use.
+    if [ -d "$repository_root/node_modules" ] && [ ! -e "$tree_directory/node_modules" ]; then
+        ln -s "$repository_root/node_modules" "$tree_directory/node_modules"
+    fi
     if ! (cd "$tree_directory" &&
         CHECKS_GIT_DIR="$git_directory" CHECKS_GIT_INDEX_FILE="$copy_index_file" \
             sh .githooks/checks.sh "$@" </dev/null); then

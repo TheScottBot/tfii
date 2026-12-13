@@ -1,3 +1,189 @@
-//! The tfii browser bridge's native messaging host. Empty until WE8.
+//! The browser bridge's native messaging host. A browser starts it when the
+//! extension connects, passing the caller's identity as arguments, and stops
+//! it by closing standard input (section 15: its lifecycle belongs to the
+//! browser). It checks the caller, connects to the daemon and relays until
+//! either side ends.
+//!
+//! Run by hand, `register` writes the manifests that let each supported
+//! browser present on this machine start it, and `unregister` removes them;
+//! no browser passes either word, since a browser's first argument is an
+//! origin or an absolute path.
 
-fn main() {}
+use std::ffi::OsString;
+use std::process::ExitCode;
+
+use tfii_browser_native_host::bridge_values::BridgeValues;
+use tfii_browser_native_host::caller::identify_caller;
+use tfii_browser_native_host::observability::{
+    daemon_unreachable_line, ended_line, start_refused_line, started_line,
+};
+use tfii_browser_native_host::registration::{
+    ManifestPlacement, RegistrationError, register, unregister,
+};
+use tfii_browser_native_host::relay::{RelaySettings, relay};
+use tfii_client::DaemonEndpoint;
+
+const REGISTER_COMMAND: &str = "register";
+const UNREGISTER_COMMAND: &str = "unregister";
+
+fn main() -> ExitCode {
+    let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let values = match BridgeValues::built_in() {
+        Ok(values) => values,
+        Err(values_error) => {
+            eprintln!("{}", start_refused_line(values_error.category()));
+            return ExitCode::FAILURE;
+        }
+    };
+    match arguments.first().and_then(|first| first.to_str()) {
+        Some(REGISTER_COMMAND) if arguments.len() == 1 => register_manifests(&values),
+        Some(UNREGISTER_COMMAND) if arguments.len() == 1 => unregister_manifests(&values),
+        _ => serve_browser(&arguments, &values),
+    }
+}
+
+fn serve_browser(arguments: &[OsString], values: &BridgeValues) -> ExitCode {
+    let family = match identify_caller(arguments, values) {
+        Ok(family) => family,
+        Err(refusal) => {
+            eprintln!("{}", start_refused_line(refusal.category()));
+            return ExitCode::FAILURE;
+        }
+    };
+    let browser_process_id = browser_process_id();
+    eprintln!("{}", started_line(family, browser_process_id.is_some()));
+    // On Windows this fails until the named pipe of WD15 is built.
+    let Ok(endpoint) = DaemonEndpoint::for_current_user() else {
+        eprintln!("{}", daemon_unreachable_line("endpoint_unknown"));
+        return ExitCode::FAILURE;
+    };
+    let settings = RelaySettings {
+        provider_id: values.provider_id.clone(),
+        window_kind: values.window_kind.clone(),
+        tab_kind: values.tab_kind.clone(),
+        maximum_native_message_bytes: values.maximum_native_message_bytes,
+        browser_process_id,
+        welcome_deadline: std::time::Duration::from_millis(values.welcome_deadline_milliseconds),
+    };
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()
+    else {
+        eprintln!("{}", start_refused_line("runtime_unavailable"));
+        return ExitCode::FAILURE;
+    };
+    let outcome = runtime.block_on(async {
+        let daemon = tfii_client::transport::connect(&endpoint).await.ok()?;
+        Some(relay(tokio::io::stdin(), tokio::io::stdout(), daemon, &settings).await)
+    });
+    // Reading standard input blocks a thread that cannot be cancelled, so the
+    // runtime is left to end with the process rather than waited for.
+    runtime.shutdown_background();
+    let Some(relay_end) = outcome else {
+        eprintln!("{}", daemon_unreachable_line("connect_failed"));
+        return ExitCode::FAILURE;
+    };
+    eprintln!(
+        "{}",
+        ended_line(relay_end.category(), relay_end.is_orderly())
+    );
+    if relay_end.is_orderly() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// The browser that started the host is its parent (Plan record, section
+/// 6). A parent of 1 means the browser has already gone and the host was
+/// handed to `launchd`, so no browser is named.
+#[cfg(unix)]
+fn browser_process_id() -> Option<u32> {
+    Some(std::os::unix::process::parent_id()).filter(|parent| *parent > 1)
+}
+
+/// Windows has no safe standard call for a parent's process id; reading it
+/// needs a platform call this product is not allowed to make (section 3's
+/// unsafe allowlist). Until that is decided, windows from Windows browsers
+/// carry no process id, and the associator simply has less to go on.
+#[cfg(not(unix))]
+fn browser_process_id() -> Option<u32> {
+    None
+}
+
+fn register_manifests(values: &BridgeValues) -> ExitCode {
+    let outcome = placements_for_current_user(values).and_then(|placements| {
+        let host_path = std::env::current_exe().map_err(RegistrationError::HostPathUnknown)?;
+        register(&placements, values, &host_path)
+    });
+    report_registration(outcome)
+}
+
+fn unregister_manifests(values: &BridgeValues) -> ExitCode {
+    report_registration(
+        placements_for_current_user(values).and_then(|placements| unregister(&placements)),
+    )
+}
+
+fn report_registration(
+    outcome: Result<
+        Vec<(
+            tfii_browser_native_host::manifests::SupportedBrowser,
+            tfii_browser_native_host::registration::PlacementOutcome,
+        )>,
+        RegistrationError,
+    >,
+) -> ExitCode {
+    match outcome {
+        Ok(outcomes) => {
+            for (browser, placement_outcome) in outcomes {
+                println!("{}: {placement_outcome:?}", browser.name());
+            }
+            ExitCode::SUCCESS
+        }
+        Err(registration_error) => {
+            eprintln!("tfii-browser-native-host: {registration_error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn placements_for_current_user(
+    values: &BridgeValues,
+) -> Result<Vec<ManifestPlacement>, RegistrationError> {
+    let home = std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .ok_or(RegistrationError::UserFolderUnknown)?;
+    Ok(tfii_browser_native_host::registration::macos_placements(
+        std::path::Path::new(&home),
+        values,
+    ))
+}
+
+#[cfg(windows)]
+fn placements_for_current_user(
+    values: &BridgeValues,
+) -> Result<Vec<ManifestPlacement>, RegistrationError> {
+    let folder = |name: &str| {
+        std::env::var_os(name)
+            .filter(|folder| !folder.is_empty())
+            .ok_or(RegistrationError::UserFolderUnknown)
+    };
+    let local = folder("LOCALAPPDATA")?;
+    let roaming = folder("APPDATA")?;
+    Ok(tfii_browser_native_host::registration::windows_placements(
+        std::path::Path::new(&local),
+        std::path::Path::new(&roaming),
+        values,
+    ))
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn placements_for_current_user(
+    values: &BridgeValues,
+) -> Result<Vec<ManifestPlacement>, RegistrationError> {
+    let _ = values;
+    Err(RegistrationError::UnsupportedPlatform)
+}

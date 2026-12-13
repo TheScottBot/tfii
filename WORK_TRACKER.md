@@ -59,6 +59,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | C5 | Author decisions on WD18, WD20 and WD22, taken on the evidence of experiments 15 and 17, whose results the author keeps privately: spec revision 26 | | coordinator | Complete, 13 December 2026 |
 | CI6 | Nightly analysis apart: Miri and the fuzz runs (about fourteen minutes) move from every push to `nightly.yml`, run at 03:00 UTC on the default branch and on demand (author request, 13 December 2026) | | coordinator | Complete, 13 December 2026 |
 | E1 | Windows experiment kit for experiments 15 and 17: read only Windows PowerShell 5.1 scripts in `shared/experiments/windows/`, results redacted and bundled into one zip for magic-wormhole (author request, 13 December 2026) | | dev-E1, test-E1 | Complete, 13 December 2026; reviewed by reading only, its first run on the Windows machine is its real test |
+| CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; the stated limits are asserted on Apple silicon, and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
 | S2 | Spike: a panel drawn into a pixel buffer, as Thyme draws, against S1's numbers | | spike-S2 | Done: both panels kept as an experiment (revision 18) |
 

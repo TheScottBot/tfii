@@ -366,6 +366,31 @@ public struct ChangesEventParams: Sendable, Hashable, Codable {
   }
 }
 
+/// Parameters of a change subscription. A query in the search grammar limits the feed to the
+/// Things it matches; without one the feed carries every Thing. Only the daemon parses it.
+public struct ChangesSubscribeParams: Sendable, Hashable, Codable {
+  public let query: Query?
+
+  public init(query: Query? = nil) {
+    self.query = query
+  }
+
+  private enum CodingKeys: String, CodingKey, CaseIterable {
+    case query = "query"
+  }
+
+  public init(from decoder: any Decoder) throws {
+    try refuseUnknownKeys(in: decoder, allowed: CodingKeys.self)
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.query = try container.decodeIfPresent(Query.self, forKey: .query)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encodeIfPresent(query, forKey: .query)
+  }
+}
+
 /// The name a consumer gives itself, for diagnostics.
 public struct ClientName: Sendable, Hashable, Codable {
   public static let minimumLength = 1
@@ -1933,7 +1958,7 @@ public enum Request: Sendable, Hashable, Codable {
   case thingsGet(id: RequestId, params: ThingsGetParams)
   case thingsFocus(id: RequestId, params: ThingsFocusParams)
   case providersList(id: RequestId, params: EmptyParams)
-  case changesSubscribe(id: RequestId, params: EmptyParams)
+  case changesSubscribe(id: RequestId, params: ChangesSubscribeParams)
   case providerFocus(id: RequestId, params: ProviderFocusParams)
 
   private enum HelloKeys: String, CodingKey, CaseIterable {
@@ -2041,7 +2066,7 @@ public enum Request: Sendable, Hashable, Codable {
       let container = try decoder.container(keyedBy: ChangesSubscribeKeys.self)
       try checkConstant(in: container, key: .jsonrpc, expected: "2.0")
       let id = try container.decode(RequestId.self, forKey: .id)
-      let params = try container.decode(EmptyParams.self, forKey: .params)
+      let params = try container.decode(ChangesSubscribeParams.self, forKey: .params)
       self = .changesSubscribe(id: id, params: params)
     case "provider.focus":
       try refuseUnknownKeys(in: decoder, allowed: ProviderFocusKeys.self)

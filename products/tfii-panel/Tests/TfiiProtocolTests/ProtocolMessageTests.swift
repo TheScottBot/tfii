@@ -126,6 +126,35 @@ final class ProtocolMessageTests: XCTestCase {
       as: .invalidParams)
   }
 
+  func testAChangeSubscriptionCarriesAnOptionalQueryAndNothingElse() throws {
+    let filtered = try decoded(
+      #"{"jsonrpc":"2.0","id":9,"method":"changes.subscribe","params":{"query":"kind:browser.tab"}}"#
+    )
+    guard case .request(.changesSubscribe(_, let params)) = filtered else {
+      return XCTFail("decoded as \(filtered)")
+    }
+    XCTAssertEqual(params.query?.value, "kind:browser.tab")
+    let unfiltered = try decoded(#"{"jsonrpc":"2.0","id":9,"method":"changes.subscribe","params":{}}"#)
+    guard case .request(.changesSubscribe(_, let emptyParams)) = unfiltered else {
+      return XCTFail("decoded as \(unfiltered)")
+    }
+    XCTAssertNil(emptyParams.query)
+    let encoded = try encodeMessageLine(unfiltered)
+    XCTAssertEqual(
+      try parsedJSON(encoded)["params"] as? NSDictionary, NSDictionary(),
+      "an absent query is left out, never written as null")
+    assertRefused(
+      #"{"jsonrpc":"2.0","id":9,"method":"changes.subscribe","params":{"query":"a","extra":1}}"#,
+      as: .invalidParams)
+    assertRefused(
+      #"{"jsonrpc":"2.0","id":9,"method":"changes.subscribe","params":{"query":null}}"#,
+      as: .invalidParams)
+    let pastTheBound = String(repeating: "q", count: 513)
+    assertRefused(
+      #"{"jsonrpc":"2.0","id":9,"method":"changes.subscribe","params":{"query":"\#(pastTheBound)"}}"#,
+      as: .invalidParams)
+  }
+
   func testAnUnknownMethodIsRefusedWithTheRequestId() {
     let found = refusal(of: #"{"jsonrpc":"2.0","id":7,"method":"things.delete","params":{}}"#)
     XCTAssertEqual(found?.failure, .methodNotFound)

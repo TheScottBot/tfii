@@ -434,13 +434,64 @@ connection.
 If the fresh snapshot cannot be made, the connection is closed rather than
 leave a feed with a gap, and counted as above.
 
-**Specified, coming in T20:** a subscription may carry a filter query in the
-search grammar (specification revision 22, section 6). The daemon parses it
-once, refuses an invalid one as search does, and then sends only matching
-Things: the snapshot holds the matches, a Thing that stops matching arrives as
-`removed`, and one that starts matching arrives as `added`. Today the
-schema's `changes.subscribe` takes empty parameters and every subscription
-carries every Thing.
+### A filtered subscription
+
+A subscription may carry a filter query in the search grammar, as
+`{"query": "..."}` in its parameters (specification revision 22, section 6).
+Without one, or with empty parameters, the feed carries every Thing as above.
+A client never parses the query; the daemon parses it once, when the
+subscription is made.
+
+- An invalid query is refused exactly as `things.search` refuses it: `-32000`
+  with the reason `invalid_query` and the same message, counted as
+  `invalid_query`. Nothing follows the refusal.
+- A refused subscription, for any reason, ends any earlier subscription on
+  the connection, so a client never takes the earlier one's changes for the
+  refused one's.
+- The query matches exactly the Things a search for it would return were its
+  limit past every Thing: its terms across title, aliases, searchable
+  metadata, application name and parents' titles, and its filters. A generic
+  window collapsed into a richer one is never a match, as it is never a
+  result.
+- The snapshot holds only the matching Things, in parts as above, every
+  part carrying the subscription's own number, 0 for a new subscription (see
+  the numbering below). A matching Thing's parent is sent only if it matches
+  too.
+- After each provider report, every Thing that matches or that the
+  subscriber holds is compared, not only the Things the report touched, since
+  a Thing matches through its parents' titles: a Thing that starts matching
+  arrives as `added`, one that stops matching or is removed arrives as
+  `removed`, and one that still matches arrives as `changed` when the report
+  changed it. Nothing is sent for a Thing that neither matches nor was held.
+- Order, as in the unfiltered feed: every `added` and `changed` first,
+  ordered by depth in the tree as it now stands, shallowest first, so a
+  parent comes before its child; then every `removed`, ordered by depth in
+  the tree as it stood before, deepest first. Both hold across the Things the
+  report touched and those it did not, and across Things that stop matching
+  and Things the report removed. Between Things of one depth the order is the
+  order the report touched them, then, for Things it did not touch, the order
+  of their ids. A removed Thing's earlier depth is read from the parents the
+  subscriber was last sent, where the registry no longer holds them.
+- A filtered subscription numbers its own events, not the registry's: its
+  snapshot's parts carry 0, and each change it is sent carries the next
+  number, rising by one per change actually sent, as the schema's `Sequence`
+  states. Changes the filter leaves out take no number. A filtered feed's
+  numbers say nothing about the registry's, and a filtered and an unfiltered
+  subscription number the same change differently. Subscribing again,
+  filtered or not, starts afresh: a filtered snapshot again carries 0.
+- Falling behind is as above, the fresh snapshot filtered by the same query,
+  except that its parts carry the number of the last change sent, so a
+  filtered feed's numbers never jump or fall across the gap, and the next
+  change carries the number after it. A filtered subscription that has sent
+  as many changes as `Sequence` holds is ended by closing the connection,
+  counted as `snapshot_too_large`.
+  If the search index cannot be built, so that nothing a query matches can be
+  known, the subscriber is sent a fresh snapshot; if that cannot be made
+  either, the connection is closed, counted as `search_index_refused`.
+
+Each filtered subscriber costs the daemon one match of its query over every
+Thing for each provider report that changes anything, about the cost of one
+search, and holds one Thing id for each Thing it holds.
 
 ## 5. Provider lifecycle
 

@@ -61,7 +61,11 @@ pub enum Command {
     },
     Providers,
     Kinds,
-    Watch,
+    /// Changes as they happen, from a snapshot: of every Thing, or of those
+    /// the filter query matches, which the daemon applies (revision 22).
+    Watch {
+        filter: Option<Query>,
+    },
     Summon,
     Help,
 }
@@ -103,9 +107,6 @@ pub enum UsageError {
         what: &'static str,
         reason: String,
     },
-    /// The protocol's subscription takes no filter, and filtering here would
-    /// mean parsing the query, which only the daemon does.
-    WatchFilterUnsupported,
 }
 
 impl std::fmt::Display for UsageError {
@@ -130,11 +131,6 @@ impl std::fmt::Display for UsageError {
                 )
             }
             Self::OutOfBounds { what, reason } => write!(formatter, "the {what} is {reason}"),
-            Self::WatchFilterUnsupported => write!(
-                formatter,
-                "watch cannot take a filter query yet: the daemon's change feed has no filter, \
-                 and only the daemon parses queries"
-            ),
         }
     }
 }
@@ -187,11 +183,7 @@ pub fn parse_command_line(arguments: &[OsString]) -> Result<Invocation, UsageErr
     }
     let command = match command_name.as_str() {
         LIST_COMMAND => Command::List {
-            filter: if rest.is_empty() {
-                None
-            } else {
-                Some(query_from(&rest)?)
-            },
+            filter: optional_query(&rest)?,
         },
         SEARCH_COMMAND => Command::Search {
             query: required_query(SEARCH_COMMAND, &rest)?,
@@ -202,7 +194,6 @@ pub fn parse_command_line(arguments: &[OsString]) -> Result<Invocation, UsageErr
         FOCUS_COMMAND => Command::FocusById {
             thing_id: thing_id_from(&rest)?,
         },
-        WATCH_COMMAND if !rest.is_empty() => return Err(UsageError::WatchFilterUnsupported),
         PROVIDERS_COMMAND | KINDS_COMMAND | SUMMON_COMMAND | HELP_COMMAND if !rest.is_empty() => {
             return Err(UsageError::UnexpectedArguments {
                 command: command_name,
@@ -210,7 +201,9 @@ pub fn parse_command_line(arguments: &[OsString]) -> Result<Invocation, UsageErr
         }
         PROVIDERS_COMMAND => Command::Providers,
         KINDS_COMMAND => Command::Kinds,
-        WATCH_COMMAND => Command::Watch,
+        WATCH_COMMAND => Command::Watch {
+            filter: optional_query(&rest)?,
+        },
         SUMMON_COMMAND => Command::Summon,
         HELP_COMMAND => Command::Help,
         _ => {
@@ -233,6 +226,14 @@ fn query_from(words: &[String]) -> Result<Query, UsageError> {
         what: "query",
         reason: bound_error.to_string(),
     })
+}
+
+/// The query, if any words were given.
+fn optional_query(words: &[String]) -> Result<Option<Query>, UsageError> {
+    if words.is_empty() {
+        return Ok(None);
+    }
+    query_from(words).map(Some)
 }
 
 fn required_query(command: &'static str, words: &[String]) -> Result<Query, UsageError> {
@@ -276,7 +277,7 @@ pub fn usage_text() -> String {
            {FOCUS_COMMAND} {ONLY_MATCH_FLAG} QUERY  focus the only Thing the query matches\n  \
            {PROVIDERS_COMMAND}                 providers, their live sessions and status\n  \
            {KINDS_COMMAND}                     registered kinds\n  \
-           {WATCH_COMMAND}                     changes as they happen, from a snapshot\n  \
+           {WATCH_COMMAND} [QUERY]             changes as they happen, from a snapshot; a query filters them\n  \
            {SUMMON_COMMAND}                    show the search panel through {SUMMON_LINK}\n  \
            {HELP_COMMAND}                      this text\n\
          \n\

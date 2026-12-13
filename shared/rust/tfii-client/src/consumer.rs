@@ -5,11 +5,11 @@ use std::sync::atomic::Ordering;
 
 use tfii_protocol::codec::ProtocolMessage;
 use tfii_protocol::generated::{
-    ChangesEventParams, ClientName, Cursor, EmptyParams, FilterField, FocusOutcome, HelloParams,
-    KindDeclaration, ListLimit, MethodName, Notification, PROTOCOL_VERSION, ProtocolVersion,
-    ProviderSummary, Query, Request, RequestJsonrpc, ResultBody, SearchLimit, SearchResult,
-    SessionGrant, Thing, ThingId, ThingsFocusParams, ThingsGetParams, ThingsListParams,
-    ThingsSearchParams,
+    ChangesEventParams, ChangesSubscribeParams, ClientName, Cursor, EmptyParams, FilterField,
+    FocusOutcome, HelloParams, KindDeclaration, ListLimit, MethodName, Notification,
+    PROTOCOL_VERSION, ProtocolVersion, ProviderSummary, Query, Request, RequestJsonrpc, ResultBody,
+    SearchLimit, SearchResult, SessionGrant, Thing, ThingId, ThingsFocusParams, ThingsGetParams,
+    ThingsListParams, ThingsSearchParams,
 };
 
 use crate::connection::{CallError, ConnectionCounters, ProtocolConnection};
@@ -264,6 +264,23 @@ impl ConsumerClient {
     ///
     /// As [`CallError`].
     pub async fn subscribe(&mut self) -> Result<(), CallError> {
+        self.subscribe_with_filter(None).await
+    }
+
+    /// Subscribes as [`Self::subscribe`] does, to only the Things `filter`
+    /// matches when one is given (section 6, revision 22). The query is sent
+    /// as given and parsed only by the daemon: the snapshot holds the
+    /// matching Things, a Thing that stops matching arrives as removed, and
+    /// one that starts matching arrives as added. The client keeps no
+    /// filter: to subscribe again after a lag, the caller passes the same
+    /// filter again, or the new subscription carries every Thing.
+    ///
+    /// # Errors
+    ///
+    /// As [`CallError`]; a query the daemon's grammar refuses is
+    /// [`CallError::Refused`] with the reason `invalid_query`, as a search
+    /// for it would be.
+    pub async fn subscribe_with_filter(&mut self, filter: Option<Query>) -> Result<(), CallError> {
         // Events of an earlier subscription are older than the snapshot this
         // one starts with: those queued, and those still in flight until the
         // response to this request, are discarded and counted.
@@ -272,7 +289,7 @@ impl ConsumerClient {
             .call(|id| Request::ChangesSubscribe {
                 id,
                 jsonrpc: RequestJsonrpc::X20,
-                params: EmptyParams {},
+                params: ChangesSubscribeParams { query: filter },
             })
             .await;
         match subscribed {

@@ -7,8 +7,10 @@
 //! version and role. Consumers list, search, get, focus, list providers and
 //! subscribe; providers run the lifecycle of section 5 through the registry.
 //! Subscriptions never replay: a subscriber that returns or falls behind gets
-//! a fresh snapshot. A new session of an owned provider after an unexpected
-//! end is counted as a restart, and the daemon starts nothing itself (WD2).
+//! a fresh snapshot. A subscription may carry a filter query, parsed once by
+//! the daemon, and then holds only the Things it matches. A new session of an
+//! owned provider after an unexpected end is counted as a restart, and the
+//! daemon starts nothing itself (WD2).
 //!
 //! No `unsafe` is needed: the peer's credentials come from the runtime's safe
 //! `peer_cred` (Plan record, section 7).
@@ -20,6 +22,7 @@ mod connection;
 mod consumer_session;
 pub mod daemon;
 pub mod events;
+mod filtered_feed;
 pub mod peer;
 mod provider_session;
 mod state;

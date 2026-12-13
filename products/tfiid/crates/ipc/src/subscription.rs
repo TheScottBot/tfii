@@ -9,6 +9,8 @@ use std::sync::{Mutex, PoisonError};
 use tfii_protocol::generated::ChangesEventParams;
 use tokio::sync::Notify;
 
+use crate::filtered_feed::SubscriptionFilter;
+
 /// What a push did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PushOutcome {
@@ -30,12 +32,14 @@ pub enum QueueTake {
     Empty,
 }
 
-/// A subscriber's bounded queue.
+/// A subscriber's bounded queue, and its filter when it subscribed with a
+/// query (section 6, revision 22).
 pub struct SubscriberQueue {
     capacity: usize,
     byte_budget: usize,
     state: Mutex<QueueState>,
     ready: Notify,
+    filter: Option<SubscriptionFilter>,
 }
 
 #[derive(Default)]
@@ -54,7 +58,45 @@ impl SubscriberQueue {
             byte_budget,
             state: Mutex::new(QueueState::default()),
             ready: Notify::new(),
+            filter: None,
         }
+    }
+
+    /// A queue for a subscriber that sees only what its filter matches.
+    #[must_use]
+    pub(crate) fn filtered(
+        capacity: usize,
+        byte_budget: usize,
+        filter: SubscriptionFilter,
+    ) -> Self {
+        Self {
+            filter: Some(filter),
+            ..Self::new(capacity, byte_budget)
+        }
+    }
+
+    pub(crate) fn filter(&self) -> Option<&SubscriptionFilter> {
+        self.filter.as_ref()
+    }
+
+    /// Drops everything queued and marks the subscriber lagging, as a full
+    /// queue does, so it is sent a fresh snapshot: for a filtered subscriber
+    /// whose changes could not be worked out. Reported as a push is.
+    pub fn fall_behind(&self) -> PushOutcome {
+        let mut state = self.state();
+        let outcome = if state.lagging {
+            PushOutcome::DroppedWhileLagging
+        } else {
+            state.events.clear();
+            state.bytes = 0;
+            state.lagging = true;
+            PushOutcome::BecameLagging
+        };
+        drop(state);
+        if outcome == PushOutcome::BecameLagging {
+            self.ready.notify_one();
+        }
+        outcome
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, QueueState> {

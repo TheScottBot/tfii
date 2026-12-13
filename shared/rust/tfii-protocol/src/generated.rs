@@ -142,6 +142,13 @@ pub struct ChangesEventParams {
     pub change: FeedChange,
     pub sequence: crate::bounded::BoundedInteger<0, 9_007_199_254_740_991>,
 }
+#[doc = "Parameters of a change subscription. A query in the search grammar limits the feed to the Things it matches; without one the feed carries every Thing. Only the daemon parses it."]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ChangesSubscribeParams {
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub query: ::std::option::Option<Query>,
+}
 #[doc = "The name a consumer gives itself, for diagnostics."]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
@@ -1616,7 +1623,7 @@ pub enum Request {
     ChangesSubscribe {
         id: crate::bounded::BoundedInteger<0, 9_007_199_254_740_991>,
         jsonrpc: RequestJsonrpc,
-        params: EmptyParams,
+        params: ChangesSubscribeParams,
     },
     #[serde(rename = "provider.focus")]
     ProviderFocus {

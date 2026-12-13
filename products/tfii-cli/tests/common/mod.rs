@@ -48,6 +48,8 @@ pub struct DaemonScript {
     pub kinds: Vec<KindDeclaration>,
     /// Sent after the subscription is granted; then the daemon goes away.
     pub events: Vec<ChangesEventParams>,
+    /// The answer to every subscription, in place of granting it.
+    pub subscription_refusal: Option<(RefusalReason, String)>,
 }
 
 /// Every request the scripted daemon received, in order.
@@ -80,6 +82,19 @@ impl RequestRecord {
             .filter_map(|request| match request {
                 Request::ThingsFocus { params, .. } => Some(params.id.to_string()),
                 _ => None,
+            })
+            .collect()
+    }
+
+    /// The parameters of every `changes.subscribe` request, as JSON, so a
+    /// test reads them as any peer would.
+    #[must_use]
+    pub fn subscription_parameters(&self) -> Vec<Value> {
+        self.requests()
+            .into_iter()
+            .filter(|request| matches!(request, Request::ChangesSubscribe { .. }))
+            .map(|request| {
+                serde_json::to_value(&request).expect("a request is JSON")["params"].clone()
             })
             .collect()
     }
@@ -240,7 +255,8 @@ async fn serve_script(
                 .push(client_name.to_string());
         }
         record.push(request.clone());
-        let subscribed = matches!(request, Request::ChangesSubscribe { .. });
+        let subscribed = matches!(request, Request::ChangesSubscribe { .. })
+            && script.subscription_refusal.is_none();
         let reply = reply_to(&script, &request);
         if write_message(&mut writer, &reply).await.is_err() {
             return;
@@ -316,9 +332,10 @@ fn reply_to(script: &DaemonScript, request: &Request) -> ProtocolMessage {
             *id,
             json!({"method": "providers.list", "providers": script.providers}),
         ),
-        Request::ChangesSubscribe { id, .. } => {
-            success(*id, json!({"method": "changes.subscribe"}))
-        }
+        Request::ChangesSubscribe { id, .. } => match &script.subscription_refusal {
+            Some((reason, message)) => refusal_response(*id, *reason, message),
+            None => success(*id, json!({"method": "changes.subscribe"})),
+        },
         Request::ThingsGet { id, .. } | Request::ProviderFocus { id, .. } => refusal_response(
             *id,
             RefusalReason::InternalError,

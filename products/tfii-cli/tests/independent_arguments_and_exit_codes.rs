@@ -192,25 +192,6 @@ async fn a_non_unicode_argument_anywhere_is_the_usage_code_with_no_daemon_contac
     }
 }
 
-/// Pins the refusal made while the subscription could carry no filter.
-/// Specification revision 22 gives the subscription a filter query the
-/// daemon applies; once the schema carries it, this test is invalidated by
-/// that change and is to be raised, not edited (datum 0.4).
-#[tokio::test]
-async fn watch_with_a_filter_is_refused_with_the_usage_code_before_any_daemon_contact() {
-    for arguments in [
-        &["watch", "kind:macos.window"][..],
-        &["watch", ""],
-        &["--json", "watch", END_OF_OPTIONS, "x"],
-    ] {
-        let connector = healthy_daemon();
-        let performed = perform(arguments, &connector).await;
-        assert_eq!(performed.outcome, CommandOutcome::Usage, "{arguments:?}");
-        assert_eq!(*connector.connections.lock().expect("lock"), 0);
-        assert!(performed.diagnostics.contains("watch"), "{performed:?}");
-    }
-}
-
 #[tokio::test]
 async fn every_usage_error_is_code_2_with_nothing_on_standard_output() {
     for arguments in [

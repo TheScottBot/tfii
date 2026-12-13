@@ -176,7 +176,7 @@ async fn perform_with_daemon(
             }
             Ok(CommandOutcome::Success)
         }
-        Command::Watch => watch(client, printer).await,
+        Command::Watch { filter } => watch(client, filter.as_ref(), printer).await,
         Command::Help | Command::Summon => {
             unreachable!("help and summon are performed without the daemon")
         }
@@ -282,20 +282,23 @@ async fn focus_only_match(
     }
 }
 
-/// Streams changes until the daemon goes away. Falling behind the daemon, or
+/// Streams changes until the daemon goes away: to every Thing, or to those
+/// `filter` matches, the query sent with each subscription for the daemon to
+/// apply (section 6, revision 22). Falling behind the daemon, or
 /// a change event line the client could not read, is said once each time
 /// and answered by subscribing again, which starts from a fresh snapshot
 /// rather than a replay (section 6): after either, the picture printed so far
 /// is missing a change (datum 0.15).
 async fn watch(
     client: &mut ConsumerClient,
+    filter: Option<&Query>,
     printer: &mut Printer<'_>,
 ) -> Result<CommandOutcome, Stopped> {
     // Read before subscribing: the snapshot and the first changes may all
     // be read, and an unreadable line among them counted, before the
     // subscription's own response returns.
     let mut unreadable_lines_seen = client.counters().undecodable_lines();
-    client.subscribe().await?;
+    client.subscribe_with_filter(filter.cloned()).await?;
     loop {
         match client.next_event().await {
             Ok(event) => {
@@ -313,7 +316,7 @@ async fn watch(
                     }
                     // Counted once: the subscription below starts afresh.
                     unreadable_lines_seen = client.counters().undecodable_lines();
-                    client.subscribe().await?;
+                    client.subscribe_with_filter(filter.cloned()).await?;
                 }
             }
             Err(SubscriptionError::Lagged) => {
@@ -321,7 +324,7 @@ async fn watch(
                     "fell behind the daemon's changes; subscribing again from a fresh snapshot",
                 );
                 unreadable_lines_seen = client.counters().undecodable_lines();
-                client.subscribe().await?;
+                client.subscribe_with_filter(filter.cloned()).await?;
             }
             Err(SubscriptionError::Ended) => {
                 if client.counters().undecodable_lines() > unreadable_lines_seen {

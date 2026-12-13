@@ -217,12 +217,3 @@ async fn a_search_that_fills_the_schema_limit_says_there_may_be_more() {
     assert_eq!(performed.output.lines().count(), 200);
     assert!(performed.diagnostics.contains("200"), "{performed:?}");
 }
-
-#[tokio::test]
-async fn watch_with_a_filter_query_is_refused_rather_than_ignored() {
-    let (performed, record) =
-        perform_against(&["watch", "kind:macos.window"], DaemonScript::default()).await;
-    assert_eq!(performed.outcome, CommandOutcome::Usage, "{performed:?}");
-    assert_eq!(record.requests().len(), 0, "nothing is sent");
-    assert!(performed.diagnostics.contains("filter"), "{performed:?}");
-}

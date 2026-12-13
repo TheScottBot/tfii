@@ -354,12 +354,50 @@ impl SearchIndex {
         Ok(self.search_parsed(&query, limit, recency))
     }
 
+    /// The Things `query` matches, in no order and with no limit: exactly
+    /// those a search for it would return were its limit past every Thing.
+    /// A filtered subscription holds these (section 6, revision 22). A
+    /// collapsed generic Thing is never one, as it is never a result.
+    #[must_use]
+    pub fn matching_things(&self, query: &ParsedQuery) -> Vec<ThingId> {
+        self.candidates(query, RecencyMode::Off)
+            .into_iter()
+            .map(|candidate| self.entries[candidate.entry_position].thing.id.clone())
+            .collect()
+    }
+
     fn search_parsed(
         &self,
         query: &ParsedQuery,
         limit: usize,
         recency: RecencyMode,
     ) -> Vec<SearchResult> {
+        let mut candidates = self.candidates(query, recency);
+        let order = |first: &Candidate, second: &Candidate| {
+            compare(&self.ranking_key(first), &self.ranking_key(second), recency)
+        };
+        if limit == 0 {
+            return Vec::new();
+        }
+        if candidates.len() > limit {
+            candidates.select_nth_unstable_by(limit - 1, order);
+            candidates.truncate(limit);
+        }
+        candidates.sort_unstable_by(order);
+        candidates
+            .into_iter()
+            .map(|candidate| {
+                let entry = &self.entries[candidate.entry_position];
+                SearchResult {
+                    context: entry.context.clone(),
+                    thing: entry.thing.clone(),
+                }
+            })
+            .collect()
+    }
+
+    /// Every Thing the query matches, unordered, with its ranking facts.
+    fn candidates(&self, query: &ParsedQuery, recency: RecencyMode) -> Vec<Candidate> {
         let filters = FoldedFilters::new(query.filters());
         let entry_count = self.entries.len();
         let mut still_matching: Vec<bool> = self
@@ -398,7 +436,7 @@ impl SearchIndex {
                 }
             }
         }
-        let mut candidates: Vec<Candidate> = still_matching
+        still_matching
             .iter()
             .enumerate()
             .filter(|(_, is_matching)| **is_matching)
@@ -406,27 +444,6 @@ impl SearchIndex {
                 entry_position: position,
                 parent_only_terms: parent_only_terms[position],
                 score: recency_adjusted(scores[position], self.entries[position].recency, recency),
-            })
-            .collect();
-        let order = |first: &Candidate, second: &Candidate| {
-            compare(&self.ranking_key(first), &self.ranking_key(second), recency)
-        };
-        if limit == 0 {
-            return Vec::new();
-        }
-        if candidates.len() > limit {
-            candidates.select_nth_unstable_by(limit - 1, order);
-            candidates.truncate(limit);
-        }
-        candidates.sort_unstable_by(order);
-        candidates
-            .into_iter()
-            .map(|candidate| {
-                let entry = &self.entries[candidate.entry_position];
-                SearchResult {
-                    context: entry.context.clone(),
-                    thing: entry.thing.clone(),
-                }
             })
             .collect()
     }

@@ -1167,7 +1167,7 @@
               "const": "changes.subscribe"
             },
             "params": {
-              "$ref": "#/$defs/EmptyParams"
+              "$ref": "#/$defs/ChangesSubscribeParams"
             }
           }
         },
@@ -1570,6 +1570,17 @@
       "required": [],
       "properties": {},
       "description": "Parameters for a method that takes none."
+    },
+    "ChangesSubscribeParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "query": {
+          "$ref": "#/$defs/Query"
+        }
+      },
+      "description": "Parameters of a change subscription. A query in the search grammar limits the feed to the Things it matches; without one the feed carries every Thing. Only the daemon parses it."
     },
     "ProviderFocusParams": {
       "type": "object",

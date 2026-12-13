@@ -4,7 +4,7 @@
 //! facts, status and focus route, the subscribers, the restart watch and the
 //! counters.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::marker::PhantomData;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{SyncSender, sync_channel};
@@ -22,14 +22,15 @@ use tfiid_registry::{
 
 use crate::thing_accounting::{ThingAccounts, details_fingerprint};
 use tfiid_search::{
-    CollapsedAssociation, IndexInput, IndexRefusal, IndexedThing, KindLabels, RecencyRank,
-    SearchIndex,
+    CollapsedAssociation, IndexInput, IndexRefusal, IndexedThing, KindLabels, ParsedQuery,
+    RecencyRank, SearchIndex,
 };
 use tokio::sync::{mpsc, oneshot};
 
 use crate::clock::DaemonClock;
 use crate::configuration::{DaemonBounds, DaemonConfiguration, OwnedProviderTable};
 use crate::events::{DaemonCounters, DaemonEvent, EventLog, RefusalCategory};
+use crate::filtered_feed::SubscriptionFilter;
 use crate::peer::PeerUserCheck;
 use crate::subscription::{PushOutcome, SubscriberQueue};
 
@@ -250,17 +251,55 @@ impl DaemonShared {
             .iter()
             .map(|change| (change, encoded_bytes(change)))
             .collect();
+        let subscribers: Vec<Arc<SubscriberQueue>> =
+            state.subscribers.iter().filter_map(Weak::upgrade).collect();
         let mut became_lagging = 0;
-        for subscriber in state.subscribers.iter().filter_map(Weak::upgrade) {
+        for subscriber in &subscribers {
+            if subscriber.filter().is_some() {
+                continue;
+            }
             for (change, bytes) in &sized {
                 if subscriber.push((*change).clone(), *bytes) == PushOutcome::BecameLagging {
                     became_lagging += 1;
                 }
             }
         }
+        became_lagging += Self::publish_filtered(state, &subscribers, &outcome.feed_changes);
         for _ in 0..became_lagging {
             self.note(state, &DaemonEvent::SubscriberResnapshot);
         }
+    }
+
+    /// Publishes a report's changes to each filtered subscriber, translated
+    /// against what its query matches now; returns how many became lagging.
+    /// When the search index cannot be built, nothing a query matches can
+    /// be known, so each filtered subscriber falls behind instead, and its
+    /// fresh snapshot, which needs the index too, then fails and ends its
+    /// connection, counted (datum 0.15).
+    fn publish_filtered(
+        state: &mut DaemonState,
+        subscribers: &[Arc<SubscriberQueue>],
+        feed_changes: &[ChangesEventParams],
+    ) -> usize {
+        let mut became_lagging = 0;
+        let filtered = subscribers
+            .iter()
+            .filter_map(|subscriber| subscriber.filter().map(|filter| (subscriber, filter)));
+        for (subscriber, filter) in filtered {
+            let Ok(matching) = state.matching_things(filter.query()) else {
+                if subscriber.fall_behind() == PushOutcome::BecameLagging {
+                    became_lagging += 1;
+                }
+                continue;
+            };
+            for event in filter.translate(feed_changes, &matching, &state.registry) {
+                let bytes = encoded_bytes(&event);
+                if subscriber.push(event, bytes) == PushOutcome::BecameLagging {
+                    became_lagging += 1;
+                }
+            }
+        }
+        became_lagging
     }
 }
 
@@ -284,9 +323,33 @@ impl DaemonState {
         self.search_index = None;
     }
 
+    /// The Things `query` matches now, from the search index.
+    pub(crate) fn matching_things(
+        &mut self,
+        query: &ParsedQuery,
+    ) -> Result<HashSet<ThingId>, IndexRefusal> {
+        Ok(self
+            .search_index()?
+            .matching_things(query)
+            .into_iter()
+            .collect())
+    }
+
     /// The registry as change events for a new or lagging subscriber: the
     /// snapshot parts, each fitting a message, all at the snapshot's sequence.
-    pub(crate) fn subscription_snapshot(&self) -> Result<Vec<ChangesEventParams>, RefusalCategory> {
+    /// A filtered subscriber's snapshot holds only the Things its query
+    /// matches, and from then on it is taken to hold exactly those.
+    pub(crate) fn subscription_snapshot(
+        &mut self,
+        filter: Option<&SubscriptionFilter>,
+    ) -> Result<Vec<ChangesEventParams>, RefusalCategory> {
+        let matching = match filter {
+            Some(filter) => Some(
+                self.matching_things(filter.query())
+                    .map_err(|_| RefusalCategory::SearchIndexRefused)?,
+            ),
+            None => None,
+        };
         let snapshot = self
             .registry
             .feed_snapshot()
@@ -300,7 +363,15 @@ impl DaemonState {
                 FeedChange::Snapshot { things, .. } => things.into_vec(),
                 _ => Vec::new(),
             })
+            .filter(|thing| {
+                matching
+                    .as_ref()
+                    .is_none_or(|matching| matching.contains(&thing.id))
+            })
             .collect();
+        if let Some(filter) = filter {
+            filter.hold_exactly(&things);
+        }
         let groups = split_by_count_and_size(
             things,
             list_capacity(PhantomData::<ThingList>),

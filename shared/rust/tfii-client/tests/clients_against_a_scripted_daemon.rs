@@ -12,7 +12,7 @@ use tfii_client::{
 };
 use tfii_protocol::generated::{
     ClientName, Continuity, DisplayName, FocusOutcome, InstanceLabel, Kind, KindDeclaration,
-    LocalId, ProvidedThingList, ProviderId, RefusalReason,
+    LocalId, ProvidedThingList, ProviderId, Query, RefusalReason,
 };
 use tokio::io::{AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf};
 use tokio::task::JoinHandle;
@@ -247,6 +247,70 @@ async fn change_events_are_read_in_order_after_subscribing() {
         )
         .await;
     assert_eq!(subscribing.await.expect("joins"), (4, 5));
+}
+
+/// The parameters a subscription request carried, once the daemon grants it.
+async fn subscription_parameters_sent(filter: Option<&str>) -> Value {
+    let (mut consumer, mut daemon) = connected_consumer().await;
+    let filter = filter.map(|text| Query::try_from(text).expect("short"));
+    let subscribing = tokio::spawn(async move {
+        consumer
+            .subscribe_with_filter(filter)
+            .await
+            .expect("subscribed");
+    });
+    let request = daemon.received().await;
+    daemon.send(&subscription_granted(&request)).await;
+    subscribing.await.expect("joins");
+    assert_eq!(request["method"], "changes.subscribe");
+    request["params"].clone()
+}
+
+/// The daemon's answer granting a subscription request.
+fn subscription_granted(request: &Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": request["id"], "result": {"method": "changes.subscribe"}})
+}
+
+#[tokio::test]
+async fn a_filtered_subscription_sends_its_query_as_given_for_the_daemon_to_parse() {
+    assert_eq!(
+        subscription_parameters_sent(Some("stop bath kind:browser.tab")).await,
+        json!({"query": "stop bath kind:browser.tab"})
+    );
+}
+
+#[tokio::test]
+async fn a_subscription_without_a_filter_sends_no_query_at_all() {
+    assert_eq!(subscription_parameters_sent(None).await, json!({}));
+}
+
+#[tokio::test]
+async fn a_filtered_subscription_the_daemon_refuses_reports_the_reason_and_then_a_lag() {
+    let (mut consumer, mut daemon) = connected_consumer().await;
+    let subscribing = tokio::spawn(async move {
+        let refused = consumer
+            .subscribe_with_filter(Some(Query::try_from("colour:red").expect("short")))
+            .await;
+        (refused, consumer)
+    });
+    let request = daemon.received().await;
+    daemon
+        .send(
+            &json!({"jsonrpc":"2.0","id":request["id"],"error":{"code":-32000,
+            "message":"colour is not a filter field","data":{"reason":"invalid_query"}}}),
+        )
+        .await;
+    let (refused, mut consumer) = subscribing.await.expect("joins");
+    match refused {
+        Err(CallError::Refused { reason, .. }) => {
+            assert_eq!(reason, Some(RefusalReason::InvalidQuery));
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert!(matches!(
+        consumer.next_event().await,
+        Err(SubscriptionError::Lagged)
+    ));
 }
 
 #[tokio::test]

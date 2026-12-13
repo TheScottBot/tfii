@@ -197,13 +197,14 @@ public final class DaemonSession: Sendable {
     return providers.elements
   }
 
-  /// Subscribes to the change feed. Every event of an earlier subscription,
+  /// Subscribes to the change feed, unfiltered: the panel searches rather
+  /// than filtering its feed. Every event of an earlier subscription,
   /// queued or still in flight until this answer, is discarded and counted,
   /// so the first event read afterwards is the new subscription's. If the
   /// subscription fails, the next read reports a lag.
   public func subscribe() async throws(DaemonCallFailure) {
     let answer = await core.call { requestId in
-      .changesSubscribe(id: requestId, params: EmptyParams())
+      .changesSubscribe(id: requestId, params: ChangesSubscribeParams())
     }
     switch answer {
     case .success(.changesSubscribe):

@@ -16,9 +16,9 @@ use tfii_protocol::bounded::BoundedVec;
 use tfii_protocol::codec::ProtocolMessage;
 use tfii_protocol::generated::{
     Cursor, DisplayName, FocusFailure, FocusOutcome, KindDeclaration, MethodName, Notification,
-    ProtocolVersion, ProviderSummary, ProviderSummaryList, RefusalReason, Request, RequestId,
-    ResultBody, SearchResultList, SessionGrant, SessionSummary, Thing, ThingId, ThingList,
-    ThingsListParams, ThingsSearchParams,
+    ProtocolVersion, ProviderSummary, ProviderSummaryList, Query, RefusalReason, Request,
+    RequestId, ResultBody, SearchResultList, SessionGrant, SessionSummary, Thing, ThingId,
+    ThingList, ThingsListParams, ThingsSearchParams,
 };
 use tfiid_registry::FocusRoute;
 
@@ -26,6 +26,7 @@ use crate::connection::{
     Incoming, LineDeadline, PeerLink, next_line, refuse_repeated_hello, request_id_of,
 };
 use crate::events::{ConnectionRole, DaemonEvent, FocusResultCategory, RefusalCategory};
+use crate::filtered_feed::SubscriptionFilter;
 use crate::state::{DaemonShared, FocusAssignment};
 use crate::subscription::{QueueTake, SubscriberQueue};
 
@@ -203,8 +204,8 @@ async fn handle_consumer_message<Stream: TransportStream>(
         ProtocolMessage::Request(Request::ProvidersList { id, .. }) => {
             list_providers(link, id).await
         }
-        ProtocolMessage::Request(Request::ChangesSubscribe { id, .. }) => {
-            subscribe(link, subscription, id).await
+        ProtocolMessage::Request(Request::ChangesSubscribe { id, params, .. }) => {
+            subscribe(link, subscription, id, params.query.as_ref()).await
         }
         ProtocolMessage::Request(Request::Hello { id, .. }) => {
             refuse_repeated_hello(link, id).await
@@ -501,20 +502,41 @@ async fn list_providers<Stream: TransportStream>(
 
 /// Starts or restarts a subscription: registers the queue and takes the
 /// snapshot under one lock, so every change after the snapshot is queued and
-/// none before it is.
+/// none before it is. A filter query is parsed here, once, and refused as
+/// search refuses it (section 6, revision 22). A refused subscription ends
+/// any earlier one on the connection, so a client never takes the earlier
+/// one's changes for the refused one's.
 async fn subscribe<Stream: TransportStream>(
     link: &mut PeerLink<Stream>,
     subscription: &mut Option<Arc<SubscriberQueue>>,
     request_id: RequestId,
+    filter_query: Option<&Query>,
 ) -> bool {
+    *subscription = None;
     let shared = Arc::clone(&link.shared);
+    let filter = match filter_query.map(|query| tfiid_search::parse_query(query.as_str())) {
+        None => None,
+        Some(Ok(parsed)) => Some(SubscriptionFilter::new(parsed)),
+        Some(Err(refusal)) => {
+            return link
+                .refuse_request(
+                    request_id,
+                    RefusalCategory::InvalidQuery,
+                    RefusalReason::InvalidQuery,
+                    refusal.detail().as_str(),
+                )
+                .await;
+        }
+    };
     let started = {
         let mut state = shared.lock();
-        let queue = Arc::new(SubscriberQueue::new(
-            shared.bounds.subscriber_queue_events,
-            shared.bounds.subscriber_queue_bytes,
-        ));
-        state.subscription_snapshot().map(|snapshot| {
+        let capacity = shared.bounds.subscriber_queue_events;
+        let byte_budget = shared.bounds.subscriber_queue_bytes;
+        let queue = Arc::new(match filter {
+            Some(filter) => SubscriberQueue::filtered(capacity, byte_budget, filter),
+            None => SubscriberQueue::new(capacity, byte_budget),
+        });
+        state.subscription_snapshot(queue.filter()).map(|snapshot| {
             state.add_subscriber(&queue);
             (queue, snapshot)
         })
@@ -528,7 +550,8 @@ async fn subscribe<Stream: TransportStream>(
             {
                 return false;
             }
-            send_events(link, snapshot).await
+            let filter = subscription.as_deref().and_then(SubscriberQueue::filter);
+            send_events(link, snapshot, filter).await
         }
         Err(category) => {
             link.refuse_request(
@@ -549,20 +572,20 @@ async fn deliver_queued<Stream: TransportStream>(
     queue: &SubscriberQueue,
 ) -> bool {
     match queue.take() {
-        QueueTake::Events(events) => send_events(link, events).await,
+        QueueTake::Events(events) => send_events(link, events, queue.filter()).await,
         QueueTake::Empty => true,
         QueueTake::Lagging => {
             let shared = Arc::clone(&link.shared);
             let snapshot = {
-                let state = shared.lock();
-                let snapshot = state.subscription_snapshot();
+                let mut state = shared.lock();
+                let snapshot = state.subscription_snapshot(queue.filter());
                 if snapshot.is_ok() {
                     queue.restart_after_lag();
                 }
                 snapshot
             };
             match snapshot {
-                Ok(events) => send_events(link, events).await,
+                Ok(events) => send_events(link, events, queue.filter()).await,
                 Err(category) => {
                     // Without a snapshot the subscriber cannot be brought up
                     // to date, and a feed with a gap would mislead it.
@@ -574,11 +597,24 @@ async fn deliver_queued<Stream: TransportStream>(
     }
 }
 
+/// Sends change events, numbered by a filtered subscription's own count
+/// when it has a filter. A filtered subscription that has used every number
+/// `Sequence` holds is ended rather than send a number twice, counted as a
+/// feed too large to number.
 async fn send_events<Stream: TransportStream>(
     link: &mut PeerLink<Stream>,
     events: Vec<tfii_protocol::generated::ChangesEventParams>,
+    filter: Option<&SubscriptionFilter>,
 ) -> bool {
     for event in events {
+        let numbered = match filter {
+            Some(filter) => filter.number(event),
+            None => Ok(event),
+        };
+        let Ok(event) = numbered else {
+            link.shared.refuse(RefusalCategory::SnapshotTooLarge);
+            return false;
+        };
         if !link.send(&changes_event(event)).await {
             return false;
         }

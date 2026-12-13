@@ -234,7 +234,8 @@ impl ConsumerClient {
         }
     }
 
-    /// Every provider id with a live session.
+    /// Every enabled provider id, including those with no live session,
+    /// whose session list is then empty.
     ///
     /// # Errors
     ///

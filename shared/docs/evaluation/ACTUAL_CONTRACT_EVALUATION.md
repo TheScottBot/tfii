@@ -280,7 +280,7 @@ Shortlist:
 | Schema to Swift | None suitable | | `quicktype` merges tagged unions into optionals, accepts unknown fields and, with `--just-types`, writes wrong raw values. Decision D1 |
 | Wire | `serde` 1.0.230, `serde_json` 1.0.157, `tokio-util` 0.7.20 `LinesCodec::new_with_max_length` | MIT OR Apache-2.0; MIT | An over long line ends a `FramedRead` stream, which suits the protocol: answer with an error and close. A thin in house JSON-RPC layer rather than `jsonrpsee` (no Unix socket line transport, about 95 crates) |
 | Runtime and socket | `tokio` 1.54.1 | MIT | `UnixStream::peer_cred` returns the peer's effective user id on macOS without `unsafe` in this project, so `ipc` needs no allowlist entry. The process id it also returns is reusable and is never used to authorise. The standard library's `peer_cred` is still unstable in 1.100.1 |
-| Tests | `proptest` 1.12.0; `bolero` 0.13.7; `insta` 1.49.0 | MIT OR Apache-2.0; MIT; Apache-2.0, dev only | `cargo-fuzz` needs nightly. Decision D5 |
+| Tests | `proptest` 1.12.0; `bolero` 0.13.7; `insta` 1.49.0 | MIT OR Apache-2.0; MIT; Apache-2.0, dev only | `cargo-fuzz` needs nightly. Decision D5. `jsonschema` 0.61.2 (MIT, dev only, default features off) validates the command line's machine output against the schema file itself, independent of the generated types (T6) |
 | Checks | `cargo-deny` 0.22.3; workspace `unsafe_code = "forbid"` with one allowed module plus a path check; `jscpd` 5.4.3; `typescript-eslint` 8.75.0 | MIT OR Apache-2.0; MIT; MIT | `typescript-eslint` requires TypeScript below 6.1, so TypeScript is pinned to 6.0.3. `jscpd` finds duplicates within one language only. Decision D3 |
 
 Finding WF9 (raised against specification section 3 and WD5): no Swift

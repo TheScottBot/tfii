@@ -1062,6 +1062,14 @@ version = "0.1.0"
 [[package]]
 name = "tfii-cli"
 version = "0.1.0"
+dependencies = [
+ "jsonschema",
+ "serde",
+ "serde_json",
+ "tfii-client",
+ "tfii-protocol",
+ "tokio",
+]
 
 [[package]]
 name = "tfii-client"

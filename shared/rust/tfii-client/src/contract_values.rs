@@ -15,3 +15,12 @@ use std::time::Duration;
 /// user who pressed Return has already concluded nothing happened, so a
 /// longer wait only delays the failure they need to see (WR11).
 pub const FOCUS_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long either side waits for one line to be written before it ends the
+/// connection: a peer that stops reading must never hold the writer for
+/// ever (datum 0.10).
+///
+/// Five seconds, the daemon's own write timeout. A local peer reads a line
+/// of the largest message, 4 MiB, in milliseconds, so a write still blocked
+/// after five seconds is a hung or hostile peer, never a slow one.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(5);

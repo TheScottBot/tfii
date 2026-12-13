@@ -14,5 +14,9 @@ serde_json.workspace = true
 tfii-protocol = { path = "../tfii-protocol" }
 tokio.workspace = true
 
+[dev-dependencies]
+# The paused clock, so the write timeout's tests pass in no real time.
+tokio = { workspace = true, features = ["test-util"] }
+
 [lints]
 workspace = true

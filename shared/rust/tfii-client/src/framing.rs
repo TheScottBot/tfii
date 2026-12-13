@@ -128,6 +128,9 @@ pub async fn write_message<Writer: AsyncWrite + Unpin>(
 pub enum WriteError {
     Encode(EncodeError),
     Io(std::io::Error),
+    /// The peer did not take the line within the write timeout. The
+    /// connection is ended: part of a line may have been written.
+    TimedOut,
 }
 
 impl std::fmt::Display for WriteError {
@@ -138,6 +141,10 @@ impl std::fmt::Display for WriteError {
                 "the message would be {encoded_bytes} bytes, over the limit"
             ),
             Self::Io(io_error) => write!(formatter, "could not write: {io_error}"),
+            Self::TimedOut => write!(
+                formatter,
+                "the peer did not read within the write timeout, so the connection ended"
+            ),
         }
     }
 }

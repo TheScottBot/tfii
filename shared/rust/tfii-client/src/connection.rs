@@ -17,7 +17,7 @@ use tokio::io::{AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::contract_values::FOCUS_TIMEOUT;
+use crate::contract_values::{FOCUS_TIMEOUT, WRITE_TIMEOUT};
 use crate::framing::{BoundedLineReader, LineRead, WriteError, write_message};
 use crate::transport::TransportStream;
 
@@ -102,6 +102,7 @@ pub struct ConnectionCounters {
     dropped_requests: AtomicU64,
     dropped_events: AtomicU64,
     superseded_events: AtomicU64,
+    write_timeouts: AtomicU64,
 }
 
 impl ConnectionCounters {
@@ -131,6 +132,13 @@ impl ConnectionCounters {
     pub fn superseded_events(&self) -> u64 {
         self.superseded_events.load(Ordering::Relaxed)
     }
+
+    /// Writes the peer did not take within the write timeout; each ended the
+    /// connection.
+    #[must_use]
+    pub fn write_timeouts(&self) -> u64 {
+        self.write_timeouts.load(Ordering::Relaxed)
+    }
 }
 
 fn count(counter: &AtomicU64) {
@@ -149,6 +157,8 @@ pub(crate) struct ProtocolConnection {
     awaited_response: Arc<AtomicI64>,
     reader_task: JoinHandle<()>,
     last_request_id: i64,
+    /// A write outlasted the write timeout, so the connection has ended.
+    write_timed_out: bool,
 }
 
 impl Drop for ProtocolConnection {
@@ -191,11 +201,27 @@ impl ProtocolConnection {
             awaited_response,
             reader_task,
             last_request_id: 0,
+            write_timed_out: false,
         }
     }
 
+    /// Writes one message within [`WRITE_TIMEOUT`]. A peer that does not
+    /// take it in time ends the connection: the timeout is counted, the
+    /// reader stops, so waiting calls and readers of events and focus
+    /// requests see the end, and every later write fails at once.
     pub(crate) async fn send(&mut self, message: &ProtocolMessage) -> Result<(), WriteError> {
-        write_message(&mut self.writer, message).await
+        if self.write_timed_out {
+            return Err(WriteError::TimedOut);
+        }
+        if let Ok(written) =
+            tokio::time::timeout(WRITE_TIMEOUT, write_message(&mut self.writer, message)).await
+        {
+            return written;
+        }
+        self.write_timed_out = true;
+        count(&self.counters.write_timeouts);
+        self.reader_task.abort();
+        Err(WriteError::TimedOut)
     }
 
     /// Starts discarding events, and drops those already queued: from here
@@ -213,8 +239,12 @@ impl ProtocolConnection {
 
     /// Closes the writing side, so the daemon reads the end of the stream.
     pub(crate) async fn shut_down(&mut self) {
-        // The peer may already be gone; there is nothing left to tell it.
-        let _ = self.writer.shutdown().await;
+        if self.write_timed_out {
+            return;
+        }
+        // The peer may already be gone or not reading; there is nothing left
+        // to tell it, so neither a failure nor the timeout is reported.
+        let _ = tokio::time::timeout(WRITE_TIMEOUT, self.writer.shutdown()).await;
     }
 
     /// Sends a request built for a fresh id and waits for its response.

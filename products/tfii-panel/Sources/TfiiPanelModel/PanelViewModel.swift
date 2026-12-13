@@ -1,0 +1,353 @@
+// The panel's view model (section 13): what is shown, and what typing,
+// navigation, confirmation and dismissal do. It holds no search logic: the
+// daemon parses, ranks and writes each context line, and the panel shows them
+// in the order given (section 3, Ownership). The window and the drawn panel
+// both present this one model (WD21).
+
+import Foundation
+import TfiiProtocol
+
+/// What summoned the panel.
+public enum SummonOrigin: Sendable {
+  /// The double tap or the chord: while shown, it dismisses (section 13).
+  case trigger
+  /// `tfii://summon`: while shown, it leaves the panel shown with its query.
+  case link
+  /// The tray menu's Search, which behaves as the link does.
+  case trayMenu
+}
+
+public enum SelectionMove: Sendable {
+  case up
+  case down
+  case first
+  case last
+}
+
+public enum DismissReason: Sendable {
+  case escape
+  case lostFocus
+  case trigger
+  case focused
+}
+
+/// A row as shown: every part is text, so kinds and applications are told
+/// apart by label as well as by icon, never by colour alone (datum 0.16).
+public struct PanelResultRow: Equatable, Sendable {
+  public let thingId: ThingId
+  public let title: String
+  public let context: String
+  public let kindLabel: String
+  public let applicationName: String
+  public let applicationBundleIdentifier: String
+  public let icon: Icon?
+  /// Why the Thing cannot be focused, when its provider says it cannot.
+  public let unavailableReason: String?
+
+  /// What VoiceOver reads for the row.
+  public var accessibilityLabel: String {
+    ([title, kindLabel, applicationName, context, unavailableReason ?? ""])
+      .filter { part in !part.isEmpty }
+      .joined(separator: ", ")
+  }
+}
+
+@MainActor
+public final class PanelViewModel {
+  public private(set) var isShown = false
+  /// Raised by every summon that leaves the panel shown, so the window
+  /// takes focus again even when the panel was already shown (section 13:
+  /// the link and the trigger summon it accepting typing at once).
+  public private(set) var focusRequests = 0
+  public private(set) var query = ""
+  public private(set) var rows: [PanelResultRow] = []
+  public private(set) var selectedIndex: Int?
+  /// The failure or refusal to show, with an icon and text, until the next
+  /// search succeeds.
+  public private(set) var notice: PanelNotice?
+  /// A failure that came while the panel had no focus: the notice that it
+  /// has none keeps the place, since typing goes elsewhere until it is
+  /// fixed, and this is shown once the panel takes focus.
+  private var noticeBehindFocus: PanelNotice?
+  /// The last thing to announce to assistive technology, and its count, so
+  /// the window posts each announcement once.
+  public private(set) var announcement: String?
+  public private(set) var announcementCount = 0
+  /// Problems that hold until fixed, such as a missing Accessibility grant,
+  /// shown with every summon (section 13, `show_in_tray`).
+  public private(set) var standingNotices: [String] = []
+  /// Called after every change of state, for the window to redraw.
+  public var onChange: ((PanelViewModel) -> Void)?
+
+  private let client: any PanelDaemonClient
+  private let log: PanelLog
+  /// Raised by every search and every dismissal, so an answer to an older
+  /// query, or one arriving after dismissal, is never applied.
+  private var searchGeneration = 0
+  private var announcedResultCount: Int?
+  /// While a focus is in flight, the panel losing focus is the focus working,
+  /// not the person leaving, so it does not dismiss: a failure must still be
+  /// shown (WR11).
+  private var focusInFlight = false
+
+  public init(client: any PanelDaemonClient, log: PanelLog) {
+    self.client = client
+    self.log = log
+  }
+
+  // MARK: Summoning and dismissal
+
+  public func summon(by origin: SummonOrigin) async {
+    if isShown {
+      if origin == .trigger {
+        dismiss(.trigger)
+      } else {
+        // Shown and focused again, with the query kept (section 13).
+        focusRequests += 1
+        changed()
+      }
+      return
+    }
+    isShown = true
+    focusRequests += 1
+    query = ""
+    rows = []
+    selectedIndex = nil
+    notice = nil
+    noticeBehindFocus = nil
+    announcedResultCount = nil
+    changed()
+    await search()
+  }
+
+  public func dismiss(_ reason: DismissReason) {
+    guard isShown else { return }
+    if reason == .lostFocus && focusInFlight {
+      return
+    }
+    isShown = false
+    searchGeneration += 1
+    rows = []
+    selectedIndex = nil
+    notice = nil
+    noticeBehindFocus = nil
+    changed()
+  }
+
+  // MARK: Typing
+
+  public func queryChanged(to text: String) async {
+    guard isShown else { return }
+    query = text
+    await search()
+  }
+
+  /// The daemon's Things changed: while shown, the results are searched
+  /// again, keeping the selected Thing selected if it is still there.
+  public func thingsChanged() async {
+    guard isShown else { return }
+    await search()
+  }
+
+  private func search() async {
+    searchGeneration += 1
+    let generation = searchGeneration
+    let boundedQuery: Query
+    do {
+      boundedQuery = try Query(query)
+    } catch {
+      // Refused here rather than sent, since the daemon would refuse it.
+      show(.queryTooLong(maximumCharacters: Query.maximumLength))
+      return
+    }
+    let answer = await client.search(boundedQuery)
+    guard isShown, generation == searchGeneration else { return }
+    switch answer {
+    case .success(let searchAnswer):
+      apply(searchAnswer)
+    case .failure(.refused(.invalidQuery, _, let message)):
+      show(.queryRefused(message: ProviderText.displayable(message)))
+    case .failure(.unreachable(let explanation)):
+      show(.daemonUnreachable(explanation: explanation))
+    case .failure(let failure):
+      show(.daemonCallFailed(explanation: failure.explanation))
+    }
+  }
+
+  private func apply(_ searchAnswer: DaemonSearchAnswer) {
+    let kindLabels = Dictionary(
+      searchAnswer.kinds.map { declaration in
+        (declaration.kind.value, declaration.displayName?.value ?? declaration.kind.value)
+      },
+      uniquingKeysWith: { first, _ in first })
+    let previouslySelected = selectedIndex.flatMap { index in
+      rows.indices.contains(index) ? rows[index].thingId : nil
+    }
+    rows = searchAnswer.results.map { result in Self.row(for: result, kindLabels: kindLabels) }
+    if rows.isEmpty {
+      selectedIndex = nil
+    } else {
+      selectedIndex = rows.firstIndex { row in row.thingId == previouslySelected } ?? 0
+    }
+    // A panel without focus stays said until it has focus, whatever the
+    // search finds; an earlier failure is over.
+    if notice != .panelNotFocused {
+      notice = nil
+    }
+    noticeBehindFocus = nil
+    if announcedResultCount != rows.count {
+      announcedResultCount = rows.count
+      announce(Self.resultCountText(rows.count))
+    }
+    changed()
+  }
+
+  private func show(_ failureNotice: PanelNotice) {
+    rows = []
+    selectedIndex = nil
+    showFailure(failureNotice)
+    announcedResultCount = nil
+    announce(failureNotice.text)
+    changed()
+  }
+
+  // MARK: Navigation
+
+  public func moveSelection(_ move: SelectionMove) {
+    guard let current = selectedIndex, !rows.isEmpty else { return }
+    switch move {
+    case .up: selectedIndex = max(0, current - 1)
+    case .down: selectedIndex = min(rows.count - 1, current + 1)
+    case .first: selectedIndex = 0
+    case .last: selectedIndex = rows.count - 1
+    }
+    changed()
+  }
+
+  public func select(rowAt index: Int) {
+    guard rows.indices.contains(index) else { return }
+    selectedIndex = index
+    changed()
+  }
+
+  // MARK: Confirmation
+
+  /// Focuses the selected Thing: dismissed on success, and on failure the
+  /// provider's reason is shown and the panel stays (section 13, WR11).
+  public func confirm() async {
+    // A second Return while the first focus is in flight sends nothing: the
+    // first answer decides.
+    guard !focusInFlight else { return }
+    guard isShown, let index = selectedIndex, rows.indices.contains(index) else { return }
+    let thingId = rows[index].thingId
+    searchGeneration += 1
+    focusInFlight = true
+    let answer = await client.focus(thingId)
+    focusInFlight = false
+    switch answer {
+    case .success(.focused):
+      log.record("focus_result", ["outcome": "focused"])
+      dismiss(.focused)
+    case .success(.notFound):
+      log.record("focus_result", ["outcome": "not_found"])
+      showAfterFocus(.thingGone)
+    case .success(.failed(let reason, let detail)):
+      log.record("focus_result", ["outcome": "failed", "reason": reason.rawValue])
+      showAfterFocus(
+        .focusFailed(
+          reason: reason, detail: detail.map { text in ProviderText.displayable(text.value) }))
+    case .failure(.unreachable(let explanation)):
+      showAfterFocus(.daemonUnreachable(explanation: explanation))
+    case .failure(let failure):
+      showAfterFocus(.daemonCallFailed(explanation: failure.explanation))
+    }
+  }
+
+  /// A focus failure is shown with the rows kept, so the person can try
+  /// another; the panel is shown again if it was hidden meanwhile.
+  private func showAfterFocus(_ failureNotice: PanelNotice) {
+    isShown = true
+    showFailure(failureNotice)
+    announce(failureNotice.text)
+    changed()
+  }
+
+  /// The window was asked to take focus and did not become key: said, not
+  /// swallowed (section 13), with the panel left shown.
+  public func panelDidNotTakeFocus() {
+    guard isShown else { return }
+    log.record("panel_focus_not_taken")
+    if let shown = notice, shown != .panelNotFocused {
+      noticeBehindFocus = shown
+    }
+    notice = .panelNotFocused
+    announce(PanelNotice.panelNotFocused.text)
+    changed()
+  }
+
+  /// The window became key, so a notice that it could not is withdrawn,
+  /// and a failure that came meanwhile takes its place.
+  public func panelTookFocus() {
+    guard notice == .panelNotFocused else { return }
+    notice = noticeBehindFocus
+    noticeBehindFocus = nil
+    changed()
+  }
+
+  /// Shows a failure, unless the panel has no focus: that notice keeps
+  /// priority and the failure waits behind it.
+  private func showFailure(_ failureNotice: PanelNotice) {
+    if notice == .panelNotFocused {
+      noticeBehindFocus = failureNotice
+    } else {
+      notice = failureNotice
+    }
+  }
+
+  // MARK: Standing notices
+
+  public func setStandingNotices(_ notices: [String]) {
+    guard notices != standingNotices else { return }
+    standingNotices = notices
+    changed()
+  }
+
+  // MARK: Helpers for the above
+
+  private func announce(_ text: String) {
+    announcement = text
+    announcementCount += 1
+  }
+
+  private func changed() {
+    onChange?(self)
+  }
+
+  public static func resultCountText(_ count: Int) -> String {
+    switch count {
+    case 0: "No results"
+    case 1: "1 result"
+    default: "\(count) results"
+    }
+  }
+
+  private static func row(for result: SearchResult, kindLabels: [String: String]) -> PanelResultRow
+  {
+    let details = result.thing.details
+    let unavailableReason: String?
+    if case .notFocusable(let reason) = details.focusable {
+      unavailableReason = "cannot be focused: \(ReasonText.notFocusable(reason))"
+    } else {
+      unavailableReason = nil
+    }
+    return PanelResultRow(
+      thingId: result.thing.id,
+      title: ProviderText.displayable(details.title.value),
+      context: ProviderText.displayable(result.context.value),
+      kindLabel: ProviderText.displayable(kindLabels[details.kind.value] ?? details.kind.value),
+      applicationName: ProviderText.displayable(details.application.displayName.value),
+      applicationBundleIdentifier: details.application.bundleIdentifier.value,
+      icon: details.icon,
+      unavailableReason: unavailableReason)
+  }
+}

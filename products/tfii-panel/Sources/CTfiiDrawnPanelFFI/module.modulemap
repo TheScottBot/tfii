@@ -1,0 +1,8 @@
+// The C ABI of shared/rust/tfii-drawn-panel-ffi, read from its one header in
+// place, so no copy of a declaration is kept here. It links nothing: the
+// debug or release library is linked by CTfiiDrawnPanelFFIDebugLink or
+// CTfiiDrawnPanelFFIReleaseLink, whichever TrayIconRenderer.swift imports.
+module CTfiiDrawnPanelFFI [system] {
+  header "../../../../shared/rust/tfii-drawn-panel-ffi/include/tfii_drawn_panel_ffi.h"
+  export *
+}

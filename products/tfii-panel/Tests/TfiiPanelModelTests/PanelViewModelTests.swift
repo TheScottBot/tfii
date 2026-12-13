@@ -1,0 +1,535 @@
+import Foundation
+import TfiiPanelModel
+import TfiiProtocol
+import XCTest
+
+/// A panel client double: answers searches from a table keyed by query text,
+/// and focus from a scripted outcome, recording every call. A search can be
+/// held until the test releases it, to deliver answers out of order.
+final class PanelClientDouble: PanelDaemonClient, @unchecked Sendable {
+  private let lock = NSLock()
+  private var searchAnswers: [String: Result<DaemonSearchAnswer, DaemonCallFailure>] = [:]
+  private var heldQueries: Set<String> = []
+  private var heldSearches: [String: CheckedContinuation<Void, Never>] = [:]
+  private var searched: [String] = []
+  private var focused: [ThingId] = []
+  var focusAnswer: Result<FocusOutcome, DaemonCallFailure> = .success(.focused)
+
+  var searchedQueries: [String] { lock.withLock { searched } }
+  var focusedThings: [ThingId] { lock.withLock { focused } }
+
+  func answer(_ queryText: String, with results: [SearchResult]) {
+    lock.withLock {
+      searchAnswers[queryText] = .success(
+        DaemonSearchAnswer(results: results, kinds: DaemonReplies.kinds))
+    }
+  }
+
+  func fail(_ queryText: String, with failure: DaemonCallFailure) {
+    lock.withLock { searchAnswers[queryText] = .failure(failure) }
+  }
+
+  func hold(_ queryText: String) {
+    _ = lock.withLock { heldQueries.insert(queryText) }
+  }
+
+  func release(_ queryText: String) {
+    let held = lock.withLock { heldSearches.removeValue(forKey: queryText) }
+    held?.resume()
+  }
+
+  func isHolding(_ queryText: String) -> Bool {
+    lock.withLock { heldSearches[queryText] != nil }
+  }
+
+  func search(_ query: Query) async -> Result<DaemonSearchAnswer, DaemonCallFailure> {
+    let queryText = query.value
+    let mustHold = lock.withLock {
+      searched.append(queryText)
+      return heldQueries.remove(queryText) != nil
+    }
+    if mustHold {
+      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        lock.withLock { heldSearches[queryText] = continuation }
+      }
+    }
+    return lock.withLock {
+      searchAnswers[queryText]
+        ?? .success(DaemonSearchAnswer(results: [], kinds: DaemonReplies.kinds))
+    }
+  }
+
+  private var focusHeld = false
+  private var heldFocus: CheckedContinuation<Void, Never>?
+
+  var isHoldingFocus: Bool { lock.withLock { heldFocus != nil } }
+
+  func holdFocus() {
+    lock.withLock { focusHeld = true }
+  }
+
+  func releaseFocus() {
+    let held = lock.withLock {
+      let waiting = heldFocus
+      heldFocus = nil
+      return waiting
+    }
+    held?.resume()
+  }
+
+  func focus(_ thingId: ThingId) async -> Result<FocusOutcome, DaemonCallFailure> {
+    let mustHold = lock.withLock {
+      focused.append(thingId)
+      let hold = focusHeld
+      focusHeld = false
+      return hold
+    }
+    if mustHold {
+      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        lock.withLock { heldFocus = continuation }
+      }
+    }
+    return lock.withLock { focusAnswer }
+  }
+}
+
+@MainActor
+final class PanelViewModelTests: XCTestCase {
+  private var client = PanelClientDouble()
+  private var logLines: [PanelLogLine] = []
+
+  private func makeViewModel() -> PanelViewModel {
+    client = PanelClientDouble()
+    return PanelViewModel(client: client, log: PanelLog { _ in })
+  }
+
+  private let three = [
+    SampleThings.result("one", title: "README.md", context: "tfii, Zed"),
+    SampleThings.result("two", title: "Inbox", context: "Mail", kind: "tab", application: "Safari"),
+    SampleThings.result("three", title: "zsh", context: "Terminal"),
+  ]
+
+  // MARK: Summoning
+
+  func testSummoningShowsAnEmptyQueryAndSearchesAtOnce() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    await viewModel.summon(by: .trigger)
+    XCTAssertTrue(viewModel.isShown)
+    XCTAssertEqual(viewModel.query, "")
+    XCTAssertEqual(client.searchedQueries, [""])
+    XCTAssertEqual(viewModel.rows.map(\.title), ["README.md", "Inbox", "zsh"])
+    XCTAssertEqual(viewModel.selectedIndex, 0)
+  }
+
+  func testTheTriggerWhileShownDismisses() async {
+    let viewModel = makeViewModel()
+    await viewModel.summon(by: .trigger)
+    await viewModel.summon(by: .trigger)
+    XCTAssertFalse(viewModel.isShown)
+  }
+
+  func testTheLinkWhileShownKeepsItShownWithTheQuery() async {
+    let viewModel = makeViewModel()
+    await viewModel.summon(by: .trigger)
+    await viewModel.queryChanged(to: "rea")
+    await viewModel.summon(by: .link)
+    XCTAssertTrue(viewModel.isShown)
+    XCTAssertEqual(viewModel.query, "rea")
+  }
+
+  func testASecondSummonAfterDismissalStartsAfresh() async {
+    let viewModel = makeViewModel()
+    await viewModel.summon(by: .link)
+    await viewModel.queryChanged(to: "rea")
+    viewModel.dismiss(.escape)
+    await viewModel.summon(by: .link)
+    XCTAssertEqual(viewModel.query, "")
+  }
+
+  // MARK: Typing
+
+  func testEveryChangeOfTheQuerySearchesWithTheRawText() async {
+    let viewModel = makeViewModel()
+    client.answer("ap:Safari in", with: [three[1]])
+    await viewModel.summon(by: .trigger)
+    await viewModel.queryChanged(to: "ap:Safari in")
+    XCTAssertEqual(client.searchedQueries, ["", "ap:Safari in"])
+    XCTAssertEqual(viewModel.rows.map(\.title), ["Inbox"])
+  }
+
+  func testAnAnswerToAnOlderQueryNeverReplacesTheNewerOnesResults() async {
+    let viewModel = makeViewModel()
+    await viewModel.summon(by: .trigger)
+    client.answer("r", with: three)
+    client.answer("re", with: [three[0]])
+    client.hold("r")
+    let heldClient = client
+    async let older: Void = viewModel.queryChanged(to: "r")
+    await eventually("the older search is held") { heldClient.isHolding("r") }
+    await viewModel.queryChanged(to: "re")
+    client.release("r")
+    await older
+    XCTAssertEqual(viewModel.rows.map(\.title), ["README.md"])
+  }
+
+  func testAQueryOverTheProtocolsBoundIsShownAndNotSent() async {
+    let viewModel = makeViewModel()
+    await viewModel.summon(by: .trigger)
+    let tooLong = String(repeating: "q", count: Query.maximumLength + 1)
+    await viewModel.queryChanged(to: tooLong)
+    XCTAssertEqual(client.searchedQueries, [""])
+    XCTAssertEqual(viewModel.notice, .queryTooLong(maximumCharacters: Query.maximumLength))
+  }
+
+  func testARefusedQueryShowsTheDaemonsMessageAndClearsTheRows() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    client.fail(
+      "kind:", with: .refused(reason: .invalidQuery, code: -32_000, message: "kind needs a value"))
+    await viewModel.summon(by: .trigger)
+    await viewModel.queryChanged(to: "kind:")
+    XCTAssertEqual(viewModel.notice, .queryRefused(message: "kind needs a value"))
+    XCTAssertEqual(viewModel.rows, [])
+    XCTAssertNil(viewModel.selectedIndex)
+  }
+
+  func testAnUnreachableDaemonIsShownWithItsReason() async {
+    let viewModel = makeViewModel()
+    client.fail("", with: .unreachable(explanation: "no such file"))
+    await viewModel.summon(by: .trigger)
+    XCTAssertEqual(viewModel.notice, .daemonUnreachable(explanation: "no such file"))
+    XCTAssertTrue(viewModel.isShown)
+  }
+
+  func testASuccessfulSearchClearsAnEarlierFailure() async {
+    let viewModel = makeViewModel()
+    client.fail("", with: .timedOut)
+    await viewModel.summon(by: .trigger)
+    XCTAssertEqual(
+      viewModel.notice, .daemonCallFailed(explanation: "the daemon did not answer in time"))
+    client.answer("z", with: [three[2]])
+    await viewModel.queryChanged(to: "z")
+    XCTAssertNil(viewModel.notice)
+  }
+
+  // MARK: Navigation
+
+  func testArrowsMoveTheSelectionAndStopAtEachEnd() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    await viewModel.summon(by: .trigger)
+    viewModel.moveSelection(.up)
+    XCTAssertEqual(viewModel.selectedIndex, 0)
+    viewModel.moveSelection(.down)
+    viewModel.moveSelection(.down)
+    viewModel.moveSelection(.down)
+    XCTAssertEqual(viewModel.selectedIndex, 2)
+    viewModel.moveSelection(.first)
+    XCTAssertEqual(viewModel.selectedIndex, 0)
+    viewModel.moveSelection(.last)
+    XCTAssertEqual(viewModel.selectedIndex, 2)
+  }
+
+  func testNoResultsMeansNoSelectionAndNavigationDoesNothing() async {
+    let viewModel = makeViewModel()
+    await viewModel.summon(by: .trigger)
+    viewModel.moveSelection(.down)
+    XCTAssertNil(viewModel.selectedIndex)
+  }
+
+  func testNewResultsSelectTheFirstRow() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    client.answer("z", with: [three[2], three[0]])
+    await viewModel.summon(by: .trigger)
+    viewModel.moveSelection(.last)
+    await viewModel.queryChanged(to: "z")
+    XCTAssertEqual(viewModel.selectedIndex, 0)
+  }
+
+  func testChoosingARowWithThePointerSelectsIt() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    await viewModel.summon(by: .trigger)
+    viewModel.select(rowAt: 2)
+    XCTAssertEqual(viewModel.selectedIndex, 2)
+    viewModel.select(rowAt: 7)
+    XCTAssertEqual(viewModel.selectedIndex, 2)
+  }
+
+  // MARK: Confirmation
+
+  func testConfirmingFocusesTheSelectedThingAndDismisses() async throws {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    await viewModel.summon(by: .trigger)
+    viewModel.moveSelection(.down)
+    await viewModel.confirm()
+    XCTAssertEqual(client.focusedThings, [try ThingId("two")])
+    XCTAssertFalse(viewModel.isShown)
+  }
+
+  func testAFailedFocusIsShownWithTheProvidersReasonAndThePanelStays() async throws {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    client.focusAnswer = .success(
+      .failed(reason: .applicationNotActivated, detail: try Detail("Safari did not come forward")))
+    await viewModel.summon(by: .trigger)
+    await viewModel.confirm()
+    XCTAssertTrue(viewModel.isShown)
+    XCTAssertEqual(
+      viewModel.notice,
+      .focusFailed(reason: .applicationNotActivated, detail: "Safari did not come forward"))
+    XCTAssertEqual(
+      viewModel.notice?.text,
+      "Could not focus it: the application did not come forward. Safari did not come forward")
+    XCTAssertEqual(viewModel.announcement, viewModel.notice?.text)
+  }
+
+  func testAThingNoLongerOpenIsShownAsGone() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    client.focusAnswer = .success(.notFound)
+    await viewModel.summon(by: .trigger)
+    await viewModel.confirm()
+    XCTAssertTrue(viewModel.isShown)
+    XCTAssertEqual(viewModel.notice, .thingGone)
+  }
+
+  func testAFocusCallThatFailsIsShownNotSwallowed() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    client.focusAnswer = .failure(.connectionEnded)
+    await viewModel.summon(by: .trigger)
+    await viewModel.confirm()
+    XCTAssertTrue(viewModel.isShown)
+    XCTAssertEqual(
+      viewModel.notice, .daemonCallFailed(explanation: "the connection to the daemon ended"))
+  }
+
+  func testLosingFocusWhileAFocusIsInFlightNeitherDismissesNorHidesAFailure() async throws {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    client.focusAnswer = .success(.failed(reason: .timedOut, detail: nil))
+    await viewModel.summon(by: .trigger)
+    let focusing = client
+    focusing.holdFocus()
+    async let confirming: Void = viewModel.confirm()
+    await eventually("the focus is in flight") { focusing.isHoldingFocus }
+    // Focusing another application takes key focus from the panel.
+    viewModel.dismiss(.lostFocus)
+    XCTAssertTrue(viewModel.isShown)
+    focusing.releaseFocus()
+    await confirming
+    XCTAssertTrue(viewModel.isShown)
+    XCTAssertEqual(viewModel.notice, .focusFailed(reason: .timedOut, detail: nil))
+    XCTAssertEqual(
+      viewModel.notice?.text, "Could not focus it: the provider did not answer in time.")
+  }
+
+  func testConfirmingWithNothingSelectedDoesNothing() async {
+    let viewModel = makeViewModel()
+    await viewModel.summon(by: .trigger)
+    await viewModel.confirm()
+    XCTAssertEqual(client.focusedThings, [])
+    XCTAssertTrue(viewModel.isShown)
+  }
+
+  func testProviderTextWithControlCharactersIsShownWithoutThem() async throws {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    client.focusAnswer = .success(
+      .failed(reason: .other, detail: try Detail("bad\u{1B}[2Jtitle\u{0007}")))
+    await viewModel.summon(by: .trigger)
+    await viewModel.confirm()
+    XCTAssertEqual(viewModel.notice, .focusFailed(reason: .other, detail: "bad[2Jtitle"))
+  }
+
+  // MARK: Dismissal
+
+  func testEscapeAndLosingFocusDismissWithoutActing() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    await viewModel.summon(by: .trigger)
+    viewModel.dismiss(.escape)
+    XCTAssertFalse(viewModel.isShown)
+    await viewModel.summon(by: .trigger)
+    viewModel.dismiss(.lostFocus)
+    XCTAssertFalse(viewModel.isShown)
+    XCTAssertEqual(client.focusedThings, [])
+  }
+
+  func testAnAnswerArrivingAfterDismissalIsNotApplied() async {
+    let viewModel = makeViewModel()
+    await viewModel.summon(by: .trigger)
+    client.answer("late", with: three)
+    client.hold("late")
+    let heldClient = client
+    async let pending: Void = viewModel.queryChanged(to: "late")
+    await eventually("the search is held") { heldClient.isHolding("late") }
+    viewModel.dismiss(.escape)
+    client.release("late")
+    await pending
+    XCTAssertEqual(viewModel.rows, [])
+  }
+
+  // MARK: Changes while shown
+
+  func testAChangeWhileShownSearchesAgainAndAChangeWhileHiddenDoesNot() async {
+    let viewModel = makeViewModel()
+    await viewModel.summon(by: .trigger)
+    await viewModel.queryChanged(to: "a")
+    await viewModel.thingsChanged()
+    XCTAssertEqual(client.searchedQueries, ["", "a", "a"])
+    viewModel.dismiss(.escape)
+    await viewModel.thingsChanged()
+    XCTAssertEqual(client.searchedQueries, ["", "a", "a"])
+  }
+
+  func testARefreshKeepsTheSelectedThingSelectedWhenItIsStillThere() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    await viewModel.summon(by: .trigger)
+    viewModel.moveSelection(.last)
+    client.answer("", with: [three[2], three[0], three[1]])
+    await viewModel.thingsChanged()
+    XCTAssertEqual(viewModel.selectedIndex, 0)
+    XCTAssertEqual(viewModel.rows.first?.title, "zsh")
+  }
+
+  // MARK: What assistive technology reads
+
+  func testTheResultCountIsAnnouncedAsItChanges() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    client.answer("i", with: [three[1]])
+    await viewModel.summon(by: .trigger)
+    XCTAssertEqual(viewModel.announcement, "3 results")
+    await viewModel.queryChanged(to: "i")
+    XCTAssertEqual(viewModel.announcement, "1 result")
+    await viewModel.queryChanged(to: "nothing")
+    XCTAssertEqual(viewModel.announcement, "No results")
+  }
+
+  func testEachRowIsToldApartByTextNotColour() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    await viewModel.summon(by: .trigger)
+    let inbox = viewModel.rows[1]
+    // The kind's display name from the welcome, or the kind itself without one.
+    XCTAssertEqual(viewModel.rows[0].kindLabel, "Window")
+    XCTAssertEqual(inbox.kindLabel, "tab")
+    XCTAssertEqual(inbox.applicationName, "Safari")
+    XCTAssertEqual(inbox.accessibilityLabel, "Inbox, tab, Safari, Mail")
+  }
+
+  func testAThingThatCannotBeFocusedSaysSoInText() async {
+    let viewModel = makeViewModel()
+    let blocked = SearchResult(
+      thing: SampleThings.thing(
+        "x", title: "Secret", focusable: .notFocusable(reason: .permissionMissing)),
+      context: try! ContextLine(""))
+    client.answer("", with: [blocked])
+    await viewModel.summon(by: .trigger)
+    XCTAssertEqual(
+      viewModel.rows[0].unavailableReason, "cannot be focused: a permission is missing")
+    XCTAssertEqual(
+      viewModel.rows[0].accessibilityLabel,
+      "Secret, Window, Terminal, cannot be focused: a permission is missing")
+  }
+
+  func testEveryChangeIsReportedToTheView() async {
+    let viewModel = makeViewModel()
+    var reports = 0
+    viewModel.onChange = { _ in reports += 1 }
+    await viewModel.summon(by: .trigger)
+    XCTAssertGreaterThanOrEqual(reports, 1)
+    let before = reports
+    viewModel.dismiss(.escape)
+    XCTAssertEqual(reports, before + 1)
+  }
+
+  // MARK: Standing notices
+
+  func testStandingNoticesAreShownWithEverySummonUntilCleared() async {
+    let viewModel = makeViewModel()
+    viewModel.setStandingNotices(["Accessibility is not granted"])
+    await viewModel.summon(by: .link)
+    XCTAssertEqual(viewModel.standingNotices, ["Accessibility is not granted"])
+    viewModel.dismiss(.escape)
+    await viewModel.summon(by: .link)
+    XCTAssertEqual(viewModel.standingNotices, ["Accessibility is not granted"])
+    viewModel.setStandingNotices([])
+    XCTAssertEqual(viewModel.standingNotices, [])
+  }
+
+  // MARK: Review round 1
+
+  func testEverySummonThatLeavesThePanelShownAsksForFocus() async {
+    let viewModel = makeViewModel()
+    await viewModel.summon(by: .trigger)
+    XCTAssertEqual(viewModel.focusRequests, 1)
+    await viewModel.summon(by: .link)
+    await viewModel.summon(by: .trayMenu)
+    XCTAssertEqual(viewModel.focusRequests, 3)
+    XCTAssertTrue(viewModel.isShown)
+    await viewModel.summon(by: .trigger)
+    XCTAssertFalse(viewModel.isShown)
+    XCTAssertEqual(viewModel.focusRequests, 3)
+  }
+
+  func testAPanelThatDidNotTakeFocusSaysSoAndLogsIt() async {
+    client = PanelClientDouble()
+    let logged = LogRecorder()
+    let viewModel = PanelViewModel(client: client, log: PanelLog { line in logged.append(line) })
+    await viewModel.summon(by: .link)
+    viewModel.panelDidNotTakeFocus()
+    XCTAssertEqual(viewModel.notice, .panelNotFocused)
+    XCTAssertEqual(viewModel.announcement, PanelNotice.panelNotFocused.text)
+    XCTAssertTrue(logged.lines.contains { line in line.event == "panel_focus_not_taken" })
+  }
+
+  func testASecondReturnDuringAFocusSendsNothing() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    await viewModel.summon(by: .link)
+    client.holdFocus()
+    let first = Task { await viewModel.confirm() }
+    await eventually("focus in flight") { [client] in client.isHoldingFocus }
+    await viewModel.confirm()
+    client.releaseFocus()
+    await first.value
+    XCTAssertEqual(client.focusedThings.count, 1)
+  }
+
+  // MARK: Review round 2
+
+  func testAFailureWhileUnfocusedIsShownOnceFocusIsTaken() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    client.fail("x", with: .timedOut)
+    await viewModel.summon(by: .link)
+    viewModel.panelDidNotTakeFocus()
+    await viewModel.queryChanged(to: "x")
+    XCTAssertEqual(viewModel.notice, .panelNotFocused, "focus keeps priority")
+    let failureNotice = PanelNotice.daemonCallFailed(
+      explanation: DaemonCallFailure.timedOut.explanation)
+    XCTAssertEqual(viewModel.announcement, failureNotice.text, "the failure is still announced")
+    viewModel.panelTookFocus()
+    XCTAssertEqual(viewModel.notice, failureNotice)
+  }
+
+  func testASuccessWhileUnfocusedDropsTheFailureBehindTheFocusNotice() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    client.fail("x", with: .timedOut)
+    client.answer("xy", with: three)
+    await viewModel.summon(by: .link)
+    viewModel.panelDidNotTakeFocus()
+    await viewModel.queryChanged(to: "x")
+    await viewModel.queryChanged(to: "xy")
+    viewModel.panelTookFocus()
+    XCTAssertNil(viewModel.notice)
+  }
+}

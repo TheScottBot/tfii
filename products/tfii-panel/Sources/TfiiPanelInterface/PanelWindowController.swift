@@ -1,0 +1,593 @@
+// The native search panel (section 13): a non activating NSPanel that takes
+// typing at once above the current desktop context, drawn from the theme's
+// tokens through PanelStyleSheet, and driven entirely by PanelViewModel,
+// which owns every decision. Nothing here animates, so reduced motion is
+// respected by construction.
+
+import AppKit
+import TfiiPanelCore
+import TfiiPanelModel
+import TfiiProtocol
+
+/// One notice as shown: its text, with a warning symbol beside it so a
+/// notice is never told by colour alone (datum 0.16).
+public struct NoticeLine: Equatable, Sendable {
+  public let text: String
+  public let hasIcon: Bool
+}
+
+/// What the controller asks of the window, so its decisions (present,
+/// take focus again, hide) are tested with a double: a real window's key
+/// status needs a running app with a screen.
+@MainActor
+public protocol PanelSurface: AnyObject {
+  var isVisible: Bool { get }
+  var isKeyWindow: Bool { get }
+  /// Shows the panel where it belongs and asks for keyboard focus.
+  func present()
+  /// Asks for keyboard focus again for a panel already shown.
+  func takeFocus()
+  func hide()
+}
+
+/// A borderless panel that can still become key, so the query field takes
+/// typing while the frontmost application stays active.
+public final class PanelWindow: NSPanel {
+  public override var canBecomeKey: Bool { true }
+  public override var canBecomeMain: Bool { false }
+}
+
+/// The real window as a surface.
+@MainActor
+public final class PanelWindowSurface: PanelSurface {
+  private let panel: PanelWindow
+  private let queryField: NSTextField
+
+  public init(panel: PanelWindow, queryField: NSTextField) {
+    self.panel = panel
+    self.queryField = queryField
+  }
+
+  public var isVisible: Bool { panel.isVisible }
+  public var isKeyWindow: Bool { panel.isKeyWindow }
+
+  public func present() {
+    // On the screen with the pointer, a third of the way down, as a
+    // launcher panel sits.
+    let pointer = NSEvent.mouseLocation
+    let screen =
+      NSScreen.screens.first { candidate in candidate.frame.contains(pointer) } ?? NSScreen.main
+    if let visibleFrame = screen?.visibleFrame {
+      let origin = NSPoint(
+        x: visibleFrame.midX - panel.frame.width / 2,
+        y: visibleFrame.maxY - visibleFrame.height / 3 - panel.frame.height / 2)
+      panel.setFrameOrigin(origin)
+    }
+    takeFocus()
+  }
+
+  public func takeFocus() {
+    panel.makeKeyAndOrderFront(nil)
+    panel.makeFirstResponder(queryField)
+  }
+
+  public func hide() {
+    panel.orderOut(nil)
+  }
+}
+
+@MainActor
+public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFieldDelegate,
+  NSTableViewDataSource, NSTableViewDelegate
+{
+  static let resultColumnIdentifier = NSUserInterfaceItemIdentifier("result")
+  static let noticeSymbolName = "exclamationmark.triangle.fill"
+
+  public let panel: PanelWindow
+  public let queryField: NSTextField
+  public let resultsTable = NSTableView()
+  private let backgroundView = NSView()
+  private let divider = NSView()
+  private let scrollView = NSScrollView()
+  private let noticeStack = NSStackView()
+  private let viewModel: PanelViewModel
+  private let announce: @MainActor (String) -> Void
+  private var styleSheet: PanelStyleSheet
+  private var lastAnnouncementCount = 0
+  private var lastFocusRequests = 0
+  private let surface: any PanelSurface
+  /// Set while the view model's own changes are applied to the table, so
+  /// the table's selection callback does not echo them back.
+  private var applyingSelection = false
+
+  /// Posts an announcement for VoiceOver.
+  public static func postAnnouncement(_ text: String) {
+    NSAccessibility.post(
+      element: NSApp as Any, notification: .announcementRequested,
+      userInfo: [
+        .announcement: text,
+        .priority: NSAccessibilityPriorityLevel.high.rawValue,
+      ])
+  }
+
+  public init(
+    viewModel: PanelViewModel, styleSheet: PanelStyleSheet,
+    announce: @escaping @MainActor (String) -> Void = PanelWindowController.postAnnouncement,
+    makeSurface: @MainActor (PanelWindow, NSTextField) -> any PanelSurface = PanelWindowSurface.init
+  ) {
+    self.viewModel = viewModel
+    self.styleSheet = styleSheet
+    self.announce = announce
+    let window = PanelWindow(
+      contentRect: NSRect(x: 0, y: 0, width: styleSheet.layout.panelWidth, height: 100),
+      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    let field = NSTextField()
+    panel = window
+    queryField = field
+    surface = makeSurface(window, field)
+    super.init()
+    configurePanel()
+    buildViews()
+    apply(styleSheet)
+    lastAnnouncementCount = viewModel.announcementCount
+    viewModel.onChange = { [weak self] _ in
+      self?.render()
+    }
+  }
+
+  /// Set when the theme's font could not be used.
+  public var fontProblem: String? { styleSheet.fontProblem }
+
+  public var noticeLines: [NoticeLine] {
+    noticeStack.arrangedSubviews.compactMap { line in
+      guard let noticeView = line as? NoticeLineView else { return nil }
+      return NoticeLine(text: noticeView.label.stringValue, hasIcon: noticeView.icon.image != nil)
+    }
+  }
+
+  // MARK: Building
+
+  private func configurePanel() {
+    panel.isFloatingPanel = true
+    panel.level = .floating
+    // Shown on the space and over the full screen application in use, not
+    // moved to another (section 13, above the current desktop context).
+    panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
+    panel.hidesOnDeactivate = false
+    panel.animationBehavior = .none
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    // The glow is the theme's shadow; the system's own is not drawn.
+    panel.hasShadow = false
+    panel.isMovable = false
+    panel.delegate = self
+    panel.setAccessibilityLabel(TrayMenu.productName)
+  }
+
+  private func buildViews() {
+    let content = NSView()
+    content.wantsLayer = true
+    panel.contentView = content
+    backgroundView.wantsLayer = true
+    content.addSubview(backgroundView)
+
+    queryField.isBordered = false
+    queryField.drawsBackground = false
+    queryField.focusRingType = .none
+    queryField.placeholderString = "Search windows and tabs"
+    queryField.setAccessibilityLabel("Search")
+    queryField.delegate = self
+    queryField.cell?.isScrollable = true
+    queryField.cell?.wraps = false
+    backgroundView.addSubview(queryField)
+
+    divider.wantsLayer = true
+    divider.setAccessibilityElement(false)
+    backgroundView.addSubview(divider)
+
+    let column = NSTableColumn(identifier: Self.resultColumnIdentifier)
+    column.title = "Results"
+    resultsTable.addTableColumn(column)
+    resultsTable.headerView = nil
+    resultsTable.backgroundColor = .clear
+    resultsTable.intercellSpacing = .zero
+    resultsTable.selectionHighlightStyle = .regular
+    resultsTable.style = .plain
+    // Typing stays in the query field; the table only shows the selection.
+    resultsTable.refusesFirstResponder = true
+    resultsTable.dataSource = self
+    resultsTable.delegate = self
+    resultsTable.target = self
+    resultsTable.doubleAction = #selector(rowDoubleClicked)
+    resultsTable.setAccessibilityLabel("Results")
+    scrollView.documentView = resultsTable
+    scrollView.drawsBackground = false
+    scrollView.hasVerticalScroller = true
+    scrollView.autohidesScrollers = true
+    scrollView.borderType = .noBorder
+    scrollView.setAccessibilityLabel("Results")
+    backgroundView.addSubview(scrollView)
+
+    noticeStack.orientation = .vertical
+    noticeStack.alignment = .leading
+    noticeStack.spacing = 4
+    backgroundView.addSubview(noticeStack)
+    panel.initialFirstResponder = queryField
+  }
+
+  /// Restyles every view from a style sheet, such as on a theme change or a
+  /// change of the system's accessibility display options.
+  public func apply(_ newStyleSheet: PanelStyleSheet) {
+    styleSheet = newStyleSheet
+    guard let layer = backgroundView.layer else { return }
+    layer.backgroundColor = styleSheet.panelFill.cgColor
+    layer.cornerRadius = styleSheet.cornerRadius
+    layer.borderWidth = styleSheet.outlineWidth
+    layer.borderColor = styleSheet.outline.cgColor
+    layer.masksToBounds = false
+    layer.shadowColor = styleSheet.glow.cgColor
+    layer.shadowOpacity = Float(styleSheet.glowOpacity)
+    layer.shadowRadius = styleSheet.glowRadius
+    layer.shadowOffset = .zero
+    divider.layer?.backgroundColor = styleSheet.divider.cgColor
+    queryField.font = styleSheet.queryFont
+    queryField.textColor = styleSheet.primaryText
+    if let placeholder = queryField.placeholderString {
+      queryField.placeholderAttributedString = NSAttributedString(
+        string: placeholder,
+        attributes: [.foregroundColor: styleSheet.secondaryText, .font: styleSheet.queryFont])
+    }
+    resultsTable.rowHeight = styleSheet.layout.rowPitch
+    resultsTable.reloadData()
+    render()
+  }
+
+  // MARK: Rendering
+
+  /// Brings every view into line with the view model.
+  func render() {
+    if queryField.stringValue != viewModel.query {
+      queryField.stringValue = viewModel.query
+    }
+    resultsTable.reloadData()
+    applyingSelection = true
+    if let selectedIndex = viewModel.selectedIndex, selectedIndex < resultsTable.numberOfRows {
+      resultsTable.selectRowIndexes(IndexSet(integer: selectedIndex), byExtendingSelection: false)
+      resultsTable.scrollRowToVisible(selectedIndex)
+    } else {
+      resultsTable.deselectAll(nil)
+    }
+    applyingSelection = false
+    renderNotices()
+    layout()
+    if viewModel.announcementCount != lastAnnouncementCount {
+      lastAnnouncementCount = viewModel.announcementCount
+      if let announcement = viewModel.announcement {
+        announce(announcement)
+      }
+    }
+    // A summon of a panel already shown but without focus, such as after
+    // the person clicked another window, asks for focus again (section 13);
+    // any other change leaves focus alone.
+    let focusAsked = viewModel.focusRequests != lastFocusRequests
+    lastFocusRequests = viewModel.focusRequests
+    if viewModel.isShown {
+      if !surface.isVisible {
+        surface.present()
+        confirmFocus()
+      } else if focusAsked && !surface.isKeyWindow {
+        surface.takeFocus()
+        confirmFocus()
+      }
+    } else if surface.isVisible {
+      surface.hide()
+    }
+  }
+
+  /// A panel that did not become key is said, not swallowed.
+  private func confirmFocus() {
+    if surface.isKeyWindow {
+      viewModel.panelTookFocus()
+    } else {
+      viewModel.panelDidNotTakeFocus()
+    }
+  }
+
+  private func renderNotices() {
+    var texts = viewModel.standingNotices
+    if let notice = viewModel.notice {
+      texts.insert(notice.text, at: 0)
+    }
+    guard texts != noticeLines.map(\.text) else { return }
+    for line in noticeStack.arrangedSubviews {
+      noticeStack.removeArrangedSubview(line)
+      line.removeFromSuperview()
+    }
+    for text in texts {
+      noticeStack.addArrangedSubview(NoticeLineView(text: text, styleSheet: styleSheet))
+    }
+  }
+
+  /// Lays the views out from the theme's layout tokens, top down.
+  private func layout() {
+    let layout = styleSheet.layout
+    let width = layout.panelWidth
+    let innerWidth = width - layout.paddingHorizontal * 2
+    let queryHeight =
+      ceil(
+        styleSheet.queryFont.ascender - styleSheet.queryFont.descender
+          + styleSheet.queryFont.leading)
+      + 4
+    let visibleRows = min(viewModel.rows.count, layout.visibleRows)
+    let listHeight = Double(visibleRows) * layout.rowPitch
+    noticeStack.layoutSubtreeIfNeeded()
+    for line in noticeStack.arrangedSubviews {
+      (line as? NoticeLineView)?.wrapWidth = innerWidth
+    }
+    let noticesHeight = noticeStack.arrangedSubviews.isEmpty ? 0 : noticeStack.fittingSize.height
+    let noticeGap = noticesHeight > 0 ? layout.dividerToList : 0
+    let listGap = visibleRows > 0 ? layout.dividerToList : 0
+    let height =
+      layout.paddingVertical * 2 + queryHeight + layout.queryToDivider + layout.dividerWidth
+      + listGap + listHeight + noticeGap + noticesHeight
+    // Room around the tile for the glow to fall into.
+    let margin = ceil(styleSheet.glowOpacity > 0 ? styleSheet.glowRadius * 2 : 0)
+    let frameSize = NSSize(width: width + margin * 2, height: height + margin * 2)
+    var frame = panel.frame
+    let top = frame.maxY
+    frame.size = frameSize
+    frame.origin.y = top - frameSize.height
+    panel.setFrame(frame, display: false)
+    backgroundView.frame = NSRect(x: margin, y: margin, width: width, height: height)
+    var cursor = height - layout.paddingVertical - queryHeight
+    queryField.frame = NSRect(
+      x: layout.paddingHorizontal, y: cursor, width: innerWidth, height: queryHeight)
+    cursor -= layout.queryToDivider + layout.dividerWidth
+    divider.frame = NSRect(x: 0, y: cursor, width: width, height: layout.dividerWidth)
+    cursor -= listGap + listHeight
+    scrollView.frame = NSRect(x: 0, y: cursor, width: width, height: listHeight)
+    scrollView.isHidden = visibleRows == 0
+    resultsTable.tableColumns.first?.width = width
+    cursor -= noticeGap + noticesHeight
+    noticeStack.frame = NSRect(
+      x: layout.paddingHorizontal, y: cursor, width: innerWidth, height: noticesHeight)
+  }
+
+  // MARK: Input
+
+  public func queryTextChanged() async {
+    await viewModel.queryChanged(to: queryField.stringValue)
+  }
+
+  /// The query field's editing commands: arrows move the selection, Return
+  /// confirms, Escape dismisses. Returns whether the command was taken.
+  public func handleKeyCommand(_ selector: Selector) -> Bool {
+    switch selector {
+    case #selector(NSResponder.moveUp(_:)):
+      viewModel.moveSelection(.up)
+    case #selector(NSResponder.moveDown(_:)):
+      viewModel.moveSelection(.down)
+    case #selector(NSResponder.moveToBeginningOfDocument(_:)),
+      #selector(NSResponder.scrollToBeginningOfDocument(_:)):
+      viewModel.moveSelection(.first)
+    case #selector(NSResponder.moveToEndOfDocument(_:)),
+      #selector(NSResponder.scrollToEndOfDocument(_:)):
+      viewModel.moveSelection(.last)
+    case #selector(NSResponder.insertNewline(_:)):
+      Task { await viewModel.confirm() }
+    case #selector(NSResponder.cancelOperation(_:)):
+      viewModel.dismiss(.escape)
+    default:
+      return false
+    }
+    return true
+  }
+
+  public func controlTextDidChange(_ notification: Foundation.Notification) {
+    Task { await queryTextChanged() }
+  }
+
+  public func control(
+    _ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector
+  ) -> Bool {
+    handleKeyCommand(commandSelector)
+  }
+
+  public func windowDidBecomeKey(_ notification: Foundation.Notification) {
+    viewModel.panelTookFocus()
+  }
+
+  public func windowDidResignKey(_ notification: Foundation.Notification) {
+    viewModel.dismiss(.lostFocus)
+  }
+
+  @objc private func rowDoubleClicked() {
+    guard resultsTable.clickedRow >= 0 else { return }
+    viewModel.select(rowAt: resultsTable.clickedRow)
+    Task { await viewModel.confirm() }
+  }
+
+  // MARK: Table
+
+  public func numberOfRows(in tableView: NSTableView) -> Int {
+    viewModel.rows.count
+  }
+
+  public func tableView(
+    _ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int
+  ) -> NSView? {
+    guard row < viewModel.rows.count else { return nil }
+    let rowView =
+      tableView.makeView(withIdentifier: ResultRowView.identifier, owner: nil) as? ResultRowView
+      ?? ResultRowView()
+    rowView.show(
+      viewModel.rows[row], styleSheet: styleSheet, selected: row == viewModel.selectedIndex)
+    return rowView
+  }
+
+  public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+    SelectionRowView(styleSheet: styleSheet)
+  }
+
+  public func tableViewSelectionDidChange(_ notification: Foundation.Notification) {
+    guard !applyingSelection, resultsTable.selectedRow >= 0 else { return }
+    viewModel.select(rowAt: resultsTable.selectedRow)
+  }
+}
+
+/// The selected row drawn as the theme's selection: inset, rounded, filled.
+final class SelectionRowView: NSTableRowView {
+  private let styleSheet: PanelStyleSheet
+
+  @MainActor
+  init(styleSheet: PanelStyleSheet) {
+    self.styleSheet = styleSheet
+    super.init(frame: .zero)
+  }
+
+  required init?(coder: NSCoder) {
+    nil
+  }
+
+  override func drawSelection(in dirtyRect: NSRect) {
+    let inset = styleSheet.layout.selectionInset
+    let path = NSBezierPath(
+      roundedRect: bounds.insetBy(dx: inset, dy: 1),
+      xRadius: styleSheet.layout.selectionCornerRadius,
+      yRadius: styleSheet.layout.selectionCornerRadius)
+    styleSheet.selectionFill.setFill()
+    path.fill()
+  }
+
+  override var interiorBackgroundStyle: NSView.BackgroundStyle {
+    isSelected ? .emphasized : .normal
+  }
+}
+
+/// One result: its icon, its title, and a line of kind, application and
+/// context. VoiceOver reads the row as one element with the view model's
+/// label; the parts inside are not read again.
+final class ResultRowView: NSTableCellView {
+  static let identifier = NSUserInterfaceItemIdentifier("result-row")
+
+  private let iconView = NSImageView()
+  private let titleLabel = NSTextField(labelWithString: "")
+  private let detailLabel = NSTextField(labelWithString: "")
+
+  @MainActor
+  init() {
+    super.init(frame: .zero)
+    identifier = Self.identifier
+    for part in [iconView, titleLabel, detailLabel] as [NSView] {
+      part.setAccessibilityElement(false)
+      addSubview(part)
+    }
+    titleLabel.lineBreakMode = .byTruncatingTail
+    detailLabel.lineBreakMode = .byTruncatingTail
+    setAccessibilityElement(true)
+    setAccessibilityRole(.cell)
+  }
+
+  required init?(coder: NSCoder) {
+    nil
+  }
+
+  @MainActor
+  func show(_ row: PanelResultRow, styleSheet: PanelStyleSheet, selected: Bool) {
+    let layout = styleSheet.layout
+    titleLabel.stringValue = row.title
+    titleLabel.font = styleSheet.titleFont
+    titleLabel.textColor = selected ? styleSheet.selectionText : styleSheet.primaryText
+    let detailParts = [
+      row.kindLabel, row.applicationName, row.context, row.unavailableReason ?? "",
+    ]
+    .filter { part in !part.isEmpty }
+    detailLabel.stringValue = detailParts.joined(separator: ", ")
+    detailLabel.font = styleSheet.detailFont
+    detailLabel.textColor =
+      selected
+      ? styleSheet.selectionText
+      : (row.unavailableReason == nil ? styleSheet.secondaryText : styleSheet.dimText)
+    iconView.image = RowIcon.image(for: row)
+    setAccessibilityLabel(row.accessibilityLabel)
+    let textLeft = layout.paddingHorizontal + layout.iconSize + layout.iconToText
+    let width = max(layout.panelWidth - textLeft - layout.paddingHorizontal, 0)
+    let titleHeight = ceil(styleSheet.titleFont.ascender - styleSheet.titleFont.descender)
+    let detailHeight = ceil(styleSheet.detailFont.ascender - styleSheet.detailFont.descender)
+    let titleTop = (layout.rowPitch - titleHeight - layout.titleToContextBaseline) / 2
+    titleLabel.frame = NSRect(
+      x: textLeft, y: layout.rowPitch - titleTop - titleHeight, width: width, height: titleHeight)
+    detailLabel.frame = NSRect(
+      x: textLeft,
+      y: titleLabel.frame.minY - layout.titleToContextBaseline + (titleHeight - detailHeight),
+      width: width, height: detailHeight)
+    iconView.frame = NSRect(
+      x: layout.paddingHorizontal, y: (layout.rowPitch - layout.iconSize) / 2,
+      width: layout.iconSize, height: layout.iconSize)
+  }
+}
+
+/// A row's icon: the application's, a system symbol, or a provider's PNG,
+/// whose size the protocol bounds before it is decoded (datum 0.10).
+enum RowIcon {
+  @MainActor
+  static func image(for row: PanelResultRow) -> NSImage? {
+    switch row.icon {
+    case .bundle(let bundleIdentifier):
+      return applicationIcon(bundleIdentifier.value)
+    case .symbol(let symbolName):
+      return NSImage(systemSymbolName: symbolName.value, accessibilityDescription: row.kindLabel)
+    case .image(let pngBase64):
+      guard let bytes = Data(base64Encoded: pngBase64.value) else { return nil }
+      return NSImage(data: bytes)
+    case nil:
+      return applicationIcon(row.applicationBundleIdentifier)
+    }
+  }
+
+  @MainActor
+  private static func applicationIcon(_ bundleIdentifier: String) -> NSImage? {
+    guard
+      let applicationURL = NSWorkspace.shared.urlForApplication(
+        withBundleIdentifier: bundleIdentifier)
+    else { return nil }
+    return NSWorkspace.shared.icon(forFile: applicationURL.path)
+  }
+}
+
+/// A notice: a warning symbol and the text, read by VoiceOver as one
+/// element.
+final class NoticeLineView: NSStackView {
+  let icon = NSImageView()
+  let label = NSTextField(wrappingLabelWithString: "")
+  var wrapWidth: Double = 0 {
+    didSet {
+      label.preferredMaxLayoutWidth = max(wrapWidth - 24, 0)
+    }
+  }
+
+  @MainActor
+  init(text: String, styleSheet: PanelStyleSheet) {
+    super.init(frame: .zero)
+    orientation = .horizontal
+    alignment = .firstBaseline
+    spacing = 6
+    icon.image = NSImage(
+      systemSymbolName: PanelWindowController.noticeSymbolName, accessibilityDescription: "Problem")
+    icon.contentTintColor = styleSheet.primaryText
+    icon.setAccessibilityElement(false)
+    label.stringValue = text
+    label.font = styleSheet.detailFont
+    label.textColor = styleSheet.primaryText
+    label.setAccessibilityElement(false)
+    addArrangedSubview(icon)
+    addArrangedSubview(label)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.staticText)
+    setAccessibilityLabel("Problem: \(text)")
+  }
+
+  required init?(coder: NSCoder) {
+    nil
+  }
+}

@@ -16,6 +16,8 @@
 #   rust-tests        the workspace's tests
 #   swift-build       the panel
 #   swift-tests       the panel's tests
+#   swift-release     the panel's release build, checking that it links the
+#                     release Rust library and never the debug one
 #   commit-messages   the message of every commit after BASE up to TIP, as
 #                     recorded; TIP defaults to HEAD and BASE to the commit
 #                     in .githooks/history-baseline
@@ -23,7 +25,7 @@
 #   commit            format, repository, duplicate-code, and swift-format
 #                     where swift is installed
 #   push              commit, then clippy, rust-tests, and on macOS with
-#                     swift, swift-build and swift-tests
+#                     swift, swift-build, swift-tests and swift-release
 #
 # Every Rust build treats warnings as errors through RUSTFLAGS, as in
 # continuous integration, so all stages share one build, and passes --locked,
@@ -124,12 +126,27 @@ check_stage() {
         swift-build)
             require swift "install Xcode or a Swift toolchain"
             say "swift-build: the panel"
+            # The panel links the tray icon renderer's Rust static library, which
+            # SwiftPM cannot build itself.
+            sh "$panel_directory/scripts/build-rust-library.sh"
             (cd "$panel_directory" && swift build -Xswiftc -warnings-as-errors)
             ;;
         swift-tests)
             require swift "install Xcode or a Swift toolchain"
             say "swift-tests: the panel"
+            # The panel links the tray icon renderer's Rust static library, which
+            # SwiftPM cannot build itself.
+            sh "$panel_directory/scripts/build-rust-library.sh"
             (cd "$panel_directory" && swift test)
+            ;;
+        swift-release)
+            require swift "install Xcode or a Swift toolchain"
+            say "swift-release: the panel's release build and its library"
+            # SwiftPM ignores configuration conditions on linker settings, so
+            # this proves the release build links only the release library.
+            sh "$panel_directory/scripts/build-rust-library.sh"
+            sh "$panel_directory/scripts/build-rust-library.sh" release
+            sh "$panel_directory/scripts/check-release-link.sh"
             ;;
         commit-messages)
             require git "install git"
@@ -187,8 +204,9 @@ check_stage() {
             if [ "$(uname -s)" = Darwin ] && swift_is_installed; then
                 check_stage swift-build
                 check_stage swift-tests
+                check_stage swift-release
             else
-                say "not macOS with swift: swift-build and swift-tests skipped"
+                say "not macOS with swift: swift-build, swift-tests and swift-release skipped"
             fi
             ;;
         *)

@@ -74,6 +74,7 @@ jobs:
       - run: sh .githooks/checks.sh swift-format
       - run: sh .githooks/checks.sh swift-build
       - run: sh .githooks/checks.sh swift-tests
+      - run: sh .githooks/checks.sh swift-release
 
   # Datum 0.10 analysis needs a nightly toolchain in Rust (decision D5). The
   # date is pinned so a run is reproducible. Miri covers the codec and grammar

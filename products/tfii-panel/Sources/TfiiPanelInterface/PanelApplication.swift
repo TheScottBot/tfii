@@ -24,6 +24,8 @@ public final class PanelApplicationDelegate: NSObject, NSApplicationDelegate {
   private var client: ReconnectingDaemonClient?
   private var coordinator: PanelCoordinator?
   private var windowController: PanelWindowController?
+  private var drawnPanelController: DrawnPanelController?
+  private var presenterRouter: PanelPresenterRouter?
   private var statusItem: StatusItemController?
   private var doubleTapMonitor: DoubleTapMonitor?
   private var chordHotKey: ChordHotKey?
@@ -59,11 +61,21 @@ public final class PanelApplicationDelegate: NSObject, NSApplicationDelegate {
     let coordinator = PanelCoordinator(
       viewModel: viewModel, settingsStore: PanelSettingsStore(storage: UserDefaults.standard),
       loginItem: SystemLoginItem(), themes: themes.catalogue,
-      quit: { NSApp.terminate(nil) }, log: log)
+      quit: { NSApp.terminate(nil) }, log: log, drawnPanelAvailable: true,
+      screenReaderRunning: { NSWorkspace.shared.isVoiceOverEnabled })
     self.coordinator = coordinator
+    let currentStyleSheet = styleSheet(for: coordinator.currentTheme.theme)
     let windowController = PanelWindowController(
-      viewModel: viewModel, styleSheet: styleSheet(for: coordinator.currentTheme.theme))
+      viewModel: viewModel, styleSheet: currentStyleSheet, observesViewModel: false)
     self.windowController = windowController
+    let drawnPanelController = DrawnPanelController(
+      viewModel: viewModel, styleSheet: currentStyleSheet, log: log)
+    self.drawnPanelController = drawnPanelController
+    // The native or the drawn panel, chosen at each summon (section 13).
+    presenterRouter = PanelPresenterRouter(
+      viewModel: viewModel, native: windowController, drawn: drawnPanelController,
+      chooseStyle: { [weak coordinator] in coordinator?.panelStyleForSummon() ?? .native },
+      reportProblem: { [weak coordinator] problem in coordinator?.drawnPanelFailed(problem) })
     coordinator.onThemeChange = { [weak self] loadedTheme in
       self?.restyle(loadedTheme.theme)
     }
@@ -160,6 +172,8 @@ public final class PanelApplicationDelegate: NSObject, NSApplicationDelegate {
   private func restyle(_ theme: Theme) {
     let newStyleSheet = styleSheet(for: theme)
     windowController?.apply(newStyleSheet)
+    drawnPanelController?.apply(newStyleSheet)
+    presenterRouter?.renderShown()
     updateInterfaceProblems()
     updateTray()
   }

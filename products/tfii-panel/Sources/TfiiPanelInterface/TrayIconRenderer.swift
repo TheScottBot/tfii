@@ -77,6 +77,8 @@ public enum TrayIconRenderFailure: Error, Equatable, Sendable {
   case destinationLengthMismatch
   case colourOutOfRange
   case unknownState
+  /// A fault inside the library, caught before it could cross the ABI.
+  case internalFailure
   /// A status this panel does not know, so the header and the panel differ.
   case unknownStatus(Int32)
   case imageNotCreated
@@ -114,7 +116,9 @@ public enum TrayIconRenderer {
           size, stateValue, destination.baseAddress, length)
       }
     }
-    try check(status, sizePixels: sizePixels)
+    if let failure = failure(forStatus: status, sizePixels: sizePixels) {
+      throw failure
+    }
     return buffer
   }
 
@@ -170,15 +174,17 @@ public enum TrayIconRenderer {
     UInt32(colour.red) << 16 | UInt32(colour.green) << 8 | UInt32(colour.blue)
   }
 
-  private static func check(_ status: Int32, sizePixels: Int) throws(TrayIconRenderFailure) {
+  /// The failure a status from the library names, or nil for success.
+  static func failure(forStatus status: Int32, sizePixels: Int) -> TrayIconRenderFailure? {
     switch status {
-    case TFII_TRAY_ICON_STATUS_OK: return
-    case TFII_TRAY_ICON_STATUS_NULL_DESTINATION: throw .nullDestination
-    case TFII_TRAY_ICON_STATUS_SIZE_OUT_OF_RANGE: throw .sizeOutOfRange(sizePixels: sizePixels)
-    case TFII_TRAY_ICON_STATUS_DESTINATION_LENGTH_MISMATCH: throw .destinationLengthMismatch
-    case TFII_TRAY_ICON_STATUS_COLOUR_OUT_OF_RANGE: throw .colourOutOfRange
-    case TFII_TRAY_ICON_STATUS_UNKNOWN_STATE: throw .unknownState
-    default: throw .unknownStatus(status)
+    case TFII_TRAY_ICON_STATUS_OK: nil
+    case TFII_TRAY_ICON_STATUS_NULL_DESTINATION: .nullDestination
+    case TFII_TRAY_ICON_STATUS_SIZE_OUT_OF_RANGE: .sizeOutOfRange(sizePixels: sizePixels)
+    case TFII_TRAY_ICON_STATUS_DESTINATION_LENGTH_MISMATCH: .destinationLengthMismatch
+    case TFII_TRAY_ICON_STATUS_COLOUR_OUT_OF_RANGE: .colourOutOfRange
+    case TFII_TRAY_ICON_STATUS_UNKNOWN_STATE: .unknownState
+    case TFII_TRAY_ICON_STATUS_INTERNAL_FAILURE: .internalFailure
+    default: .unknownStatus(status)
     }
   }
 }

@@ -1,19 +1,28 @@
 //! The C ABI over tfii's drawn panel and tray icon (specification section 3,
 //! WD21), linked into both panel apps: the macOS panel's Swift and the
-//! Windows panel's C#. For now it carries only the tray icon; the drawn
-//! panel joins it in WE14. `include/tfii_drawn_panel_ffi.h` declares the same
-//! functions and values for the apps, and a test keeps the two equal.
+//! Windows panel's C#. The tray icon is here; the drawn panel is in
+//! `drawn_panel`. `include/tfii_drawn_panel_ffi.h` declares the tray icon's
+//! functions and values for the apps, `include/tfii_drawn_panel.h` the drawn
+//! panel's, and tests keep each equal to its source.
 //!
 //! Every function checks its arguments and returns a status rather than
 //! drawing something else: a size is never clamped, a buffer of another
 //! length is never written, and an unknown state is never read as either
-//! state (datum 0.10). On any status but success the buffer is untouched.
+//! state (datum 0.10). On any status but success the buffer is untouched,
+//! but for a caught panic, which may come after drawing began. A panic
+//! never crosses the ABI: each function catches one and returns a status of
+//! its own, or 0 for a length.
 //!
 //! This crate is on the unsafe allowlist (section 3), for two reasons only:
 //! exporting unmangled symbols, and turning the caller's pointer and length
-//! into a slice in `caller_buffer`. Everything else is the safe
-//! `tfii-tray-icon` API.
+//! into a slice in `caller_buffer`, and in `drawn_panel` each pointer the
+//! drawn panel's caller passes. Everything else is the safe
+//! `tfii-tray-icon` and `tfii-drawn-panel` API.
 #![allow(unsafe_code)]
+
+pub mod drawn_panel;
+
+pub use drawn_panel::*;
 
 use tfii_tray_icon::{
     BYTES_PER_PIXEL, MAXIMUM_TRAY_ICON_PIXELS, MINIMUM_TRAY_ICON_PIXELS, ThemeColour,
@@ -33,6 +42,15 @@ pub const TFII_TRAY_ICON_STATUS_DESTINATION_LENGTH_MISMATCH: i32 = 3;
 pub const TFII_TRAY_ICON_STATUS_COLOUR_OUT_OF_RANGE: i32 = 4;
 /// The state was neither active nor muted.
 pub const TFII_TRAY_ICON_STATUS_UNKNOWN_STATE: i32 = 5;
+/// A fault inside the library was caught before it could cross the ABI;
+/// the destination may hold part of an icon, to be discarded.
+pub const TFII_TRAY_ICON_STATUS_INTERNAL_FAILURE: i32 = 6;
+
+/// Runs an exported function's body, giving `on_panic` in place of a panic
+/// unwinding into the caller's frames, where it would abort the app.
+pub(crate) fn guarded<Value>(on_panic: Value, body: impl FnOnce() -> Value) -> Value {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).unwrap_or(on_panic)
+}
 
 /// The state is passed as a number, not a Rust enum, so a value the caller
 /// should not have sent is refused instead of being undefined behaviour.
@@ -111,11 +129,13 @@ unsafe fn caller_buffer<'call>(destination: *mut u8, destination_length: usize) 
 }
 
 /// The length in bytes of a buffer for an icon of `size_pixels`, or 0 when
-/// the size lies outside the bounds. No icon is 0 bytes, so 0 is never a
-/// valid length.
+/// the size lies outside the bounds or a panic was caught. No icon is 0
+/// bytes, so 0 is never a valid length.
 #[unsafe(no_mangle)]
 pub extern "C" fn tfii_tray_icon_buffer_length(size_pixels: u32) -> usize {
-    TrayIconSize::new(size_pixels).map_or(0, TrayIconSize::buffer_length)
+    guarded(0, || {
+        TrayIconSize::new(size_pixels).map_or(0, TrayIconSize::buffer_length)
+    })
 }
 
 /// Draws the tray icon in the theme's colours, each `0xRRGGBB`, into
@@ -133,6 +153,32 @@ pub unsafe extern "C" fn tfii_tray_icon_render(
     panel_fill_rgb: u32,
     outline_colour_rgb: u32,
     primary_text_rgb: u32,
+    state: u32,
+    destination: *mut u8,
+    destination_length: usize,
+) -> i32 {
+    guarded(TFII_TRAY_ICON_STATUS_INTERNAL_FAILURE, || {
+        // SAFETY: this function's contract, passed on unchanged.
+        unsafe {
+            render_checked(
+                size_pixels,
+                [panel_fill_rgb, outline_colour_rgb, primary_text_rgb],
+                state,
+                destination,
+                destination_length,
+            )
+        }
+    })
+}
+
+/// The body of `tfii_tray_icon_render`, run under `guarded`.
+///
+/// # Safety
+///
+/// As for [`tfii_tray_icon_render`].
+unsafe fn render_checked(
+    size_pixels: u32,
+    [panel_fill_rgb, outline_colour_rgb, primary_text_rgb]: [u32; 3],
     state: u32,
     destination: *mut u8,
     destination_length: usize,
@@ -174,14 +220,37 @@ pub unsafe extern "C" fn tfii_tray_icon_render_template_mask(
     destination: *mut u8,
     destination_length: usize,
 ) -> i32 {
-    let checked = checked_destination_length(size_pixels, destination, destination_length)
-        .and_then(|size| Ok((size, state_from_abi(state)?)));
-    let (size, state) = match checked {
-        Ok(checked) => checked,
-        Err(status) => return status,
-    };
-    // SAFETY: as in `tfii_tray_icon_render`.
-    let buffer = unsafe { caller_buffer(destination, destination_length) };
-    render_template_mask_into(size, state, buffer)
-        .map_or_else(status_for, |()| TFII_TRAY_ICON_STATUS_OK)
+    guarded(TFII_TRAY_ICON_STATUS_INTERNAL_FAILURE, || {
+        let checked = checked_destination_length(size_pixels, destination, destination_length)
+            .and_then(|size| Ok((size, state_from_abi(state)?)));
+        let (size, state) = match checked {
+            Ok(checked) => checked,
+            Err(status) => return status,
+        };
+        // SAFETY: as in `tfii_tray_icon_render`.
+        let buffer = unsafe { caller_buffer(destination, destination_length) };
+        render_template_mask_into(size, state, buffer)
+            .map_or_else(status_for, |()| TFII_TRAY_ICON_STATUS_OK)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TFII_TRAY_ICON_STATUS_INTERNAL_FAILURE, TFII_TRAY_ICON_STATUS_OK, guarded};
+
+    /// A panic inside the tray icon's functions never crosses the ABI: it
+    /// is caught and returned as the given value, a status of its own.
+    #[test]
+    fn a_panic_within_a_tray_icon_call_is_returned_as_a_status() {
+        let caught = guarded(TFII_TRAY_ICON_STATUS_INTERNAL_FAILURE, || {
+            panic!("a fault planted by the test")
+        });
+        assert_eq!(caught, TFII_TRAY_ICON_STATUS_INTERNAL_FAILURE);
+        assert_eq!(
+            guarded(TFII_TRAY_ICON_STATUS_INTERNAL_FAILURE, || {
+                TFII_TRAY_ICON_STATUS_OK
+            }),
+            TFII_TRAY_ICON_STATUS_OK
+        );
+    }
 }

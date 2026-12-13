@@ -182,6 +182,18 @@ final class PanelViewModelTests: XCTestCase {
     XCTAssertEqual(viewModel.notice, .queryTooLong(maximumCharacters: Query.maximumLength))
   }
 
+  func testAnEditRefusedAsTooLongKeepsTheQueryAndItsResultsAndSaysWhy() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    await viewModel.summon(by: .trigger)
+    let rowsBefore = viewModel.rows
+    viewModel.queryEditRefusedAsTooLong()
+    XCTAssertEqual(viewModel.notice, .queryTooLong(maximumCharacters: Query.maximumLength))
+    XCTAssertEqual(viewModel.query, "")
+    XCTAssertEqual(viewModel.rows, rowsBefore)
+    XCTAssertEqual(client.searchedQueries, [""], "nothing more is sent")
+  }
+
   func testARefusedQueryShowsTheDaemonsMessageAndClearsTheRows() async {
     let viewModel = makeViewModel()
     client.answer("", with: three)

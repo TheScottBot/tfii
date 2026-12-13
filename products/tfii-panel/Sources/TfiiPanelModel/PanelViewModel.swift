@@ -142,6 +142,17 @@ public final class PanelViewModel {
     await search()
   }
 
+  /// The panel refused an edit that would have made the query longer than
+  /// the protocol's bound, such as a long paste: the query and its results
+  /// stay, and the notice is the one a query refused here gets (`search`).
+  public func queryEditRefusedAsTooLong() {
+    guard isShown else { return }
+    let refusal = PanelNotice.queryTooLong(maximumCharacters: Query.maximumLength)
+    showFailure(refusal)
+    announce(refusal.text)
+    changed()
+  }
+
   /// The daemon's Things changed: while shown, the results are searched
   /// again, keeping the selected Thing selected if it is still there.
   public func thingsChanged() async {

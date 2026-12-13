@@ -7,9 +7,9 @@ tap of Right Command (or the configured trigger), by the link
 
 ## Building
 
-The tray icon is drawn by the Rust crate `shared/rust/tfii-tray-icon`
-through the C ABI of `shared/rust/tfii-drawn-panel-ffi`, linked as a static
-library. SwiftPM cannot run cargo, so the library is built first, by a script,
+The tray icon is drawn by the Rust crate `shared/rust/tfii-tray-icon`, and
+the drawn panel's frames by `shared/rust/tfii-drawn-panel`, both through the
+C ABI of `shared/rust/tfii-drawn-panel-ffi`, linked as a static library. SwiftPM cannot run cargo, so the library is built first, by a script,
 before any `swift build` or `swift test`:
 
 ```sh
@@ -40,9 +40,10 @@ which links the release build with the debug library hidden (it must link)
 and with the release library hidden (it must not), so a release app that
 would carry the debug library fails the check.
 
-The C header is read in place from `shared/rust/tfii-drawn-panel-ffi/include`
-through the module map in `Sources/CTfiiDrawnPanelFFI`, so there is no second
-copy of it.
+The C headers, `tfii_drawn_panel_ffi.h` for the tray icon and
+`tfii_drawn_panel.h` for the drawn panel, are read in place from
+`shared/rust/tfii-drawn-panel-ffi/include` through the module map in
+`Sources/CTfiiDrawnPanelFFI`, so there is no second copy of them.
 
 `swift run TfiiPanel` starts the panel without a bundle, which is enough to
 see it work, but macOS grants Accessibility only to an app in an Applications
@@ -74,6 +75,67 @@ panel cannot load its built in themes or JetBrains Mono.
   ABI; `Sources/CTfiiDrawnPanelFFIDebugLink` and
   `Sources/CTfiiDrawnPanelFFIReleaseLink` each link one profile's library.
 - `AppBundle/Info.plist`: the app's information property list for WE10.
+
+## The drawn panel
+
+The setting `panel_style` chooses the native panel or the drawn one (section
+13, WD21). The choice is made at each summon, in `PanelStyleChoice`, and
+`PanelPresenterRouter` keeps it until the panel is dismissed, so a change
+takes effect at the next summon. While VoiceOver runs the native panel is
+shown, with a notice saying why. The drawn panel (`DrawnPanelController`) is
+a borderless non activating panel whose one layer shows a frame drawn by the
+Rust renderer from the view model and the theme. Typing comes through
+NSTextInputClient, so dead keys, input methods, dictation and the character
+viewer work; Command V pastes, each line break as a space. The theme's font
+and CoreText's cascade list for it are mapped, never read whole, and CoreText
+is asked for a font for any character none of them draws. The search field,
+the count, the list and its rows, and each notice are accessibility elements
+placed where the frame drew them, and the count and a moved selection are
+announced. On dismissal the frame, the renderer's glyph images and
+background, the icons and the mapped fonts are released. If the drawn panel
+cannot draw a frame for any reason, such as when its font's file cannot be
+read, the native panel is brought up first and the drawn panel hidden after,
+so the panel never vanishes; the reason is shown as a notice and logged by
+its category, and the native panel is used at each summon until a panel
+style is chosen again, when the drawn panel is tried afresh. An edit that
+would make the query longer than the protocol's 512 characters, such as a
+long paste or composition, is refused whole: the query and its results stay,
+and the notice is the one the native panel shows for such a query. An input
+method's replacement range is honoured while composing and committing, so a
+reconversion replaces the text it names; a range that would split a
+character, such as one half of an emoji's surrogate pair, is widened to
+whole characters first. Reconverting a word within the query underlines only
+that word, and the caret, and with it the input method's candidate window,
+stands at the word's end. In a right to left query the caret stands at the
+left, the query's logical end. Notices that need more lines than the list
+holds end in an ellipsis, whether the cut falls within a notice or between
+two. A fault caught inside the renderer is returned as its own status, never
+crossing into the app; the frame it was drawing is discarded, since the
+destination may already hold part of it.
+
+The renderer's bounds (WE14), on an Apple silicon Mac with the renderer
+optimised, as both the release build and the workspace's development profile
+build it, are checked by `tests/drawn_panel/totality.rs` in
+`shared/rust/tfii-drawn-panel` with adversarial text (alternating directions
+and fonts, one unbroken word, line breaks, piled combining marks) in 200 rows
+and 32 notices, each the longest allowed:
+
+- Time: any frame of a built in theme at 100% or 200% within 100 ms (the
+  worst measured is about 45 ms); for the largest valid theme at 300%, the
+  first frame within 2 s and later frames within 250 ms (the worst measured
+  first frame is about 720 ms). A first frame is slower because it draws the
+  background, whose glow is blurred over the whole frame; later frames copy
+  it. Shaping plans are kept for the frame, and text is fitted to its width
+  by a search that tries short pieces first, so neither text that changes
+  direction or font at every character nor a long title costs more than a
+  few shapings of its visible part.
+- Memory: a frame is at most `PanelRenderer::maximum_frame_bytes()`, 232,291,312
+  bytes for the largest valid theme at 300%; between frames the renderer
+  holds at most that again for the background and 16 MiB of glyph images
+  (`maximum_held_bytes()`); and while a first frame is drawn the glow's
+  working memory, one value a pixel, is the third part of
+  `maximum_memory_bytes()`, 714,709,096 bytes in all. Thyme at 200% holds
+  about 12 MB while shown, and nothing once hidden.
 
 ## The daemon
 

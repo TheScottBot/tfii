@@ -209,6 +209,8 @@ public struct PanelStyleSheet {
   /// transparency is asked for (section 13).
   public let glowOpacity: Double
   public let glowRadius: Double
+  /// How many box blurs spread the glow, as the drawn panel draws it.
+  public let glowPasses: Int
   public let cornerRadius: Double
   public let queryFont: NSFont
   public let titleFont: NSFont
@@ -247,6 +249,7 @@ public struct PanelStyleSheet {
     outlineWidth = resolved(effective.outline.width, system: PlatformTheme.systemOutlineWidth)
     glowOpacity = effective.glow.isDrawn ? effective.glow.strength : 0
     glowRadius = effective.glow.radius
+    glowPasses = effective.glow.passes
     cornerRadius = resolved(effective.cornerRadius, system: PlatformTheme.systemCornerRadius)
     layout = effective.layout
     let fonts = Self.fonts(for: effective.fonts)

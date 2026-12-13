@@ -1,12 +1,15 @@
 /*
  * The C ABI of tfii-drawn-panel-ffi: the tray icon, for the macOS panel's
- * Swift and the Windows panel's C#. The drawn panel joins it in WE14.
+ * Swift and the Windows panel's C#. The drawn panel's ABI is in
+ * tfii_drawn_panel.h beside it.
  *
  * Kept by hand beside src/lib.rs; tests/tray_icon_abi.rs fails if a value or
  * a declaration here differs from the library.
  *
  * Every function checks its arguments and returns a status; on any status
- * but TFII_TRAY_ICON_STATUS_OK the destination is not written.
+ * but TFII_TRAY_ICON_STATUS_OK the destination is not written, except after
+ * TFII_TRAY_ICON_STATUS_INTERNAL_FAILURE, a fault caught inside the library
+ * before it could cross the ABI, when it may hold part of an icon.
  */
 #ifndef TFII_DRAWN_PANEL_FFI_H
 #define TFII_DRAWN_PANEL_FFI_H
@@ -25,6 +28,7 @@ extern "C" {
 #define TFII_TRAY_ICON_STATUS_DESTINATION_LENGTH_MISMATCH 3
 #define TFII_TRAY_ICON_STATUS_COLOUR_OUT_OF_RANGE 4
 #define TFII_TRAY_ICON_STATUS_UNKNOWN_STATE 5
+#define TFII_TRAY_ICON_STATUS_INTERNAL_FAILURE 6
 
 /* States: any other value is refused with TFII_TRAY_ICON_STATUS_UNKNOWN_STATE. */
 #define TFII_TRAY_ICON_STATE_ACTIVE 0u
@@ -37,7 +41,8 @@ extern "C" {
 
 /*
  * The exact length in bytes of a buffer for an icon of size_pixels square,
- * or 0 when the size is outside the bounds.
+ * or 0 when the size is outside the bounds or a fault inside the library
+ * was caught.
  */
 size_t tfii_tray_icon_buffer_length(uint32_t size_pixels);
 

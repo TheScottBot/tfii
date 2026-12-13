@@ -14,8 +14,10 @@ env:
 
 jobs:
   # The date is pinned so a run is reproducible. Miri covers the codec and
-  # grammar crates; the fuzz runs give the codec and the query grammar one
-  # minute each.
+  # grammar crates; the fuzz runs give the codec, the query grammar and the
+  # drawn panel renderer one minute each. font_bytes runs optimised (-O),
+  # because rustybuzz 0.20.1 overflows a subtraction on malformed fonts with
+  # overflow checks on, which a release build wraps harmlessly.
   nightly-analysis:
     runs-on: macos-latest
     env:
@@ -34,3 +36,5 @@ jobs:
       - run: cargo install cargo-fuzz --locked --version 0.13.2
       - run: cargo "+$NIGHTLY_TOOLCHAIN" fuzz run --fuzz-dir shared/rust/tfii-protocol/fuzz decode_line -- -max_total_time=60
       - run: cargo "+$NIGHTLY_TOOLCHAIN" fuzz run --fuzz-dir products/tfiid/crates/search/fuzz parse_query -- -max_total_time=60
+      - run: cargo "+$NIGHTLY_TOOLCHAIN" fuzz run --fuzz-dir shared/rust/tfii-drawn-panel/fuzz render_frame -- -max_total_time=60
+      - run: cargo "+$NIGHTLY_TOOLCHAIN" fuzz run -O --fuzz-dir shared/rust/tfii-drawn-panel/fuzz font_bytes -- -max_total_time=60

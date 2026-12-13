@@ -13,9 +13,10 @@ use tfii_drawn_panel_ffi::{
     TFII_TRAY_ICON_BYTES_PER_PIXEL, TFII_TRAY_ICON_MAXIMUM_PIXELS, TFII_TRAY_ICON_MINIMUM_PIXELS,
     TFII_TRAY_ICON_STATE_ACTIVE, TFII_TRAY_ICON_STATE_MUTED,
     TFII_TRAY_ICON_STATUS_COLOUR_OUT_OF_RANGE, TFII_TRAY_ICON_STATUS_DESTINATION_LENGTH_MISMATCH,
-    TFII_TRAY_ICON_STATUS_NULL_DESTINATION, TFII_TRAY_ICON_STATUS_OK,
-    TFII_TRAY_ICON_STATUS_SIZE_OUT_OF_RANGE, TFII_TRAY_ICON_STATUS_UNKNOWN_STATE,
-    tfii_tray_icon_buffer_length, tfii_tray_icon_render, tfii_tray_icon_render_template_mask,
+    TFII_TRAY_ICON_STATUS_INTERNAL_FAILURE, TFII_TRAY_ICON_STATUS_NULL_DESTINATION,
+    TFII_TRAY_ICON_STATUS_OK, TFII_TRAY_ICON_STATUS_SIZE_OUT_OF_RANGE,
+    TFII_TRAY_ICON_STATUS_UNKNOWN_STATE, tfii_tray_icon_buffer_length, tfii_tray_icon_render,
+    tfii_tray_icon_render_template_mask,
 };
 use tfii_tray_icon::{
     ThemeColour, TrayIconColours, TrayIconSize, TrayIconState, render_template_mask,
@@ -324,7 +325,7 @@ fn header_definitions() -> BTreeMap<String, i64> {
 
 #[test]
 fn the_header_defines_the_same_values_as_the_library() {
-    let library_values: [(&str, i64); 11] = [
+    let library_values: [(&str, i64); 12] = [
         ("TFII_TRAY_ICON_STATUS_OK", TFII_TRAY_ICON_STATUS_OK.into()),
         (
             "TFII_TRAY_ICON_STATUS_NULL_DESTINATION",
@@ -345,6 +346,10 @@ fn the_header_defines_the_same_values_as_the_library() {
         (
             "TFII_TRAY_ICON_STATUS_UNKNOWN_STATE",
             TFII_TRAY_ICON_STATUS_UNKNOWN_STATE.into(),
+        ),
+        (
+            "TFII_TRAY_ICON_STATUS_INTERNAL_FAILURE",
+            TFII_TRAY_ICON_STATUS_INTERNAL_FAILURE.into(),
         ),
         (
             "TFII_TRAY_ICON_STATE_ACTIVE",

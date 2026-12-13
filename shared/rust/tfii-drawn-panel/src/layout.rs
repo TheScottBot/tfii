@@ -1,0 +1,150 @@
+//! Where everything goes, from the theme's layout tokens alone (section 13:
+//! no size is written in the renderer), scaled to pixels.
+
+use crate::PanelTheme;
+
+/// A frame's size in pixels: the panel and the clear margin around it that
+/// the glow falls into.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameSize {
+    pub width_pixels: u32,
+    pub height_pixels: u32,
+}
+
+impl FrameSize {
+    /// The length in bytes of a buffer holding the frame.
+    #[must_use]
+    pub fn buffer_length(self) -> usize {
+        let pixels = u64::from(self.width_pixels) * u64::from(self.height_pixels);
+        usize::try_from(pixels).map_or(usize::MAX, |pixels| {
+            pixels.saturating_mul(crate::BYTES_PER_PIXEL)
+        })
+    }
+}
+
+/// A rectangle in the frame's pixels, top left origin, y downwards.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PixelRect {
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl PixelRect {
+    pub(crate) fn right(self) -> f64 {
+        self.left + self.width
+    }
+
+    pub(crate) fn bottom(self) -> f64 {
+        self.top + self.height
+    }
+
+    pub(crate) fn moved_down(self, distance: f64) -> Self {
+        Self {
+            top: self.top + distance,
+            ..self
+        }
+    }
+}
+
+/// A font's vertical measures per unit of font size: how far it rises above
+/// the baseline, and its line's height, ascender to descender, held between
+/// one and two of its size so a font with odd metrics cannot break the
+/// layout.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LineMetrics {
+    pub(crate) ascender: f64,
+    pub(crate) line_height: f64,
+}
+
+impl LineMetrics {
+    pub(crate) fn of(face: &rustybuzz::ttf_parser::Face) -> Self {
+        let units_per_em = f64::from(face.units_per_em().max(1));
+        let ascender = f64::from(face.ascender()) / units_per_em;
+        let descender = f64::from(face.descender()) / units_per_em;
+        let line_height = (ascender - descender).clamp(1.0, 2.0);
+        Self {
+            ascender: ascender.clamp(0.0, line_height),
+            line_height,
+        }
+    }
+
+    /// The largest line any font may have, for the bound on a frame's size.
+    pub(crate) const TALLEST: Self = Self {
+        ascender: 2.0,
+        line_height: 2.0,
+    };
+}
+
+/// Where everything that does not depend on the frame's text goes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PanelLayout {
+    pub(crate) size: FrameSize,
+    pub(crate) panel: PixelRect,
+    pub(crate) query_line: PixelRect,
+    pub(crate) query_baseline: f64,
+    pub(crate) divider: PixelRect,
+    pub(crate) list: PixelRect,
+    pub(crate) row_pitch: f64,
+    /// Where text and icons end on the right.
+    pub(crate) content_right: f64,
+    pub(crate) content_left: f64,
+}
+
+impl PanelLayout {
+    /// Lays out the panel from the theme's tokens alone
+    /// (shared/theme/README.md, Layout).
+    pub(crate) fn new(theme: &PanelTheme, metrics: LineMetrics, scale: f64) -> Self {
+        let glow_reach = f64::from(crate::glow::reach_pixels(theme, scale));
+        let outline_half = (theme.outline_width * scale / 2.0).ceil();
+        let margin = glow_reach.max(outline_half) + 1.0;
+        let query_line_height = theme.query_font_size * metrics.line_height * scale;
+        let panel_height = (theme.padding_vertical * 2.0
+            + theme.query_font_size * metrics.line_height
+            + theme.query_to_divider
+            + theme.divider_width
+            + theme.divider_to_list
+            + f64::from(theme.visible_rows) * theme.row_pitch)
+            * scale;
+        let panel = PixelRect {
+            left: margin,
+            top: margin,
+            width: theme.panel_width * scale,
+            height: panel_height,
+        };
+        let query_line = PixelRect {
+            left: margin + theme.padding_horizontal * scale,
+            top: margin + theme.padding_vertical * scale,
+            width: (theme.panel_width - 2.0 * theme.padding_horizontal).max(0.0) * scale,
+            height: query_line_height,
+        };
+        let divider = PixelRect {
+            left: panel.left,
+            top: query_line.bottom() + theme.query_to_divider * scale,
+            width: panel.width,
+            height: theme.divider_width * scale,
+        };
+        let list = PixelRect {
+            left: panel.left,
+            top: divider.bottom() + theme.divider_to_list * scale,
+            width: panel.width,
+            height: f64::from(theme.visible_rows) * theme.row_pitch * scale,
+        };
+        let size = FrameSize {
+            width_pixels: crate::frame::float_to_pixels(panel.width.ceil() + 2.0 * margin),
+            height_pixels: crate::frame::float_to_pixels(panel.height.ceil() + 2.0 * margin),
+        };
+        Self {
+            size,
+            panel,
+            query_line,
+            query_baseline: query_line.top + theme.query_font_size * metrics.ascender * scale,
+            divider,
+            list,
+            row_pitch: theme.row_pitch * scale,
+            content_left: query_line.left,
+            content_right: margin + (theme.panel_width - theme.padding_horizontal) * scale,
+        }
+    }
+}

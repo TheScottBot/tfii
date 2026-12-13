@@ -19,6 +19,7 @@ pub const PURE_CRATES_AND_ALLOWED_DEPENDENCIES: &[(&str, &[&str])] = &[
     ("tfiid-registry", &["tfii-protocol"]),
     ("tfiid-search", &["tfii-protocol", "frizbee"]),
     ("tfii-tray-icon", &[]),
+    ("tfii-drawn-panel", &["png", "rustybuzz", "unicode-bidi"]),
 ];
 
 /// Vendored third party paths, exempt from the typography rules by explicit

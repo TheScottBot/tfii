@@ -1,0 +1,37 @@
+# The drawn panel renderer's fuzz targets (datum 0.10, WE14): the panel's
+# state and theme, and font files and face lookup. cargo-fuzz needs a nightly
+# toolchain, so this crate is its own workspace, built only by the nightly job:
+#     cargo +nightly fuzz run --fuzz-dir shared/rust/tfii-drawn-panel/fuzz render_frame
+#     cargo +nightly fuzz run -O --fuzz-dir shared/rust/tfii-drawn-panel/fuzz font_bytes
+# font_bytes runs without overflow checks (-O), as the panel's release build
+# does: with them, rustybuzz 0.20.1 overflows a subtraction on a malformed
+# coverage range (hb/set_digest.rs:93), which the release build wraps.
+[package]
+name = "tfii-drawn-panel-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+tfii-drawn-panel = { path = ".." }
+
+[[bin]]
+name = "render_frame"
+path = "fuzz_targets/render_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "font_bytes"
+path = "fuzz_targets/font_bytes.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]

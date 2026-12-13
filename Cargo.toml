@@ -12,6 +12,7 @@ members = [
     "shared/rust/tfii-rust-codegen",
     "shared/rust/tfii-repository-checks",
     "shared/rust/tfii-tray-icon",
+    "shared/rust/tfii-drawn-panel",
     "shared/rust/tfii-drawn-panel-ffi",
     "products/tfiid",
     "products/tfiid/crates/registry",
@@ -34,10 +35,13 @@ publish = false
 # Versions are those recorded in the shared Plan record (datum 0.13).
 [workspace.dependencies]
 frizbee = { version = "=0.13.0", features = ["safe_read"] }
-# PNG reading and writing for the tray icon's golden image tests only, never
-# shipped (T19; Plan record dependency record).
+# PNG reading and writing for the golden image tests (T19), and in the drawn
+# panel the one shipped use: decoding the PNG images a colour emoji font such
+# as `Apple Color Emoji` holds in place of outlines (T17; Plan record section 21).
 png = "=0.18.1"
 proptest = "1.12.0"
+# Text shaping for the drawn panel (section 13, WD21; Plan record section 21).
+rustybuzz = "=0.20.1"
 schemars = "=0.8.22"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -45,6 +49,9 @@ serde_json = "1.0.157"
 # and the provider contract suite (WE5; Plan record section 7, area 5).
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 typify = "=0.10.2"
+# The Unicode bidirectional algorithm for the drawn panel (section 13, WD21;
+# Plan record section 21).
+unicode-bidi = "=0.3.18"
 
 [workspace.lints.rust]
 # Denied rather than forbidden, so the crates on the unsafe allowlist can allow
@@ -60,11 +67,25 @@ min_ident_chars = "warn"
 disallowed_names = "warn"
 
 # The tray icon's tests draw every size from 8 to 256 many times over, which
-# takes over a minute unoptimised; optimised, a few seconds. Only these two
-# crates are optimised in development builds, so debugging elsewhere is
-# unchanged.
+# takes over a minute unoptimised; optimised, a few seconds. The drawn panel's
+# golden images and property tests draw whole frames, and shaping is slow
+# unoptimised, so its renderer and the crates it shapes and decodes with are
+# optimised too. Only these crates are optimised in development builds, so
+# debugging elsewhere is unchanged.
 [profile.dev.package.tfii-tray-icon]
 opt-level = 3
 
 [profile.dev.package.tfii-drawn-panel-ffi]
+opt-level = 3
+
+[profile.dev.package.tfii-drawn-panel]
+opt-level = 3
+
+[profile.dev.package.rustybuzz]
+opt-level = 3
+
+[profile.dev.package.ttf-parser]
+opt-level = 3
+
+[profile.dev.package.png]
 opt-level = 3

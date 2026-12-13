@@ -46,9 +46,10 @@ public struct ThemeCatalogue: Sendable {
 
 @MainActor
 public final class PanelCoordinator {
-  /// The drawn panel is WE14's (tracker T17); until it is built, choosing
-  /// it keeps the native panel and says so.
-  public static let drawnPanelNotBuiltNotice =
+  /// Said when the drawn panel is chosen in a build without it: the app
+  /// passes `drawnPanelAvailable`, and a coordinator made without it, as in
+  /// a test of the menu alone, keeps the native panel and says so.
+  nonisolated public static let drawnPanelNotBuiltNotice =
     "The drawn panel is not built yet, so the native panel is shown"
 
   public let viewModel: PanelViewModel
@@ -73,11 +74,18 @@ public final class PanelCoordinator {
   /// grant or a chord that could not be registered.
   private var interfaceProblems: [String] = []
   private var triggerNotices: [String] = []
+  private let drawnPanelAvailable: Bool
+  private let screenReaderRunning: @MainActor () -> Bool
+  /// Whether VoiceOver ran at the last decision, so its notice follows it.
+  private var screenReaderWasRunning = false
+  /// Why the drawn panel could not draw, once it could not.
+  private var drawnPanelProblem: String?
 
   public init(
     viewModel: PanelViewModel, settingsStore: PanelSettingsStore,
     loginItem: any LoginItemControl, themes: ThemeCatalogue, quit: @escaping () -> Void,
-    log: PanelLog
+    log: PanelLog, drawnPanelAvailable: Bool = false,
+    screenReaderRunning: @escaping @MainActor () -> Bool = { false }
   ) {
     self.viewModel = viewModel
     self.settingsStore = settingsStore
@@ -85,6 +93,8 @@ public final class PanelCoordinator {
     catalogue = themes
     self.quit = quit
     self.log = log
+    self.drawnPanelAvailable = drawnPanelAvailable
+    self.screenReaderRunning = screenReaderRunning
     let loaded = settingsStore.load()
     settings = loaded.settings
     settingsProblems = loaded.problems
@@ -101,6 +111,8 @@ public final class PanelCoordinator {
     case .choosePanelStyle(let style):
       settings.panelStyle = style
       settingsStore.save(settings)
+      // Chosen again, the drawn panel is tried again at the next summon.
+      drawnPanelProblem = nil
     case .chooseTheme(let name):
       chooseTheme(named: name)
     case .setStartAtLogin(let enabled):
@@ -115,6 +127,36 @@ public final class PanelCoordinator {
       return
     }
     publishNotices()
+  }
+
+  /// The drawn panel could not draw, such as when its font's file cannot
+  /// be read: the native panel is shown at each summon, with the reason,
+  /// until a panel style is chosen again. The drawn panel logs the failure
+  /// by its category; the explanation, which may name a font, is shown and
+  /// never logged.
+  public func drawnPanelFailed(_ explanation: String) {
+    drawnPanelProblem = explanation
+    publishNotices()
+  }
+
+  /// The panel this summon shows, decided now so a change of the setting,
+  /// or VoiceOver starting or stopping, takes effect at the next summon.
+  public func panelStyleForSummon() -> PanelStyle {
+    let running = screenReaderRunning()
+    if running != screenReaderWasRunning {
+      screenReaderWasRunning = running
+      publishNotices()
+    }
+    return panelStyleDecision.style
+  }
+
+  private var panelStyleDecision: PanelStyleDecision {
+    if settings.panelStyle == .drawn, let drawnPanelProblem {
+      return PanelStyleDecision(style: .native, notice: drawnPanelProblem)
+    }
+    return PanelStyleChoice.decide(
+      setting: settings.panelStyle, screenReaderRunning: screenReaderWasRunning,
+      drawnPanelAvailable: drawnPanelAvailable)
   }
 
   public func setLinkState(_ state: DaemonLinkState) {
@@ -189,8 +231,8 @@ public final class PanelCoordinator {
     if let loginProblem {
       notices.append(loginProblem)
     }
-    if settings.panelStyle == .drawn {
-      notices.append(Self.drawnPanelNotBuiltNotice)
+    if let styleNotice = panelStyleDecision.notice {
+      notices.append(styleNotice)
     }
     viewModel.setStandingNotices(notices)
     onTrayChange?()

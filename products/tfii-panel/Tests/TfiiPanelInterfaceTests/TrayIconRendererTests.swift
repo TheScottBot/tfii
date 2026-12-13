@@ -1,9 +1,10 @@
 import AppKit
+import CTfiiDrawnPanelFFI
 import CoreGraphics
 import Foundation
 import ImageIO
 import TfiiPanelCore
-import TfiiPanelInterface
+@testable import TfiiPanelInterface
 import TfiiPanelModel
 import XCTest
 
@@ -120,6 +121,25 @@ final class TrayIconRendererTests: XCTestCase {
     XCTAssertNoThrow(try TrayIconRenderer.pixels(sizePixels: 8, style: .template, state: .active))
     XCTAssertNoThrow(
       try TrayIconRenderer.pixels(sizePixels: 256, style: .template, state: .active))
+  }
+
+  /// Each status the library returns is its own failure: a fault caught
+  /// inside the library is named as one, never taken for a status the
+  /// panel does not know.
+  func testEachLibraryStatusIsItsOwnFailureAFaultInsideTheLibraryIncluded() {
+    let expected: [(Int32, TrayIconRenderFailure)] = [
+      (TFII_TRAY_ICON_STATUS_NULL_DESTINATION, .nullDestination),
+      (TFII_TRAY_ICON_STATUS_SIZE_OUT_OF_RANGE, .sizeOutOfRange(sizePixels: 300)),
+      (TFII_TRAY_ICON_STATUS_DESTINATION_LENGTH_MISMATCH, .destinationLengthMismatch),
+      (TFII_TRAY_ICON_STATUS_COLOUR_OUT_OF_RANGE, .colourOutOfRange),
+      (TFII_TRAY_ICON_STATUS_UNKNOWN_STATE, .unknownState),
+      (TFII_TRAY_ICON_STATUS_INTERNAL_FAILURE, .internalFailure),
+      (99, .unknownStatus(99)),
+    ]
+    for (status, failure) in expected {
+      XCTAssertEqual(TrayIconRenderer.failure(forStatus: status, sizePixels: 300), failure)
+    }
+    XCTAssertNil(TrayIconRenderer.failure(forStatus: TFII_TRAY_ICON_STATUS_OK, sizePixels: 300))
   }
 
   func testTheImageIsATemplateOnlyWithTheSystemTheme() throws {

@@ -1,0 +1,25 @@
+[package]
+name = "tfii-drawn-panel"
+description = "The drawn panel's renderer: one frame laid out from the panel's state and theme into a premultiplied BGRA buffer; pure"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Every dependency is pure Rust with no platform code (section 3). Each has its
+# datum 0.13 record in the Plan record, section 21: rustybuzz shapes text, and
+# brings ttf-parser, which reads the fonts; unicode-bidi orders text in both
+# directions; png decodes a colour emoji font's glyph images.
+[dependencies]
+png.workspace = true
+rustybuzz.workspace = true
+unicode-bidi.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

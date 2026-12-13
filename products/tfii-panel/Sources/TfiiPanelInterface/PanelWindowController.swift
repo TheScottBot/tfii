@@ -35,17 +35,71 @@ public protocol PanelSurface: AnyObject {
 public final class PanelWindow: NSPanel {
   public override var canBecomeKey: Bool { true }
   public override var canBecomeMain: Bool { false }
+
+  /// What the native and the drawn panel share: floating above the current
+  /// desktop context, never animated, clear around the panel's own shape.
+  @MainActor
+  func configureAsSearchPanel(delegate panelDelegate: any NSWindowDelegate) {
+    isFloatingPanel = true
+    level = .floating
+    // Shown on the space and over the full screen application in use, not
+    // moved to another (section 13, above the current desktop context).
+    collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
+    hidesOnDeactivate = false
+    animationBehavior = .none
+    isOpaque = false
+    backgroundColor = .clear
+    // The glow is the theme's shadow; the system's own is not drawn.
+    hasShadow = false
+    isMovable = false
+    delegate = panelDelegate
+    setAccessibilityLabel(TrayMenu.productName)
+  }
+}
+
+/// The keys both panels take for the view model: arrows move the selection,
+/// Return confirms, Escape dismisses.
+@MainActor
+enum PanelKeyCommands {
+  /// Returns whether the command was taken.
+  static func perform(_ selector: Selector, on viewModel: PanelViewModel) -> Bool {
+    switch selector {
+    case #selector(NSResponder.moveUp(_:)):
+      viewModel.moveSelection(.up)
+    case #selector(NSResponder.moveDown(_:)):
+      viewModel.moveSelection(.down)
+    case #selector(NSResponder.moveToBeginningOfDocument(_:)),
+      #selector(NSResponder.scrollToBeginningOfDocument(_:)):
+      viewModel.moveSelection(.first)
+    case #selector(NSResponder.moveToEndOfDocument(_:)),
+      #selector(NSResponder.scrollToEndOfDocument(_:)):
+      viewModel.moveSelection(.last)
+    case #selector(NSResponder.insertNewline(_:)):
+      Task { await viewModel.confirm() }
+    case #selector(NSResponder.cancelOperation(_:)):
+      viewModel.dismiss(.escape)
+    default:
+      return false
+    }
+    return true
+  }
 }
 
 /// The real window as a surface.
 @MainActor
 public final class PanelWindowSurface: PanelSurface {
   private let panel: PanelWindow
-  private let queryField: NSTextField
+  /// What takes typing when the panel takes focus: the native panel's query
+  /// field, or the drawn panel's view.
+  private let firstResponder: NSResponder
 
-  public init(panel: PanelWindow, queryField: NSTextField) {
+  public convenience init(panel: PanelWindow, queryField: NSTextField) {
+    self.init(panel: panel, firstResponder: queryField)
+  }
+
+  public init(panel: PanelWindow, firstResponder: NSResponder) {
     self.panel = panel
-    self.queryField = queryField
+    self.firstResponder = firstResponder
   }
 
   public var isVisible: Bool { panel.isVisible }
@@ -68,7 +122,7 @@ public final class PanelWindowSurface: PanelSurface {
 
   public func takeFocus() {
     panel.makeKeyAndOrderFront(nil)
-    panel.makeFirstResponder(queryField)
+    panel.makeFirstResponder(firstResponder)
   }
 
   public func hide() {
@@ -78,8 +132,10 @@ public final class PanelWindowSurface: PanelSurface {
 
 @MainActor
 public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFieldDelegate,
-  NSTableViewDataSource, NSTableViewDelegate
+  NSTableViewDataSource, NSTableViewDelegate, PanelPresenter
 {
+  /// Shown in the empty query field, by both panels.
+  public static let queryPlaceholder = "Search windows and tabs"
   static let resultColumnIdentifier = NSUserInterfaceItemIdentifier("result")
   static let noticeSymbolName = "exclamationmark.triangle.fill"
 
@@ -95,6 +151,8 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
   private var styleSheet: PanelStyleSheet
   private var lastAnnouncementCount = 0
   private var lastFocusRequests = 0
+  /// False under a PanelPresenterRouter, which says when to render.
+  private let observesViewModel: Bool
   private let surface: any PanelSurface
   /// Set while the view model's own changes are applied to the table, so
   /// the table's selection callback does not echo them back.
@@ -113,11 +171,14 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
   public init(
     viewModel: PanelViewModel, styleSheet: PanelStyleSheet,
     announce: @escaping @MainActor (String) -> Void = PanelWindowController.postAnnouncement,
-    makeSurface: @MainActor (PanelWindow, NSTextField) -> any PanelSurface = PanelWindowSurface.init
+    makeSurface: @MainActor (PanelWindow, NSTextField) -> any PanelSurface = PanelWindowSurface
+      .init,
+    observesViewModel: Bool = true
   ) {
     self.viewModel = viewModel
     self.styleSheet = styleSheet
     self.announce = announce
+    self.observesViewModel = observesViewModel
     let window = PanelWindow(
       contentRect: NSRect(x: 0, y: 0, width: styleSheet.layout.panelWidth, height: 100),
       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -130,8 +191,12 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     buildViews()
     apply(styleSheet)
     lastAnnouncementCount = viewModel.announcementCount
-    viewModel.onChange = { [weak self] _ in
-      self?.render()
+    // Under a PanelPresenterRouter, the router observes the view model and
+    // asks this panel to render only while it is the one shown.
+    if observesViewModel {
+      viewModel.onChange = { [weak self] _ in
+        self?.render()
+      }
     }
   }
 
@@ -148,20 +213,7 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
   // MARK: Building
 
   private func configurePanel() {
-    panel.isFloatingPanel = true
-    panel.level = .floating
-    // Shown on the space and over the full screen application in use, not
-    // moved to another (section 13, above the current desktop context).
-    panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
-    panel.hidesOnDeactivate = false
-    panel.animationBehavior = .none
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    // The glow is the theme's shadow; the system's own is not drawn.
-    panel.hasShadow = false
-    panel.isMovable = false
-    panel.delegate = self
-    panel.setAccessibilityLabel(TrayMenu.productName)
+    panel.configureAsSearchPanel(delegate: self)
   }
 
   private func buildViews() {
@@ -177,7 +229,7 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     queryField.isBordered = false
     queryField.drawsBackground = false
     queryField.focusRingType = .none
-    queryField.placeholderString = "Search windows and tabs"
+    queryField.placeholderString = Self.queryPlaceholder
     queryField.setAccessibilityLabel("Search")
     queryField.delegate = self
     queryField.cell?.isScrollable = true
@@ -244,7 +296,9 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     }
     resultsTable.rowHeight = styleSheet.layout.rowPitch
     resultsTable.reloadData()
-    render()
+    if observesViewModel {
+      render()
+    }
   }
 
   /// Sets the layer colours, which a layer keeps as resolved, in the
@@ -264,7 +318,7 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
   // MARK: Rendering
 
   /// Brings every view into line with the view model.
-  func render() {
+  public func render() {
     if queryField.stringValue != viewModel.query {
       queryField.stringValue = viewModel.query
     }
@@ -378,28 +432,16 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     await viewModel.queryChanged(to: queryField.stringValue)
   }
 
+  /// The native panel keeps nothing between summons that it can give back.
+  public func releaseWhileHidden() {}
+
+  /// The native panel always shows the view model.
+  public var presentationProblem: String? { nil }
+
   /// The query field's editing commands: arrows move the selection, Return
   /// confirms, Escape dismisses. Returns whether the command was taken.
   public func handleKeyCommand(_ selector: Selector) -> Bool {
-    switch selector {
-    case #selector(NSResponder.moveUp(_:)):
-      viewModel.moveSelection(.up)
-    case #selector(NSResponder.moveDown(_:)):
-      viewModel.moveSelection(.down)
-    case #selector(NSResponder.moveToBeginningOfDocument(_:)),
-      #selector(NSResponder.scrollToBeginningOfDocument(_:)):
-      viewModel.moveSelection(.first)
-    case #selector(NSResponder.moveToEndOfDocument(_:)),
-      #selector(NSResponder.scrollToEndOfDocument(_:)):
-      viewModel.moveSelection(.last)
-    case #selector(NSResponder.insertNewline(_:)):
-      Task { await viewModel.confirm() }
-    case #selector(NSResponder.cancelOperation(_:)):
-      viewModel.dismiss(.escape)
-    default:
-      return false
-    }
-    return true
+    PanelKeyCommands.perform(selector, on: viewModel)
   }
 
   public func controlTextDidChange(_ notification: Foundation.Notification) {

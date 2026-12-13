@@ -15,6 +15,7 @@ publish.workspace = true
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
+tfii-drawn-panel = { path = "../tfii-drawn-panel" }
 tfii-tray-icon = { path = "../tfii-tray-icon" }
 
 [lints]

@@ -1,0 +1,6 @@
+# The drawn panel's fuzzing state lives under this directory and is never
+# tracked (datum Part 3).
+/target/
+/corpus/
+/artifacts/
+/coverage/

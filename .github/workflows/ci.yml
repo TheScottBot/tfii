@@ -1,6 +1,7 @@
 # Continuous integration for the whole tree (WE1). Every job builds with
 # warnings as errors. Rust jobs use the toolchain pinned in rust-toolchain.toml,
-# which rustup installs on first use, except the nightly analysis job.
+# which rustup installs on first use. The nightly analysis runs apart, once a
+# night, in nightly.yml.
 name: ci
 
 on:
@@ -86,25 +87,3 @@ jobs:
       - run: sh .githooks/checks.sh swift-build
       - run: sh .githooks/checks.sh swift-tests
       - run: sh .githooks/checks.sh swift-release
-
-  # Datum 0.10 analysis needs a nightly toolchain in Rust (decision D5). The
-  # date is pinned so a run is reproducible. Miri covers the codec and grammar
-  # crates; the fuzz runs give the codec and the query grammar one minute each.
-  nightly-analysis:
-    runs-on: macos-latest
-    env:
-      NIGHTLY_TOOLCHAIN: nightly-2026-12-09
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install "$NIGHTLY_TOOLCHAIN" --profile minimal --component miri
-      - run: cargo "+$NIGHTLY_TOOLCHAIN" miri test -p tfii-protocol
-      # The whole search suite takes over fifteen minutes under Miri, so Miri
-      # covers the library, the grammar and the context lines, with fewer
-      # property cases; proptest needs the working directory, so isolation is off.
-      - run: cargo "+$NIGHTLY_TOOLCHAIN" miri test -p tfiid-search --lib --test query_grammar --test context_lines
-        env:
-          PROPTEST_CASES: 8
-          MIRIFLAGS: -Zmiri-disable-isolation
-      - run: cargo install cargo-fuzz --locked --version 0.13.2
-      - run: cargo "+$NIGHTLY_TOOLCHAIN" fuzz run --fuzz-dir shared/rust/tfii-protocol/fuzz decode_line -- -max_total_time=60
-      - run: cargo "+$NIGHTLY_TOOLCHAIN" fuzz run --fuzz-dir products/tfiid/crates/search/fuzz parse_query -- -max_total_time=60

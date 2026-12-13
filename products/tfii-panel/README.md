@@ -120,8 +120,9 @@ build it, are checked by `tests/drawn_panel/totality.rs` in
 and fonts, one unbroken word, line breaks, piled combining marks) in 200 rows
 and 32 notices, each the longest allowed:
 
-- Time, on an Apple silicon Mac (other hosts, such as CI's Windows runner,
-  are held only to the 10 s bound that shows a frame finishes): any frame of
+- Time, on an Apple silicon Mac, checked by the pre-push checks (CI's
+  shared runners and other hosts are held only to the 10 s bound that shows
+  a frame finishes): any frame of
   a built in theme at 100% or 200% within 100 ms (the
   worst measured is about 45 ms); for the largest valid theme at 300%, the
   first frame within 2 s and later frames within 250 ms (the worst measured

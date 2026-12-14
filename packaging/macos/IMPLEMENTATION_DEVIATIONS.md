@@ -51,3 +51,63 @@ are bootstrapped into `gui/UID`. The panel's Start at login menu item is
 covered by its own tests against a `LoginItemControl` double
 (`PanelCoordinatorTests.swift`); the real `SMAppService` registration is
 checked by hand at the WE10 gate.
+
+## DM2: an app icon file, and the background executables in app bundles
+
+Recorded 14 December 2026 (T10b).
+
+**Rules departed from:**
+
+- Section 13, Tray icon: "No icon file is shipped." That rule is about the
+  tray icon, which is still drawn at run time; an app icon is a separate
+  artefact, but the wording read alone would forbid any icon file.
+- WE10, Work: "executable names chosen so each System Settings entry is
+  recognisable, since bare executables are listed by file name (WF14)", and
+  the uninstaller's grants "for bare executables". The daemon and the window
+  provider are no longer bare executables.
+
+**What is done instead:**
+
+- `make-app-icon.sh` makes `AppIcon.icns` at build time from the tray icon's
+  own renderer, in the Thyme theme's colours, active, through the example
+  `app_iconset` of `shared/rust/tfii-tray-icon` and `iconutil`. It is never
+  committed. The panel's `Info.plist` names it as `CFBundleIconFile`, and
+  the release places it in `tfii.app/Contents/Resources`.
+- `tfiid` and `tfii-provider-macos-windows` each run from a minimal app
+  bundle, `EXECUTABLE.app` in `~/Library/Application Support/tfii/bin`,
+  holding the executable, an `Info.plist` and the icon, signed whole with the
+  same identity and the same WD12 identifier. `CFBundleName` is the
+  executable's name, so each System Settings entry keeps the name it had
+  (WF14's aim holds). The LaunchAgents run the executable inside the bundle,
+  so launchd still launches the provider as its own job and WD2's grant
+  attribution is unchanged. `tfii` and `tfii-browser-native-host` stay bare.
+- The installer removes the bare copies an earlier install left, and the
+  uninstaller removes both the bundles and any bare copies.
+
+**Reason:** System Settings, General, Login Items and Extensions lists a
+LaunchAgent whose executable is bare with the generic icon of an executable;
+the author asked for the interrobang there and on the panel. A LaunchAgent's
+executable inside an app bundle is shown by that bundle. WD12's designated
+requirement, identifier and certificate leaf (WF7), is the same for the
+bundle, so a release signed with the certificate keeps its grants across
+rebuilds as before. The one cost: macOS keeps a grant for a bare executable
+against its path, so the provider's Accessibility grant made before this
+change must be made again once, as `docs/TROUBLESHOOTING.md` says.
+`AssociatedBundleIdentifiers` is not used: Apple documents it as requiring
+the Team Identifier of the LaunchAgent's executable to match the app's, and
+the self signed certificate has no team (packaging README).
+
+**Author's decision:** awaiting the author. The icon in Login Items and in
+Accessibility, and the one time grant after upgrading, are checked by eye at
+the WE10 gate.
+
+**Covering tests:** in `tests/test-packaging.sh`,
+`test_assembly_wraps_each_background_executable_in_an_app_bundle`,
+`test_assembly_gives_the_panel_the_app_icon`,
+`test_the_app_icon_holds_every_size_the_renderer_draws`,
+`test_every_launch_agent_is_a_valid_property_list_in_the_user_domain`,
+`test_an_install_over_the_former_layout_replaces_the_bare_executables` and
+`test_uninstall_removes_an_install_of_the_former_layout`; in
+`shared/rust/tfii-tray-icon/tests/tray_icon/app_icon.rs`, the iconset's
+names and sizes and PNG files decoding to the renderer's exact pixels;
+`InfoPropertyListTests.testTheIconFileIsTheAssembledAppIcon` for the panel.

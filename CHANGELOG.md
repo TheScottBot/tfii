@@ -25,5 +25,10 @@ No tag yet. Built so far against the protocol schema in
   (`wait_for_daemon`, `connect_waiting` and their reporting forms), which a
   provider uses to retry a missing or refused socket with bounded backoff
   (T10a), and `DaemonDouble::endpoint_in` in the provider contract suite.
+- An interrobang app icon for the panel and for the daemon and the window
+  provider, which now run from app bundles of their own so System Settings
+  shows the icon beside them; the provider's Accessibility grant must be
+  made again once after upgrading (T10b, deviation DM2 in
+  `packaging/macos`).
 
 No author gate is cleared yet; TESTING.md lists those outstanding.

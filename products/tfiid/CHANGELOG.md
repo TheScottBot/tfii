@@ -14,4 +14,6 @@ No tag yet.
   (revision 22).
 - Tests that the daemon opens no network listener and writes no Thing data
   (WE10).
+- Run from its own app bundle, `tfiid.app`, with the interrobang icon, so
+  Login Items shows it (T10b).
 

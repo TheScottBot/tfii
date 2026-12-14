@@ -15,4 +15,6 @@ No tag yet.
 - The theme format, the tray icon and the drawn panel renderer (T14, T19,
   WE14), and the Windows experiment kit (E1, E2).
 - The protocol README marked as the contract document (WE10).
+- The tray icon crate writes the app icon's PNG images, with no new
+  dependency, for `packaging/macos/make-app-icon.sh` (T10b).
 

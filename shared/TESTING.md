@@ -10,7 +10,7 @@ the rest of the workspace, or one crate at a time:
 | `tfii-provider-contract` | `cargo test --locked -p tfii-provider-contract` | the provider double passes the suite, and the suite catches each planted breach |
 | `tfii-rust-codegen`, `tfii-swift-codegen` | `cargo test --locked -p tfii-rust-codegen -p tfii-swift-codegen` | the schema rules, each breach planted, and generation |
 | `tfii-repository-checks` | `cargo test --locked -p tfii-repository-checks` | each check against planted violations, and commit messages |
-| `tfii-tray-icon` | `cargo test --locked -p tfii-tray-icon` | golden images per size and theme, legibility and the muted rule |
+| `tfii-tray-icon` | `cargo test --locked -p tfii-tray-icon` | golden images per size and theme, legibility and the muted rule; the app icon's iconset names and PNG files decoding to the renderer's exact pixels |
 | `tfii-drawn-panel`, `tfii-drawn-panel-ffi` | `cargo test --locked -p tfii-drawn-panel -p tfii-drawn-panel-ffi` | golden frames for every theme and state at 100% and 200%, time and memory bounds, and the C ABI |
 
 The repository checks themselves run as the stage `repository`. The nightly

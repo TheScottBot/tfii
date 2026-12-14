@@ -2,7 +2,9 @@
 # Removes what install.sh installed for the current user on macOS (WE10),
 # in reverse: the LaunchAgents are stopped and removed, the browsers'
 # native messaging manifests unregistered through the native host's own
-# `unregister`, the panel stopped and removed, the executables removed, then
+# `unregister`, the panel stopped and removed, the executables and the
+# background bundles removed (and the bare copies an install from before the
+# bundles left), then
 # the logs and what the daemon leaves in its socket folder, and last every
 # folder the install receipt says the installer created, if it is empty.
 #
@@ -114,7 +116,7 @@ panels_to_remove | while IFS= read -r installed_panel; do
     fi
 done
 
-for executable in $command_line_executables; do
+for executable in $bare_executables; do
     # After a failed unregister the host and the receipt are kept, so a
     # second run has the host to unregister with and the folders to remove.
     if [ "$executable" = "$native_host_executable" ] && [ -n "$unfinished_steps" ]; then
@@ -123,17 +125,44 @@ for executable in $command_line_executables; do
     fi
     remove_file_if_present "$executables_folder/$executable" "$executable from $executables_folder"
 done
+# Each background bundle is removed when it carries its executable's
+# identifier; a link in its place is removed and what it points to kept.
+# The bare copy an install from before the bundles left is removed too.
+for executable in $launch_agent_executables; do
+    installed_bundle=$(background_bundle_in "$executables_folder" "$executable")
+    if [ -L "$installed_bundle" ]; then
+        perform "remove the link $installed_bundle" rm -f "$installed_bundle"
+    elif [ -d "$installed_bundle" ]; then
+        if [ "$(bundle_identifier "$installed_bundle")" = "$(identifier_for_executable "$executable")" ]; then
+            perform "remove $executable.app from $executables_folder" rm -rf "$installed_bundle"
+        else
+            printf '%s: left %s, which does not carry the identifier %s\n' "$script_name" \
+                "$installed_bundle" "$(identifier_for_executable "$executable")" >&2
+        fi
+    elif [ -e "$installed_bundle" ]; then
+        printf '%s: left %s, which is not a bundle\n' "$script_name" "$installed_bundle" >&2
+    fi
+    remove_file_if_present "$executables_folder/$executable" \
+        "the former bare $executable from $executables_folder"
+done
 for executable in $launch_agent_executables; do
     remove_file_if_present "$(log_path_for_executable "$executable")" \
         "the log $(log_path_for_executable "$executable")"
 done
-for socket_file in $socket_files; do
-    remove_file_if_present "$socket_folder/$socket_file" "the daemon's $socket_folder/$socket_file"
-done
+# A socket folder that is a link is not the daemon's own folder: neither it
+# nor what it points to is touched, and it is reported.
+if [ -L "$socket_folder" ]; then
+    say "left $socket_folder, a link, and what it points to"
+else
+    for socket_file in $socket_files; do
+        remove_file_if_present "$socket_folder/$socket_file" "the daemon's $socket_folder/$socket_file"
+    done
+fi
 # A dry run has removed nothing, so a folder it would empty is not empty
-# yet; it says what it would remove once empty.
+# yet; it says what it would remove once empty. A link is never a folder to
+# remove here.
 remove_folder_once_empty() {
-    if [ -d "$1" ] && { [ "$dry_run" = yes ] || [ -z "$(ls -A "$1")" ]; }; then
+    if [ -d "$1" ] && [ ! -L "$1" ] && { [ "$dry_run" = yes ] || [ -z "$(ls -A "$1")" ]; }; then
         perform "remove the folder $1 once empty" rmdir "$1"
     fi
 }
@@ -170,8 +199,9 @@ fi
 cat <<GRANTS
 $script_name: removed. Some things are yours to finish, since tfii never changes a privacy setting:
   - In System Settings, Privacy and Security, Accessibility, remove the panel's entry (shown
-    as "The fuck is it?" or "tfii") and $provider_executable, each with the minus button.
-    macOS lists a bare executable by its path and offers no other way to remove it (WF14).
+    as "The fuck is it?" or "tfii") and $provider_executable, each with the minus button,
+    and any entry left from an earlier install that ran the provider bare from
+    $executables_folder/$provider_executable. macOS offers no other way to remove a grant (WF14).
   - If the panel's Start at login was on, System Settings, General, Login Items may still list
     the panel; remove it there.
   - The panel's settings are kept in ~/Library/Preferences/$panel_identifier.plist; delete

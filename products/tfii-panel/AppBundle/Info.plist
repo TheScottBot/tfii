@@ -6,6 +6,8 @@
 	<string>en-GB</string>
 	<key>CFBundleExecutable</key>
 	<string>TfiiPanel</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.thescottbot.tfii-panel</string>
 	<key>CFBundleInfoDictionaryVersion</key>

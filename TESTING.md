@@ -57,4 +57,11 @@ named:
   double tap and a chord, VoiceOver, and the themes judged against Thyme.
 - WE10: build and install with the real certificate, then after a reboot the
   double tap summons the panel without opening a terminal, and the success
-  criteria of section 19 hold.
+  criteria of section 19 hold. Also by eye (T10b, deviation DM2 in
+  `packaging/macos`): System Settings, General, Login Items and Extensions,
+  under Allow in the Background, shows `tfiid` and
+  `tfii-provider-macos-windows` with the interrobang icon, and so does
+  Privacy and Security, Accessibility for the provider and the panel; and
+  after upgrading an install that ran the provider bare, its Accessibility
+  grant is made once more for `tfii-provider-macos-windows.app` and the old
+  entry removed, as `docs/TROUBLESHOOTING.md` says.

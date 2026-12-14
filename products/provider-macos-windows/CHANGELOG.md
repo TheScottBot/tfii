@@ -16,4 +16,7 @@ No tag yet.
 - Waits for a daemon not yet listening at its start, with bounded backoff,
   instead of ending at once and waiting out `launchd`'s restart throttle
   (T10a). Uses the new `tfii_client::daemon_wait` in shared code.
+- Run from its own app bundle, `tfii-provider-macos-windows.app`, with the
+  interrobang icon; a grant made to the bare executable must be made again
+  once (T10b).
 

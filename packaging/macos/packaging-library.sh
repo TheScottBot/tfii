@@ -32,7 +32,21 @@ panel_resource_bundle=TfiiPanel_TfiiPanelModel.bundle
 # The executables that run under their own LaunchAgent: the daemon (section
 # 15) and each provider whose lifecycle tfii owns (WD2). The native host is
 # started by the browser and the panel is an app, so neither has one.
+#
+# Each of these runs from an app bundle of its own, EXECUTABLE.app, holding
+# only the executable, an information property list and the app icon, so
+# System Settings shows the interrobang beside it in Login Items and in
+# Accessibility rather than the generic icon of a bare executable. The
+# bundle carries the executable's own identifier and name (WD12). The
+# native host and the command line client stay bare: a browser's manifest
+# names the host's own path, and the client is run from a terminal.
 launch_agent_executables="$daemon_executable $provider_executable"
+bare_executables="$native_host_executable $command_line_executable"
+
+# The app icon, an .icns file make-app-icon.sh makes from the tray icon's
+# drawing, in the Resources of the panel and of each background bundle.
+app_icon_name=AppIcon
+app_icon_file=$app_icon_name.icns
 
 identifier_for_executable() {
     printf '%s.%s\n' "$identifier_prefix" "$1"
@@ -52,6 +66,33 @@ set_install_paths() {
     launch_agents_folder="$HOME/Library/LaunchAgents"
     logs_folder="$HOME/Library/Logs/tfii"
     launch_domain="gui/$(id -u)"
+}
+
+# The bundle a LaunchAgent's executable runs from, in a bin folder, and the
+# executable inside it, which the LaunchAgent names.
+background_bundle_in() {
+    printf '%s/%s.app\n' "$1" "$2"
+}
+
+background_program_in() {
+    printf '%s/%s.app/Contents/MacOS/%s\n' "$1" "$2" "$2"
+}
+
+# Whether a background bundle's place in a bin folder may be replaced: it
+# is empty, a link (replaced, what it points to kept), or a folder carrying
+# the executable's own identifier. A plain file there, or another app's
+# bundle, is not tfii's to replace.
+# A place the installer may replace: nothing there, a link (replaced, its
+# target kept), or a bundle carrying the expected identifier.
+place_holds_nothing_but() {
+    if [ -L "$1" ] || [ ! -e "$1" ]; then
+        return 0
+    fi
+    [ -d "$1" ] && [ "$(bundle_identifier "$1")" = "$2" ]
+}
+
+background_bundle_place_is_ours() {
+    place_holds_nothing_but "$(background_bundle_in "$1" "$2")" "$(identifier_for_executable "$2")"
 }
 
 launch_agent_path() {
@@ -298,6 +339,10 @@ receipt_folder_is_allowed() {
     receipt_path_is_plain "$allowed_candidate" || return 1
     passes_through_a_link_below_home "$allowed_candidate" && return 1
     list_holds_line "$allowed_candidate" "$(installer_folders_and_parents)" && return 0
+    # Installers before T10b's fix recorded the daemon's socket folder when
+    # the daemon made it during registration; the line is accepted, and the
+    # folder removed once empty, as the uninstaller removes it anyway.
+    [ "$allowed_candidate" = "$socket_folder" ] && return 0
     case $allowed_candidate in
         # A case pattern's star also matches a slash, so this is any depth.
         "$support_folder"/*/NativeMessagingHosts) return 0 ;;

@@ -13,28 +13,76 @@ sh packaging/macos/build-release.sh
 builds `tfiid`, `tfii`, `tfii-provider-macos-windows` and
 `tfii-browser-native-host` with cargo and the panel with SwiftPM, all for
 release with warnings as errors, checks that the panel links only the release
-Rust library, and calls `assemble-release.sh`, which writes
-`tfii-macos-release` under `CARGO_TARGET_DIR` (or `target`):
+Rust library, makes the app icon, and calls `assemble-release.sh`, which
+writes `tfii-macos-release` under `CARGO_TARGET_DIR` (or `target`):
 
-- `bin/`, the four executables;
+- `bin/`: `tfii` and `tfii-browser-native-host` bare, and `tfiid.app` and
+  `tfii-provider-macos-windows.app`, the background bundles described below;
 - `tfii.app`, the panel: `Contents/Info.plist` from
   `products/tfii-panel/AppBundle/Info.plist`, the executable in
   `Contents/MacOS`, and SwiftPM's `TfiiPanel_TfiiPanelModel.bundle` whole in
   `Contents/Resources`, where `Bundle.module` looks for it in an app; without
-  it the panel stops at launch;
+  it the panel stops at launch; and `AppIcon.icns` beside it;
 - `.tfii-assembly`, a marker with fixed text. The output folder is replaced
   whole on each assembly, so `assemble-release.sh` replaces only a folder
-  that is new, empty, or holds this marker and nothing but `bin` (only the
-  four executables) and `tfii.app`; any other folder named by `--output` is
-  refused and left alone. A release folder assembled before the marker
-  existed is refused once: remove it by hand.
+  that is new, empty, or holds this marker and nothing but `bin` and
+  `tfii.app`, with `bin` holding nothing but the four executables as plain
+  files (as an assembly before the background bundles held them) and the two
+  background bundles as folders, none a link; any other folder named by
+  `--output` is refused and left alone. A release folder assembled before
+  the marker existed is refused once: remove it by hand.
+
+### The app icon
+
+`make-app-icon.sh` draws the interrobang with the tray icon's own renderer,
+`shared/rust/tfii-tray-icon`, in the Thyme theme's colours, active, as
+Thyme's and Punchline's icons look: the crate's example `app_iconset` writes
+one PNG for each image `iconutil` names up to the renderer's largest size,
+256 pixels (16, 32, 128 and 256 points, and 16, 32 and 128 at 2x), and
+`iconutil` packs them into `AppIcon.icns`. The 256 at 2x and both 512s are
+left out, since the renderer stops at 256; macOS scales the largest image up
+where it needs them. The icon is made at every build and never committed.
+The tray icon itself is still drawn at run time; the app icon is a separate
+file for Finder and System Settings (deviation DM2).
+
+### The background bundles
+
+The daemon and the window provider each run from an app bundle of their own,
+so System Settings, General, Login Items and Extensions, under Allow in the
+Background, shows them with the interrobang icon rather than the generic one
+of a bare executable, and Accessibility shows the provider so too:
+
+```text
+tfiid.app/Contents/Info.plist
+tfiid.app/Contents/MacOS/tfiid
+tfiid.app/Contents/Resources/AppIcon.icns
+```
+
+and the same for `tfii-provider-macos-windows.app`. Each bundle's
+`CFBundleIdentifier` is the executable's WD12 identifier and its
+`CFBundleName` the executable's name, so the entries keep their names;
+`LSBackgroundOnly` is set, as neither has a window, menu or Dock icon; its
+version and minimum macOS are the panel's. The bundle is signed whole with
+the same identity and identifier. Its LaunchAgent runs the executable inside
+it, `bin/tfiid.app/Contents/MacOS/tfiid`. The command line client and the
+native host stay bare: a browser's manifest names the host's own path, and
+the client is run from a terminal.
+
+The LaunchAgents do not carry `AssociatedBundleIdentifiers`, the key that
+would group both under the panel in Login Items. Apple's documentation of
+the key requires the Team Identifier of the LaunchAgent's executable to
+match the app's, and WD12's self signed certificate has no team (WF7); with
+no team on either side, whether macOS associates them is undocumented, so it
+is not relied on. Grouped, the two would also show the panel's name, and
+switching the entry off would stop the daemon and the provider together
+with no sign of which is which.
 
 Each is signed with `codesign --force --sign IDENTITY --identifier IDENTIFIER`:
 
 | Artefact | Identifier |
 |---|---|
-| `tfiid` | `io.github.thescottbot.tfiid` (WD12) |
-| `tfii-provider-macos-windows` | `io.github.thescottbot.tfii-provider-macos-windows` (WD12) |
+| `tfiid.app` | `io.github.thescottbot.tfiid` (WD12) |
+| `tfii-provider-macos-windows.app` | `io.github.thescottbot.tfii-provider-macos-windows` (WD12) |
 | `tfii-browser-native-host` | `io.github.thescottbot.tfii-browser-native-host` (WD12) |
 | `tfii.app` | `io.github.thescottbot.tfii-panel` (WD12), from its Info.plist |
 | `tfii` | `io.github.thescottbot.tfii`, following WD12's pattern; awaiting the author |
@@ -57,21 +105,25 @@ sh packaging/macos/install.sh
 
 From the release folder (`--from` to name another), the installer:
 
-1. checks every executable's and the panel's signature and identifier, the
-   resource bundle, that the panel's folder is `/Applications` or
+1. checks every executable's, background bundle's and the panel's signature
+   and identifier (a release whose daemon or provider is bare, from before
+   the bundles, is refused), the resource bundle, that the panel's folder is `/Applications` or
    `~/Applications` (the default; `--applications-folder` chooses), that no
    other app stands where the panel goes, and that each LaunchAgent's path
    can be written, all before changing anything, so a refused install leaves
    a running install running;
 2. stops the LaunchAgents if they are running;
-3. copies the executables into `~/Library/Application Support/tfii/bin`,
-   each beside its final name first and then moved into place;
+3. copies the executables and the background bundles into
+   `~/Library/Application Support/tfii/bin`, each beside its final name
+   first and then moved into place, and removes the bare `tfiid` and
+   `tfii-provider-macos-windows` an install from before the bundles left;
 4. places `tfii.app` in the Applications folder, stopping a copy running
    from there first, and removes one an earlier install put in the other
    Applications folder;
 5. writes `io.github.thescottbot.tfiid.plist` and
    `io.github.thescottbot.tfii-provider-macos-windows.plist` in
-   `~/Library/LaunchAgents`: each runs its executable with no arguments, at
+   `~/Library/LaunchAgents`: each runs the executable inside its bundle with
+   no arguments, at
    load and so at every login (`RunAtLoad`), kept running and restarted by
    launchd with its default throttling (`KeepAlive`, section 15, WD2), and
    sends standard error, where both write their structured lines, to
@@ -80,7 +132,11 @@ From the release folder (`--from` to name another), the installer:
 7. runs the installed `tfii-browser-native-host register`, which writes a
    native messaging manifest for each supported browser present, naming the
    installed host; the folders it creates are recorded even when it fails,
-   so the uninstaller can remove them.
+   so the uninstaller can remove them. Folders under
+   `~/Library/Application Support/tfii` are never recorded this way: the
+   daemon, already started, may make its socket folder meanwhile, and that
+   folder is removed as the daemon's. A `folder` line for the socket folder,
+   which installs before this rule wrote, is accepted by the uninstaller.
 
 It records every folder it creates, and where it placed the panel, in
 `~/Library/Application Support/tfii/install-receipt`. Running it again
@@ -101,12 +157,14 @@ sh packaging/macos/uninstall.sh
 In reverse: stops and removes both LaunchAgents, runs the installed native
 host's `unregister`, stops and removes the panel (refusing if the bundle in
 its place has another identifier, and leaving a link there, and what it
-points to, alone), removes the executables, the two logs and the socket and
+points to, alone), removes the executables and the background bundles (and
+the bare copies of an install from before the bundles), the two logs and the socket and
 lock the daemon leaves, then the receipt, and then each folder the receipt
 names, innermost first and only when empty. A file of the user's own in
 `~/Library/Application Support/tfii`, such as a theme, is kept, and the
 folder named; the panel's settings are kept too. It prints what is left to
 the user: removing the Accessibility entries with the minus button (WF14),
+an entry left for the provider run bare by an earlier install among them,
 a Login Items entry for the panel, and the panel's settings file.
 
 If a step fails, such as `unregister` when a manifest folder cannot be
@@ -136,9 +194,15 @@ fresh temporary home folder per test. launchctl is replaced by
 `tests/fake-launchctl.sh`, which keeps the loaded labels in files, and a
 tripwire takes its place on PATH, so nothing reaches launchd. The tests
 cover: every identifier and signature; the resource bundle's place; the
-default identity; each LaunchAgent's keys, its lint and its bootstrap into
+background bundles' keys, icon and signatures; the panel's icon; the icon
+holding every size the renderer draws; an icon file that is not an icns
+refused; the default identity; each LaunchAgent's keys, its lint and its bootstrap into
 the user's domain; the native messaging manifest written and removed;
-installing twice; dry runs printing every action and changing nothing;
+installing twice; an install over the layout from before the bundles
+leaving what a fresh install leaves, and an uninstall of that layout
+leaving the home folder as it was; a release of that layout refused; an
+assembly of that layout replaced, and a marked assembly whose bundle is a
+link refused; dry runs printing every action and changing nothing;
 refusing a panel outside an Applications folder, a missing release, a wrongly
 signed executable and a planted bad path, each with nothing changed; the
 home folder exactly as it was after uninstalling, including what a daemon
@@ -174,7 +238,10 @@ Taken for T10 and awaiting the author:
   which name it shows is for the author to confirm at the WE10 gate.
 - The executables' folder, `~/Library/Application Support/tfii/bin`, as The
   Front Buttons installs its own, needing no administrator rights; the
-  command line client is not put on PATH.
+  command line client is not put on PATH. The background bundles go in the
+  same folder (T10b), beside the two bare executables, so one folder holds
+  everything the installer runs; PATH is unaffected, as a bundle is a
+  folder.
 - The panel's login start is left to its own Start at login, recorded as
   deviation DM1 in [IMPLEMENTATION_DEVIATIONS.md](IMPLEMENTATION_DEVIATIONS.md).
 - The user's own files in `~/Library/Application Support/tfii` are kept by

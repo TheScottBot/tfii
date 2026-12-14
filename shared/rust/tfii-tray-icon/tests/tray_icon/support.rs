@@ -3,7 +3,7 @@
 //! WCAG contrast.
 
 use std::fs::File;
-use std::io::{BufReader, BufWriter};
+use std::io::BufWriter;
 use std::path::PathBuf;
 
 use proptest::prelude::*;
@@ -133,7 +133,7 @@ pub fn pixel_bytes(image: &TrayIconImage) -> &[[u8; BYTES_PER_PIXEL]] {
 
 /// Converts the image's premultiplied BGRA to straight RGBA, the form a PNG
 /// file holds, so the golden images are also the previews.
-fn straight_rgba(image: &TrayIconImage) -> Vec<u8> {
+pub fn straight_rgba(image: &TrayIconImage) -> Vec<u8> {
     let mut converted = Vec::with_capacity(image.pixels().len());
     for pixel in pixel_bytes(image) {
         let alpha = pixel[3];
@@ -166,30 +166,34 @@ fn write_png(path: &PathBuf, size_pixels: u32, straight_pixels: &[u8]) {
 }
 
 fn read_png(path: &PathBuf) -> Result<(u32, Vec<u8>), String> {
-    let file = File::open(path).map_err(|open_error| {
+    let contents = std::fs::read(path).map_err(|open_error| {
         format!(
             "no golden image at {} ({open_error}); write it with {BLESS_VARIABLE}=1 and review it",
             path.display()
         )
     })?;
-    let mut reader = png::Decoder::new(BufReader::new(file))
+    decode_png(&contents).map_err(|decode_error| format!("{}: {decode_error}", path.display()))
+}
+
+/// Decodes a square eight bit RGBA PNG, as the golden images and the app
+/// icon's images are, to its width and straight RGBA pixels. Any other
+/// form, and any damaged chunk, is an error.
+pub fn decode_png(contents: &[u8]) -> Result<(u32, Vec<u8>), String> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(contents))
         .read_info()
-        .map_err(|decode_error| format!("{}: {decode_error}", path.display()))?;
+        .map_err(|decode_error| decode_error.to_string())?;
     let buffer_size = reader
         .output_buffer_size()
-        .ok_or_else(|| format!("{}: image too large", path.display()))?;
+        .ok_or_else(|| "image too large".to_owned())?;
     let mut decoded = vec![0; buffer_size];
     let frame = reader
         .next_frame(&mut decoded)
-        .map_err(|decode_error| format!("{}: {decode_error}", path.display()))?;
+        .map_err(|decode_error| decode_error.to_string())?;
     if frame.color_type != png::ColorType::Rgba
         || frame.bit_depth != png::BitDepth::Eight
         || frame.width != frame.height
     {
-        return Err(format!(
-            "{}: not a square eight bit RGBA image",
-            path.display()
-        ));
+        return Err("not a square eight bit RGBA image".to_owned());
     }
     decoded.truncate(frame.buffer_size());
     Ok((frame.width, decoded))

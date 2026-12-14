@@ -11,7 +11,7 @@ nothing in any product, and encodes no product's meaning.
 | `rust/tfii-provider-contract` | the provider contract suite, with a daemon double and a provider double |
 | `rust/tfii-rust-codegen`, `rust/tfii-swift-codegen` | the generators of the Rust and Swift protocol types |
 | `rust/tfii-repository-checks` | the tree wide checks |
-| `rust/tfii-tray-icon` | the tray icon, drawn into a pixel buffer; pure |
+| `rust/tfii-tray-icon` | the tray icon, drawn into a pixel buffer, and the app icon's PNG images from the same drawing; pure |
 | `rust/tfii-drawn-panel` | the drawn panel's renderer; pure |
 | `rust/tfii-drawn-panel-ffi` | the C ABI over both, linked into the panel apps |
 | `theme/` | the theme format and the built in themes |

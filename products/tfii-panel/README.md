@@ -51,8 +51,10 @@ folder (WF15), and the summon link and Start at login need the installed
 `.app`. `packaging/macos/assemble-release.sh` builds that bundle, `tfii.app`
 (WE10), from `AppBundle/Info.plist`, which declares
 the `tfii` scheme, the identifier `io.github.thescottbot.tfii-panel` (WD12)
-and `LSUIElement`, and copies in the resource bundle
-`TfiiPanel_TfiiPanelModel.bundle` that SwiftPM builds beside the executable.
+`LSUIElement` and the icon file `AppIcon`, and copies in the resource bundle
+`TfiiPanel_TfiiPanelModel.bundle` that SwiftPM builds beside the executable
+and the app icon, `AppIcon.icns`, drawn from the tray icon at build time
+(`packaging/macos/make-app-icon.sh`).
 
 For T10: the themes and the font are found through `Bundle.module`, which in
 an app looks for `TfiiPanel_TfiiPanelModel.bundle` in the app's

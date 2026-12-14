@@ -3,8 +3,9 @@ import TfiiPanelModel
 import XCTest
 
 /// The information property list WE10 places in the app bundle: it declares
-/// exactly the summon link's scheme, the panel's identifier (WD12), and an
-/// agent app with no Dock icon.
+/// exactly the summon link's scheme, the panel's identifier (WD12), an agent
+/// app with no Dock icon, and the app icon the release assembles into
+/// Contents/Resources.
 final class InfoPropertyListTests: XCTestCase {
   private func propertyList() throws -> [String: Any] {
     var directory = URL(fileURLWithPath: #filePath)
@@ -28,5 +29,11 @@ final class InfoPropertyListTests: XCTestCase {
     XCTAssertEqual(plist["LSUIElement"] as? Bool, true)
     XCTAssertEqual(plist["CFBundleExecutable"] as? String, "TfiiPanel")
     XCTAssertEqual(plist["LSMinimumSystemVersion"] as? String, "27.2")
+  }
+
+  /// The release puts AppIcon.icns, drawn from the tray icon, in
+  /// Contents/Resources (packaging/macos/make-app-icon.sh).
+  func testTheIconFileIsTheAssembledAppIcon() throws {
+    XCTAssertEqual(try propertyList()["CFBundleIconFile"] as? String, "AppIcon")
   }
 }

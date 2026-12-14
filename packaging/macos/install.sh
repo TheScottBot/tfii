@@ -2,7 +2,11 @@
 # Installs tfii for the current user on macOS (WE10), from a release that
 # assemble-release.sh made, with no administrator rights:
 #
-#   - the four executables into ~/Library/Application Support/tfii/bin;
+#   - into ~/Library/Application Support/tfii/bin, the native host and the
+#     command line client bare, and the daemon and the window provider each
+#     in its own app bundle, tfiid.app and tfii-provider-macos-windows.app,
+#     so System Settings shows them with the interrobang icon; an install
+#     from before the bundles has its bare copies of those two removed;
 #   - the panel into an Applications folder, the user's own by default
 #     (section 15, WF15);
 #   - one LaunchAgent for the daemon and one for the window provider, in
@@ -55,11 +59,24 @@ set_install_paths
 check_applications_folder "${requested_applications_folder:-$HOME/Applications}"
 [ -d "$release_folder" ] || fail "the release folder $release_folder does not exist: run build-release.sh"
 release_panel="$release_folder/$panel_bundle_name"
-for executable in $command_line_executables; do
+for executable in $bare_executables; do
     [ -f "$release_folder/bin/$executable" ] && [ -x "$release_folder/bin/$executable" ] ||
         fail "$release_folder/bin/$executable is not an executable file"
     check_signed_with_identifier "$release_folder/bin/$executable" \
         "$(identifier_for_executable "$executable")"
+done
+# A release from before the background bundles holds those executables bare,
+# and is refused here: its LaunchAgents would have nothing to run.
+for executable in $launch_agent_executables; do
+    release_bundle=$(background_bundle_in "$release_folder/bin" "$executable")
+    release_program=$(background_program_in "$release_folder/bin" "$executable")
+    [ -d "$release_bundle" ] && [ ! -L "$release_bundle" ] ||
+        fail "$release_bundle is missing: rebuild the release with build-release.sh"
+    [ -f "$release_program" ] && [ -x "$release_program" ] ||
+        fail "$release_program is not an executable file"
+    [ "$(bundle_identifier "$release_bundle")" = "$(identifier_for_executable "$executable")" ] ||
+        fail "$release_bundle does not carry the identifier $(identifier_for_executable "$executable")"
+    check_signed_with_identifier "$release_bundle" "$(identifier_for_executable "$executable")"
 done
 [ -d "$release_panel" ] || fail "$release_panel is missing"
 [ -d "$release_panel/Contents/Resources/$panel_resource_bundle" ] ||
@@ -85,6 +102,12 @@ if [ -e "$installed_panel" ] && [ ! -L "$installed_panel" ]; then
     [ "$existing_identifier" = "$panel_identifier" ] ||
         fail "$installed_panel belongs to another app ('$existing_identifier'), so nothing was changed"
 fi
+# The same for each background bundle's place in bin: another app's bundle,
+# or a plain file, there is refused before anything is changed.
+for executable in $launch_agent_executables; do
+    background_bundle_place_is_ours "$executables_folder" "$executable" ||
+        fail "$(background_bundle_in "$executables_folder" "$executable") is not tfii's $executable.app (another app's bundle, or not a bundle), so nothing was changed"
+done
 
 # Creates a folder and its missing parents, recording each one it creates in
 # the receipt, outermost first, so the uninstaller removes only those.
@@ -111,16 +134,29 @@ place_executable() {
     mv -f "$2.partial" "$2"
 }
 
+# A background bundle is copied whole beside its place, then the earlier one
+# is removed and the copy moved in. Its LaunchAgent is stopped by then. A
+# link in its place is removed, never what it points to.
+# Each place is checked before any change too, and checked again here
+# immediately before each removal, so nothing put there in the meantime is
+# removed unless it is tfii's own.
+replace_bundle_checked() {
+    place_holds_nothing_but "$2.partial" "$3" ||
+        fail "$2.partial is not tfii's, so it is left alone"
+    rm -rf "$2.partial"
+    ditto "$1" "$2.partial"
+    place_holds_nothing_but "$2" "$3" ||
+        fail "$2 is not tfii's, so it is left alone"
+    rm -rf "$2"
+    mv "$2.partial" "$2"
+}
+
+place_background_bundle() {
+    replace_bundle_checked "$1" "$2" "$(identifier_for_executable "$3")"
+}
+
 place_panel() {
-    # Checked before any change too; checked again here, beside the removal.
-    if [ -e "$installed_panel" ] && [ ! -L "$installed_panel" ] &&
-        [ "$(bundle_identifier "$installed_panel")" != "$panel_identifier" ]; then
-        fail "$installed_panel belongs to another app, so it is left alone"
-    fi
-    rm -rf "$installed_panel.partial"
-    ditto "$release_panel" "$installed_panel.partial"
-    rm -rf "$installed_panel"
-    mv "$installed_panel.partial" "$installed_panel"
+    replace_bundle_checked "$release_panel" "$installed_panel" "$panel_identifier"
 }
 
 # The LaunchAgent is built with plutil, which escapes every value, and
@@ -133,7 +169,10 @@ write_launch_agent() {
     plutil -create xml1 "$partial_path"
     plutil -insert Label -string "$(identifier_for_executable "$agent_executable")" "$partial_path"
     plutil -insert ProgramArguments -array "$partial_path"
-    plutil -insert ProgramArguments -string "$executables_folder/$agent_executable" -append "$partial_path"
+    # The executable inside its bundle, so launchd, System Settings and the
+    # privacy grants all see the bundle, its name and its icon.
+    plutil -insert ProgramArguments -string \
+        "$(background_program_in "$executables_folder" "$agent_executable")" -append "$partial_path"
     # Started at login and kept running: launchd restarts it after any end,
     # throttled to once every ten seconds by default (section 15, WD2).
     plutil -insert RunAtLoad -bool true "$partial_path"
@@ -164,7 +203,14 @@ register_native_host() {
     else
         registration_status=$?
     fi
+    # tfii's own folder is left out: the daemon, started when its LaunchAgent
+    # was loaded, may make its socket folder while the host registers, and
+    # that folder is the daemon's, removed by the uninstaller as the
+    # daemon's, not a folder the registration made.
     support_folders_snapshot | while IFS= read -r present_folder; do
+        case $present_folder in
+            "$tfii_support_folder" | "$tfii_support_folder"/*) continue ;;
+        esac
         if ! list_holds_line "$present_folder" "$folders_before"; then
             record_in_receipt "folder $present_folder"
         fi
@@ -187,9 +233,20 @@ for executable in $launch_agent_executables; do
     stop_launch_agent_if_loaded "$executable"
 done
 
-for executable in $command_line_executables; do
+for executable in $bare_executables; do
     perform "install $executable in $executables_folder" \
         place_executable "$release_folder/bin/$executable" "$executables_folder/$executable"
+done
+for executable in $launch_agent_executables; do
+    perform "install $executable.app in $executables_folder" \
+        place_background_bundle "$(background_bundle_in "$release_folder/bin" "$executable")" \
+        "$(background_bundle_in "$executables_folder" "$executable")" "$executable"
+    # An install from before the bundles ran this executable bare; that copy
+    # is removed, so nothing stale is left.
+    former_bare="$executables_folder/$executable"
+    if [ -f "$former_bare" ] || [ -L "$former_bare" ]; then
+        perform "remove the former bare $executable from $executables_folder" rm -f "$former_bare"
+    fi
 done
 
 # A panel installed earlier in the other Applications folder is removed, so
@@ -229,8 +286,11 @@ $script_name: installed. The daemon and the window provider are running and star
 Next steps, which are yours to take (tfii never changes a privacy setting):
   1. Open $installed_panel.
   2. When macOS asks, allow Accessibility for the panel (the summon key; System Settings lists
-     it as "The fuck is it?" or "tfii"). Add $provider_executable (reading and raising
-     windows) with the plus button there, since it never asks. Nothing else needs a permission.
+     it as "The fuck is it?" or "tfii"). Add $(background_bundle_in "$executables_folder" "$provider_executable")
+     (reading and raising windows) with the plus button there, since it never asks; in the
+     file dialog, Shift-Command-G takes the path. Nothing else needs a permission. A grant made
+     to the bare $executables_folder/$provider_executable of an earlier install does not
+     carry over: remove that entry with the minus button.
   3. Choose Start at login from the panel's menu bar icon, so the panel starts at login too.
   4. For the command line, add $executables_folder to PATH.
   5. Load the browser extension in each browser (products/browser-bridge); its manifests are registered.

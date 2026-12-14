@@ -1,8 +1,9 @@
 #!/bin/sh
 # Builds every macOS executable for release and assembles them, signed,
 # into one folder that install.sh installs from (WE10): tfiid, tfii,
-# tfii-provider-macos-windows and tfii-browser-native-host with cargo, and
-# the panel's app bundle with SwiftPM. POSIX sh, from anywhere:
+# tfii-provider-macos-windows and tfii-browser-native-host with cargo, the
+# app icon from the tray icon's drawing (make-app-icon.sh), and the panel's
+# app bundle with SwiftPM. POSIX sh, from anywhere:
 #
 #     sh packaging/macos/build-release.sh [--identity NAME] [--output FOLDER]
 #
@@ -55,6 +56,12 @@ say "building the four executables for release"
 cargo build --quiet --locked --release -p tfiid -p tfii-cli \
     -p tfii-provider-macos-windows -p tfii-browser-native-host
 
+say "making the app icon"
+cargo build --quiet --locked --release -p tfii-tray-icon --example app_iconset
+app_icon="$target_folder/release/$app_icon_file"
+sh "$packaging_folder/make-app-icon.sh" \
+    --iconset-writer "$target_folder/release/examples/app_iconset" --output "$app_icon"
+
 say "building the panel for release"
 panel_folder="$repository_root/products/tfii-panel"
 # Both of the drawn panel library's profiles are built, so the check below
@@ -67,7 +74,7 @@ sh "$panel_folder/scripts/check-release-link.sh"
 panel_binaries=$(cd "$panel_folder" && swift build -c release --show-bin-path)
 
 sh "$packaging_folder/assemble-release.sh" --identity "$signing_identity" \
-    --executables "$target_folder/release" \
+    --executables "$target_folder/release" --app-icon "$app_icon" \
     --panel-executable "$panel_binaries/$panel_executable" \
     --panel-resources "$panel_binaries/$panel_resource_bundle" \
     --output "$output_folder"

@@ -14,4 +14,5 @@ No tag yet.
 - Built as `tfii.app` with its resource bundle in `Contents/Resources`, signed
   as `io.github.thescottbot.tfii-panel`, and installed in an Applications
   folder (WE10).
+- The interrobang app icon, `AppIcon.icns` in `Contents/Resources` (T10b).
 

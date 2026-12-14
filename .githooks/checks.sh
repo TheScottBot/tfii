@@ -21,7 +21,8 @@
 #   swift-release     the panel's release build, checking that it links the
 #                     release Rust library and never the debug one
 #   macos-packaging   the macOS packaging scripts, on macOS: the four
-#                     executables built, then assembled and signed ad hoc,
+#                     executables and the app icon's iconset writer built,
+#                     then assembled and signed ad hoc,
 #                     installed into and uninstalled from temporary home
 #                     folders with launchctl replaced by a stand in
 #   macos-release     the whole macOS release built and signed ad hoc, as
@@ -230,6 +231,8 @@ check_stage() {
             say "macos-packaging: the executables the scripts install"
             cargo build --quiet --locked -p tfiid -p tfii-cli \
                 -p tfii-provider-macos-windows -p tfii-browser-native-host
+            say "macos-packaging: the app icon's iconset writer"
+            cargo build --quiet --locked -p tfii-tray-icon --example app_iconset
             # Each suite takes under two minutes; the limit, which
             # TFII_PACKAGING_TIME_LIMIT_SECONDS may change, makes a hang
             # fail fast.

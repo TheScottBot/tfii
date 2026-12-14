@@ -13,7 +13,7 @@ list it by that name; if it is not there, look for `tfii`.
 | Entry in System Settings | What it is | Why it needs Accessibility |
 |---|---|---|
 | `The fuck is it?` (possibly `tfii`) | the panel, `tfii.app` in an Applications folder | to see the double tap of the summon key |
-| `tfii-provider-macos-windows` | the window provider, in `~/Library/Application Support/tfii/bin` | to read window titles and raise windows |
+| `tfii-provider-macos-windows` | the window provider, `tfii-provider-macos-windows.app` in `~/Library/Application Support/tfii/bin` | to read window titles and raise windows |
 
 After installing:
 
@@ -24,7 +24,8 @@ After installing:
    never asks by itself. In System Settings, Privacy and Security,
    Accessibility, switch `tfii-provider-macos-windows` on if it is listed;
    if not, add it with the plus button: press Command, Shift and G, paste
-   `~/Library/Application Support/tfii/bin`, and choose it.
+   `~/Library/Application Support/tfii/bin`, and choose
+   `tfii-provider-macos-windows.app`.
 3. The provider checks again at its next resync, within 15 seconds, and
    from then the panel's menu bar icon is no longer muted and its menu no
    longer reports the window provider as degraded with `permission_missing`.
@@ -35,11 +36,23 @@ list: it reads and focuses nothing itself. If it appears, remove it.
 A key chord, such as Option and Space, summons the panel with no permission
 at all, so the panel can be used while the double tap waits for its grant.
 
+### After upgrading from an install that ran the provider bare
+
+Installs made before the background bundles ran the window provider as a
+bare executable, `~/Library/Application Support/tfii/bin/tfii-provider-macos-windows`.
+It now runs from its own app bundle, `tfii-provider-macos-windows.app` in
+the same folder, so that System Settings shows it, and the daemon, with the
+interrobang icon. macOS keeps a grant for a bare executable against its path,
+and the bundle has another path, so the old grant does not carry over:
+grant it once more, as in step 2 above, and remove the old entry, which
+still names the bare path, with the minus button. The installer removes the
+bare files and says so. This is needed once, not after every upgrade.
+
 ## A grant that is switched on but refused
 
-macOS records each grant against the code signature it saw first. A bare
-executable such as the window provider is listed by its path, and after it is
-replaced by a build signed differently (for example, an ad hoc build replaced
+macOS records each grant against the code signature it saw first. The window
+provider is listed by its bundle's name, and after it is replaced by a build
+signed differently (for example, an ad hoc build replaced
 by one signed with the certificate, or the other way round), System Settings
 still shows the old entry switched on while macOS refuses it: `tfii providers`
 and the menu bar icon report the window provider degraded although the
@@ -53,7 +66,7 @@ To fix it:
 2. Add it again: for the window provider, which never asks by itself, press
    the plus button, press Command, Shift and G, paste
    `~/Library/Application Support/tfii/bin`, choose
-   `tfii-provider-macos-windows`, and switch it on. For the panel, quit it
+   `tfii-provider-macos-windows.app`, and switch it on. For the panel, quit it
    and open it again, and it asks.
 3. The provider sees the grant at its next resync, within 15 seconds. To
    have it checked at once, without logging out, restart it:
@@ -71,9 +84,14 @@ when the release it installs is signed ad hoc.
   is not running: check `launchctl print gui/$(id -u)/io.github.thescottbot.tfiid`.
   The window provider's label is `io.github.thescottbot.tfii-provider-macos-windows`.
 - **Background items.** When the installer loads the LaunchAgents, macOS may
-  notify you that background items were added. If either is switched off in
-  System Settings, General, Login Items, under Allow in the Background, it
-  does not run; switch it on.
+  notify you that background items were added. System Settings, General,
+  Login Items and Extensions, under Allow in the Background, lists them as
+  `tfiid` and `tfii-provider-macos-windows`, each with the interrobang icon
+  of its bundle. If either is switched off there, it does not run; switch it
+  on. An entry with the generic icon of an executable is one macOS kept from
+  an install that ran them bare; the executable it names is gone, so it
+  runs nothing. Whether macOS removes such an entry by itself, and when, is
+  not yet confirmed.
 - **The logs.** `~/Library/Logs/tfii/tfiid.log` and
   `~/Library/Logs/tfii/tfii-provider-macos-windows.log` hold one JSON object
   per line, with event names and reason categories but never a title, URL,
@@ -102,11 +120,13 @@ when the release it installs is signed ad hoc.
 ## Removing tfii
 
 `packaging/macos/uninstall.sh` removes everything the installer placed, but
-it cannot remove the grants: macOS offers no way to remove an entry for a bare
-executable other than the minus button (WF14), and tfii changes no privacy
-setting. Afterwards, in System Settings, Privacy and Security, Accessibility,
-remove the panel's entry (`The fuck is it?`, or `tfii`) and
-`tfii-provider-macos-windows` with the minus button. If the panel was set to
+it cannot remove the grants: macOS offers no way to remove a grant other
+than the minus button (WF14), and tfii changes no privacy setting.
+Afterwards, in System Settings, Privacy and Security, Accessibility, remove
+the panel's entry (`The fuck is it?`, or `tfii`) and
+`tfii-provider-macos-windows` with the minus button, and any entry left from
+an earlier install that ran the provider bare from
+`~/Library/Application Support/tfii/bin`. If the panel was set to
 start at login, remove it from General, Login Items too.
 
 The uninstaller keeps the panel's settings, in

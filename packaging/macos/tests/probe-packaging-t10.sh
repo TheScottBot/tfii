@@ -4,14 +4,16 @@
 # home folder, launchctl is replaced by fake-launchctl.sh with a tripwire in
 # its place on PATH, and signing is ad hoc, so nothing is installed on this
 # Mac, no launchd job is loaded and no privacy setting is touched. POSIX sh,
-# after the four executables are built:
+# after the four executables and the app icon's iconset writer are built:
 #
 #     sh packaging/macos/tests/probe-packaging-t10.sh
 #
 # TFII_PACKAGING_TEST_EXECUTABLES names the folder holding the four
 # executables; it defaults to the debug build under CARGO_TARGET_DIR, or
-# target. TFII_PROBE_RESOURCE_BUNDLE may name a real SwiftPM resource bundle
-# to assemble the panel with, in place of the stand in.
+# target. TFII_PACKAGING_TEST_ICONSET_WRITER names the iconset writer, the
+# example `app_iconset` of tfii-tray-icon, by default the debug build's.
+# TFII_PROBE_RESOURCE_BUNDLE may name a real SwiftPM resource bundle to
+# assemble the panel with, in place of the stand in.
 
 set -eu
 
@@ -19,6 +21,7 @@ tests_folder=$(cd "$(dirname "$0")" && pwd)
 packaging_folder=$(cd "$tests_folder/.." && pwd)
 repository_root=$(cd "$packaging_folder/../.." && pwd)
 executables_source=${TFII_PACKAGING_TEST_EXECUTABLES:-${CARGO_TARGET_DIR:-$repository_root/target}/debug}
+iconset_writer=${TFII_PACKAGING_TEST_ICONSET_WRITER:-$executables_source/examples/app_iconset}
 
 script_name=probe-packaging
 dry_run=no
@@ -138,6 +141,9 @@ make_bundle() {
 }
 
 prepare_release() {
+    app_icon="$scratch_root/icon/$app_icon_file"
+    sh "$packaging_folder/make-app-icon.sh" --iconset-writer "$iconset_writer" \
+        --output "$app_icon" >/dev/null || fail "the app icon for the probes could not be made"
     stand_in_panel="$scratch_root/panel"
     mkdir -p "$stand_in_panel"
     if [ -n "${TFII_PROBE_RESOURCE_BUNDLE:-}" ]; then
@@ -149,7 +155,7 @@ prepare_release() {
     cp /usr/bin/true "$stand_in_panel/$panel_executable"
     release_folder="$scratch_root/release with space"
     sh "$packaging_folder/assemble-release.sh" --identity - \
-        --executables "$executables_source" \
+        --executables "$executables_source" --app-icon "$app_icon" \
         --panel-executable "$stand_in_panel/$panel_executable" \
         --panel-resources "$stand_in_panel/$panel_resource_bundle" \
         --output "$release_folder" >/dev/null ||
@@ -164,7 +170,7 @@ probe_a_home_with_spaces_quotes_and_parentheses_round_trips() {
     run_install >/dev/null
     agent="$test_home/Library/LaunchAgents/$(identifier_for_executable "$daemon_executable").plist"
     expect_equal "the daemon's program" "$(plutil -extract ProgramArguments.0 raw -o - "$agent")" \
-        "$(support)/tfii/bin/$daemon_executable"
+        "$(background_program_in "$(support)/tfii/bin" "$daemon_executable")"
     expect_equal "loaded" "$(loaded_labels)" "$(expected_loaded_labels)"
     run_uninstall >/dev/null
     expect_equal "the home folder is as it was" "$(snapshot "$test_home")" "$before"
@@ -173,8 +179,12 @@ probe_a_home_with_spaces_quotes_and_parentheses_round_trips() {
 probe_the_release_verifies_deep_and_strict() {
     expect "the panel verifies with --deep --strict" \
         codesign --verify --deep --strict "$release_folder/$panel_bundle_name"
-    for executable in $command_line_executables; do
+    for executable in $bare_executables; do
         expect "$executable verifies with --strict" codesign --verify --strict "$release_folder/bin/$executable"
+    done
+    for executable in $launch_agent_executables; do
+        expect "$executable.app verifies with --deep --strict" \
+            codesign --verify --deep --strict "$(background_bundle_in "$release_folder/bin" "$executable")"
     done
 }
 
@@ -455,7 +465,8 @@ probe_a_failed_unregister_fails_and_a_rerun_after_the_fix_finishes() {
         record_failure "uninstall succeeded though unregister failed"
     fi
     expect "the panel is removed on the first run" test ! -e "$test_home/Applications/$panel_bundle_name"
-    expect "the daemon is removed on the first run" test ! -e "$(support)/tfii/bin/$daemon_executable"
+    expect "the daemon is removed on the first run" \
+        test ! -e "$(background_bundle_in "$(support)/tfii/bin" "$daemon_executable")"
     expect "the native host is kept to unregister with" test -x "$(support)/tfii/bin/$native_host_executable"
     expect "the receipt is kept" test -f "$(support)/tfii/install-receipt"
     expect_equal "nothing loaded" "$(loaded_labels)" ""
@@ -625,7 +636,7 @@ probe_a_home_with_trailing_slashes_writes_plain_receipt_lines() {
         "$(grep -c '//' "$plain_home/Library/Application Support/tfii/install-receipt" || true)" 0
     expect_equal "the LaunchAgent names a plain path" \
         "$(plutil -extract ProgramArguments.0 raw -o - "$plain_home/Library/LaunchAgents/$(identifier_for_executable "$daemon_executable").plist")" \
-        "$plain_home/Library/Application Support/tfii/bin/$daemon_executable"
+        "$(background_program_in "$plain_home/Library/Application Support/tfii/bin" "$daemon_executable")"
     run_uninstall >/dev/null
     expect_equal "the home is as it was" "$(snapshot "$plain_home")" "$before"
 }
@@ -638,7 +649,7 @@ probe_assembly_never_removes_a_folder_holding_only_a_users_bin() {
     mkdir -p "$users_folder/bin"
     printf 'mine\n' >"$users_folder/bin/my-own-tool"
     sh "$packaging_folder/assemble-release.sh" --identity - \
-        --executables "$executables_source" \
+        --executables "$executables_source" --app-icon "$app_icon" \
         --panel-executable "$stand_in_panel/$panel_executable" \
         --panel-resources "$stand_in_panel/$panel_resource_bundle" \
         --output "$users_folder" >/dev/null 2>&1 || true
@@ -648,7 +659,7 @@ probe_assembly_never_removes_a_folder_holding_only_a_users_bin() {
 # Round 5 probes (test-T10, 14 December 2026): the assembly marker.
 assemble_into() {
     sh "$packaging_folder/assemble-release.sh" --identity - \
-        --executables "$executables_source" \
+        --executables "$executables_source" --app-icon "$app_icon" \
         --panel-executable "$stand_in_panel/$panel_executable" \
         --panel-resources "$stand_in_panel/$panel_resource_bundle" \
         --output "$1" >/dev/null 2>&1
@@ -730,6 +741,8 @@ probe_the_real_launchctl_was_never_run() {
     expect "no call reached the tripwire" test ! -e "$scratch_root/tripwire-calls"
 }
 
+[ -x "$iconset_writer" ] ||
+    fail "$iconset_writer is missing: build it with cargo build -p tfii-tray-icon --example app_iconset"
 for executable in $command_line_executables; do
     [ -x "$executables_source/$executable" ] ||
         fail "$executables_source/$executable is missing: build the workspace first"

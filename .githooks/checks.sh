@@ -20,6 +20,14 @@
 #   swift-tests       the panel's tests
 #   swift-release     the panel's release build, checking that it links the
 #                     release Rust library and never the debug one
+#   macos-packaging   the macOS packaging scripts, on macOS: the four
+#                     executables built, then assembled and signed ad hoc,
+#                     installed into and uninstalled from temporary home
+#                     folders with launchctl replaced by a stand in
+#   macos-release     the whole macOS release built and signed ad hoc, as
+#                     packaging/macos/build-release.sh builds it; in
+#                     continuous integration, not in push, as it builds
+#                     everything again for release
 #   experiment-kit    the Windows experiment kit, on Windows: every script
 #                     parsed by Windows PowerShell 5.1 and PowerShell 7, no
 #                     file write outside the allowed ones, the probe built
@@ -38,7 +46,8 @@
 #                     where swift is installed
 #   push              commit, then clippy, rust-tests, typescript, on
 #                     macOS with swift, swift-build, swift-tests and
-#                     swift-release, and on Windows with PowerShell 7,
+#                     swift-release, on macOS, macos-packaging, and on
+#                     Windows with PowerShell 7,
 #                     experiment-kit
 #
 # Every Rust build treats warnings as errors through RUSTFLAGS, as in
@@ -180,6 +189,25 @@ check_stage() {
             sh "$panel_directory/scripts/build-rust-library.sh" release
             sh "$panel_directory/scripts/check-release-link.sh"
             ;;
+        macos-packaging)
+            require cargo "install Rust through rustup"
+            if [ "$(uname -s)" != Darwin ]; then
+                fail "macos-packaging runs on macOS only"
+            fi
+            say "macos-packaging: the executables the scripts install"
+            cargo build --quiet --locked -p tfiid -p tfii-cli \
+                -p tfii-provider-macos-windows -p tfii-browser-native-host
+            say "macos-packaging: assemble, install and uninstall in temporary home folders"
+            sh packaging/macos/tests/test-packaging.sh
+            say "macos-packaging: the edge cases the T10 test round probed"
+            sh packaging/macos/tests/probe-packaging-t10.sh
+            ;;
+        macos-release)
+            require cargo "install Rust through rustup"
+            require swift "install Xcode or a Swift toolchain"
+            say "macos-release: the whole release, signed ad hoc"
+            sh packaging/macos/build-release.sh --identity -
+            ;;
         experiment-kit)
             require powershell.exe "run it on Windows, which has Windows PowerShell 5.1 built in"
             require pwsh "install PowerShell 7"
@@ -269,6 +297,11 @@ check_stage() {
                 check_stage swift-release
             else
                 say "not macOS with swift: swift-build, swift-tests and swift-release skipped"
+            fi
+            if [ "$(uname -s)" = Darwin ]; then
+                check_stage macos-packaging
+            else
+                say "not macOS: macos-packaging skipped"
             fi
             if command -v powershell.exe >/dev/null 2>&1 && command -v pwsh >/dev/null 2>&1; then
                 check_stage experiment-kit

@@ -1,0 +1,33 @@
+# Testing: tfiid
+
+Every suite runs from inside this directory, or from the root as the checks
+stage `rust-tests` runs the workspace.
+
+| Suite | Command | What it covers |
+|---|---|---|
+| Registry | `cargo test --locked -p tfiid-registry` | the store, sessions and epochs, snapshot reconciliation and its bounds, the parent tree, aliases, the associator and the change feed, with property tests and independent probes |
+| Search | `cargo test --locked -p tfiid-search` | the query grammar, matching, ranking, context lines, recency and collapse; `search_latency` is a benchmark run in release by hand |
+| IPC | `cargo test --locked -p tfiid-ipc` | peer and socket checks, hello and line handling, bounds, provider sessions and restarts, subscriptions and filtered subscriptions, focus and consumer operations, the provider contract suite against the server |
+| Composition | `cargo test --locked -p tfiid` | the composed daemon end to end, that it never starts a process, its log lines, and `listening_and_storage.rs` (WE10) |
+
+`tests/listening_and_storage.rs` runs the real `tfiid` executable as its
+LaunchAgent would, with only `HOME` and `TMPDIR` pointed at a scratch folder:
+
+- it holds no Internet socket, checked with `lsof`, which is first shown to
+  list the daemon's own Unix socket and, in its own test, a planted loopback
+  listener;
+- after a session in which a provider published a Thing and a consumer
+  listed and searched, no file under the scratch home holds the Thing's
+  title or the query, only the socket and its lock remain, and the log holds
+  neither; its scan is shown to find a planted title.
+
+Both were seen to fail against a daemon planted with a loopback listener and
+a file write. They run on macOS only, where `lsof` is.
+
+The nightly workflow runs Miri over the search crate's query grammar and
+context lines, and fuzzes `parse_query` (`crates/search/fuzz`).
+
+## Author gates
+
+Idle CPU and memory against Appendix A (section 19), measured with the
+window provider running on the author's Mac, as part of WE10's gate.

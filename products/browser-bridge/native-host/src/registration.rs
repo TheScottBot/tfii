@@ -298,7 +298,13 @@ pub fn unregister(
         }
         match std::fs::remove_file(&placement.manifest_path) {
             Ok(()) => removed = true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            // A file standing where a folder of the path should be means
+            // no manifest can be there either.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) => {}
             Err(error) => return Err(RegistrationError::Io { browser, error }),
         }
         let outcome = if removed {
@@ -584,6 +590,25 @@ mod tests {
             assert!(firefox_manifest.is_file());
             unregister(&placements).expect("unregistered");
             assert!(!firefox_manifest.exists());
+        }
+
+        /// A file where a manifest's folder would be means no manifest can
+        /// be there, so unregistering finds it already absent rather than
+        /// failing, and an uninstaller can finish (T10).
+        #[test]
+        fn unregistering_where_a_file_stands_in_a_manifests_folder_finds_it_already_absent() {
+            let scratch = tfii_provider_contract::fixtures::ScratchDirectory::new();
+            let support = scratch.path().join("Library").join("Application Support");
+            std::fs::create_dir_all(&support).expect("made");
+            std::fs::write(support.join("Mozilla"), "not a folder\n").expect("written");
+            let placements = macos_placements(scratch.path(), &values());
+            let outcomes = unregister(&placements).expect("unregistered");
+            let firefox_outcome = outcomes
+                .iter()
+                .find(|(browser, _)| *browser == SupportedBrowser::Firefox)
+                .map(|(_, outcome)| *outcome);
+            assert_eq!(firefox_outcome, Some(PlacementOutcome::AlreadyAbsent));
+            assert!(support.join("Mozilla").is_file());
         }
     }
 }

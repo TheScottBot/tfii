@@ -1,0 +1,506 @@
+#!/bin/sh
+# The tests of the macOS packaging scripts (WE10). Every install and
+# uninstall here goes into a temporary home folder, with launchctl replaced
+# by fake-launchctl.sh and a tripwire in its place on PATH, so nothing is
+# installed on this Mac, no launchd job is loaded, and no privacy setting is
+# touched. Signing is ad hoc, since the certificate is only on the author's
+# Mac. POSIX sh, from the root of the tree, after the four executables are
+# built (the checks stage `macos-packaging` builds them first):
+#
+#     sh packaging/macos/tests/test-packaging.sh
+#
+# TFII_PACKAGING_TEST_EXECUTABLES names the folder holding tfiid, tfii,
+# tfii-provider-macos-windows and tfii-browser-native-host; it defaults to
+# the debug build under CARGO_TARGET_DIR, or target.
+
+set -eu
+
+tests_folder=$(cd "$(dirname "$0")" && pwd)
+packaging_folder=$(cd "$tests_folder/.." && pwd)
+repository_root=$(cd "$packaging_folder/../.." && pwd)
+executables_source=${TFII_PACKAGING_TEST_EXECUTABLES:-${CARGO_TARGET_DIR:-$repository_root/target}/debug}
+case $executables_source in
+    /*) ;;
+    *) executables_source="$repository_root/$executables_source" ;;
+esac
+
+script_name=test-packaging
+dry_run=no
+. "$packaging_folder/packaging-library.sh"
+panel_identifier=$(plutil -extract CFBundleIdentifier raw -o - \
+    "$repository_root/products/tfii-panel/AppBundle/Info.plist")
+
+scratch_root=$(mktemp -d "${TMPDIR:-/tmp}/tfii-packaging-tests.XXXXXX")
+scratch_root=$(cd "$scratch_root" && pwd -P)
+# A test may lock a folder against change; the lock is lifted before the
+# scratch folder is removed.
+trap 'chflags -R nouchg "$scratch_root" 2>/dev/null; rm -rf "$scratch_root"' EXIT INT TERM HUP
+
+current_test=
+# Each test runs in a subshell, so a step that stops it early fails that
+# test alone; its failures reach the summary through this file.
+failures_file="$scratch_root/failures"
+: >"$failures_file"
+
+record_failure() {
+    printf '  FAILED %s: %s\n' "$current_test" "$*" >&2
+    printf '%s\n' "$current_test" >>"$failures_file"
+}
+
+check() {
+    check_description=$1
+    shift
+    if ! "$@"; then
+        record_failure "$check_description"
+    fi
+}
+
+check_equal() {
+    if [ "$2" != "$3" ]; then
+        record_failure "$1: expected [$3], found [$2]"
+    fi
+}
+
+check_contains() {
+    case $2 in
+        *"$3"*) ;;
+        *) record_failure "$1: [$3] not in the output" ;;
+    esac
+}
+
+check_not_contains() {
+    case $2 in
+        *"$3"*) record_failure "$1: [$3] found in the output" ;;
+        *) ;;
+    esac
+}
+
+# Every path under a folder with its kind, and each file's digest, so two
+# snapshots are equal only if nothing was added, removed or changed.
+snapshot() {
+    (cd "$1" && find . -print | LC_ALL=C sort | while IFS= read -r entry; do
+        if [ -L "$entry" ]; then
+            printf 'link %s\n' "$entry"
+        elif [ -f "$entry" ]; then
+            printf 'file %s %s\n' "$entry" "$(shasum -a 256 <"$entry" | cut -d ' ' -f 1)"
+        elif [ -d "$entry" ]; then
+            printf 'folder %s\n' "$entry"
+        else
+            printf 'other %s\n' "$entry"
+        fi
+    done)
+}
+
+# The real launchctl must never run. Its place on PATH is taken by a
+# tripwire that records the call and fails.
+tripwire_folder="$scratch_root/tripwire"
+mkdir -p "$tripwire_folder"
+cat >"$tripwire_folder/launchctl" <<TRIPWIRE
+#!/bin/sh
+printf '%s\n' "\$*" >>"$scratch_root/tripwire-calls"
+exit 99
+TRIPWIRE
+chmod +x "$tripwire_folder/launchctl"
+
+# A fresh home for the running test, with only a Firefox profile folder, so
+# the native host's registration has one browser to write a manifest for.
+new_home() {
+    test_home="$scratch_root/homes/$current_test"
+    launchctl_state="$scratch_root/launchctl/$current_test"
+    mkdir -p "$test_home/Library/Application Support/Firefox" "$launchctl_state"
+}
+
+# Run from inside the scratch folder, so a script that wrongly took a
+# relative path writes there and never into the repository.
+in_test_home() {
+    (cd "$scratch_root" && env HOME="$test_home" PATH="$tripwire_folder:$PATH" \
+        TFII_LAUNCHCTL="$tests_folder/fake-launchctl.sh" \
+        TFII_FAKE_LAUNCHCTL_STATE="$launchctl_state" "$@")
+}
+
+run_install() {
+    in_test_home sh "$packaging_folder/install.sh" --from "$release_folder" "$@"
+}
+
+run_uninstall() {
+    in_test_home sh "$packaging_folder/uninstall.sh" "$@"
+}
+
+loaded_labels() {
+    ls "$launchctl_state/loaded" 2>/dev/null | LC_ALL=C sort | tr '\n' ' '
+}
+
+expected_loaded_labels() {
+    for executable in $launch_agent_executables; do
+        identifier_for_executable "$executable"
+    done | LC_ALL=C sort | tr '\n' ' '
+}
+
+launchctl_calls() {
+    cat "$launchctl_state/calls" 2>/dev/null || true
+}
+
+firefox_manifest() {
+    printf '%s\n' "$test_home/Library/Application Support/Mozilla/NativeMessagingHosts/io.github.thescottbot.tfii_browser_bridge.json"
+}
+
+# Builds the stand in panel and the release every install test shares.
+prepare_release() {
+    stand_in_panel="$scratch_root/panel"
+    mkdir -p "$stand_in_panel/$panel_resource_bundle/Contents/Resources"
+    printf 'resource\n' >"$stand_in_panel/$panel_resource_bundle/Contents/Resources/marker.txt"
+    cp /usr/bin/true "$stand_in_panel/$panel_executable"
+    release_folder="$scratch_root/release"
+    sh "$packaging_folder/assemble-release.sh" --identity - \
+        --executables "$executables_source" \
+        --panel-executable "$stand_in_panel/$panel_executable" \
+        --panel-resources "$stand_in_panel/$panel_resource_bundle" \
+        --output "$release_folder" >/dev/null ||
+        fail "the release for the tests could not be assembled"
+}
+
+# Tests
+
+test_assembly_signs_every_executable_with_its_own_identifier() {
+    for executable in $command_line_executables; do
+        signed_path="$release_folder/bin/$executable"
+        check "$executable verifies" codesign --verify --strict "$signed_path"
+        check_equal "$executable identifier" "$(signed_identifier "$signed_path")" \
+            "$(identifier_for_executable "$executable")"
+    done
+    check "the panel bundle verifies" codesign --verify --strict "$release_folder/$panel_bundle_name"
+    check_equal "panel identifier" "$(signed_identifier "$release_folder/$panel_bundle_name")" \
+        "$panel_identifier"
+}
+
+test_wd12_identifiers_are_the_ones_the_specification_names() {
+    check_equal "daemon" "$(identifier_for_executable tfiid)" io.github.thescottbot.tfiid
+    check_equal "provider" "$(identifier_for_executable tfii-provider-macos-windows)" \
+        io.github.thescottbot.tfii-provider-macos-windows
+    check_equal "native host" "$(identifier_for_executable tfii-browser-native-host)" \
+        io.github.thescottbot.tfii-browser-native-host
+    check_equal "panel" "$panel_identifier" io.github.thescottbot.tfii-panel
+}
+
+test_assembly_puts_the_resource_bundle_in_contents_resources() {
+    assembled="$release_folder/$panel_bundle_name/Contents"
+    check "the resource bundle is in Contents/Resources" \
+        test -f "$assembled/Resources/$panel_resource_bundle/Contents/Resources/marker.txt"
+    check "the executable is in Contents/MacOS" test -x "$assembled/MacOS/$panel_executable"
+    check "the information property list is valid" plutil -lint -s "$assembled/Info.plist"
+}
+
+test_assembly_signs_with_the_wd12_identity_by_default() {
+    dry_output=$(sh "$packaging_folder/assemble-release.sh" --dry-run \
+        --executables "$executables_source" \
+        --panel-executable "$stand_in_panel/$panel_executable" \
+        --panel-resources "$stand_in_panel/$panel_resource_bundle" \
+        --output "$scratch_root/never-written")
+    check_contains "default identity" "$dry_output" "with 'The Front Buttons Signing'"
+    check "a dry run writes nothing" test ! -e "$scratch_root/never-written"
+}
+
+test_assembly_fails_on_a_missing_executable_and_writes_nothing() {
+    planted="$scratch_root/planted-executables"
+    mkdir -p "$planted"
+    for executable in $command_line_executables; do
+        cp "$executables_source/$executable" "$planted/$executable"
+    done
+    rm "$planted/$provider_executable"
+    if sh "$packaging_folder/assemble-release.sh" --identity - --executables "$planted" \
+        --panel-executable "$stand_in_panel/$panel_executable" \
+        --panel-resources "$stand_in_panel/$panel_resource_bundle" \
+        --output "$scratch_root/planted-output" 2>/dev/null; then
+        record_failure "assembly succeeded without the provider"
+    fi
+    check "nothing written" test ! -e "$scratch_root/planted-output"
+}
+
+test_install_places_everything_and_loads_every_launch_agent() {
+    new_home
+    install_output=$(run_install)
+    for executable in $command_line_executables; do
+        check "$executable installed" test -x "$test_home/Library/Application Support/tfii/bin/$executable"
+        check_equal "$executable keeps its identifier" \
+            "$(signed_identifier "$test_home/Library/Application Support/tfii/bin/$executable")" \
+            "$(identifier_for_executable "$executable")"
+    done
+    check "the panel is in the user's Applications folder" \
+        test -x "$test_home/Applications/$panel_bundle_name/Contents/MacOS/$panel_executable"
+    check "the panel still verifies" codesign --verify --strict "$test_home/Applications/$panel_bundle_name"
+    check_equal "loaded LaunchAgents" "$(loaded_labels)" "$(expected_loaded_labels)"
+    check "the Firefox manifest is written" test -f "$(firefox_manifest)"
+    check_equal "the manifest names the installed host" \
+        "$(plutil -extract path raw -o - "$(firefox_manifest)" 2>/dev/null)" \
+        "$test_home/Library/Application Support/tfii/bin/$native_host_executable"
+    check_contains "the next steps name Accessibility" "$install_output" "Accessibility"
+}
+
+test_every_launch_agent_is_a_valid_property_list_in_the_user_domain() {
+    new_home
+    run_install >/dev/null
+    for executable in $launch_agent_executables; do
+        label=$(identifier_for_executable "$executable")
+        agent="$test_home/Library/LaunchAgents/$label.plist"
+        check "$label lints" plutil -lint -s "$agent"
+        check_equal "$label label" "$(plutil -extract Label raw -o - "$agent")" "$label"
+        check_equal "$label program" "$(plutil -extract ProgramArguments.0 raw -o - "$agent")" \
+            "$test_home/Library/Application Support/tfii/bin/$executable"
+        check_equal "$label one argument" "$(plutil -extract ProgramArguments raw -o - "$agent")" 1
+        check_equal "$label starts at login" "$(plutil -extract RunAtLoad raw -o - "$agent")" true
+        check_equal "$label kept alive" "$(plutil -extract KeepAlive raw -o - "$agent")" true
+        check_equal "$label log" "$(plutil -extract StandardErrorPath raw -o - "$agent")" \
+            "$test_home/Library/Logs/tfii/$executable.log"
+        check_contains "$label bootstrapped in the user's domain" "$(launchctl_calls)" \
+            "bootstrap gui/$(id -u) $agent"
+    done
+    check_not_contains "the native host has no LaunchAgent" \
+        "$(ls "$test_home/Library/LaunchAgents")" "$native_host_executable"
+}
+
+test_install_twice_leaves_the_same_result() {
+    new_home
+    run_install >/dev/null
+    first_snapshot=$(snapshot "$test_home")
+    run_install >/dev/null
+    check_equal "the second install changes nothing" "$(snapshot "$test_home")" "$first_snapshot"
+    check_equal "loaded LaunchAgents" "$(loaded_labels)" "$(expected_loaded_labels)"
+    check_contains "the running agent is stopped first" "$(launchctl_calls)" \
+        "bootout gui/$(id -u)/$(identifier_for_executable "$daemon_executable")"
+}
+
+test_a_dry_run_install_prints_every_action_and_changes_nothing() {
+    new_home
+    before=$(snapshot "$test_home")
+    dry_output=$(run_install --dry-run)
+    check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
+    check_not_contains "no bootstrap" "$(launchctl_calls)" bootstrap
+    check_not_contains "no bootout" "$(launchctl_calls)" bootout
+    for executable in $command_line_executables; do
+        check_contains "copy of $executable" "$dry_output" "would install $executable"
+    done
+    for executable in $launch_agent_executables; do
+        check_contains "agent for $executable" "$dry_output" \
+            "would load the LaunchAgent $(identifier_for_executable "$executable")"
+    done
+    check_contains "panel" "$dry_output" "would place $panel_bundle_name in $test_home/Applications"
+    check_contains "registration" "$dry_output" "would register the browser native messaging manifests"
+}
+
+test_install_refuses_a_panel_outside_an_applications_folder() {
+    new_home
+    before=$(snapshot "$test_home")
+    for refused_folder in "$test_home/Desktop" "$test_home/Applications/Nested" \
+        "$scratch_root/Applications" "Applications"; do
+        if run_install --applications-folder "$refused_folder" >/dev/null 2>&1; then
+            record_failure "the panel was placed in $refused_folder"
+        fi
+    done
+    check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
+    check_equal "nothing loaded" "$(loaded_labels)" ""
+    check "nothing placed in a relative Applications folder" test ! -e "$scratch_root/Applications/$panel_bundle_name"
+}
+
+test_install_fails_on_a_missing_release_and_changes_nothing() {
+    new_home
+    before=$(snapshot "$test_home")
+    if in_test_home sh "$packaging_folder/install.sh" --from "$scratch_root/no-such-release" \
+        >/dev/null 2>&1; then
+        record_failure "install succeeded from a missing release"
+    fi
+    check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
+}
+
+test_install_refuses_an_executable_signed_with_another_identifier() {
+    new_home
+    planted_release="$scratch_root/planted-release"
+    rm -rf "$planted_release"
+    ditto "$release_folder" "$planted_release"
+    codesign --force --sign - --identifier io.github.thescottbot.not-tfiid \
+        "$planted_release/bin/$daemon_executable" 2>/dev/null
+    before=$(snapshot "$test_home")
+    if in_test_home sh "$packaging_folder/install.sh" --from "$planted_release" >/dev/null 2>&1; then
+        record_failure "install accepted a daemon signed as another identifier"
+    fi
+    check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
+}
+
+test_install_fails_on_a_planted_bad_path() {
+    new_home
+    mkdir -p "$test_home/Library/LaunchAgents/$(identifier_for_executable "$daemon_executable").plist/planted"
+    before=$(snapshot "$test_home")
+    if run_install >/dev/null 2>&1; then
+        record_failure "install succeeded with a folder where the daemon's LaunchAgent goes"
+    fi
+    check_equal "it failed before changing anything" "$(snapshot "$test_home")" "$before"
+}
+
+test_uninstall_leaves_the_home_folder_as_it_was() {
+    new_home
+    before=$(snapshot "$test_home")
+    run_install >/dev/null
+    uninstall_output=$(run_uninstall)
+    check_equal "the home folder is as it was" "$(snapshot "$test_home")" "$before"
+    check_equal "nothing loaded" "$(loaded_labels)" ""
+    check_contains "the grants are left to the user" "$uninstall_output" "minus button"
+    check_contains "the provider's grant is named" "$uninstall_output" "$provider_executable"
+}
+
+test_uninstall_also_removes_what_the_daemon_left() {
+    new_home
+    before=$(snapshot "$test_home")
+    run_install >/dev/null
+    # As a daemon that ran would leave them (shared/protocol/TRANSPORT.md),
+    # with logs written through the LaunchAgents.
+    mkdir -m 0700 "$test_home/Library/Application Support/tfii/socket"
+    : >"$test_home/Library/Application Support/tfii/socket/tfiid.lock"
+    : >"$test_home/Library/Application Support/tfii/socket/tfiid.sock"
+    for executable in $launch_agent_executables; do
+        printf '{"event":"started"}\n' >"$test_home/Library/Logs/tfii/$executable.log"
+    done
+    run_uninstall >/dev/null
+    check_equal "the home folder is as it was" "$(snapshot "$test_home")" "$before"
+}
+
+test_uninstall_keeps_the_users_own_files() {
+    new_home
+    run_install >/dev/null
+    mkdir -p "$test_home/Library/Application Support/tfii/themes"
+    printf '{}\n' >"$test_home/Library/Application Support/tfii/themes/mine.json"
+    uninstall_output=$(run_uninstall)
+    check "the user's theme is kept" test -f "$test_home/Library/Application Support/tfii/themes/mine.json"
+    check_contains "the kept folder is named" "$uninstall_output" "kept $test_home/Library/Application Support/tfii"
+    check "the executables are gone" test ! -e "$test_home/Library/Application Support/tfii/bin"
+}
+
+test_uninstall_twice_is_harmless() {
+    new_home
+    before=$(snapshot "$test_home")
+    run_install >/dev/null
+    run_uninstall >/dev/null
+    check "a second uninstall succeeds" run_uninstall
+    check_equal "the home folder is as it was" "$(snapshot "$test_home")" "$before"
+}
+
+test_a_dry_run_uninstall_prints_every_action_and_changes_nothing() {
+    new_home
+    run_install >/dev/null
+    before=$(snapshot "$test_home")
+    calls_before=$(launchctl_calls | grep -c -v '^print' || true)
+    dry_output=$(run_uninstall --dry-run)
+    check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
+    check_equal "no launchd change" "$(launchctl_calls | grep -c -v '^print' || true)" "$calls_before"
+    check_equal "still loaded" "$(loaded_labels)" "$(expected_loaded_labels)"
+    for executable in $launch_agent_executables; do
+        check_contains "stop $executable" "$dry_output" \
+            "would stop the LaunchAgent $(identifier_for_executable "$executable")"
+    done
+    check_contains "unregister" "$dry_output" "would unregister the browser native messaging manifests"
+    check_contains "panel" "$dry_output" "would remove $test_home/Applications/$panel_bundle_name"
+    for executable in $command_line_executables; do
+        check_contains "remove $executable" "$dry_output" "would remove $executable"
+    done
+}
+
+test_a_failed_unregistration_is_reported_and_the_rest_still_removed() {
+    new_home
+    before=$(snapshot "$test_home")
+    run_install >/dev/null
+    manifest_folder=$(dirname "$(firefox_manifest)")
+    chflags uchg "$manifest_folder"
+    if run_uninstall >/dev/null 2>&1; then
+        record_failure "uninstall succeeded though unregistering failed"
+    fi
+    check "the panel is removed all the same" test ! -e "$test_home/Applications/$panel_bundle_name"
+    check "the executables are removed all the same" \
+        test ! -e "$test_home/Library/Application Support/tfii/bin/$daemon_executable"
+    check_equal "nothing loaded" "$(loaded_labels)" ""
+    chflags nouchg "$manifest_folder"
+    check "a second uninstall finishes" run_uninstall
+    check_equal "the home folder is as it was" "$(snapshot "$test_home")" "$before"
+}
+
+# A folder line that reads as a manifest folder under Application Support
+# but passes through a link must not reach the folder the link leads to.
+test_a_receipt_folder_line_through_a_link_is_ignored() {
+    new_home
+    outside="$scratch_root/outside-$current_test"
+    mkdir -p "$outside/NativeMessagingHosts"
+    run_install >/dev/null
+    support_folder_of_test="$test_home/Library/Application Support"
+    ln -s "$outside" "$support_folder_of_test/Linked Browser"
+    printf 'folder %s\n' "$support_folder_of_test/Linked Browser/NativeMessagingHosts" \
+        >>"$support_folder_of_test/tfii/install-receipt"
+    run_uninstall >/dev/null 2>&1 || true
+    check "the folder the link leads to is kept" test -d "$outside/NativeMessagingHosts"
+    check "the link itself is kept" test -L "$support_folder_of_test/Linked Browser"
+}
+
+test_uninstall_fails_on_a_planted_bad_path() {
+    new_home
+    run_install >/dev/null
+    executable_path="$test_home/Library/Application Support/tfii/bin/$daemon_executable"
+    rm "$executable_path"
+    mkdir -p "$executable_path/planted"
+    if run_uninstall >/dev/null 2>&1; then
+        record_failure "uninstall succeeded with a folder where the daemon goes"
+    fi
+}
+
+test_uninstall_never_removes_another_app_in_the_panels_place() {
+    new_home
+    impostor="$test_home/Applications/$panel_bundle_name"
+    mkdir -p "$impostor/Contents"
+    plutil -create xml1 "$impostor/Contents/Info.plist"
+    plutil -insert CFBundleIdentifier -string org.example.another "$impostor/Contents/Info.plist"
+    if run_uninstall >/dev/null 2>&1; then
+        record_failure "uninstall succeeded over another app"
+    fi
+    check "the other app is kept" test -f "$impostor/Contents/Info.plist"
+}
+
+# Privacy settings belong to the user (section 22): no script may reset,
+# grant or edit them, so none may name the tools or files that do.
+privacy_setting_commands='tccutil TCC.db sqlite3 osascript defaults systemsetup spctl sfltool profiles'
+
+scan_for_privacy_setting_commands() {
+    for command_name in $privacy_setting_commands; do
+        grep -n -w -F "$command_name" "$@" | grep -v '^[^:]*:[0-9]*:[[:space:]]*#' || true
+    done
+}
+
+test_no_script_can_change_a_privacy_setting() {
+    found=$(scan_for_privacy_setting_commands "$packaging_folder"/*.sh)
+    check_equal "privacy setting commands in the scripts" "$found" ""
+    planted="$scratch_root/planted-script.sh"
+    printf 'tccutil reset Accessibility\n' >"$planted"
+    check_contains "the scan sees a planted command" "$(scan_for_privacy_setting_commands "$planted")" tccutil
+}
+
+test_the_real_launchctl_was_never_run() {
+    check "no call reached the tripwire" test ! -e "$scratch_root/tripwire-calls"
+}
+
+for executable in $command_line_executables; do
+    [ -x "$executables_source/$executable" ] ||
+        fail "$executables_source/$executable is missing: build the workspace first"
+done
+prepare_release
+
+passes=0
+failed_tests=0
+for test_name in $(sed -n 's/^\(test_[a-z0-9_]*\)() {$/\1/p' "$0"); do
+    current_test=$test_name
+    if ! ("$test_name"); then
+        record_failure "it stopped early on a failing step"
+    fi
+    if grep -F -x -q "$test_name" "$failures_file"; then
+        failed_tests=$((failed_tests + 1))
+    else
+        passes=$((passes + 1))
+        printf '  ok %s\n' "$test_name"
+    fi
+done
+
+printf '%s: %s passed, %s failed\n' "$script_name" "$passes" "$failed_tests"
+[ "$failed_tests" -eq 0 ]

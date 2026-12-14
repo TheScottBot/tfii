@@ -1,0 +1,293 @@
+# The values and the shared steps of the macOS packaging scripts (WE10),
+# sourced by assemble-release.sh, install.sh and uninstall.sh, so every name,
+# identifier and path is written once (datum 0.7). POSIX sh; it defines and
+# runs nothing on its own.
+
+# The signing identity WD12 names: the self signed certificate The Front
+# Buttons already signs with. A certificate belongs to the developer, not to
+# one app, so it signs every tfii executable; macOS keys a grant to the
+# identifier and the certificate's leaf hash (WF7), so a rebuild signed with
+# it keeps its grants, where an ad hoc signature loses them (TN3127).
+default_signing_identity="The Front Buttons Signing"
+
+# Each executable's own identifier (WD12). The command line client is not in
+# WD12's list; it follows the same pattern, the prefix and the executable's
+# name, and holds no permission (T10 decision, awaiting the author).
+identifier_prefix=io.github.thescottbot
+daemon_executable=tfiid
+provider_executable=tfii-provider-macos-windows
+native_host_executable=tfii-browser-native-host
+command_line_executable=tfii
+command_line_executables="$daemon_executable $provider_executable $native_host_executable $command_line_executable"
+
+# The panel's bundle. Its identifier is read from AppBundle/Info.plist, which
+# the panel's own tests check, so it is not written here again.
+panel_bundle_name=tfii.app
+panel_executable=TfiiPanel
+# SwiftPM's resource bundle for TfiiPanelModel. In an app, Bundle.module looks
+# for it in Contents/Resources, and the panel stops at launch without it
+# (products/tfii-panel/README.md).
+panel_resource_bundle=TfiiPanel_TfiiPanelModel.bundle
+
+# The executables that run under their own LaunchAgent: the daemon (section
+# 15) and each provider whose lifecycle tfii owns (WD2). The native host is
+# started by the browser and the panel is an app, so neither has one.
+launch_agent_executables="$daemon_executable $provider_executable"
+
+identifier_for_executable() {
+    printf '%s.%s\n' "$identifier_prefix" "$1"
+}
+
+# Where everything goes, all under the user's own folders, so nothing needs
+# administrator rights. HOME must already be checked by check_home_folder.
+set_install_paths() {
+    support_folder="$HOME/Library/Application Support"
+    tfii_support_folder="$support_folder/tfii"
+    executables_folder="$tfii_support_folder/bin"
+    # The daemon's socket folder and its two files (shared/protocol/TRANSPORT.md).
+    # The daemon leaves both files behind when it ends.
+    socket_folder="$tfii_support_folder/socket"
+    socket_files="tfiid.sock tfiid.lock"
+    receipt_file="$tfii_support_folder/install-receipt"
+    launch_agents_folder="$HOME/Library/LaunchAgents"
+    logs_folder="$HOME/Library/Logs/tfii"
+    launch_domain="gui/$(id -u)"
+}
+
+launch_agent_path() {
+    printf '%s/%s.plist\n' "$launch_agents_folder" "$(identifier_for_executable "$1")"
+}
+
+log_path_for_executable() {
+    printf '%s/%s.log\n' "$logs_folder" "$1"
+}
+
+# launchctl is named once, so the tests can put a double in its place; they
+# never let the real one run.
+launch_control() {
+    "${TFII_LAUNCHCTL:-launchctl}" "$@"
+}
+
+say() {
+    printf '%s: %s\n' "$script_name" "$*"
+}
+
+fail() {
+    printf '%s: %s\n' "$script_name" "$*" >&2
+    exit 1
+}
+
+# Every change goes through here: a dry run prints what it would do and does
+# nothing, and a real run prints what it does, so both show every action.
+perform() {
+    action_description=$1
+    shift
+    if [ "$dry_run" = yes ]; then
+        printf '%s: would %s\n' "$script_name" "$action_description"
+        return 0
+    fi
+    printf '%s: %s\n' "$script_name" "$action_description"
+    "$@"
+}
+
+check_home_folder() {
+    case ${HOME:-} in
+        /*) ;;
+        *) fail "HOME must be an absolute path, not '${HOME:-}'" ;;
+    esac
+    case $HOME in
+        *'
+'*) fail "HOME holds a line break, which the install receipt cannot record" ;;
+    esac
+    [ -d "$HOME" ] || fail "HOME is not a folder: $HOME"
+    # Trailing slashes are dropped, so every path built from HOME, and every
+    # receipt line, is written one way; a HOME with an empty, `.` or `..`
+    # component inside is refused, since the receipt would then refuse its
+    # own lines.
+    while :; do
+        case $HOME in
+            ?*/) HOME=${HOME%/} ;;
+            *) break ;;
+        esac
+    done
+    [ "$HOME" != / ] || fail "HOME is the root folder, where tfii does not install"
+    receipt_path_is_plain "$HOME" ||
+        fail "HOME holds an empty, '.' or '..' component: $HOME"
+    export HOME
+}
+
+# The panel goes in an Applications folder, the system's or the user's own,
+# and nowhere else: macOS resolves an app outside one to nothing, so System
+# Settings could not list it for the Accessibility grant (section 15, WF15).
+check_applications_folder() {
+    requested_folder=${1%/}
+    case $requested_folder in
+        /Applications | "$HOME/Applications") applications_folder=$requested_folder ;;
+        *) fail "the panel goes in /Applications or $HOME/Applications, not in $1 (WF15)" ;;
+    esac
+}
+
+# The identifier an artefact is signed with, or nothing if it is unsigned.
+signed_identifier() {
+    codesign --display --verbose=1 "$1" 2>&1 | sed -n 's/^Identifier=//p'
+}
+
+check_signed_with_identifier() {
+    checked_path=$1
+    expected_identifier=$2
+    codesign --verify --strict "$checked_path" 2>/dev/null ||
+        fail "$checked_path is not validly signed"
+    found_identifier=$(signed_identifier "$checked_path")
+    [ "$found_identifier" = "$expected_identifier" ] ||
+        fail "$checked_path is signed as '$found_identifier', not $expected_identifier (WD12)"
+}
+
+# The identifier in a bundle's information property list, or nothing.
+bundle_identifier() {
+    plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null || true
+}
+
+launch_agent_is_loaded() {
+    launch_control print "$launch_domain/$1" >/dev/null 2>&1
+}
+
+# bootout returns before launchd has removed the service, and a bootstrap
+# straight after it fails, so this waits up to ten seconds for it to go, as
+# The Front Buttons' installer does.
+stop_launch_agent() {
+    stopped_label=$1
+    launch_control bootout "$launch_domain/$stopped_label" || return 1
+    wait_rounds=0
+    while launch_agent_is_loaded "$stopped_label"; do
+        wait_rounds=$((wait_rounds + 1))
+        if [ "$wait_rounds" -ge 100 ]; then
+            printf '%s: %s did not stop within ten seconds\n' "$script_name" "$stopped_label" >&2
+            return 1
+        fi
+        sleep 0.1
+    done
+}
+
+stop_launch_agent_if_loaded() {
+    stopped_executable=$1
+    stopped_label=$(identifier_for_executable "$stopped_executable")
+    if launch_agent_is_loaded "$stopped_label"; then
+        perform "stop the LaunchAgent $stopped_label" stop_launch_agent "$stopped_label"
+    fi
+}
+
+# pgrep and pkill read their pattern as an extended regular expression, so
+# every character with a meaning there is escaped: a home folder's name may
+# hold parentheses, brackets or a plus sign.
+literal_pattern() {
+    printf '%s\n' "$1" | sed 's/[][\\.*^$+?(){}|]/\\&/g'
+}
+
+# Stops a panel running from the given bundle, so its files are not removed
+# or replaced under it. Only processes whose whole command line is that
+# bundle's executable are signalled.
+stop_panel_running_from() {
+    running_pattern=$(literal_pattern "$1/Contents/MacOS/$panel_executable")
+    if pgrep -f -x "$running_pattern" >/dev/null 2>&1; then
+        perform "stop the panel running from $1" pkill -f -x "$running_pattern"
+    fi
+}
+
+receipt_holds_line() {
+    [ -f "$receipt_file" ] && grep -F -x -q "$1" "$receipt_file"
+}
+
+record_in_receipt() {
+    if [ "$dry_run" != yes ] && ! receipt_holds_line "$1"; then
+        printf '%s\n' "$1" >>"$receipt_file"
+    fi
+}
+
+# The only places the panel is ever put (section 15, WF15).
+panel_places() {
+    printf '%s\n' "/Applications/$panel_bundle_name" "$HOME/Applications/$panel_bundle_name"
+}
+
+# The receipt is a plain file in the user's folder, so it is trusted only
+# for what the installer could have written: a panel line naming one of the
+# two panel places, and a folder line naming a folder the installer creates
+# or one of its parents below HOME, or a browser's NativeMessagingHosts
+# folder under Application Support, or a folder holding one the receipt
+# also names.
+# A receipt path must be absolute, with no empty, `.` or `..` component, so
+# it cannot name one place as text and another on disk.
+receipt_path_is_plain() {
+    case $1 in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    case "$1/" in
+        *//* | */./* | */../*) return 1 ;;
+    esac
+    return 0
+}
+
+# Whether any folder on the path below HOME is a symbolic link, so the path
+# would lead somewhere other than it reads.
+passes_through_a_link_below_home() {
+    case $1 in
+        "$HOME"/*) remaining_below_home=${1#"$HOME"/} ;;
+        *) return 1 ;;
+    esac
+    walked_so_far=$HOME
+    while [ -n "$remaining_below_home" ]; do
+        case $remaining_below_home in
+            */*)
+                walked_so_far="$walked_so_far/${remaining_below_home%%/*}"
+                remaining_below_home=${remaining_below_home#*/}
+                ;;
+            *)
+                walked_so_far="$walked_so_far/$remaining_below_home"
+                remaining_below_home=
+                ;;
+        esac
+        [ -L "$walked_so_far" ] && return 0
+    done
+    return 1
+}
+
+# A panel line must name one of the two panel places exactly. Its one folder
+# below HOME, ~/Applications, may be a link: the installer accepts that as
+# the user's Applications folder and places the panel through it, and the
+# panel's own place being a link is left alone by both scripts.
+receipt_panel_is_allowed() {
+    receipt_path_is_plain "$1" && panel_places | grep -F -x -q "$1"
+}
+
+installer_folders_and_parents() {
+    for installer_folder in "$tfii_support_folder" "$executables_folder" "$logs_folder" \
+        "$launch_agents_folder" "$HOME/Applications"; do
+        while [ "$installer_folder" != "$HOME" ] && [ "$installer_folder" != / ]; do
+            printf '%s\n' "$installer_folder"
+            installer_folder=$(dirname "$installer_folder")
+        done
+    done
+}
+
+receipt_folder_is_allowed() {
+    allowed_candidate=$1
+    receipt_path_is_plain "$allowed_candidate" || return 1
+    passes_through_a_link_below_home "$allowed_candidate" && return 1
+    installer_folders_and_parents | grep -F -x -q "$allowed_candidate" && return 0
+    case $allowed_candidate in
+        # A case pattern's star also matches a slash, so this is any depth.
+        "$support_folder"/*/NativeMessagingHosts) return 0 ;;
+        "$support_folder"/*)
+            receipt_entries folder | grep -F -x -q "$allowed_candidate/NativeMessagingHosts" && return 0
+            ;;
+    esac
+    return 1
+}
+
+# The receipt's entries of one kind, one path per line, in the order written.
+receipt_entries() {
+    entry_kind=$1
+    if [ -f "$receipt_file" ]; then
+        sed -n "s/^$entry_kind //p" "$receipt_file"
+    fi
+}

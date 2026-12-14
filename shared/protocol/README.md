@@ -9,6 +9,18 @@ specification revision and, where it breaks a peer, a new protocol version.
 Where the socket lives, who may connect, the session lifecycles of both roles
 and every bound are in [TRANSPORT.md](TRANSPORT.md).
 
+## The contract and its owner
+
+This folder owns the tfii protocol, and this README with TRANSPORT.md is its
+contract document (WE10, datum 0.12). It holds the definition, the schema,
+and the examples every language checks against. Nothing elsewhere restates
+it: the Rust types in `shared/rust/tfii-protocol`, the Swift types in
+`products/tfii-panel/Sources/TfiiProtocol` and the TypeScript types in
+`products/browser-bridge/extension/src/generated` are generated from it, and
+the repository checks fail if any differs from its generator's output. Every
+product implements the contract and owns none of it; a change is a
+specification revision made here.
+
 ## Wire format
 
 JSON-RPC 2.0, one message per line, each line ending in a line feed (WD4).

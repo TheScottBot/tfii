@@ -48,7 +48,8 @@ The C headers, `tfii_drawn_panel_ffi.h` for the tray icon and
 `swift run TfiiPanel` starts the panel without a bundle, which is enough to
 see it work, but macOS grants Accessibility only to an app in an Applications
 folder (WF15), and the summon link and Start at login need the installed
-`.app`. WE10 builds that bundle from `AppBundle/Info.plist`, which declares
+`.app`. `packaging/macos/assemble-release.sh` builds that bundle, `tfii.app`
+(WE10), from `AppBundle/Info.plist`, which declares
 the `tfii` scheme, the identifier `io.github.thescottbot.tfii-panel` (WD12)
 and `LSUIElement`, and copies in the resource bundle
 `TfiiPanel_TfiiPanelModel.bundle` that SwiftPM builds beside the executable.

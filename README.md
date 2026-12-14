@@ -1,1 +1,78 @@
 # tfii
+
+**The fuck is it? finds things that are already open. It does not open new
+things.**
+
+tfii is a local utility for macOS, with Windows to follow, that keeps one
+searchable registry of what is already open on the computer: windows, browser
+tabs and, through later providers, other things a person works with. A
+search panel, summoned by a double tap of Right Command, finds any of them by
+typing and focuses it, without the user needing to know which application
+holds it. Nothing leaves the machine, nothing is written to disk, and nothing
+is ever launched. The specification is [docs/SPECIFICATION.md](docs/SPECIFICATION.md).
+
+## What is here
+
+Several products implement one contract, the tfii protocol, and share code
+(the engineering datum's Module B). Each product directory has its own
+README, tests and records.
+
+| Directory | What it is |
+|---|---|
+| [`shared/`](shared/README.md) | The protocol, its generated types and codec, the client library, the provider contract suite, the generators, the repository checks, the theme files and the drawn panel renderer |
+| [`products/tfiid/`](products/tfiid/README.md) | The daemon: the registry, search and the socket every other part talks to |
+| [`products/provider-macos-windows/`](products/provider-macos-windows/README.md) | The macOS window provider, which reads and raises windows through Accessibility |
+| [`products/tfii-cli/`](products/tfii-cli/README.md) | `tfii`, the command line client |
+| [`products/tfii-panel/`](products/tfii-panel/README.md) | The macOS search panel and its menu bar icon |
+| [`products/browser-bridge/`](products/browser-bridge/README.md) | The browser extension and its native messaging host |
+| [`products/provider-win32-windows/`](products/provider-win32-windows/README.md) | The Windows window provider, not yet built (WE11) |
+| [`packaging/macos/`](packaging/macos/README.md) | The macOS release build, signing, installer and uninstaller (WE10) |
+| `third_party/` | Vendored files, each with its provenance and digests |
+
+## Building
+
+Rust is pinned by `rust-toolchain.toml`, which rustup installs on first use.
+The browser extension and some checks need Node.js and `pnpm install`; the
+panel needs Xcode. From the repository root:
+
+```sh
+cargo build --locked --workspace
+pnpm install --frozen-lockfile
+sh products/tfii-panel/scripts/build-rust-library.sh
+(cd products/tfii-panel && swift build)
+```
+
+Each product's README says how to build it from inside its own directory.
+
+## Installing on macOS
+
+```sh
+sh packaging/macos/build-release.sh
+sh packaging/macos/install.sh
+```
+
+The release is signed with the certificate WD12 names, so a rebuild keeps the
+Accessibility grant. `install.sh --dry-run` shows every step first, and
+`uninstall.sh` removes everything the installer placed.
+[packaging/macos/README.md](packaging/macos/README.md) covers both, and
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) covers permissions.
+
+## Documents
+
+- [TESTING.md](TESTING.md): every check and suite, and the author's gates
+- [SECURITY.md](SECURITY.md): trust boundaries, accepted risks and limitations
+- [PRIVACY.md](PRIVACY.md): what is indexed, what is never stored, and what each permission is for
+- [CHANGELOG.md](CHANGELOG.md): changes per release
+- [IMPLEMENTATION_LOG.md](IMPLEMENTATION_LOG.md): each phase's status
+- [WORK_TRACKER.md](WORK_TRACKER.md): who holds which task
+
+## Where it came from
+
+Written from scratch against its specification, under the author's
+engineering datum, version 2. Its working name gave its identifiers the
+prefix W. The signing identity is the one The Front Buttons, the author's
+earlier utility, already uses (WD12).
+
+## Licence
+
+MIT, held by TheScottBot: [LICENSE](LICENSE).

@@ -1,0 +1,120 @@
+# Troubleshooting on macOS
+
+tfii needs one permission, Accessibility, for two of its parts, and nothing
+else (WR15). Neither the installer nor anything else in tfii changes a
+privacy setting: granting and removing are always yours, in System Settings.
+
+## Granting Accessibility
+
+Two entries need it, each for its own reason. The panel's file is `tfii.app`,
+but its bundle name is `The fuck is it?`, and System Settings is expected to
+list it by that name; if it is not there, look for `tfii`.
+
+| Entry in System Settings | What it is | Why it needs Accessibility |
+|---|---|---|
+| `The fuck is it?` (possibly `tfii`) | the panel, `tfii.app` in an Applications folder | to see the double tap of the summon key |
+| `tfii-provider-macos-windows` | the window provider, in `~/Library/Application Support/tfii/bin` | to read window titles and raise windows |
+
+After installing:
+
+1. Open `tfii.app` from the Applications folder the installer named. macOS
+   asks to allow it Accessibility; choose Open System Settings and switch
+   the panel's entry on.
+2. The window provider is already running under its LaunchAgent, but it
+   never asks by itself. In System Settings, Privacy and Security,
+   Accessibility, switch `tfii-provider-macos-windows` on if it is listed;
+   if not, add it with the plus button: press Command, Shift and G, paste
+   `~/Library/Application Support/tfii/bin`, and choose it.
+3. The provider checks again at its next resync, within 15 seconds, and
+   from then the panel's menu bar icon is no longer muted and its menu no
+   longer reports the window provider as degraded with `permission_missing`.
+
+The daemon, `tfiid`, never needs a permission and should never be in the
+list: it reads and focuses nothing itself. If it appears, remove it.
+
+A key chord, such as Option and Space, summons the panel with no permission
+at all, so the panel can be used while the double tap waits for its grant.
+
+## A grant that is switched on but refused
+
+macOS records each grant against the code signature it saw first. A bare
+executable such as the window provider is listed by its path, and after it is
+replaced by a build signed differently (for example, an ad hoc build replaced
+by one signed with the certificate, or the other way round), System Settings
+still shows the old entry switched on while macOS refuses it: `tfii providers`
+and the menu bar icon report the window provider degraded although the
+switch is on (WF14).
+
+To fix it:
+
+1. In System Settings, Privacy and Security, Accessibility, select the entry
+   and remove it with the minus button. Switching it off and on again is not
+   enough.
+2. Add it again: for the window provider, which never asks by itself, press
+   the plus button, press Command, Shift and G, paste
+   `~/Library/Application Support/tfii/bin`, choose
+   `tfii-provider-macos-windows`, and switch it on. For the panel, quit it
+   and open it again, and it asks.
+3. The provider sees the grant at its next resync, within 15 seconds. To
+   have it checked at once, without logging out, restart it:
+   `launchctl kickstart -k gui/$(id -u)/io.github.thescottbot.tfii-provider-macos-windows`.
+
+A release signed with the certificate WD12 names keeps its grants across
+rebuilds, because the grant follows the identifier and the certificate.
+An ad hoc build does not: every rebuild needs this again. The installer says
+when the release it installs is signed ad hoc.
+
+## What to check
+
+- **Is everything running?** `tfii providers` lists the window provider and
+  its status. If it says the daemon is unavailable, the daemon's LaunchAgent
+  is not running: check `launchctl print gui/$(id -u)/io.github.thescottbot.tfiid`.
+  The window provider's label is `io.github.thescottbot.tfii-provider-macos-windows`.
+- **Background items.** When the installer loads the LaunchAgents, macOS may
+  notify you that background items were added. If either is switched off in
+  System Settings, General, Login Items, under Allow in the Background, it
+  does not run; switch it on.
+- **The logs.** `~/Library/Logs/tfii/tfiid.log` and
+  `~/Library/Logs/tfii/tfii-provider-macos-windows.log` hold one JSON object
+  per line, with event names and reason categories but never a title, URL,
+  path or query. A provider that reports `degraded` with an accessibility
+  reason needs its grant checked as above. The logs are not rotated.
+- **A daemon or provider that cannot start.** launchd starts each again
+  after it ends, at most once every 10 seconds (its default throttling, WD2),
+  so one that fails at every start writes a line to its log each time, about
+  8,640 a day. If a log grows quickly, read its last lines for the reason
+  (`tail ~/Library/Logs/tfii/tfiid.log`), fix it, and restart the agent with
+  `launchctl kickstart -k gui/$(id -u)/io.github.thescottbot.tfiid`; to stop
+  it until the next login meanwhile, use
+  `launchctl bootout gui/$(id -u)/io.github.thescottbot.tfiid`. Deleting the
+  log while the agent is stopped is safe.
+- **The panel is in an Applications folder.** macOS cannot list an app
+  outside `/Applications` or `~/Applications` for the Accessibility grant,
+  and shows nothing at all in that case (WF15). The installer refuses any
+  other folder.
+- **The panel starts at login.** Choose Start at login from its menu bar
+  icon. If macOS asks for approval, give it in System Settings, General,
+  Login Items.
+- **Secure Keyboard Entry.** While a terminal's Secure Keyboard Entry is on,
+  the double tap still works, but the panel cannot see a letter typed between
+  the two taps.
+
+## Removing tfii
+
+`packaging/macos/uninstall.sh` removes everything the installer placed, but
+it cannot remove the grants: macOS offers no way to remove an entry for a bare
+executable other than the minus button (WF14), and tfii changes no privacy
+setting. Afterwards, in System Settings, Privacy and Security, Accessibility,
+remove the panel's entry (`The fuck is it?`, or `tfii`) and
+`tfii-provider-macos-windows` with the minus button. If the panel was set to
+start at login, remove it from General, Login Items too.
+
+The uninstaller keeps the panel's settings, in
+`~/Library/Preferences/io.github.thescottbot.tfii-panel.plist`, and your own
+files in `~/Library/Application Support/tfii`; delete them yourself if you
+no longer want them.
+
+If the uninstaller reports a step that failed, such as unregistering the
+browser manifests from a folder it cannot write, it still removes everything
+else and exits with a failure. Fix the cause it names and run it again to
+finish.

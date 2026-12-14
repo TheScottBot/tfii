@@ -1,0 +1,74 @@
+# Security
+
+The threat model for tfii as a whole, from section 22 of the specification.
+Each product's SECURITY.md adds only its own boundary and refers here for the
+rest.
+
+## What tfii holds
+
+The registry holds sensitive metadata: window titles, document names, tab
+titles and URLs. It is held in the daemon's memory only, never written to
+disk and never logged. Thing contents are never collected.
+
+## Trust boundaries
+
+- Every connection to the daemon's socket. The socket is in the user's own
+  folder, its folder has mode 0700 and the socket mode 0600, and the daemon
+  checks every peer's user id against its own and refuses any other
+  (shared/protocol/TRANSPORT.md).
+- Every value a provider supplies. Providers are untrusted with respect to
+  the registry: they run as the same user but could be any program that user
+  runs. Every message is bounded by the schema, unknown fields and methods
+  are refused, and a provider id is accepted only if it is enabled.
+- The browser extension's messages to the native host, which accepts only
+  the extension ids it was built with.
+- The configuration file.
+- On macOS, the `tfii://summon` link, which any web page or application can
+  open. It carries nothing: no search text, no Thing id and no action; any
+  other form is refused and counted without its text.
+
+## What tfii never does
+
+- It opens no network listener and sends nothing off the machine (WR3). A
+  test runs the daemon and checks with `lsof` that it holds no Internet
+  socket (products/tfiid/TESTING.md).
+- It runs, opens or launches nothing (WR1). The protocol has no operation
+  that does, so it cannot become a general purpose remote control.
+- It asks for no permission but Accessibility on macOS (WR15), held only by
+  the window provider and the panel, each under its own signing identifier,
+  and never by the daemon. On Windows it asks for none, and never for
+  administrator rights.
+- Its installer and uninstaller never change a privacy setting.
+
+## Accepted risks
+
+Recorded in the author's words, from section 22 of the specification, until
+the code signature checks of WD6 are built:
+
+> any process running as the same user can connect as a consumer and read the registry. That is the same exposure the user's own session already has, but it is stated plainly.
+
+## Limitations
+
+- A process running as the same user can also connect as a provider under an
+  enabled provider id that is not owned, such as the browser bridge's, and
+  publish Things; the only defence is that the owned window provider's id
+  admits one session at a time (section 15).
+- The signing certificate is self signed (WD12), so the signatures prove a
+  build came from whoever holds that certificate's key, not who that is.
+- The daemon's and window provider's logs, in `~/Library/Logs/tfii`, grow
+  without rotation. They hold event names, counts and reason categories,
+  never titles, URLs, paths or queries (section 21). A daemon or provider
+  that fails at every start is started again by launchd at most every 10
+  seconds, a line each time; `docs/TROUBLESHOOTING.md` says how to stop it.
+- The install receipt, `~/Library/Application Support/tfii/install-receipt`,
+  is a plain file the user can change. The uninstaller acts only on the
+  lines the installer could have written: the two places the panel goes, and
+  the installer's own folders and the browsers' manifest folders, written
+  without `.` or `..` and, for folders, reached through no symbolic link
+  below the home folder; anything else is ignored and reported, so a changed receipt cannot direct a removal
+  elsewhere.
+
+## Reporting a vulnerability
+
+Open an issue on the repository without the details, asking for a private
+channel, and the author will reply there.

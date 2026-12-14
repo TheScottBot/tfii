@@ -20,9 +20,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Third party components bundled in this repository keep their own licences:
-hidapi (through go-hid, BSD style option), the Tabler icon font (MIT, Paweł
-Kuna), htmx (Zero Clause BSD) and the Go fonts (BSD 3 clause, Bigelow and
-Holmes). go.yaml.in/yaml/v4 is Apache 2.0, with libyaml derived files under MIT;
-its NOTICE file must accompany any distribution. PROVENANCE.md lists the vendored
-files and their digests.
+Third party files vendored in this repository keep their own licences:
+JetBrains Mono, under the SIL Open Font License 1.1, whose text is in
+third_party/jetbrainsmono/OFL.txt beside the font. Its PROVENANCE.md lists
+where the files came from and their digests. Crates and packages fetched at
+build time are under their own licences, recorded where each was added.

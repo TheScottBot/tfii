@@ -98,6 +98,10 @@ jobs:
       - run: sh .githooks/checks.sh format
       - run: sh .githooks/checks.sh clippy
       - run: sh .githooks/checks.sh rust-tests
+      # The packaging scripts install into temporary home folders with a
+      # stand in for launchctl, so the runner is left as it was (WE10).
+      - if: runner.os == 'macOS'
+        run: sh .githooks/checks.sh macos-packaging
 
   # The panel builds with the Xcode the author develops with, so CI and the
   # Mac compile with the same Swift. Selecting a missing Xcode fails the job.
@@ -121,3 +125,4 @@ jobs:
       - run: sh .githooks/checks.sh swift-build
       - run: sh .githooks/checks.sh swift-tests
       - run: sh .githooks/checks.sh swift-release
+      - run: sh .githooks/checks.sh macos-release

@@ -1,0 +1,16 @@
+# Changelog: tfii-provider-macos-windows
+
+Per tag, as the engineering datum's Stage three asks: the protocol schema's
+digest built against, every change to shared code since the previous tag,
+and which author gates were cleared at which commit. The repository's own
+CHANGELOG.md says what applies to every product.
+
+## Unreleased
+
+No tag yet.
+
+- The window provider (WE7), and minimised windows published whatever their
+  subrole (revision 24, T7a).
+- Signed as `io.github.thescottbot.tfii-provider-macos-windows` and run by its
+  own LaunchAgent (WE10).
+

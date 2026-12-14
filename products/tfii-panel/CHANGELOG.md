@@ -1,0 +1,17 @@
+# Changelog: tfii-panel
+
+Per tag, as the engineering datum's Stage three asks: the protocol schema's
+digest built against, every change to shared code since the previous tag,
+and which author gates were cleared at which commit. The repository's own
+CHANGELOG.md says what applies to every product.
+
+## Unreleased
+
+No tag yet.
+
+- The native panel, its tray icon and menu, the summon link and Start at
+  login (WE9), and the drawn panel (WE14).
+- Built as `tfii.app` with its resource bundle in `Contents/Resources`, signed
+  as `io.github.thescottbot.tfii-panel`, and installed in an Applications
+  folder (WE10).
+

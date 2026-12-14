@@ -1,0 +1,56 @@
+# Privacy
+
+What tfii collects and what it does not, for the whole of it. Each product's
+PRIVACY.md says what that product itself handles.
+
+## What is indexed
+
+Only metadata needed to find and focus what is already open:
+
+- windows: their titles and the application each belongs to, from the macOS
+  Accessibility interface;
+- browser tabs and windows: titles and, for web pages only, URLs, from the
+  browser extension;
+- for each, the identifiers needed to focus it again.
+
+Private browsing windows are excluded by default, and configuration can
+exclude applications, kinds and URL hosts. The contents of a page, a
+document or a window are never read.
+
+## What is stored
+
+Nothing. The registry lives in the daemon's memory and goes when a Thing
+closes, when its provider ends, or when the daemon stops. There is no history
+of activity (WR8). Nothing about a Thing is written to disk, and a test runs
+a whole session and checks that no file under the user's folders gains any
+of it (products/tfiid/TESTING.md).
+
+The logs, in `~/Library/Logs/tfii`, hold event names, counts and reason
+categories, never a title, URL, path or query (section 21). The panel keeps
+its settings, such as the trigger and theme, in its own user defaults; user
+themes are read from `~/Library/Application Support/tfii/themes`.
+
+## What leaves the machine
+
+Nothing. There is no telemetry, no account and no network service.
+
+## What each permission is for
+
+On macOS, Accessibility and nothing else (WR15):
+
+- **tfii-provider-macos-windows** reads window titles and raises windows.
+- **tfii.app**, the panel, watches for the summon key's double tap. It
+  keeps no record of what is typed. A key chord needs no permission.
+
+The daemon, the command line client and the native host need none. Screen
+Recording, Input Monitoring and Full Disk Access are never requested.
+
+## What tfii does not protect against
+
+- Any program running as the same user can connect to the daemon and read
+  the registry, as SECURITY.md states.
+- A Thing's title is whatever its application chose to show, and tfii shows
+  it as given, so a title holding something private is searchable while that
+  window is open.
+- Removing tfii does not remove its permission grants: macOS keeps them until
+  the user removes them in System Settings (docs/TROUBLESHOOTING.md).

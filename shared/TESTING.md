@@ -1,0 +1,20 @@
+# Testing: shared
+
+From the repository root, as the checks stage `rust-tests` runs them with
+the rest of the workspace, or one crate at a time:
+
+| Crate | Command | What it covers |
+|---|---|---|
+| `tfii-protocol` | `cargo test --locked -p tfii-protocol` | the codec against every example and every refusal, round trip strictness, bounds |
+| `tfii-client` | `cargo test --locked -p tfii-client` | the clients against a scripted daemon, write timeouts, independent probes |
+| `tfii-provider-contract` | `cargo test --locked -p tfii-provider-contract` | the provider double passes the suite, and the suite catches each planted breach |
+| `tfii-rust-codegen`, `tfii-swift-codegen` | `cargo test --locked -p tfii-rust-codegen -p tfii-swift-codegen` | the schema rules, each breach planted, and generation |
+| `tfii-repository-checks` | `cargo test --locked -p tfii-repository-checks` | each check against planted violations, and commit messages |
+| `tfii-tray-icon` | `cargo test --locked -p tfii-tray-icon` | golden images per size and theme, legibility and the muted rule |
+| `tfii-drawn-panel`, `tfii-drawn-panel-ffi` | `cargo test --locked -p tfii-drawn-panel -p tfii-drawn-panel-ffi` | golden frames for every theme and state at 100% and 200%, time and memory bounds, and the C ABI |
+
+The repository checks themselves run as the stage `repository`. The nightly
+workflow runs Miri over `tfii-protocol` and fuzzes `decode_line`,
+`render_frame` and `font_bytes`. The Windows experiment kit is tested by the
+stage `experiment-kit` on Windows. The repository's TESTING.md lists every
+stage.

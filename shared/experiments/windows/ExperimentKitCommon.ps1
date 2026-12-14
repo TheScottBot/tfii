@@ -2,7 +2,9 @@
 Shared functions for the tfii Windows experiment kit, dot sourced by every
 script in this folder. Nothing here changes a policy, a registry value, a
 setting or a browser profile. The only things written are the results folder,
-the JSON files in it and the zip made from it.
+the JSON files in it and the zip made from it, and, for experiments 9 to 13,
+the probe that Get-ExperimentProbe compiles into the results folder's
+probe-build folder, which Complete-ExperimentSession deletes.
 
 Written for Windows PowerShell 5.1 with nothing to install. Every function
 works in ConstrainedLanguage mode, or records why it could not, because a
@@ -44,7 +46,40 @@ $script:VendorIdentifierPrefixes = @(
 
 # The kit's own file names, kept exactly: README.md would otherwise read as
 # a domain under Moldova's top level domain.
-$script:KitFileNames = @('README.md', 'ExperimentKitCommon.ps1', 'Invoke-Experiment15Policies.ps1', 'Invoke-Experiment17BrowserTabs.ps1', 'Invoke-WindowsExperiments.ps1')
+$script:KitFileNames = @(
+    'README.md', 'ExperimentKitCommon.ps1', 'Invoke-WindowsExperiments.ps1',
+    'Invoke-Experiment09WindowEnumeration.ps1', 'Invoke-Experiment10BackgroundFocus.ps1', 'Invoke-Experiment11NamedPipe.ps1',
+    'Invoke-Experiment12KeyboardTriggers.ps1', 'Invoke-Experiment13ScheduledTask.ps1',
+    'Invoke-Experiment15Policies.ps1', 'Invoke-Experiment17BrowserTabs.ps1',
+    'ProbeProgram.cs', 'NativeMethods.cs', 'WindowSurvey.cs', 'WindowEventWatch.cs', 'ForegroundProbe.cs',
+    'PipeProbe.cs', 'KeyboardProbe.cs', 'HeartbeatProbe.cs', 'tfii-experiment-probe.exe'
+)
+
+# The probe experiments 9 to 13 compile, with the .NET Framework compiler
+# that ships with Windows, into the results folder; nothing is downloaded.
+$script:ProbeCompilerPath = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$script:ProbeExecutableName = 'tfii-experiment-probe.exe'
+$script:ProbeBuildFolderName = 'probe-build'
+$script:ProbeCompileTimeLimitSeconds = 180
+$script:ProbeOutputLineLimit = 60
+
+# Program file names recorded as they are, because they name public
+# software, not the organisation. Any other program is recorded as
+# <other program N> unless the author chooses to keep its name.
+$script:WellKnownProgramNames = @(
+    'explorer.exe', 'applicationframehost.exe', 'shellexperiencehost.exe', 'startmenuexperiencehost.exe', 'searchhost.exe', 'searchapp.exe',
+    'textinputhost.exe', 'lockapp.exe', 'systemsettings.exe', 'dwm.exe', 'sihost.exe', 'ctfmon.exe', 'taskmgr.exe', 'mmc.exe', 'regedit.exe',
+    'snippingtool.exe', 'screenclippinghost.exe', 'calculatorapp.exe', 'calculator.exe', 'notepad.exe', 'mspaint.exe', 'wordpad.exe', 'photos.exe',
+    'microsoft.photos.exe', 'windowsterminal.exe', 'openconsole.exe', 'conhost.exe', 'cmd.exe', 'powershell.exe', 'powershell_ise.exe', 'pwsh.exe',
+    'msedge.exe', 'msedgewebview2.exe', 'chrome.exe', 'firefox.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe',
+    'idea64.exe', 'idea.exe', 'pycharm64.exe', 'webstorm64.exe', 'rider64.exe', 'clion64.exe', 'goland64.exe', 'phpstorm64.exe', 'rubymine64.exe',
+    'datagrip64.exe', 'studio64.exe', 'jetbrains-toolbox.exe', 'code.exe', 'cursor.exe', 'devenv.exe', 'notepad++.exe', 'sublime_text.exe',
+    'outlook.exe', 'olk.exe', 'winword.exe', 'excel.exe', 'powerpnt.exe', 'onenote.exe', 'msaccess.exe', 'mspub.exe', 'visio.exe', 'teams.exe',
+    'ms-teams.exe', 'slack.exe', 'zoom.exe', 'webexmta.exe', 'spotify.exe', 'onedrive.exe', 'acrobat.exe', 'acrord32.exe', 'mstsc.exe',
+    'gitkraken.exe', 'githubdesktop.exe', 'sourcetree.exe', 'postman.exe', 'docker desktop.exe', 'obsidian.exe', 'putty.exe', 'winscp.exe',
+    'keepassxc.exe', '1password.exe', 'tfii-experiment-probe.exe'
+)
+
 
 # Dotted names from the kit's own vocabulary, each anchored to its whole
 # shape and matched case sensitively, so a domain such as valuepattern.com,
@@ -79,6 +114,13 @@ function New-ExperimentSession {
         ScriptRecords = @()
         Problems = @()
         WrittenFileNames = @()
+        ExperimentChoices = @()
+        ProbeBuild = $null
+        ProbeBuildFolderPath = $null
+        ProbeExecutablePath = $null
+        ProbeBuildFolderRemoved = $null
+        OtherProgramNames = @()
+        KeptProgramNames = @()
     }
     $candidateLocations = Get-OutputLocationCandidates -ExperimentSession $session
     foreach ($candidateLocation in $candidateLocations) {
@@ -518,8 +560,10 @@ function Get-DnsDomainWordValues {
 }
 
 function Protect-IdentifyingString {
-    <# Replaces names, paths, account identifiers, email addresses and
-       network servers in one string with placeholders. #>
+    <# Replaces names, paths, account identifiers, short 8.3 names and
+       network servers in one string with placeholders. Email addresses are
+       replaced earlier, by Protect-ExternalText, which every route runs
+       first. #>
     param([string]$Text, [object[]]$IdentifyingValues)
     $protectedText = $Text
     foreach ($identifyingValue in $IdentifyingValues) {
@@ -527,7 +571,8 @@ function Protect-IdentifyingString {
             $protectedText = $protectedText -ireplace [regex]::Escape($identifyingValue.Text), $identifyingValue.Placeholder
         }
         else {
-            $wordPattern = '(?<![A-Za-z0-9_])' + [regex]::Escape($identifyingValue.Text) + '(?![A-Za-z0-9_])'
+            # An underscore is a boundary, so adm_jdoe and jdoe_adm are caught.
+            $wordPattern = '(?<![A-Za-z0-9])' + [regex]::Escape($identifyingValue.Text) + '(?![A-Za-z0-9])'
             $protectedText = $protectedText -ireplace $wordPattern, $identifyingValue.Placeholder
         }
     }
@@ -537,8 +582,12 @@ function Protect-IdentifyingString {
     $protectedText = $protectedText -replace 'S-1-5-21-\d+-\d+-\d+(-\d+)?', '<account SID>'
     # Entra ID accounts and groups; their four numbers encode the object's identifier.
     $protectedText = $protectedText -replace 'S-1-12-1-\d+-\d+-\d+-\d+', '<account SID>'
-    $protectedText = $protectedText -replace '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '<email address>'
-    $protectedText = $protectedText -replace '(?<!\\)\\\\[A-Za-z0-9][A-Za-z0-9._-]*', '\\<server>'
+    # A short 8.3 name (JDOE-K~1) is the start of a long one, often the user's
+    # folder or the organisation's, so every one is replaced.
+    $protectedText = $protectedText -replace '(?<![A-Za-z0-9_~-])[A-Za-z0-9_-]{1,6}~\d{1,6}(?![0-9])', '<short name>'
+    # A network server, also when its backslashes are escaped once or more,
+    # as in JSON text held as a value: \\pkgsrv01\x or \\\\pkgsrv01\\x.
+    $protectedText = $protectedText -replace '(?<!\\)((?:\\\\)+)[A-Za-z0-9][A-Za-z0-9._-]*', '$1<server>'
     return $protectedText
 }
 
@@ -590,6 +639,9 @@ function Protect-ExternalText {
     param([string]$Text)
     if ([string]::IsNullOrEmpty($Text)) { return $Text }
     $protectedText = $Text -replace '(?i)"([A-Za-z_]*message[A-Za-z_]*)"\s*:\s*"(?:[^"\\]|\\.)*"', '"$1":"<message removed>"'
+    # Email addresses first, whole: the domain pass below would otherwise
+    # replace only the domain and leave the local part, a person's name.
+    $protectedText = $protectedText -replace '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '<email address>'
     $domainPattern = '(?i)(?<![A-Za-z0-9-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})(?![A-Za-z0-9-])'
     $fileExtensions = @('exe', 'dll', 'json', 'ps1', 'psm1', 'psd1', 'cmd', 'bat', 'msi', 'msix', 'appx', 'txt', 'xml', 'p7b', 'cip', 'lnk', 'sys', 'js', 'html', 'htm', 'crx', 'xpi', 'cer', 'pem', 'ini', 'log', 'dat', 'inf', 'ico', 'png', 'svg', 'vbs', 'hta', 'jar', 'cpl', 'scr', 'ocx', 'mui')
     $tokensToReplace = @()
@@ -746,6 +798,7 @@ function Complete-ExperimentSession {
     <# Writes the manifest, compresses the results folder into one zip beside
        it, and prints the command that sends the zip to the Mac. #>
     param([hashtable]$ExperimentSession)
+    Remove-ExperimentProbe -ExperimentSession $ExperimentSession
     $finishedAt = Get-Date
     $manifest = [ordered]@{
         kit = 'tfii Windows experiment kit'
@@ -757,6 +810,9 @@ function Complete-ExperimentSession {
         languageMode = [string]$ExecutionContext.SessionState.LanguageMode
         outputLocation = $ExperimentSession.OutputLocationKind
         outputLocationReason = $ExperimentSession.OutputLocationReason
+        experimentChoices = $ExperimentSession.ExperimentChoices
+        probeBuild = $ExperimentSession.ProbeBuild
+        probeBuildFolderRemoved = $ExperimentSession.ProbeBuildFolderRemoved
         scripts = $ExperimentSession.ScriptRecords
         resultFiles = @($ExperimentSession.WrittenFileNames) + @('manifest.json')
         sessionProblems = $ExperimentSession.Problems
@@ -796,4 +852,534 @@ function Complete-ExperimentSession {
     Write-Host ('  ' + $ExperimentSession.ResultsFolderPath)
     Write-Host 'To send the results to the Mac, run this line and read the code it shows to the Mac:'
     Write-Host ('wormhole send "{0}"' -f $archivePath)
+}
+
+function Get-CharacterScriptCategory {
+    <# A coarse category for one UTF-16 unit, enough to tell which scripts a
+       title uses without recording the title. #>
+    param([char]$Character)
+    if ([char]::IsLowSurrogate($Character)) { return $null }
+    if ([char]::IsHighSurrogate($Character)) { return 'outside the basic plane (emoji, rarer scripts)' }
+    if ([char]::IsWhiteSpace($Character)) { return 'space' }
+    if ([char]::IsDigit($Character)) { return 'digit' }
+    if ([char]::IsPunctuation($Character) -or [char]::IsSymbol($Character)) { return 'punctuation or symbol' }
+    if ([char]::IsControl($Character)) { return 'control' }
+    $codePoint = [int]$Character
+    $scriptRanges = @(
+        @{ First = 0x0041; Last = 0x024F; Name = 'Latin' },
+        @{ First = 0x1E00; Last = 0x1EFF; Name = 'Latin' },
+        @{ First = 0x0370; Last = 0x03FF; Name = 'Greek' },
+        @{ First = 0x0400; Last = 0x052F; Name = 'Cyrillic' },
+        @{ First = 0x0590; Last = 0x05FF; Name = 'Hebrew' },
+        @{ First = 0x0600; Last = 0x06FF; Name = 'Arabic' },
+        @{ First = 0x0900; Last = 0x097F; Name = 'Devanagari' },
+        @{ First = 0x0E00; Last = 0x0E7F; Name = 'Thai' },
+        @{ First = 0x3040; Last = 0x30FF; Name = 'Japanese kana' },
+        @{ First = 0x3400; Last = 0x4DBF; Name = 'CJK ideographs' },
+        @{ First = 0x4E00; Last = 0x9FFF; Name = 'CJK ideographs' },
+        @{ First = 0xAC00; Last = 0xD7AF; Name = 'Hangul' },
+        @{ First = 0xFF00; Last = 0xFFEF; Name = 'full width forms' }
+    )
+    foreach ($scriptRange in $scriptRanges) {
+        if ($codePoint -ge $scriptRange.First -and $codePoint -le $scriptRange.Last) { return $scriptRange.Name }
+    }
+    return 'other letters or marks'
+}
+
+function Get-TextDescription {
+    <# A text as its length and the count of each character category; the
+       text itself only when the author chose to include it. #>
+    param([string]$Text, [switch]$IncludeText)
+    $categoryCounts = [ordered]@{}
+    if ($null -eq $Text) { $Text = '' }
+    for ($characterIndex = 0; $characterIndex -lt $Text.Length; $characterIndex++) {
+        $categoryName = Get-CharacterScriptCategory -Character $Text[$characterIndex]
+        if ($null -eq $categoryName) { continue }
+        if ($null -eq $categoryCounts[$categoryName]) { $categoryCounts[$categoryName] = 1 } else { $categoryCounts[$categoryName] += 1 }
+    }
+    $textDescription = [ordered]@{ length = $Text.Length; characterCategories = $categoryCounts }
+    if ($IncludeText) { $textDescription.text = $Text }
+    return $textDescription
+}
+
+function Get-UnixMilliseconds {
+    <# Milliseconds since 1970 in UTC, the clock the probe writes, so the
+       script's prompts and the probe's records line up. #>
+    return [long](((Get-Date).ToUniversalTime() - [datetime]'1970-01-01T00:00:00').TotalMilliseconds)
+}
+
+function Show-TimedInstructions {
+    <# Shows each instruction at its second while a probe watches, and
+       returns when the time is up. #>
+    param([int]$TotalSeconds, [object[]]$TimedInstructions)
+    $startedAt = Get-Date
+    $shownCount = 0
+    while ($true) {
+        $elapsedSeconds = ((Get-Date) - $startedAt).TotalSeconds
+        if ($elapsedSeconds -ge $TotalSeconds) { break }
+        while ($shownCount -lt @($TimedInstructions).Count -and $TimedInstructions[$shownCount].AtSecond -le $elapsedSeconds) {
+            Write-Host ('  [' + [int]$elapsedSeconds + ' of ' + $TotalSeconds + ' s] ' + $TimedInstructions[$shownCount].Text) -ForegroundColor Cyan
+            $shownCount += 1
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    Write-Host '  Time is up.'
+}
+
+function Select-ValuesToKeep {
+    <# Lists values on this screen only, numbered, and asks which to keep in
+       the results. The recorded answer is the numbers alone. Returns the
+       zero based indexes kept. #>
+    param([hashtable]$Experiment, [string]$QuestionIdentifier, [string]$IntroductionText, [string[]]$ScreenLabels)
+    $keptIndexes = @()
+    if ($null -eq $ScreenLabels -or $ScreenLabels.Count -eq 0) { return , $keptIndexes }
+    Write-Host ''
+    Write-Host $IntroductionText
+    for ($labelIndex = 0; $labelIndex -lt $ScreenLabels.Count; $labelIndex++) {
+        Write-Host ('  ' + ($labelIndex + 1) + '. ' + $ScreenLabels[$labelIndex])
+    }
+    $answerText = Read-AuthorAnswer -Experiment $Experiment -QuestionIdentifier $QuestionIdentifier `
+        -QuestionText 'Type the numbers to keep, separated by commas (for example 2, 5), or press Enter to keep none.'
+    foreach ($numberText in @($answerText -split '[,\s]+')) {
+        $chosenNumber = 0
+        if ([int]::TryParse($numberText, [ref]$chosenNumber) -and $chosenNumber -ge 1 -and $chosenNumber -le $ScreenLabels.Count -and $keptIndexes -notcontains ($chosenNumber - 1)) {
+            $keptIndexes += ($chosenNumber - 1)
+        }
+    }
+    return , $keptIndexes
+}
+
+function ConvertTo-RecordedProgramName {
+    <# A program's file name as recorded: public software by name, any other
+       as <other program N>, numbered for the whole session, unless the
+       author chose to keep its name. #>
+    param([hashtable]$ExperimentSession, [string]$ProgramName)
+    if ([string]::IsNullOrEmpty($ProgramName)) { return '<unreadable>' }
+    $lowerName = $ProgramName.ToLowerInvariant()
+    if (($script:WellKnownProgramNames -contains $lowerName) -or ($ExperimentSession.KeptProgramNames -contains $lowerName)) { return $lowerName }
+    if ($ExperimentSession.OtherProgramNames -notcontains $lowerName) { $ExperimentSession.OtherProgramNames += $lowerName }
+    $otherIndex = [array]::IndexOf([object[]]$ExperimentSession.OtherProgramNames, $lowerName)
+    return '<other program ' + ($otherIndex + 1) + '>'
+}
+
+function Select-ProgramNamesToKeep {
+    <# Offers the author the program names that are not public software, on
+       this screen only, and keeps the chosen ones for the rest of the session. #>
+    param([hashtable]$Experiment, [string[]]$ProgramNames)
+    $otherNames = @()
+    foreach ($programName in $ProgramNames) {
+        if ([string]::IsNullOrEmpty($programName)) { continue }
+        $lowerName = $programName.ToLowerInvariant()
+        if (($script:WellKnownProgramNames -notcontains $lowerName) -and ($Experiment.Session.KeptProgramNames -notcontains $lowerName) -and ($otherNames -notcontains $lowerName)) {
+            $otherNames += $lowerName
+        }
+    }
+    $keptIndexes = Select-ValuesToKeep -Experiment $Experiment -QuestionIdentifier 'program names to keep' `
+        -IntroductionText ('These programs are not on the kit''s list of public software, so they will be recorded as <other program N>. ' +
+            'Keep a name only if it does not identify your employer or anything private.') -ScreenLabels $otherNames
+    foreach ($keptIndex in @($keptIndexes)) { $Experiment.Session.KeptProgramNames += $otherNames[$keptIndex] }
+}
+
+function Get-PublishingRuleReasons {
+    <# The reasons a publishing rule could give for leaving one window from
+       the probe's survey out of the results; none means it would publish
+       the window. A window on another virtual desktop is cloaked by the
+       shell but is a real window, so that alone is not a reason. #>
+    param([System.Collections.IDictionary]$WindowRecord)
+    $reasons = @()
+    if (-not $WindowRecord.visible) { $reasons += 'not visible' }
+    if ($WindowRecord.child) { $reasons += 'child style' }
+    if ($WindowRecord.toolWindow -and -not $WindowRecord.appWindow) { $reasons += 'tool window' }
+    if ($WindowRecord.hasOwner -and -not $WindowRecord.appWindow) { $reasons += 'owned by another window' }
+    if ($WindowRecord.noActivate -and -not $WindowRecord.appWindow) { $reasons += 'never activated' }
+    if ([string]::IsNullOrEmpty([string]$WindowRecord.titleText)) { $reasons += 'no title' }
+    if (-not $WindowRecord.minimised -and ($WindowRecord.width -le 0 -or $WindowRecord.height -le 0)) { $reasons += 'zero size' }
+    if ($WindowRecord.cloakedValue -gt 0 -and -not (Test-OnOtherVirtualDesktop -WindowRecord $WindowRecord)) {
+        $reasons += ('cloaked, not on another virtual desktop (cloaked value ' + $WindowRecord.cloakedValue + ')')
+    }
+    return , $reasons
+}
+
+function Get-WindowScreenLabel {
+    <# How a window from the probe's survey is shown to the author on this
+       screen: its program, its state and its title, cut to a length. It is
+       never recorded. #>
+    param([System.Collections.IDictionary]$WindowRecord, [int]$TitleLength)
+    $titleText = [string]$WindowRecord.titleText
+    if ($titleText.Length -gt $TitleLength) { $titleText = $titleText.Substring(0, $TitleLength) + '...' }
+    $stateNotes = @()
+    if ($WindowRecord.minimised) { $stateNotes += 'minimised' }
+    if (Test-OnOtherVirtualDesktop -WindowRecord $WindowRecord) { $stateNotes += 'other desktop' }
+    if ($WindowRecord.integrityText -eq 'high' -or $WindowRecord.tokenReadError -eq 5) { $stateNotes += 'elevated or unreadable' }
+    $noteText = ''
+    if ($stateNotes.Count -gt 0) { $noteText = ' [' + ($stateNotes -join ', ') + ']' }
+    return ([string]$WindowRecord.programText + $noteText + ': ' + $titleText)
+}
+
+function Test-OnOtherVirtualDesktop {
+    param([System.Collections.IDictionary]$WindowRecord)
+    return ($WindowRecord.onCurrentDesktop -eq 0) -and ($WindowRecord.desktopNumber -gt 0)
+}
+
+function Test-ScheduledTaskPresent {
+    <# True or false for one of the kit's probe tasks; any error other than
+       not found is recorded and treated as present, so nothing unknown is
+       touched. #>
+    param([hashtable]$Experiment, [string]$TaskName)
+    try {
+        Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop | Out-Null
+        return $true
+    }
+    catch {
+        $caughtError = $_
+        if ([string]$caughtError.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*') { return $false }
+        Add-ExperimentProblem -Experiment $Experiment -StepName ('look for the task ' + $TaskName) -CaughtError $caughtError
+        return $true
+    }
+}
+
+function Remove-KitScheduledTask {
+    <# Removes one of the kit's probe tasks, checks it is gone, and records
+       both in the task's facts; if it stays, tells the author how to remove it. #>
+    param([hashtable]$Experiment, [string]$TaskName, [System.Collections.IDictionary]$TaskFacts)
+    try {
+        Unregister-ScheduledTask -TaskName $TaskName -TaskPath '\' -Confirm:$false
+        $TaskFacts.removed = $true
+    }
+    catch {
+        $caughtError = $_
+        Add-ExperimentProblem -Experiment $Experiment -StepName ('remove the task ' + $TaskName) -CaughtError $caughtError
+    }
+    $TaskFacts.verifiedGone = -not (Test-ScheduledTaskPresent -Experiment $Experiment -TaskName $TaskName)
+    if (-not $TaskFacts.verifiedGone) {
+        Write-Host ('The task "' + $TaskName + '" could not be removed. Please delete it in Task Scheduler (Task Scheduler Library).') -ForegroundColor Red
+    }
+}
+
+function Get-ExperimentProbe {
+    <# Builds the kit's probe from the C# files in the probe folder, once per
+       session, with the .NET Framework compiler that ships with Windows,
+       into the results folder's probe-build folder. A file made on this
+       machine carries no mark of the web. If the compiler is missing, or the
+       build fails, that is recorded and the probe experiments stop cleanly.
+       Returns the build's facts; the session holds the executable's path. #>
+    param([hashtable]$Experiment)
+    $experimentSession = $Experiment.Session
+    if ($null -ne $experimentSession.ProbeBuild) { return $experimentSession.ProbeBuild }
+    $buildFacts = [ordered]@{ compilerFound = $false; built = $false }
+    $experimentSession.ProbeBuild = $buildFacts
+    $buildFacts.compilerFound = Test-Path -LiteralPath $script:ProbeCompilerPath
+    if (-not $buildFacts.compilerFound) {
+        $buildFacts.reason = 'csc.exe was not found in the .NET Framework 4 folder (Framework64\v4.0.30319), so no probe could be built.'
+        Write-Host ('  ' + $buildFacts.reason) -ForegroundColor Yellow
+        return $buildFacts
+    }
+    $buildFacts.compilerVersion = [string](Get-Item -LiteralPath $script:ProbeCompilerPath).VersionInfo.FileVersion
+    $sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'probe') -Filter '*.cs' | Sort-Object -Property Name)
+    $buildFacts.sourceFiles = @($sourceFiles | ForEach-Object { $_.Name })
+    $buildFolderPath = Join-Path $experimentSession.ResultsFolderPath $script:ProbeBuildFolderName
+    New-Item -ItemType Directory -Path $buildFolderPath -Force | Out-Null
+    $experimentSession.ProbeBuildFolderPath = $buildFolderPath
+    $executablePath = Join-Path $buildFolderPath $script:ProbeExecutableName
+    $argumentText = '/nologo /target:winexe /optimize+ /utf8output /out:"' + $executablePath + '"'
+    foreach ($sourceFile in $sourceFiles) { $argumentText += ' "' + $sourceFile.FullName + '"' }
+    Write-Host '  Building the probe with the .NET Framework compiler; this takes a few seconds.'
+    $compileStartedAt = Get-Date
+    $compilerRun = Start-RedirectedProgram -Experiment $Experiment -ProgramPath $script:ProbeCompilerPath -ArgumentText $argumentText -WorkingFolderPath $buildFolderPath -StepName 'start the C# compiler'
+    if (-not $compilerRun.Started) {
+        $buildFacts.reason = 'The compiler could not be started; see recordedProblems.'
+        return $buildFacts
+    }
+    $compilerOutcome = Complete-RedirectedProgram -Experiment $Experiment -RunningProgram $compilerRun -TimeLimitSeconds $script:ProbeCompileTimeLimitSeconds -StepName 'compile the probe'
+    $buildFacts.compileSeconds = [math]::Round(((Get-Date) - $compileStartedAt).TotalSeconds, 1)
+    $buildFacts.compilerExitCode = $compilerOutcome.Outcome.exitCode
+    # File names only: a source path holds the folder the kit was copied to.
+    $buildFacts.compilerOutput = @($compilerOutcome.Lines | Select-Object -First $script:ProbeOutputLineLimit | ForEach-Object { $_ -replace '(?i)(?<![A-Z])[A-Z]:\\(?:[^\\\r\n:''"]*\\)*', '' })
+    $buildFacts.built = ($compilerOutcome.Outcome.exitCode -eq 0) -and (Test-Path -LiteralPath $executablePath)
+    if ($buildFacts.built) {
+        $experimentSession.ProbeExecutablePath = $executablePath
+        $buildFacts.markOfTheWeb = $null -ne (Get-Item -LiteralPath $executablePath -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue)
+    }
+    else {
+        $buildFacts.reason = 'The compiler did not produce the probe; see compilerOutput.'
+        Write-Host ('  ' + $buildFacts.reason) -ForegroundColor Yellow
+    }
+    return $buildFacts
+}
+
+function Remove-ExperimentProbe {
+    <# Deletes the probe-build folder, so no compiled program is left behind. #>
+    param([hashtable]$ExperimentSession)
+    $buildFolderPath = $ExperimentSession.ProbeBuildFolderPath
+    if (-not $buildFolderPath) { return }
+    try {
+        if (Test-Path -LiteralPath $buildFolderPath) { Remove-Item -LiteralPath $buildFolderPath -Recurse -Force -ErrorAction Stop }
+    }
+    catch {
+        $caughtError = $_
+        Add-SessionProblem -ExperimentSession $ExperimentSession -StepName 'delete the probe-build folder' -CaughtError $caughtError
+    }
+    $ExperimentSession.ProbeBuildFolderRemoved = -not (Test-Path -LiteralPath $buildFolderPath)
+    if (-not $ExperimentSession.ProbeBuildFolderRemoved) {
+        Write-Host ('Please delete the folder ' + $buildFolderPath + ' yourself; it holds the compiled probe. It is never put in the zip.') -ForegroundColor Yellow
+    }
+}
+
+function Start-RedirectedProgram {
+    <# Starts a program with no window and its standard streams redirected,
+       so its output stays in memory and nothing it prints is written to
+       disk. Records a refusal to start (application control, say). #>
+    param([hashtable]$Experiment, [string]$ProgramPath, [string]$ArgumentText, [string]$WorkingFolderPath, [string]$StepName)
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = $ProgramPath
+    $startInfo.Arguments = $ArgumentText
+    $startInfo.WorkingDirectory = $WorkingFolderPath
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardInput = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $startInfo.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $startInfo.StandardErrorEncoding = New-Object System.Text.UTF8Encoding($false)
+    $runningProgram = @{ Started = $false; Process = $null; PendingRead = $null; ErrorRead = $null; Lines = New-Object System.Collections.Generic.List[string]; StartProblem = $null }
+    try {
+        $runningProgram.Process = [System.Diagnostics.Process]::Start($startInfo)
+        $runningProgram.Started = $true
+        $runningProgram.ErrorRead = $runningProgram.Process.StandardError.ReadToEndAsync()
+    }
+    catch {
+        $caughtError = $_
+        Add-ExperimentProblem -Experiment $Experiment -StepName $StepName -CaughtError $caughtError
+        $runningProgram.StartProblem = Protect-ExternalName -ExternalName $caughtError.Exception.Message
+    }
+    return $runningProgram
+}
+
+function Start-ProbeProcess {
+    <# Starts the probe in one mode, with name=value arguments. #>
+    param([hashtable]$Experiment, [string[]]$ProbeArguments)
+    $argumentText = ''
+    foreach ($probeArgument in $ProbeArguments) { $argumentText += ' "' + $probeArgument + '"' }
+    return Start-RedirectedProgram -Experiment $Experiment -ProgramPath $Experiment.Session.ProbeExecutablePath -ArgumentText $argumentText.Trim() `
+        -WorkingFolderPath $Experiment.Session.ProbeBuildFolderPath -StepName ('start the probe in mode ' + $ProbeArguments[0])
+}
+
+function Read-ProbeLine {
+    <# Reads one line of a running program's output within a time limit,
+       keeping an unfinished read for the next call. #>
+    param([hashtable]$RunningProgram, [int]$TimeLimitMilliseconds)
+    if ($null -eq $RunningProgram.PendingRead) { $RunningProgram.PendingRead = $RunningProgram.Process.StandardOutput.ReadLineAsync() }
+    if (-not $RunningProgram.PendingRead.Wait([math]::Max(0, $TimeLimitMilliseconds))) { return @{ TimedOut = $true; EndOfOutput = $false; Line = $null } }
+    $readLine = $RunningProgram.PendingRead.Result
+    $RunningProgram.PendingRead = $null
+    if ($null -eq $readLine) { return @{ TimedOut = $false; EndOfOutput = $true; Line = $null } }
+    $RunningProgram.Lines.Add($readLine)
+    return @{ TimedOut = $false; EndOfOutput = $false; Line = $readLine }
+}
+
+function Wait-ProbeRecord {
+    <# Waits for the probe to write a record of one kind (ready, say), within
+       a time limit. Returns that record, or $null. #>
+    param([hashtable]$RunningProgram, [string]$RecordKind, [int]$TimeLimitSeconds)
+    $deadline = (Get-Date).AddSeconds($TimeLimitSeconds)
+    while ((Get-Date) -lt $deadline) {
+        $lineRead = Read-ProbeLine -RunningProgram $RunningProgram -TimeLimitMilliseconds ([int]($deadline - (Get-Date)).TotalMilliseconds)
+        if ($lineRead.TimedOut -or $lineRead.EndOfOutput) { return $null }
+        $probeRecord = ConvertFrom-ProbeLine -ProbeLine $lineRead.Line
+        if ($probeRecord.recordKind -eq $RecordKind) { return $probeRecord }
+    }
+    return $null
+}
+
+function Complete-RedirectedProgram {
+    <# Optionally tells the program to stop (the line stop on its input, then
+       closing it), reads the rest of its output within the time limit,
+       stops it if it is still running then, and returns its outcome, its
+       output lines and the probe records parsed from them. #>
+    param([hashtable]$Experiment, [hashtable]$RunningProgram, [int]$TimeLimitSeconds, [string]$StepName, [switch]$SendStop)
+    $programProcess = $RunningProgram.Process
+    try {
+        if ($SendStop) { $programProcess.StandardInput.WriteLine('stop') }
+        $programProcess.StandardInput.Close()
+    }
+    catch {
+        $caughtError = $_
+        Add-ExperimentProblem -Experiment $Experiment -StepName ($StepName + ': close the program''s input') -CaughtError $caughtError
+    }
+    $deadline = (Get-Date).AddSeconds($TimeLimitSeconds)
+    while ((Get-Date) -lt $deadline) {
+        $lineRead = Read-ProbeLine -RunningProgram $RunningProgram -TimeLimitMilliseconds ([int]($deadline - (Get-Date)).TotalMilliseconds)
+        if ($lineRead.TimedOut -or $lineRead.EndOfOutput) { break }
+    }
+    $outcome = [ordered]@{ exitCode = $null; stoppedAtTimeLimit = $false; standardError = @() }
+    if (-not $programProcess.WaitForExit(2000)) {
+        try {
+            $programProcess.Kill()
+            $outcome.stoppedAtTimeLimit = $true
+            $programProcess.WaitForExit(5000) | Out-Null
+        }
+        catch {
+            $caughtError = $_
+            Add-ExperimentProblem -Experiment $Experiment -StepName ($StepName + ': stop the program after the time limit') -CaughtError $caughtError
+        }
+    }
+    if ($programProcess.HasExited) { $outcome.exitCode = $programProcess.ExitCode }
+    if ($RunningProgram.ErrorRead.Wait(2000)) {
+        $outcome.standardError = @(($RunningProgram.ErrorRead.Result -split "`r?`n") | Where-Object { $_ } | Select-Object -First 20)
+    }
+    $probeRecords = @()
+    foreach ($outputLine in $RunningProgram.Lines) { $probeRecords += , (ConvertFrom-ProbeLine -ProbeLine $outputLine) }
+    foreach ($errorRecord in @($probeRecords | Where-Object { $_.recordKind -eq 'error' })) {
+        Add-ExperimentProblem -Experiment $Experiment -StepName ($StepName + ': the probe reported ' + $errorRecord.step) -CaughtError ([string]$errorRecord.messageText)
+    }
+    return @{ Outcome = $outcome; Lines = @($RunningProgram.Lines); Records = $probeRecords }
+}
+
+function Invoke-ProbeOnce {
+    <# Runs the probe in one mode that ends by itself, within a time limit,
+       and returns its outcome and records; a probe that cannot start gives
+       an outcome saying so and no records. #>
+    param([hashtable]$Experiment, [string[]]$ProbeArguments, [int]$TimeLimitSeconds)
+    $runningProbe = Start-ProbeProcess -Experiment $Experiment -ProbeArguments $ProbeArguments
+    if (-not $runningProbe.Started) {
+        return @{ Outcome = [ordered]@{ started = $false; startProblem = $runningProbe.StartProblem }; Lines = @(); Records = @() }
+    }
+    $probeRun = Complete-RedirectedProgram -Experiment $Experiment -RunningProgram $runningProbe -TimeLimitSeconds $TimeLimitSeconds -StepName ('probe mode ' + $ProbeArguments[0])
+    $probeRun.Outcome.started = $true
+    return $probeRun
+}
+
+function ConvertFrom-ProbeLine {
+    <# One line of the probe's output as an ordered record: recordKind, then
+       each field. A field whose name ends in Text stays a string; any other
+       becomes a boolean or a whole number where it reads as one. #>
+    param([string]$ProbeLine)
+    $lineFields = $ProbeLine.Split("`t")
+    $probeRecord = [ordered]@{ recordKind = ConvertFrom-ProbeEscapedText -EscapedText $lineFields[0] }
+    for ($fieldIndex = 1; $fieldIndex -lt $lineFields.Length; $fieldIndex++) {
+        $separatorIndex = $lineFields[$fieldIndex].IndexOf('=')
+        if ($separatorIndex -lt 1) { continue }
+        $fieldName = $lineFields[$fieldIndex].Substring(0, $separatorIndex)
+        $fieldText = ConvertFrom-ProbeEscapedText -EscapedText $lineFields[$fieldIndex].Substring($separatorIndex + 1)
+        if ($fieldName -clike '*Text') { $probeRecord[$fieldName] = $fieldText }
+        elseif ($fieldText -ceq 'true') { $probeRecord[$fieldName] = $true }
+        elseif ($fieldText -ceq 'false') { $probeRecord[$fieldName] = $false }
+        elseif ($fieldText -match '^-?\d{1,18}$') { $probeRecord[$fieldName] = [long]$fieldText }
+        elseif ($fieldText -eq '') { $probeRecord[$fieldName] = $null }
+        else { $probeRecord[$fieldName] = $fieldText }
+    }
+    return $probeRecord
+}
+
+function ConvertFrom-ProbeEscapedText {
+    <# Undoes the probe's escapes: a backslash before a backslash, t, r or n. #>
+    param([string]$EscapedText)
+    if ($EscapedText.IndexOf([char]92) -lt 0) { return $EscapedText }
+    $unescaped = New-Object System.Text.StringBuilder
+    for ($characterIndex = 0; $characterIndex -lt $EscapedText.Length; $characterIndex++) {
+        $character = $EscapedText[$characterIndex]
+        if ($character -ne [char]92 -or $characterIndex + 1 -ge $EscapedText.Length) {
+            [void]$unescaped.Append($character)
+            continue
+        }
+        $characterIndex++
+        $escapedCharacter = [string]$EscapedText[$characterIndex]
+        if ($escapedCharacter -ceq 't') { [void]$unescaped.Append("`t") }
+        elseif ($escapedCharacter -ceq 'r') { [void]$unescaped.Append("`r") }
+        elseif ($escapedCharacter -ceq 'n') { [void]$unescaped.Append("`n") }
+        else { [void]$unescaped.Append($escapedCharacter) }
+    }
+    return $unescaped.ToString()
+}
+
+function Select-ProbeRecords {
+    <# The records of one kind, always as an array. The array comes back as
+       one object: assign the result before piping it, or Where-Object sees
+       the whole array as a single item. #>
+    param([object[]]$ProbeRecords, [string]$RecordKind)
+    return , @($ProbeRecords | Where-Object { $_.recordKind -eq $RecordKind })
+}
+
+function Copy-ProbeRecord {
+    <# A copy of a probe record for the results without its text fields,
+       which may hold titles, SIDs or messages; the kit adds back only what
+       it has redacted. #>
+    param([System.Collections.IDictionary]$ProbeRecord)
+    $copiedRecord = [ordered]@{}
+    foreach ($fieldName in @($ProbeRecord.get_Keys())) {
+        if ($fieldName -clike '*Text' -or $fieldName -eq 'recordKind') { continue }
+        $copiedRecord[$fieldName] = $ProbeRecord[$fieldName]
+    }
+    return $copiedRecord
+}
+
+function Invoke-WindowSurvey {
+    <# Runs the probe's enumeration of top level windows and returns its
+       survey record, its window records and its outcome. #>
+    param([hashtable]$Experiment)
+    $surveyRun = Invoke-ProbeOnce -Experiment $Experiment -ProbeArguments @('windows') -TimeLimitSeconds 60
+    $surveyRecords = Select-ProbeRecords -ProbeRecords $surveyRun.Records -RecordKind 'survey'
+    return @{
+        Outcome = $surveyRun.Outcome
+        Survey = $(if ($surveyRecords.Count -gt 0) { $surveyRecords[0] } else { $null })
+        Windows = (Select-ProbeRecords -ProbeRecords $surveyRun.Records -RecordKind 'window')
+    }
+}
+
+function Invoke-ProbeExperiment {
+    <# The frame every probe experiment shares: its own results record, a
+       session of its own when run alone, the language mode check, an
+       optional confirmation, the probe build, the experiment itself as one
+       recorded step, the endpoint security question, and saving. #>
+    param(
+        [hashtable]$ExperimentSession,
+        [string]$ExperimentNumber,
+        [string]$ScriptName,
+        [string]$ResultFileName,
+        [string[]]$IntroductionLines,
+        [string]$ConfirmationExplanation,
+        [scriptblock]$ExperimentBody
+    )
+    Write-Host ''
+    Write-Host ('tfii experiment ' + $ExperimentNumber + ': ' + $IntroductionLines[0]) -ForegroundColor Green
+    foreach ($introductionLine in @($IntroductionLines | Select-Object -Skip 1)) { Write-Host $introductionLine }
+    $isStandalone = $null -eq $ExperimentSession
+    if ($isStandalone) { $ExperimentSession = New-ExperimentSession }
+    # Ctrl+C still runs the finally, so the compiled probe is never left in
+    # probe-build when this experiment made its own session.
+    try {
+        $experiment = Start-ExperimentRecord -ExperimentSession $ExperimentSession -ScriptName $ScriptName -ResultFileName $ResultFileName
+        $findings = [ordered]@{ languageMode = [string]$ExecutionContext.SessionState.LanguageMode }
+        $confirmed = $true
+        if ($ConfirmationExplanation) {
+            $confirmed = Read-YesNoAnswer -Experiment $experiment -QuestionIdentifier ('opt in: experiment ' + $ExperimentNumber) -DefaultAnswer $false `
+                -Explanation $ConfirmationExplanation -QuestionText ('Go on with experiment ' + $ExperimentNumber + '?')
+        }
+        if (-not $confirmed) {
+            $findings.skippedReason = 'not chosen'
+        }
+        elseif ($findings.languageMode -ne 'FullLanguage') {
+            # Starting the probe with its output kept in memory needs .NET types
+            # that ConstrainedLanguage mode refuses; that is itself a finding.
+            $findings.skippedReason = 'PowerShell is in ' + $findings.languageMode + ' mode, so the probe cannot be started from a script; this is a finding for experiment 15 as well.'
+        }
+        else {
+            $findings.probeBuild = Invoke-RecordedStep -Experiment $experiment -StepName 'build the probe' -StepScript { Get-ExperimentProbe -Experiment $experiment }
+            if (-not $ExperimentSession.ProbeExecutablePath) {
+                $findings.skippedReason = 'The probe could not be built; see probeBuild.'
+            }
+            else {
+                $findings.results = Invoke-RecordedStep -Experiment $experiment -StepName ('experiment ' + $ExperimentNumber) -StepScript { & $ExperimentBody $experiment }
+            }
+        }
+        if ($confirmed) {
+            Read-AuthorAnswer -Experiment $experiment -QuestionIdentifier ('endpoint security during experiment ' + $ExperimentNumber) `
+                -QuestionText ('Did endpoint security or Windows show any notice, warning or block while experiment ' + $ExperimentNumber + ' ran? If so, say which product and what it said in general terms; otherwise type none.') | Out-Null
+        }
+        Save-ExperimentRecord -Experiment $experiment -Findings $findings
+        if ($isStandalone) { Complete-ExperimentSession -ExperimentSession $ExperimentSession }
+    }
+    finally {
+        if ($isStandalone) { Remove-ExperimentProbe -ExperimentSession $ExperimentSession }
+    }
 }

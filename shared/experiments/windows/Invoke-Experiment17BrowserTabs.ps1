@@ -82,54 +82,6 @@ $eventInstructions = @(
     @{ AtSecond = 75; Text = 'Do anything else you like with tabs until the time is up.' }
 )
 
-function Get-CharacterScriptCategory {
-    <# A coarse category for one UTF-16 unit, enough to tell which scripts a
-       title uses without recording the title. #>
-    param([char]$Character)
-    if ([char]::IsLowSurrogate($Character)) { return $null }
-    if ([char]::IsHighSurrogate($Character)) { return 'outside the basic plane (emoji, rarer scripts)' }
-    if ([char]::IsWhiteSpace($Character)) { return 'space' }
-    if ([char]::IsDigit($Character)) { return 'digit' }
-    if ([char]::IsPunctuation($Character) -or [char]::IsSymbol($Character)) { return 'punctuation or symbol' }
-    if ([char]::IsControl($Character)) { return 'control' }
-    $codePoint = [int]$Character
-    $scriptRanges = @(
-        @{ First = 0x0041; Last = 0x024F; Name = 'Latin' },
-        @{ First = 0x1E00; Last = 0x1EFF; Name = 'Latin' },
-        @{ First = 0x0370; Last = 0x03FF; Name = 'Greek' },
-        @{ First = 0x0400; Last = 0x052F; Name = 'Cyrillic' },
-        @{ First = 0x0590; Last = 0x05FF; Name = 'Hebrew' },
-        @{ First = 0x0600; Last = 0x06FF; Name = 'Arabic' },
-        @{ First = 0x0900; Last = 0x097F; Name = 'Devanagari' },
-        @{ First = 0x0E00; Last = 0x0E7F; Name = 'Thai' },
-        @{ First = 0x3040; Last = 0x30FF; Name = 'Japanese kana' },
-        @{ First = 0x3400; Last = 0x4DBF; Name = 'CJK ideographs' },
-        @{ First = 0x4E00; Last = 0x9FFF; Name = 'CJK ideographs' },
-        @{ First = 0xAC00; Last = 0xD7AF; Name = 'Hangul' },
-        @{ First = 0xFF00; Last = 0xFFEF; Name = 'full width forms' }
-    )
-    foreach ($scriptRange in $scriptRanges) {
-        if ($codePoint -ge $scriptRange.First -and $codePoint -le $scriptRange.Last) { return $scriptRange.Name }
-    }
-    return 'other letters or marks'
-}
-
-function Get-TextDescription {
-    <# A text as its length and the count of each character category; the
-       text itself only when the author chose -IncludeTitles. #>
-    param([string]$Text)
-    $categoryCounts = [ordered]@{}
-    if ($null -eq $Text) { $Text = '' }
-    for ($characterIndex = 0; $characterIndex -lt $Text.Length; $characterIndex++) {
-        $categoryName = Get-CharacterScriptCategory -Character $Text[$characterIndex]
-        if ($null -eq $categoryName) { continue }
-        if ($null -eq $categoryCounts[$categoryName]) { $categoryCounts[$categoryName] = 1 } else { $categoryCounts[$categoryName] += 1 }
-    }
-    $textDescription = [ordered]@{ length = $Text.Length; characterCategories = $categoryCounts }
-    if ($IncludeTitles) { $textDescription.text = $Text }
-    return $textDescription
-}
-
 function Get-PrivateMarkersIn {
     param([string]$Text)
     $foundMarkers = @()
@@ -252,7 +204,7 @@ function Get-AddressFieldFacts {
         found = $true
         controlType = $FieldElement.Current.ControlType.ProgrammaticName
         depth = $Depth
-        label = Get-TextDescription -Text $FieldElement.Current.Name
+        label = Get-TextDescription -Text $FieldElement.Current.Name -IncludeText:$IncludeTitles
         valuePatternSupported = $null -ne $valuePattern
     }
     if ($null -ne $valuePattern) {
@@ -361,7 +313,7 @@ function Get-TabFacts {
         isSelected = $selectionState
         isOffscreen = $tabElement.Current.IsOffscreen
         supportedPatterns = $supportedPatternNames
-        title = Get-TextDescription -Text $tabElement.Current.Name
+        title = Get-TextDescription -Text $tabElement.Current.Name -IncludeText:$IncludeTitles
     }
 }
 
@@ -401,7 +353,7 @@ function Get-WindowReading {
         frameworkId = $WindowElement.Current.FrameworkId
         visualState = $visualState
         isOffscreen = $WindowElement.Current.IsOffscreen
-        title = Get-TextDescription -Text $windowName
+        title = Get-TextDescription -Text $windowName -IncludeText:$IncludeTitles
         privateWindow = [ordered]@{
             markersInTitle = $titleMarkers
             markersInBrowserControls = $treeReading.InterfaceMarkers

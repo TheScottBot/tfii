@@ -72,6 +72,18 @@ jobs:
       - run: sh .githooks/checks.sh typescript
         shell: bash
 
+  # The Windows experiment kit (section 17): its first parse and compile.
+  # No Rust and no Node.js; windows-latest has Windows PowerShell 5.1, the
+  # one the work machine runs, PowerShell 7 and the .NET Framework compiler.
+  experiment-kit:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: sh .githooks/checks.sh experiment-kit
+
   rust:
     strategy:
       fail-fast: false

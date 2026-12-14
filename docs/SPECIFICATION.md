@@ -167,7 +167,7 @@ shared/rust/tfii-drawn-panel/    the drawn panel's pure renderer and model: them
 shared/rust/tfii-drawn-panel-ffi/ the C ABI over the renderer and the tray icon, linked into both panel apps (WD21)
 shared/rust/tfii-tray-icon/      the tray icon drawn into a pixel buffer from the theme; pure
 shared/theme/                    the theme format and the built in themes, read by every panel
-shared/experiments/windows/      the Windows experiment kit for experiments 15 and 17 (read only PowerShell)
+shared/experiments/windows/      the Windows experiment kit for experiments 9 to 13, 15 and 17 (PowerShell, with a C# probe compiled on the machine)
 products/tfiid/                  the daemon
   crates/registry/               store, identity, lifecycle, associator, change feed; pure
   crates/search/                 index, matcher, query grammar, ranking, context; pure

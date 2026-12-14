@@ -20,15 +20,26 @@
 #   swift-tests       the panel's tests
 #   swift-release     the panel's release build, checking that it links the
 #                     release Rust library and never the debug one
+#   experiment-kit    the Windows experiment kit, on Windows: every script
+#                     parsed by Windows PowerShell 5.1 and PowerShell 7, no
+#                     file write outside the allowed ones, the probe built
+#                     by the kit's own build function, and the redaction fed
+#                     the strings that once leaked; in continuous
+#                     integration only (GITHUB_ACTIONS set), also the probe's
+#                     modes run, the hook checked with keys sent to it, and
+#                     experiment 13's task removal checked on a planted
+#                     failure, since they install a keyboard hook and
+#                     register a scheduled task
 #   commit-messages   the message of every commit after BASE up to TIP, as
 #                     recorded; TIP defaults to HEAD and BASE to the commit
 #                     in .githooks/history-baseline
 #   message-file      one message file, as the commit-msg hook is given it
 #   commit            format, repository, duplicate-code, and swift-format
 #                     where swift is installed
-#   push              commit, then clippy, rust-tests, typescript, and on
+#   push              commit, then clippy, rust-tests, typescript, on
 #                     macOS with swift, swift-build, swift-tests and
-#                     swift-release
+#                     swift-release, and on Windows with PowerShell 7,
+#                     experiment-kit
 #
 # Every Rust build treats warnings as errors through RUSTFLAGS, as in
 # continuous integration, so all stages share one build, and passes --locked,
@@ -51,6 +62,7 @@ checks_binary="${CARGO_TARGET_DIR:-target}/debug/tfii-repository-checks"
 history_baseline_file=.githooks/history-baseline
 panel_directory=products/tfii-panel
 extension_directory=products/browser-bridge/extension
+experiment_kit_tests=shared/experiments/windows/tests
 
 say() {
     printf 'checks: %s\n' "$*"
@@ -168,6 +180,35 @@ check_stage() {
             sh "$panel_directory/scripts/build-rust-library.sh" release
             sh "$panel_directory/scripts/check-release-link.sh"
             ;;
+        experiment-kit)
+            require powershell.exe "run it on Windows, which has Windows PowerShell 5.1 built in"
+            require pwsh "install PowerShell 7"
+            say "experiment-kit: parse in Windows PowerShell 5.1"
+            powershell.exe -NoProfile -NonInteractive -File "$experiment_kit_tests/Test-KitParse.ps1"
+            say "experiment-kit: parse in PowerShell 7"
+            pwsh -NoProfile -NonInteractive -File "$experiment_kit_tests/Test-KitParse.ps1"
+            say "experiment-kit: every file write is an allowed one"
+            powershell.exe -NoProfile -NonInteractive -File "$experiment_kit_tests/Test-KitWrites.ps1"
+            # The work machine runs Windows PowerShell 5.1, so the build and the
+            # redaction are checked there.
+            say "experiment-kit: the probe, built by the kit's own build function"
+            powershell.exe -NoProfile -NonInteractive -File "$experiment_kit_tests/Test-ProbeBuild.ps1"
+            say "experiment-kit: the redaction and the title description"
+            powershell.exe -NoProfile -NonInteractive -File "$experiment_kit_tests/Test-KitFunctions.ps1"
+            # These install a keyboard hook, send keys and register a
+            # scheduled task, so they run on a CI runner only, never from a
+            # push on someone's own Windows machine.
+            if [ -n "${GITHUB_ACTIONS:-}" ]; then
+                say "experiment-kit: the probe's modes that need no one at the keyboard"
+                powershell.exe -NoProfile -NonInteractive -File "$experiment_kit_tests/Test-ProbeModes.ps1"
+                say "experiment-kit: the hook stores modifiers only"
+                powershell.exe -NoProfile -NonInteractive -File "$experiment_kit_tests/Test-HookKeepsModifiersOnly.ps1"
+                say "experiment-kit: experiment 13 removes its task after a failure"
+                powershell.exe -NoProfile -NonInteractive -File "$experiment_kit_tests/Test-ScheduledTaskCleanup.ps1"
+            else
+                say "not in continuous integration: the probe mode, hook and task tests skipped"
+            fi
+            ;;
         commit-messages)
             require git "install git"
             if [ $# -gt 2 ]; then
@@ -228,6 +269,11 @@ check_stage() {
                 check_stage swift-release
             else
                 say "not macOS with swift: swift-build, swift-tests and swift-release skipped"
+            fi
+            if command -v powershell.exe >/dev/null 2>&1 && command -v pwsh >/dev/null 2>&1; then
+                check_stage experiment-kit
+            else
+                say "not Windows with PowerShell 7: experiment-kit skipped"
             fi
             ;;
         *)

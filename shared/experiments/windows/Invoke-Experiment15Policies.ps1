@@ -857,29 +857,13 @@ function Test-UnsignedScriptProbes {
     return $probeFacts
 }
 
-function Test-ProbeTaskPresent {
-    <# True or false for the probe task; any error other than not found is
-       recorded and treated as present, so nothing unknown is touched. #>
-    param([hashtable]$Experiment)
-    try {
-        Get-ScheduledTask -TaskName $probeTaskName -TaskPath '\' -ErrorAction Stop | Out-Null
-        return $true
-    }
-    catch {
-        $caughtError = $_
-        if ([string]$caughtError.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*') { return $false }
-        Add-ExperimentProblem -Experiment $Experiment -StepName 'look for the probe task' -CaughtError $caughtError
-        return $true
-    }
-}
-
 function Test-ScheduledTaskRegistration {
     <# Registers one task for this account, disabled, with no trigger and an
        action that would only open Notepad, checks it was registered, and
        removes it in a finally block. It is never run. #>
     param([hashtable]$Experiment)
     $taskFacts = [ordered]@{ taskName = $probeTaskName; registered = $false; foundAfterRegistration = $false; removed = $false; verifiedGone = $false }
-    if (Test-ProbeTaskPresent -Experiment $Experiment) {
+    if (Test-ScheduledTaskPresent -Experiment $Experiment -TaskName $probeTaskName) {
         # A task of that name that this run did not make is left alone.
         $taskFacts.skippedReason = 'a task with the probe name already exists, or could not be looked for; nothing was touched'
         return $taskFacts
@@ -889,7 +873,7 @@ function Test-ScheduledTaskRegistration {
     try {
         Register-ScheduledTask -TaskName $probeTaskName -TaskPath '\' -Action $taskAction -Settings $disabledSettings -Description 'tfii experiment 15: disabled, never run, removed straight after registration' | Out-Null
         $taskFacts.registered = $true
-        $taskFacts.foundAfterRegistration = Test-ProbeTaskPresent -Experiment $Experiment
+        $taskFacts.foundAfterRegistration = Test-ScheduledTaskPresent -Experiment $Experiment -TaskName $probeTaskName
     }
     catch {
         $caughtError = $_
@@ -898,18 +882,7 @@ function Test-ScheduledTaskRegistration {
     }
     finally {
         if ($taskFacts.registered) {
-            try {
-                Unregister-ScheduledTask -TaskName $probeTaskName -TaskPath '\' -Confirm:$false
-                $taskFacts.removed = $true
-            }
-            catch {
-                $caughtError = $_
-                Add-ExperimentProblem -Experiment $Experiment -StepName 'remove the probe task' -CaughtError $caughtError
-            }
-            $taskFacts.verifiedGone = -not (Test-ProbeTaskPresent -Experiment $Experiment)
-            if (-not $taskFacts.verifiedGone) {
-                Write-Host ('The probe task "' + $probeTaskName + '" could not be removed. Please delete it in Task Scheduler (Task Scheduler Library).') -ForegroundColor Red
-            }
+            Remove-KitScheduledTask -Experiment $Experiment -TaskName $probeTaskName -TaskFacts $taskFacts
         }
     }
     return $taskFacts
@@ -959,11 +932,11 @@ $findings.endpointSecurity = [ordered]@{
 
 $findings.unsignedExecutable = [ordered]@{
     tested = $false
-    reason = 'The kit builds and downloads no executable. AppLocker''s Exe rules, Application Control''s user mode enforcement, Smart App Control and SmartScreen above show whether an unsigned executable would run from the user''s folders.'
+    reason = 'Experiment 15 builds and downloads no executable; experiments 9 to 13 build their probe on this machine and record whether it runs. AppLocker''s Exe rules, Application Control''s user mode enforcement, Smart App Control and SmartScreen above show whether an unsigned executable would run from the user''s folders.'
 }
 $findings.lowLevelKeyboardHook = [ordered]@{
     tested = $false
-    reason = 'Installing a low level keyboard hook from PowerShell needs a Windows function declared in C# source that PowerShell compiles, and this kit compiles nothing. Experiment 12 tests the hook with tfii''s own executable; the endpoint security products above are what experiment 15 can record about it.'
+    reason = 'Installing a low level keyboard hook from PowerShell needs a Windows function declared in C# source that PowerShell compiles, and experiment 15 compiles nothing. Experiment 12 tests the hook with the kit''s probe, compiled on this machine; the endpoint security products above are what experiment 15 can record about it.'
 }
 
 $runUnsignedProbes = Read-YesNoAnswer -Experiment $experiment -QuestionIdentifier 'opt in: unsigned script probes' -DefaultAnswer $false `

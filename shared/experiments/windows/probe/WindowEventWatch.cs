@@ -1,7 +1,8 @@
 // Experiment 9's event watch: out of context window event hooks for a timed
 // period while the author acts, checked against a poll of every top level
 // window once a second. A change the poll sees with no matching event is a
-// gap in the hooks. Only counts, kinds and times are written; no title.
+// gap in the hooks. A ready record says when the hooks are installed. Only
+// counts, kinds and times are written; no title.
 
 using System;
 using System.Collections.Generic;
@@ -94,6 +95,9 @@ namespace TfiiExperimentProbe
                 }
             }
             Poll(false);
+            // Says when the hooks are installed and the first poll is taken,
+            // so a caller can act on windows only after that; counts only.
+            output.Write("ready", "installedHooks", eventHooks.Count, "watchedKinds", WatchedEvents.Length, "unixMilliseconds", ProbeClock.UnixMilliseconds());
             UIntPtr pollTimer = NativeMethods.SetTimer(IntPtr.Zero, UIntPtr.Zero, pollMilliseconds, IntPtr.Zero);
             try
             {

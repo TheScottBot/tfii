@@ -199,7 +199,7 @@ Details of each:
 | `Invoke-Experiment17BrowserTabs.ps1` | Experiment 17 alone; `-IncludeTitles` records tab titles in full |
 | `ExperimentKitCommon.ps1` | Shared parts: results folder, questions with time limits, placeholders, building and running the probe, manifest, zip |
 | `probe\*.cs` | The probe's C# source, one file per experiment plus the shared parts |
-| `tests\*.ps1` | Checks run by continuous integration on Windows (parsing, file writes, the probe's build and modes, the redaction, the hook, the task's removal); not needed on the work machine, and not to be run there: some install a hook, send keys or register a task |
+| `tests\*.ps1` | Checks run by continuous integration on Windows (parsing, file writes, the probe's build and modes against helper windows of their own, the redaction, the hook, the task's removal); not needed on the work machine, and not to be run there: some install a hook, send keys, open windows or register a task |
 
 Each script says at its top what it does and what it changes.
 

@@ -96,10 +96,8 @@ impl DaemonDouble {
     ///
     /// When the socket cannot be bound there.
     pub fn listen(directory: &Path, hello_answer: HelloAnswer) -> std::io::Result<Self> {
-        let socket_path = directory.join(DOUBLE_SOCKET_FILE_NAME);
-        let endpoint = DaemonEndpoint::at_socket_path(socket_path.clone())
-            .map_err(|endpoint_error| std::io::Error::other(endpoint_error.to_string()))?;
-        let listener = UnixListener::bind(&socket_path)?;
+        let endpoint = Self::endpoint_in(directory)?;
+        let listener = UnixListener::bind(endpoint.socket_path())?;
         let record = Arc::new(Mutex::new(DoubleRecord::default()));
         let changed = Arc::new(Notify::new());
         let (focus_commands, focus_receiver) = mpsc::channel(FOCUS_COMMAND_CAPACITY);
@@ -117,6 +115,17 @@ impl DaemonDouble {
             focus_commands,
             session_task,
         })
+    }
+
+    /// Where a double listening in `directory` listens, known before it
+    /// does, so a provider can be started before its daemon.
+    ///
+    /// # Errors
+    ///
+    /// When the path is too long or not absolute.
+    pub fn endpoint_in(directory: &Path) -> std::io::Result<DaemonEndpoint> {
+        DaemonEndpoint::at_socket_path(directory.join(DOUBLE_SOCKET_FILE_NAME))
+            .map_err(|endpoint_error| std::io::Error::other(endpoint_error.to_string()))
     }
 
     #[must_use]

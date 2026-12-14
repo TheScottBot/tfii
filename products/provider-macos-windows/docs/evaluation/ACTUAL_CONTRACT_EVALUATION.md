@@ -105,7 +105,16 @@ author's gate.
   as `outgoing_queue_full`, and the session ends with it, even mid write.
 - `src/main.rs`: the executable. When the session ends the process ends, and
   `launchd` starts it again (WD2). On `SIGTERM` the session says goodbye and
-  the process exits cleanly.
+  the process exits cleanly. At its start the session waits for a daemon
+  that is not yet listening, as `launchd` starts both `LaunchAgent`s together
+  at login (T10a): a missing socket or a refused connect is tried again with
+  bounded exponential backoff through `tfii_client::daemon_wait`, said once
+  in a `provider_waiting_for_daemon` line with the reason and the bound, and
+  counted in one `provider_daemon_wait_ended` line with the outcome
+  (`connected`, `gave_up`, `failed` or `cancelled`), the attempts and the
+  time waited; it is ended at once by `SIGTERM` or the logic stopping. A refused hello is never
+  tried again. Still not listening at the bound, the session ends
+  `daemon_unreachable` as before.
 
 ### Values for the author (Appendix A)
 
@@ -124,6 +133,9 @@ author's gate.
 | Focus queue | 16 | Past it, a request is answered as busy and counted |
 | Reads given up before one runs to its end | 2 in a row | A slow application still makes progress under a stream of focuses; the session's deadline answers any focus behind it |
 | Outgoing queue | 64 | Past it, the daemon has stopped reading: the session ends and `launchd` starts the provider afresh |
+| First pause waiting for the daemon | 50 milliseconds, doubling | The daemon binds its socket within milliseconds of starting, so the login race is over by the first or second retry (T10a) |
+| Longest pause waiting for the daemon | 1 second | A slow login is met within a second of the daemon listening, trying no more than once a second (T10a) |
+| Wait for the daemon at start | 30 seconds | More than two of `launchd`'s ten second restart throttles, so a daemon restarted with the provider is met within one wait; past it the session ends `daemon_unreachable` (T10a) |
 
 ### Findings
 
@@ -212,6 +224,15 @@ modules: 57 of the first 62 failed, and the 5 that passed check fixed values
 only. The 13 added for the independent test's findings failed first too,
 and so did the 5 added for its retest and the 2 for its second retest (one
 of them a unit test in `src/provider_session.rs`).
+
+(14 December 2026, T10a: 7 more in `tests/provider/daemon_wait.rs`, written
+first. 5 failed against a session that did not wait; the one on a refused
+hello passed, as nothing retried a hello yet, and failed against a planted
+retry of the hello; the one on the standard values checks fixed values only.)
+
+(14 December 2026, T10a test round 1: the wait ended line's assertions were
+added to four of those tests and failed against an empty line before it was
+written.)
 
 `tests/main_thread_accessibility.rs` is its own harness, so it runs on the
 main thread and exercises `src/accessibility.rs` on every build machine,

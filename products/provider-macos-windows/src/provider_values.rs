@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use tfii_client::DaemonWait;
+
 /// The provider id. The daemon's owned provider table names the same id as a
 /// single instance provider (`products/tfiid/src/lib.rs`, section 15). The
 /// two are written separately on purpose: products may not depend on each
@@ -160,3 +162,28 @@ pub const FOCUS_QUEUE_BOUND: usize = 16;
 /// the session ends, counted and logged, and `launchd` starts the provider
 /// afresh.
 pub const OUTGOING_QUEUE_BOUND: usize = 64;
+
+/// How long the provider waits for a daemon not yet listening at its start
+/// (TRANSPORT.md, section 3). `launchd` starts the daemon's and the
+/// provider's `LaunchAgent`s together at login, so the provider can try to
+/// connect before the daemon has bound its socket; without the wait it would
+/// end at once and be started again only after `launchd`'s ten second
+/// restart throttle, at every login.
+///
+/// - First pause, 50 milliseconds: the daemon binds its socket within
+///   milliseconds of starting, so the usual login race is over by the first
+///   or second retry, and a missing socket costs no more than a failed
+///   system call to look for.
+/// - Doubling to at most 1 second: a login slowed by many other agents is
+///   still met within a second of the daemon listening, and the provider
+///   tries no more than once a second while it waits.
+/// - Giving up after 30 seconds: longer than two of `launchd`'s ten second
+///   restart throttles, so a daemon that ended and is restarted by `launchd`
+///   at the same time as the provider is met within one wait; past that the
+///   daemon is not coming, and the session ends `daemon_unreachable`, logged,
+///   for `launchd` to start the provider afresh.
+pub const DAEMON_WAIT: DaemonWait = DaemonWait {
+    first_pause: Duration::from_millis(50),
+    longest_pause: Duration::from_secs(1),
+    give_up_after: Duration::from_secs(30),
+};

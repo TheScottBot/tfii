@@ -13,4 +13,7 @@ No tag yet.
   subrole (revision 24, T7a).
 - Signed as `io.github.thescottbot.tfii-provider-macos-windows` and run by its
   own LaunchAgent (WE10).
+- Waits for a daemon not yet listening at its start, with bounded backoff,
+  instead of ending at once and waiting out `launchd`'s restart throttle
+  (T10a). Uses the new `tfii_client::daemon_wait` in shared code.
 

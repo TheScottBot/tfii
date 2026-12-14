@@ -12,6 +12,7 @@ pub mod bounds;
 pub mod connection;
 pub mod consumer;
 pub mod contract_values;
+pub mod daemon_wait;
 pub mod endpoint;
 pub mod envelope;
 pub mod framing;
@@ -21,5 +22,6 @@ pub mod wire_budget;
 
 pub use connection::{CallError, ConnectionCounters};
 pub use consumer::{ClientError, ConsumerClient, SubscriptionError, Welcome};
+pub use daemon_wait::{DaemonWait, NotYetListening, WaitEnded, WaitEvent, WaitOutcome};
 pub use endpoint::DaemonEndpoint;
 pub use provider::{FocusRequest, ProviderClient, ProviderHello, SendError};

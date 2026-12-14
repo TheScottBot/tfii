@@ -21,5 +21,9 @@ No tag yet. Built so far against the protocol schema in
   bridge (WE8), the macOS panel (WE9) and the drawn panel (WE14).
 - macOS packaging: the release build, signing per WD12, the LaunchAgents, an
   installer and uninstaller, and these documents (WE10).
+- A wait for the daemon in the client library, `tfii_client::daemon_wait`
+  (`wait_for_daemon`, `connect_waiting` and their reporting forms), which a
+  provider uses to retry a missing or refused socket with bounded backoff
+  (T10a), and `DaemonDouble::endpoint_in` in the provider contract suite.
 
 No author gate is cleared yet; TESTING.md lists those outstanding.

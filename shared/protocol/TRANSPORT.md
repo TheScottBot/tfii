@@ -184,7 +184,10 @@ Under a flood of connections the kernel's listen queue may fill before the
 daemon accepts, and a connect is then refused by the kernel
 (`ECONNREFUSED`) without the daemon seeing it. A refused connect looks the
 same as no daemon running, so a provider retries a refused connect with
-backoff rather than giving up at the first refusal.
+backoff rather than giving up at the first refusal. It does the same for a
+socket that does not exist yet, as when a provider starts beside the daemon
+at login, and gives up after a bound of its own choosing. In Rust,
+`tfii_client::daemon_wait` does both; a refused hello is never retried.
 
 ### Hello first
 

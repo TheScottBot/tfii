@@ -4,11 +4,11 @@
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
-use tfii_client::DaemonEndpoint;
+use tfii_client::{DaemonEndpoint, DaemonWait};
 use tfii_protocol::generated::{DegradedReason, ProvidedThing, ProviderChange, ProviderStatus};
 #[cfg(unix)]
 use tfii_provider_macos_windows::provider_session::{
-    SessionEnd, drive_provider, link_pair, serve_session_until,
+    SessionEnd, SessionLink, drive_provider, link_pair, serve_session_until, serve_session_waiting,
 };
 use tfii_provider_macos_windows::provider_values::{ProviderBounds, ProviderTimings};
 use tfii_provider_macos_windows::window_provider::{Outgoing, WindowProvider};
@@ -119,12 +119,47 @@ pub async fn provider_session_until(
     endpoint: DaemonEndpoint,
     shutdown: impl std::future::Future<Output = ()>,
 ) -> SessionEnd {
+    beside_the_driver(&double, |session_link| async move {
+        serve_session_until(&endpoint, session_link, shutdown).await
+    })
+    .await
+}
+
+/// As [`provider_session_until`], waiting for the daemon as `wait` says and
+/// sending each line the session writes to `lines`.
+#[cfg(unix)]
+pub async fn provider_session_waiting(
+    double: WindowSystemDouble,
+    endpoint: DaemonEndpoint,
+    shutdown: impl std::future::Future<Output = ()>,
+    wait: DaemonWait,
+    lines: std::sync::mpsc::Sender<String>,
+) -> SessionEnd {
+    beside_the_driver(&double, |session_link| async move {
+        serve_session_waiting(&endpoint, session_link, shutdown, &wait, |line| {
+            let _ = lines.send(line);
+        })
+        .await
+    })
+    .await
+}
+
+/// Runs `session` over a new link, with the provider over the double driven
+/// on a thread of its own, and waits for both to end.
+#[cfg(unix)]
+async fn beside_the_driver<Session>(
+    double: &WindowSystemDouble,
+    session: impl FnOnce(SessionLink) -> Session,
+) -> SessionEnd
+where
+    Session: std::future::Future<Output = SessionEnd>,
+{
     let (session_link, engine_link) = link_pair(double.waker());
-    let provider = provider_over(&double);
+    let provider = provider_over(double);
     let engine = std::thread::spawn(move || {
         drive_provider(provider, engine_link, &mut |_line| {});
     });
-    let session_end = serve_session_until(&endpoint, session_link, shutdown).await;
+    let session_end = session(session_link).await;
     let _ = tokio::task::spawn_blocking(move || engine.join()).await;
     session_end
 }

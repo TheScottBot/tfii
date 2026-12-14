@@ -4,7 +4,9 @@
 //! work (section 21, WR8).
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
+use tfii_client::WaitEnded;
 use tfii_protocol::generated::{FocusOutcome, ProviderStatus};
 
 use crate::provider_values::PROVIDER_ID;
@@ -160,6 +162,40 @@ pub fn focus_line(outcome: &FocusOutcome) -> String {
         "reason": reason,
     })
     .to_string()
+}
+
+/// The line written once when the daemon is not listening at the start, with
+/// why and how long the provider will wait for it. Each later attempt
+/// writes nothing; [`daemon_wait_ended_line`] says how the wait ended.
+#[must_use]
+pub fn waiting_for_daemon_line(reason: &str, give_up_after: Duration) -> String {
+    serde_json::json!({
+        "event": "provider_waiting_for_daemon",
+        "provider": PROVIDER_ID,
+        "reason": reason,
+        "give_up_after_ms": whole_milliseconds(give_up_after),
+    })
+    .to_string()
+}
+
+/// The line written once when a wait for the daemon that started ends, with
+/// how it ended, how many connects it tried and how long it waited, so the
+/// retries are counted as well as said (datum 0.15).
+#[must_use]
+pub fn daemon_wait_ended_line(ended: &WaitEnded) -> String {
+    serde_json::json!({
+        "event": "provider_daemon_wait_ended",
+        "provider": PROVIDER_ID,
+        "outcome": ended.outcome.category(),
+        "attempts": ended.attempts,
+        "waited_ms": whole_milliseconds(ended.waited),
+    })
+    .to_string()
+}
+
+/// A duration in whole milliseconds, the largest a line holds past that.
+fn whole_milliseconds(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// The line written when the session ends, with its category.

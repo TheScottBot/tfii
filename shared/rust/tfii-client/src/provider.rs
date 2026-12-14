@@ -14,6 +14,7 @@ use tfii_protocol::generated::{
 use crate::bounds::list_capacity;
 use crate::connection::{CallError, ConnectionCounters, ProtocolConnection};
 use crate::consumer::ClientError;
+use crate::daemon_wait::{DaemonWait, WaitEvent, connect_waiting_reporting};
 use crate::endpoint::DaemonEndpoint;
 use crate::envelope::success_response;
 use crate::framing::WriteError;
@@ -101,6 +102,27 @@ impl ProviderClient {
         hello: &ProviderHello,
     ) -> Result<Self, ClientError> {
         let stream = connect(endpoint).await.map_err(ClientError::Connect)?;
+        Self::over_stream(stream, hello).await
+    }
+
+    /// As [`ProviderClient::connect`], waiting for a daemon that is not yet
+    /// listening and reporting the wait as
+    /// [`wait_for_daemon_reporting`](crate::daemon_wait::wait_for_daemon_reporting)
+    /// does. Only the connect is retried: a refused hello ends it at once.
+    ///
+    /// # Errors
+    ///
+    /// When the daemon is still not listening at the wait's bound, cannot be
+    /// reached for another reason, or refuses the hello.
+    pub async fn connect_waiting(
+        endpoint: &DaemonEndpoint,
+        hello: &ProviderHello,
+        wait: &DaemonWait,
+        on_event: impl FnMut(WaitEvent),
+    ) -> Result<Self, ClientError> {
+        let stream = connect_waiting_reporting(endpoint, wait, on_event)
+            .await
+            .map_err(ClientError::Connect)?;
         Self::over_stream(stream, hello).await
     }
 

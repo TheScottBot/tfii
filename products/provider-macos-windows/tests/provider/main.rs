@@ -10,6 +10,8 @@ mod coalescing;
 // on Unix alone until the Windows transport of WD15 exists.
 #[cfg(unix)]
 mod contract_suite;
+#[cfg(unix)]
+mod daemon_wait;
 mod degraded_status;
 mod enumeration;
 mod filtering;

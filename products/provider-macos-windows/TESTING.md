@@ -8,7 +8,7 @@ cargo test --locked
 
 | Suite | What it covers |
 |---|---|
-| `tests/provider` | the provider against the daemon double of the provider contract suite, with the Accessibility layer behind a test double: enumeration, coalescing, the publishing rule, focus, degraded status, bounds and the session |
+| `tests/provider` | the provider against the daemon double of the provider contract suite, with the Accessibility layer behind a test double: enumeration, coalescing, the publishing rule, focus, degraded status, bounds, the session, and waiting for a daemon not yet listening at the start |
 | `tests/independent_adversarial_probes.rs` | independent probes of timing, bounds and session ends |
 | `tests/main_thread_accessibility.rs` | the Accessibility module on the main thread; with no grant it sees the permission missing |
 

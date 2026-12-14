@@ -32,9 +32,18 @@ const AT_ONCE: Duration = Duration::from_millis(200);
 /// Far past any bound a probe sets: a wait still going then never ends.
 const NEVER_ENDS: Duration = Duration::from_secs(5);
 
-/// When a daemon that starts late starts listening: 80 ms before
-/// [`PROBE_WAIT`]'s bound, two of its longest pauses.
-const JUST_BEFORE_THE_BOUND: Duration = Duration::from_millis(520);
+/// A wait for a daemon that starts late, the probe's pauses with a longer
+/// bound, so a loaded machine that wakes the binding thread late still has
+/// it listening before the bound.
+const LATE_START_WAIT: DaemonWait = DaemonWait {
+    give_up_after: Duration::from_millis(2_000),
+    ..PROBE_WAIT
+};
+
+/// When a daemon that starts late starts listening: 500 ms before
+/// [`LATE_START_WAIT`]'s bound, well past the probe's first pauses, with
+/// room for a late wake on a busy CI runner (80 ms was not enough).
+const JUST_BEFORE_THE_BOUND: Duration = Duration::from_millis(1_500);
 
 /// A fresh directory of its own, short enough for a socket path, removed
 /// when dropped.
@@ -167,10 +176,11 @@ async fn a_daemon_that_starts_listening_just_before_the_bound_is_met() {
         std::thread::sleep(JUST_BEFORE_THE_BOUND);
         UnixListener::bind(socket_path).expect("binds")
     });
-    let waited = wait_at(&endpoint, &PROBE_WAIT).await;
+    let waited = wait_at(&endpoint, &LATE_START_WAIT).await;
     let _listener = binding.join().expect("bound");
     assert_eq!(waited.error, None, "took {:?}", waited.took);
     assert_eq!(waited.reasons, vec![NotYetListening::SocketMissing]);
+    assert!(waited.took >= JUST_BEFORE_THE_BOUND, "{:?}", waited.took);
 }
 
 #[tokio::test]

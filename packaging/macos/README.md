@@ -48,9 +48,13 @@ file for Finder and System Settings (deviation DM2).
 ### The background bundles
 
 The daemon and the window provider each run from an app bundle of their own,
-so System Settings, General, Login Items and Extensions, under Allow in the
-Background, shows them with the interrobang icon rather than the generic one
-of a bare executable, and Accessibility shows the provider so too:
+so Privacy and Security, Accessibility shows the provider with the
+interrobang icon rather than the generic one of a bare executable. Login
+Items and Extensions, under Allow in the Background, still shows both with
+the generic icon: it takes an entry's icon only from a parent app, which
+needs a matching Team ID or the app registering the item itself (T10c,
+decided against, as the provider's Accessibility grant would then most
+likely move to the panel app, WD2):
 
 ```text
 tfiid.app/Contents/Info.plist
@@ -75,7 +79,8 @@ match the app's, and WD12's self signed certificate has no team (WF7); with
 no team on either side, whether macOS associates them is undocumented, so it
 is not relied on. Grouped, the two would also show the panel's name, and
 switching the entry off would stop the daemon and the provider together
-with no sign of which is which.
+with no sign of which is which. Tried by hand on a real install, with the
+key naming the panel, it changed nothing in Login Items.
 
 Each is signed with `codesign --force --sign IDENTITY --identifier IDENTIFIER`:
 
@@ -233,9 +238,8 @@ Taken for T10 and awaiting the author:
   lists four executables and gives each its own identifier, but not `tfii`.
 - The app bundle's name. The file is `tfii.app`; its `CFBundleName`, set in
   `products/tfii-panel/AppBundle/Info.plist`, is `The fuck is it?`. System
-  Settings lists an app by its bundle name, so its Accessibility entry is
-  expected to read `The fuck is it?`, beside `tfii-provider-macos-windows`;
-  which name it shows is for the author to confirm at the WE10 gate.
+  Settings lists the panel by its file name, `tfii`, beside
+  `tfii-provider-macos-windows` (checked by the author on 14 December 2026).
 - The executables' folder, `~/Library/Application Support/tfii/bin`, as The
   Front Buttons installs its own, needing no administrator rights; the
   command line client is not put on PATH. The background bundles go in the

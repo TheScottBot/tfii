@@ -86,9 +86,9 @@ when the release it installs is signed ad hoc.
 - **Background items.** When the installer loads the LaunchAgents, macOS may
   notify you that background items were added. System Settings, General,
   Login Items and Extensions, under Allow in the Background, lists them as
-  `tfiid` and `tfii-provider-macos-windows`, each with the interrobang icon
-  of its bundle. If either is switched off there, it does not run; switch it
-  on. An entry with the generic icon of an executable is one macOS kept from
+  `tfiid` and `tfii-provider-macos-windows`, with the generic icon of an
+  executable, as Login Items shows an icon only for an item that belongs to
+  an app. If either is switched off there, it does not run; switch it on. An entry with the generic icon of an executable is one macOS kept from
   an install that ran them bare; the executable it names is gone, so it
   runs nothing. Whether macOS removes such an entry by itself, and when, is
   not yet confirmed.

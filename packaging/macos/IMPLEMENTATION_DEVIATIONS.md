@@ -97,9 +97,11 @@ change must be made again once, as `docs/TROUBLESHOOTING.md` says.
 the Team Identifier of the LaunchAgent's executable to match the app's, and
 the self signed certificate has no team (packaging README).
 
-**Author's decision:** awaiting the author. The icon in Login Items and in
-Accessibility, and the one time grant after upgrading, are checked by eye at
-the WE10 gate.
+**Author's decision:** accepted, 14 December 2026, as checked by eye on a
+real install: Accessibility and Finder show the interrobang; Login Items and
+Extensions still shows the generic icon, which only a parent app (a Team ID,
+or registration by the app, T10c, decided against) would change. The one
+time grant after upgrading was made.
 
 **Covering tests:** in `tests/test-packaging.sh`,
 `test_assembly_wraps_each_background_executable_in_an_app_bundle`,

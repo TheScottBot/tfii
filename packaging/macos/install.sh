@@ -286,7 +286,7 @@ $script_name: installed. The daemon and the window provider are running and star
 Next steps, which are yours to take (tfii never changes a privacy setting):
   1. Open $installed_panel.
   2. When macOS asks, allow Accessibility for the panel (the summon key; System Settings lists
-     it as "The fuck is it?" or "tfii"). Add $(background_bundle_in "$executables_folder" "$provider_executable")
+     it as "tfii"). Add $(background_bundle_in "$executables_folder" "$provider_executable")
      (reading and raising windows) with the plus button there, since it never asks; in the
      file dialog, Shift-Command-G takes the path. Nothing else needs a permission. A grant made
      to the bare $executables_folder/$provider_executable of an earlier install does not

@@ -1,7 +1,9 @@
 //! Where each browser looks for the host's manifest, and writing or removing
 //! it for the current user (section 10). On macOS a manifest is a file in
 //! each browser's own folder under the user's Application Support (Plan
-//! record, browser reading, section 1). On Windows a manifest is a file the
+//! record, browser reading, section 1); it is written only for a browser
+//! whose profile folder is present, which for Firefox is `Firefox`, while
+//! its manifest goes under `Mozilla`. On Windows a manifest is a file the
 //! browser finds through a key under the user's own registry hive,
 //! `HKEY_CURRENT_USER`, whose default value is the file's path; that needs
 //! no administrator rights (section 15). The Windows locations follow each
@@ -23,7 +25,9 @@ pub struct ManifestPlacement {
     pub manifest_path: PathBuf,
     /// The browser's own folder, which must already exist for the manifest
     /// to be written: a browser that was never run here has none, and the
-    /// host does not make folders for browsers that are absent (macOS).
+    /// host does not write manifests for browsers that are absent. This is
+    /// where the browser keeps its profiles, which need not be the
+    /// manifest's folder (Firefox on macOS).
     pub required_browser_folder: Option<PathBuf>,
     /// The key under `HKEY_CURRENT_USER` whose default value names the
     /// manifest (Windows).
@@ -38,14 +42,26 @@ pub fn macos_placements(home_directory: &Path, values: &BridgeValues) -> Vec<Man
     SupportedBrowser::ALL
         .into_iter()
         .map(|browser| {
-            let browser_folder = match browser {
-                SupportedBrowser::Edge => support.join("Microsoft Edge"),
-                SupportedBrowser::Chrome => support.join("Google").join("Chrome"),
-                SupportedBrowser::Firefox => support.join("Mozilla"),
+            // The folder the browser reads manifests from, and the folder
+            // whose presence shows it has run here. Firefox keeps its
+            // profiles under `Firefox` but reads manifests under `Mozilla`,
+            // which exists only to hold them, so it is made when needed.
+            let (manifest_folder, browser_folder) = match browser {
+                SupportedBrowser::Edge => {
+                    let folder = support.join("Microsoft Edge");
+                    (folder.clone(), folder)
+                }
+                SupportedBrowser::Chrome => {
+                    let folder = support.join("Google").join("Chrome");
+                    (folder.clone(), folder)
+                }
+                SupportedBrowser::Firefox => (support.join("Mozilla"), support.join("Firefox")),
             };
             ManifestPlacement {
                 browser,
-                manifest_path: browser_folder.join("NativeMessagingHosts").join(&file_name),
+                manifest_path: manifest_folder
+                    .join("NativeMessagingHosts")
+                    .join(&file_name),
                 required_browser_folder: Some(browser_folder),
                 registry_key: None,
             }
@@ -371,23 +387,35 @@ mod tests {
     fn on_macos_each_browser_reads_its_own_per_user_folder() {
         let home = PathBuf::from("/Users/someone");
         let support = home.join("Library").join("Application Support");
-        let expected = |browser, browser_folder: PathBuf| ManifestPlacement {
-            browser,
-            manifest_path: browser_folder
-                .join("NativeMessagingHosts")
-                .join(manifest_file_name()),
-            required_browser_folder: Some(browser_folder),
-            registry_key: None,
-        };
+        let expected =
+            |browser, manifest_folder: PathBuf, browser_folder: PathBuf| ManifestPlacement {
+                browser,
+                manifest_path: manifest_folder
+                    .join("NativeMessagingHosts")
+                    .join(manifest_file_name()),
+                required_browser_folder: Some(browser_folder),
+                registry_key: None,
+            };
         assert_eq!(
             macos_placements(&home, &values()),
             vec![
-                expected(SupportedBrowser::Edge, support.join("Microsoft Edge")),
+                expected(
+                    SupportedBrowser::Edge,
+                    support.join("Microsoft Edge"),
+                    support.join("Microsoft Edge")
+                ),
                 expected(
                     SupportedBrowser::Chrome,
+                    support.join("Google").join("Chrome"),
                     support.join("Google").join("Chrome")
                 ),
-                expected(SupportedBrowser::Firefox, support.join("Mozilla")),
+                // Firefox keeps its profiles under `Firefox` but reads
+                // manifests under `Mozilla`, which exists only to hold them.
+                expected(
+                    SupportedBrowser::Firefox,
+                    support.join("Mozilla"),
+                    support.join("Firefox")
+                ),
             ]
         );
     }
@@ -472,19 +500,35 @@ mod tests {
 
     #[cfg(unix)]
     mod writing {
-        use super::super::{PlacementOutcome, macos_placements, register, unregister};
+        use std::path::{Path, PathBuf};
+
+        use super::super::{
+            ManifestPlacement, PlacementOutcome, macos_placements, register, unregister,
+        };
         use super::values;
         use crate::manifests::SupportedBrowser;
+
+        /// Registers in a home whose only browser folder is Firefox's
+        /// profile folder, as on a Mac where only Firefox has run.
+        fn register_with_only_firefox(
+            home: &Path,
+        ) -> (
+            PathBuf,
+            Vec<ManifestPlacement>,
+            Vec<(SupportedBrowser, PlacementOutcome)>,
+        ) {
+            let support = home.join("Library").join("Application Support");
+            std::fs::create_dir_all(support.join("Firefox")).expect("made");
+            let placements = macos_placements(home, &values());
+            let host_path = home.join("tfii-browser-native-host");
+            let outcomes = register(&placements, &values(), &host_path).expect("registered");
+            (support, placements, outcomes)
+        }
 
         #[test]
         fn manifests_go_only_to_browsers_present_and_unregistering_removes_them() {
             let scratch = tfii_provider_contract::fixtures::ScratchDirectory::new();
-            let home = scratch.path();
-            let support = home.join("Library").join("Application Support");
-            std::fs::create_dir_all(support.join("Mozilla")).expect("made");
-            let placements = macos_placements(home, &values());
-            let host_path = home.join("tfii-browser-native-host");
-            let outcomes = register(&placements, &values(), &host_path).expect("registered");
+            let (support, placements, outcomes) = register_with_only_firefox(scratch.path());
             assert_eq!(
                 outcomes,
                 vec![
@@ -500,6 +544,12 @@ mod tests {
                 ]
             );
             assert!(!support.join("Microsoft Edge").exists());
+            assert!(
+                !support
+                    .join("Firefox")
+                    .join("NativeMessagingHosts")
+                    .exists()
+            );
             let firefox_manifest = &placements[2].manifest_path;
             let written: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(firefox_manifest).expect("written"))
@@ -516,6 +566,23 @@ mod tests {
                     (SupportedBrowser::Firefox, PlacementOutcome::Removed),
                 ]
             );
+            assert!(!firefox_manifest.exists());
+        }
+
+        #[test]
+        fn firefox_present_by_its_own_folder_gets_its_manifest_under_mozilla() {
+            let scratch = tfii_provider_contract::fixtures::ScratchDirectory::new();
+            let (support, placements, outcomes) = register_with_only_firefox(scratch.path());
+            assert_eq!(
+                outcomes[2],
+                (SupportedBrowser::Firefox, PlacementOutcome::Written)
+            );
+            let firefox_manifest = support
+                .join("Mozilla")
+                .join("NativeMessagingHosts")
+                .join(format!("{}.json", values().native_host_name));
+            assert!(firefox_manifest.is_file());
+            unregister(&placements).expect("unregistered");
             assert!(!firefox_manifest.exists());
         }
     }

@@ -28,7 +28,7 @@ final class FixedClient: PanelDaemonClient, @unchecked Sendable {
 /// every element labelled for VoiceOver and the result count announced
 /// (section 13, datum 0.16).
 @MainActor
-final class PanelWindowTests: XCTestCase {
+final class PanelWindowTests: UnseenWindowsTestCase {
   private var announcements: [String] = []
 
   private static func result(_ identifier: String, title: String) throws -> SearchResult {
@@ -55,7 +55,7 @@ final class PanelWindowTests: XCTestCase {
       viewModel: viewModel, styleSheet: PanelStyleSheet(theme: thyme, preferences: .none),
       announce: { [unowned self] text in self.announcements.append(text) },
       makeSurface: { panel, queryField in
-        KeyedWindowSurface(PanelWindowSurface(panel: panel, queryField: queryField))
+        KeyedWindowSurface(UnseenWindows.surface(panel: panel, queryField: queryField))
       })
     return (controller, viewModel)
   }

@@ -38,7 +38,13 @@ cleanup() {
     chflags -R nouchg "$scratch_root" 2>/dev/null || true
     rm -rf "$scratch_root"
 }
-trap cleanup EXIT INT TERM HUP
+# A signal ends the script, which runs the EXIT trap: sh carries on after a
+# trap handler that does not exit, and would probe on with its scratch
+# folder gone (T21).
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 failures_file="$scratch_root/failures"
 : >"$failures_file"

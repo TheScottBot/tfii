@@ -13,4 +13,4 @@ No tag yet.
   Chrome and Firefox (WE8); Firefox found by its own folder on macOS (T8a).
 - The host signed as `io.github.thescottbot.tfii-browser-native-host`, and
   registered and unregistered by the macOS installer (WE10).
-
+- The native host started by its tests is stopped when a test fails (T21).

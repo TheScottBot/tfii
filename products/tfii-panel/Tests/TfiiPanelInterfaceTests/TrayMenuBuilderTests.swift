@@ -8,7 +8,7 @@ import XCTest
 /// The tray menu as AppKit shows it, from the tested presentation data, and
 /// the menu bar keyboard and screen reader route to it (section 13).
 @MainActor
-final class TrayMenuBuilderTests: XCTestCase {
+final class TrayMenuBuilderTests: UnseenWindowsTestCase {
   override func setUp() async throws {
     try await super.setUp()
     // A menu sends its actions through the shared application.
@@ -60,7 +60,7 @@ final class TrayMenuBuilderTests: XCTestCase {
   }
 
   func testTheStatusItemCarriesTheAccessibleDescriptionAsLabelAndTooltip() throws {
-    let controller = StatusItemController(target: TrayMenuTarget { _ in })
+    let controller = UnseenWindows.statusItemController(target: TrayMenuTarget { _ in })
     defer { controller.remove() }
     let shown = presentation(standingProblems: ["Accessibility is not granted"])
     controller.update(presentation: shown, style: .template, visible: true)
@@ -74,7 +74,7 @@ final class TrayMenuBuilderTests: XCTestCase {
   }
 
   func testHidingTheIconHidesOnlyTheIcon() {
-    let controller = StatusItemController(target: TrayMenuTarget { _ in })
+    let controller = UnseenWindows.statusItemController(target: TrayMenuTarget { _ in })
     defer { controller.remove() }
     controller.update(presentation: presentation(), style: .template, visible: false)
     XCTAssertFalse(controller.isVisible)

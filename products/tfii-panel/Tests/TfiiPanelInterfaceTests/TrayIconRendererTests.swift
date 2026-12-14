@@ -12,7 +12,7 @@ import XCTest
 /// compared with the renderer's own golden images, so the colours and the
 /// buffer's layout are proven to cross the boundary intact.
 @MainActor
-final class TrayIconRendererTests: XCTestCase {
+final class TrayIconRendererTests: UnseenWindowsTestCase {
   private static var goldenDirectory: URL {
     var directory = URL(fileURLWithPath: #filePath)
     for _ in 0..<5 {

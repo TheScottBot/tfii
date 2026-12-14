@@ -6,13 +6,14 @@
 #![cfg(target_os = "macos")]
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use tfii_client::{ConsumerClient, DaemonEndpoint};
 use tfii_protocol::generated::{ClientName, ListLimit, Query, SearchLimit};
 use tfii_provider_contract::fixtures::{ScratchDirectory, provided_thing, provider_hello};
 use tfii_provider_contract::provider_double::{ProviderDouble, ProviderDoubleScript};
+use tfii_provider_contract::spawned_child::{SpawnedChild, left_running_after_a_panic};
 use tfiid::BROWSER_BRIDGE_PROVIDER_ID;
 
 /// Text no file or log line may hold once the session is over. Each is
@@ -21,9 +22,10 @@ const PLANTED_TITLE: &str = "planted-title-q7x2-for-storage-check";
 const PLANTED_QUERY: &str = "planted-query-k9w4";
 
 /// The daemon as its `LaunchAgent` runs it: no arguments, its own scratch
-/// home, and its standard error kept for the log checks.
+/// home, and its standard error kept for the log checks. Held in a
+/// `SpawnedChild`, so a failing assertion stops it too.
 struct RunningDaemon {
-    daemon: Child,
+    daemon: SpawnedChild,
     endpoint: DaemonEndpoint,
 }
 
@@ -31,14 +33,14 @@ impl RunningDaemon {
     fn start(home: &Path) -> Self {
         let temporary_folder = home.join("tmp");
         std::fs::create_dir_all(&temporary_folder).expect("a temporary folder");
-        let daemon = Command::new(env!("CARGO_BIN_EXE_tfiid"))
-            .env("HOME", home)
-            .env("TMPDIR", &temporary_folder)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("the daemon starts");
+        let daemon = SpawnedChild::spawn(
+            Command::new(env!("CARGO_BIN_EXE_tfiid"))
+                .env("HOME", home)
+                .env("TMPDIR", &temporary_folder)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped()),
+        );
         let endpoint = DaemonEndpoint::for_home_directory(home).expect("a short socket path");
         let deadline = Instant::now() + Duration::from_secs(10);
         while !endpoint.socket_path().exists() {
@@ -121,6 +123,20 @@ fn paths_holding(folder: &Path, texts: &[&str]) -> Vec<PathBuf> {
             })
         })
         .collect()
+}
+
+/// A failing assertion while the daemon runs must not leave it running:
+/// daemons started here and stopped only on success were found hours later
+/// with launchd as their parent (T21).
+#[test]
+fn a_daemon_running_when_its_test_panics_is_stopped() {
+    let scratch = ScratchDirectory::new();
+    let left_running = left_running_after_a_panic(|identifier| {
+        let daemon = RunningDaemon::start(scratch.path());
+        *identifier = Some(daemon.identifier());
+        panic!("an assertion fails while the daemon runs");
+    });
+    assert!(!left_running, "the daemon outlived the panic");
 }
 
 #[test]

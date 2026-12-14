@@ -13,6 +13,7 @@ use common::{BROWSER_LIKE, OWNED_MULTIPLE, OWNED_SINGLE, start_daemon, start_dae
 use tfii_client::CallError;
 use tfii_protocol::generated::{Cursor, HelloParams, ListLimit};
 use tfii_provider_contract::raw_peer::{RawPeer, RawRead};
+use tfii_provider_contract::spawned_child::SpawnedChild;
 use tfiid_ipc::configuration::DaemonBounds;
 use tfiid_ipc::events::RefusalCategory;
 use tfiid_registry::{
@@ -327,20 +328,20 @@ async fn first_epoch_reporting_child_for_the_randomness_probe() {
 }
 
 fn first_epoch_of_a_new_process() -> i64 {
-    let output = Command::new(std::env::current_exe().expect("the test binary"))
-        .args([
-            "--exact",
-            "first_epoch_reporting_child_for_the_randomness_probe",
-            "--nocapture",
-        ])
-        .env(REPORT_FIRST_EPOCH, "1")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("the child starts")
-        .stdout
-        .take()
-        .expect("piped");
+    // Held until its epoch is read, then stopped and reaped, also when no
+    // epoch arrives.
+    let mut child = SpawnedChild::spawn(
+        Command::new(std::env::current_exe().expect("the test binary"))
+            .args([
+                "--exact",
+                "first_epoch_reporting_child_for_the_randomness_probe",
+                "--nocapture",
+            ])
+            .env(REPORT_FIRST_EPOCH, "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    );
+    let output = child.stdout.take().expect("piped");
     BufReader::new(output)
         .lines()
         .map_while(Result::ok)

@@ -24,6 +24,7 @@ use tfii_protocol::generated::{
 };
 use tfii_provider_contract::fixtures::{ScratchDirectory, provided_thing, provider_id};
 use tfii_provider_contract::raw_peer::RawRead;
+use tfii_provider_contract::spawned_child::SpawnedChild;
 use tfiid_ipc::clock::ManualClock;
 use tfiid_ipc::configuration::{
     DaemonBounds, DaemonConfiguration, OwnedProviderTable, RecencyMode,
@@ -108,18 +109,19 @@ fn lock_holding_child_process_for_the_killed_daemon_probe() {
 fn a_daemon_killed_while_holding_the_lock_never_blocks_the_next_start() {
     let scratch = ScratchDirectory::new();
     let endpoint = DaemonEndpoint::for_home_directory(scratch.path()).expect("short");
-    let mut child = Command::new(std::env::current_exe().expect("the test binary"))
-        .args([
-            "--exact",
-            "lock_holding_child_process_for_the_killed_daemon_probe",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(LOCK_HOLDER_HOME, scratch.path())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("the child starts");
+    // Held so a failing assertion below stops the child too.
+    let mut child = SpawnedChild::spawn(
+        Command::new(std::env::current_exe().expect("the test binary"))
+            .args([
+                "--exact",
+                "lock_holding_child_process_for_the_killed_daemon_probe",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(LOCK_HOLDER_HOME, scratch.path())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    );
     let child_output = child.stdout.take().expect("piped");
     let holds_lock = BufReader::new(child_output)
         .lines()

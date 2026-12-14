@@ -15,4 +15,5 @@ No tag yet.
   as `io.github.thescottbot.tfii-panel`, and installed in an Applications
   folder (WE10).
 - The interrobang app icon, `AppIcon.icns` in `Contents/Resources` (T10b).
-
+- The interface tests show their panels and status item fully transparent,
+  and fail a test that leaves a window anyone could see (T21).

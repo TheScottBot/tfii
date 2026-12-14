@@ -6,7 +6,7 @@ import XCTest
 /// exactly the summon link's scheme, the panel's identifier (WD12), an agent
 /// app with no Dock icon, and the app icon the release assembles into
 /// Contents/Resources.
-final class InfoPropertyListTests: XCTestCase {
+final class InfoPropertyListTests: UnseenWindowsTestCase {
   private func propertyList() throws -> [String: Any] {
     var directory = URL(fileURLWithPath: #filePath)
     directory.deleteLastPathComponent()

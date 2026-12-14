@@ -24,7 +24,7 @@ cargo test --locked
 | Suite | What it covers |
 |---|---|
 | `tests/contract_suite.rs` | the host passes the provider contract suite |
-| `tests/caller_refusal.rs` | the host refuses to start for any other extension id |
+| `tests/caller_refusal.rs` | the host refuses to start for any other extension id; each host it starts is held in a `SpawnedChild`, so a failing assertion stops it too (T21) |
 | `tests/relay_behaviour.rs` | the relay and its bounds |
 | `tests/extension_output.rs` | every message the extension posts decodes with the Rust codec |
 | unit tests in `src/registration.rs` | each manifest's place, and register and unregister, in a scratch home |

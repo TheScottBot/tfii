@@ -16,4 +16,8 @@ cargo test --locked
 | `tests/watch_with_a_filter.rs` and `tests/watch_with_a_filter_resubscribing.rs` | filtered watch |
 | `tests/the_tfii_executable.rs`, `tests/independent_daemon_conversations.rs`, `tests/independent_doubles.rs` | the real executable against a scripted daemon |
 
+A test that keeps the executable running, such as `watch` stopped by a
+signal, holds it in a `SpawnedChild` (shared/TESTING.md), so a failing
+assertion stops it too; the rest run it to completion (T21).
+
 There is no author gate of its own; it is exercised at WE9's.

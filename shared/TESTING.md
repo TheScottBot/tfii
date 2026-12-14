@@ -7,11 +7,15 @@ the rest of the workspace, or one crate at a time:
 |---|---|---|
 | `tfii-protocol` | `cargo test --locked -p tfii-protocol` | the codec against every example and every refusal, round trip strictness, bounds |
 | `tfii-client` | `cargo test --locked -p tfii-client` | the clients against a scripted daemon, write timeouts, independent probes |
-| `tfii-provider-contract` | `cargo test --locked -p tfii-provider-contract` | the provider double passes the suite, and the suite catches each planted breach |
+| `tfii-provider-contract` | `cargo test --locked -p tfii-provider-contract` | the provider double passes the suite, the suite catches each planted breach, and `SpawnedChild` stops and reaps a child when its test panics |
 | `tfii-rust-codegen`, `tfii-swift-codegen` | `cargo test --locked -p tfii-rust-codegen -p tfii-swift-codegen` | the schema rules, each breach planted, and generation |
 | `tfii-repository-checks` | `cargo test --locked -p tfii-repository-checks` | each check against planted violations, and commit messages |
 | `tfii-tray-icon` | `cargo test --locked -p tfii-tray-icon` | golden images per size and theme, legibility and the muted rule; the app icon's iconset names and PNG files decoding to the renderer's exact pixels |
 | `tfii-drawn-panel`, `tfii-drawn-panel-ffi` | `cargo test --locked -p tfii-drawn-panel -p tfii-drawn-panel-ffi` | golden frames for every theme and state at 100% and 200%, time and memory bounds, and the C ABI |
+
+`tfii_provider_contract::spawned_child::SpawnedChild` is the one guard every
+Rust test that starts a process holds it in (T21); the repository's
+TESTING.md gives the rule.
 
 The repository checks themselves run as the stage `repository`. The nightly
 workflow runs Miri over `tfii-protocol` and fuzzes `decode_line`,

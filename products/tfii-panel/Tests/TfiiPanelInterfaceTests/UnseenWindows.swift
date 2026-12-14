@@ -1,0 +1,91 @@
+import AppKit
+import TfiiPanelInterface
+import XCTest
+
+/// The interface tests show real panels and a real status item, which must
+/// never reach the screen of whoever runs the tests (T21): they once left a
+/// block of search panels down the author's screen on every push.
+///
+/// A panel here is fully transparent, so the window server composites
+/// nothing for it, and lets every click through, so it can take no click
+/// meant for a window beneath it. Everything else is as shown for real: it
+/// is ordered in on the screen with the pointer, takes its frame, its scale
+/// and its first responder, and reports itself visible. A window moved off
+/// every screen would also be unseen, but its scale would then come from no
+/// screen, which the drawn panel's tests compare with the pointer's screen.
+@MainActor
+enum UnseenWindows {
+  /// The real surface for a panel no one sees.
+  static func surface(panel: PanelWindow, firstResponder: NSResponder) -> PanelWindowSurface {
+    makeUnseen(panel)
+    return PanelWindowSurface(panel: panel, firstResponder: firstResponder)
+  }
+
+  /// The real surface for a native panel no one sees.
+  static func surface(panel: PanelWindow, queryField: NSTextField) -> PanelWindowSurface {
+    makeUnseen(panel)
+    return PanelWindowSurface(panel: panel, queryField: queryField)
+  }
+
+  /// A status item whose window in the menu bar is fully transparent. The
+  /// menu bar still makes room for it while the test runs, which is the one
+  /// trace a test leaves: the item is removed when the test ends.
+  static func statusItemController(target: TrayMenuTarget) -> StatusItemController {
+    let controller = StatusItemController(target: target)
+    if let window = controller.button?.window {
+      makeUnseen(window)
+    }
+    return controller
+  }
+
+  private static func makeUnseen(_ window: NSWindow) {
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+  }
+
+  /// What decides whether a person could see a window.
+  struct WindowFacts: Equatable {
+    let isVisible: Bool
+    let alphaValue: CGFloat
+    let frame: NSRect
+  }
+
+  /// The windows a person could see: ordered in, not fully transparent,
+  /// and over some screen. Pure, so it is tested on described windows.
+  nonisolated static func seen(_ windows: [WindowFacts], screenFrames: [NSRect]) -> [WindowFacts] {
+    windows.filter { window in
+      window.isVisible && window.alphaValue > 0
+        && screenFrames.contains { screenFrame in screenFrame.intersects(window.frame) }
+    }
+  }
+
+  /// This process's windows a person could see now.
+  static func seenNow() -> [NSWindow] {
+    let screenFrames = NSScreen.screens.map(\.frame)
+    return (NSApp?.windows ?? []).filter { window in
+      !seen(
+        [
+          WindowFacts(
+            isVisible: window.isVisible, alphaValue: window.alphaValue, frame: window.frame)
+        ],
+        screenFrames: screenFrames
+      ).isEmpty
+    }
+  }
+}
+
+/// Every interface test case: each test ends with no window of this
+/// process that a person could see, or fails naming it, and with no panel
+/// left ordered in for the next test.
+@MainActor
+class UnseenWindowsTestCase: XCTestCase {
+  override func tearDown() async throws {
+    for window in UnseenWindows.seenNow() {
+      XCTFail("a window could be seen on the screen: \(type(of: window)) at \(window.frame)")
+    }
+    for window in NSApp?.windows ?? [] where window is PanelWindow && window.isVisible {
+      window.orderOut(nil)
+    }
+    try await super.tearDown()
+  }
+}

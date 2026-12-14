@@ -17,6 +17,7 @@ recorded. Each product's TESTING.md names its own suites.
 | `duplicate-code` | `jscpd` within each language | pre-commit; CI `duplicate-code` |
 | `swift-format` | `swift format lint`, strict, on the panel | pre-commit where Swift is installed; CI `macos-panel` |
 | `clippy` | clippy over the workspace | pre-push; CI `rust` |
+| `leftover-check` | the leftover process check below, against planted leftovers, through the real stages with a stand in for cargo; skipped where the check is | pre-push; CI `rust` on macOS |
 | `rust-tests` | every Rust test in the workspace | pre-push; CI `rust` |
 | `typescript` | the browser extension: `tsc`, `eslint`, its tests, its build | pre-push; CI `typescript` |
 | `swift-build`, `swift-tests` | the panel and its tests | pre-push on macOS; CI `macos-panel` |
@@ -29,6 +30,45 @@ recorded. Each product's TESTING.md names its own suites.
 The nightly workflow, `.github/workflows/nightly.yml`, runs Miri and the fuzz
 targets apart, since they take about fourteen minutes.
 
+## Tests leave nothing behind
+
+A test run leaves no process running and shows nothing on the screen of
+whoever runs it (T21).
+
+- A Rust test that starts a process holds it in
+  `tfii_provider_contract::spawned_child::SpawnedChild`, which kills and
+  reaps it when dropped, so a failing assertion or a panic stops it too. A
+  child run to completion with `Command::output` or `Command::status` needs
+  none: the call returns once the child has ended and been reaped.
+- A shell test records every process it starts and stops it in its EXIT
+  trap; a signal ends the script through `exit`, so the trap runs once and
+  the script goes no further.
+- The panel's interface tests show real panels fully transparent and
+  passing clicks through, and every interface test case fails a test that
+  leaves a window anyone could see (products/tfii-panel/TESTING.md).
+- `rust-tests`, `swift-tests` and `macos-packaging` run their tests in
+  process groups of their own, under a time limit (`cargo test` and
+  `swift test` 30 minutes, which `TFII_TEST_TIME_LIMIT_SECONDS` changes). A
+  process a test starts stays in its group even once its parent has gone.
+  After each stage, passed or failed, `checks.sh` names and stops every
+  process still in one of that run's groups whose executable lies under the
+  stage's folders (`CARGO_TARGET_DIR`, or `target`, and the panel's
+  `.build`), killing one that ignores TERM, and fails the stage. A process
+  of another run sharing the folders, as runs sharing a warm target folder
+  do, is in another group and left alone, as is one started there by hand;
+  a folder matches only as a whole name, so `target` does not hold
+  `target-dev`. On the way out, after a failure or a signal, the group
+  still running is stopped whole, so a Ctrl-C also ends a packaging suite.
+  Executables are read with `lsof` on macOS and `/proc` on Linux; on
+  Windows the stages run as before and the check is skipped. The stage
+  `leftover-check` (`.githooks/tests/test-leftover-check.sh`, on macOS in
+  continuous integration's `rust` job) shows the check catching leftovers
+  from passing and failing stages, under a path with spaces and one that
+  ignores TERM, leaving alone another run's test from the same folder, a
+  process in a neighbouring folder and one started beforehand, and a
+  signal ending the checks with its own status, a running packaging suite
+  stopped.
+
 ## Testing deviations
 
 - Nothing in any suite installs into the real `/Applications` or
@@ -39,7 +79,9 @@ targets apart, since they take about fourteen minutes.
   author's (below).
 - The panel's interface tests cannot make a window key, since a test runner
   has no active app; the decision is tested with a window double
-  (products/tfii-panel/README.md).
+  (products/tfii-panel/README.md). Their panels are shown fully transparent,
+  and a status item a test shows still takes room in the menu bar for the
+  moment the test runs.
 - Windows suites wait on the Windows machine and its experiments
   (WE11 to WE13).
 
@@ -59,9 +101,10 @@ named:
   double tap summons the panel without opening a terminal, and the success
   criteria of section 19 hold. Also by eye (T10b, deviation DM2 in
   `packaging/macos`): System Settings, General, Login Items and Extensions,
-  under Allow in the Background, shows `tfiid` and
-  `tfii-provider-macos-windows` with the interrobang icon, and so does
-  Privacy and Security, Accessibility for the provider and the panel; and
+  under Allow in the Background, lists `tfiid` and
+  `tfii-provider-macos-windows` (with the generic icon; checked 14 December
+  2026), and Privacy and Security, Accessibility shows the provider and the
+  panel, listed as "tfii", with the interrobang icon; and
   after upgrading an install that ran the provider bare, its Accessibility
   grant is made once more for `tfii-provider-macos-windows.app` and the old
   entry removed, as `docs/TROUBLESHOOTING.md` says.

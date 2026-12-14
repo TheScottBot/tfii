@@ -42,8 +42,12 @@ panel_identifier=$(plutil -extract CFBundleIdentifier raw -o - \
 scratch_root=$(mktemp -d "${TMPDIR:-/tmp}/tfii-packaging-tests.XXXXXX")
 scratch_root=$(cd "$scratch_root" && pwd -P)
 # A test may lock a folder against change; the lock is lifted before the
-# scratch folder is removed.
-trap 'chflags -R nouchg "$scratch_root" 2>/dev/null; rm -rf "$scratch_root"' EXIT INT TERM HUP
+# scratch folder is removed. A signal ends the script, which runs the EXIT
+# trap: sh carries on after a trap handler that does not exit (T21).
+trap 'chflags -R nouchg "$scratch_root" 2>/dev/null; rm -rf "$scratch_root"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 current_test=
 # Each test runs in a subshell, so a step that stops it early fails that

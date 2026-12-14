@@ -11,7 +11,7 @@ import TfiiProtocol
 import XCTest
 
 @MainActor
-final class IndependentFocusProbeTests: XCTestCase {
+final class IndependentFocusProbeTests: UnseenWindowsTestCase {
   /// The controller over the double, in the default theme.
   private func makeController(surface: PanelSurfaceDouble, client: any PanelDaemonClient) throws
     -> (PanelWindowController, PanelViewModel)

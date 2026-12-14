@@ -16,7 +16,7 @@ swift test
 | `TfiiProtocolTests` | the generated Swift types decode and re-encode every example message, and refuse what the schema forbids |
 | `TfiiPanelCoreTests` | trigger parsing, the double tap detector, the theme format and contrast, and the System theme's strengthening (DP3) |
 | `TfiiPanelModelTests` | the daemon client over a real Unix socket and against doubles, the view model, the summon link, the tray menu, settings and the bundled resources |
-| `TfiiPanelInterfaceTests` | accessibility of every element, the tray menu and icon against the Rust golden images, contrast at run time, focus decisions with a window double, the drawn panel's presenter, and the information property list |
+| `TfiiPanelInterfaceTests` | accessibility of every element, the tray menu and icon against the Rust golden images, contrast at run time, focus decisions with a window double, the drawn panel's presenter, and the information property list, with no window seen on the screen |
 
 `sh products/tfii-panel/scripts/check-release-link.sh`, after both library
 profiles are built, proves the release build links only the release library
@@ -24,11 +24,53 @@ profiles are built, proves the release build links only the release library
 the release app with `packaging/macos/build-release.sh`, signed ad hoc, with
 the resource bundle in `Contents/Resources`.
 
+## Nothing on the screen
+
+The interface tests never show a window anyone could see (T21); before,
+every `swift test` left a block of search panels down the screen of whoever
+ran it. `Tests/TfiiPanelInterfaceTests/UnseenWindows.swift` holds the one
+way the tests show real windows:
+
+- a real panel is given its real `PanelWindowSurface` only through
+  `UnseenWindows.surface`, which first makes the panel fully transparent, so
+  the window server composites nothing for it, and lets clicks through, so
+  it can take no click meant for a window beneath it. The panel is otherwise
+  shown for real: ordered in on the screen with the pointer, with its frame,
+  scale and first responder, and visible to every assertion. A panel moved
+  off every screen would also be unseen, but its scale would then come from
+  no screen, which the drawn panel's tests compare with the pointer's
+  screen, so transparency is used rather than placement;
+- a status item is made through `UnseenWindows.statusItemController`, whose
+  window in the menu bar is made fully transparent the same way;
+- every interface test case derives from `UnseenWindowsTestCase`, whose
+  tear down fails the test if any window of the test process is ordered
+  in, not fully transparent and over a screen, and then orders out every
+  panel left shown. `UnseenWindowsTests` shows that decision catching an
+  opaque or faint window over either of two screens, and passing a
+  transparent one, one not ordered in and one off every screen, on
+  described windows, so that no window is ever shown to prove it.
+
+Per file:
+
+| File | What it shows, and how it stays unseen |
+|---|---|
+| `DrawnPanelTests.swift` | drawn and native panels shown for real, focus taken through `KeyedWindowSurface` or `LoggingSurface` over an unseen surface; the router tests use presenter doubles and show nothing |
+| `PanelWindowTests.swift` | the native panel shown for real through `KeyedWindowSurface` over an unseen surface |
+| `ThemeContrastAtRunTimeTests.swift` | builds the native panel over an unseen surface; it never summons it |
+| `TrayMenuBuilderTests.swift`, `IndependentInterfaceTests.swift` | a real status item with a transparent window, removed at the end of each test; the menu bar still makes room for it while the test runs, the one trace left |
+| `PanelFocusTests.swift`, `IndependentFocusProbeTests.swift` | the focus decision through `PanelSurfaceDouble`: the panel window is built but never shown |
+| `TrayIconRendererTests.swift`, `InfoPropertyListTests.swift` | images and the property list only; no window |
+
+No test needs a window that can be seen: a test runner has no active app,
+so no window it shows becomes key, transparent or not. Whether the real
+panel becomes key is the deviation below.
+
 ## Testing deviations
 
 A test runner has no active app, so whether the real panel becomes key when
 summoned is tested as a decision on a window double, and confirmed at the
-author's gate.
+author's gate. A status item a test shows takes room in the menu bar for
+the moment the test runs, though its window is transparent.
 
 ## Author gates
 

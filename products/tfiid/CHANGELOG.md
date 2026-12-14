@@ -14,6 +14,8 @@ No tag yet.
   (revision 22).
 - Tests that the daemon opens no network listener and writes no Thing data
   (WE10).
-- Run from its own app bundle, `tfiid.app`, with the interrobang icon, so
-  Login Items shows it (T10b).
-
+- Run from its own app bundle, `tfiid.app`, with the interrobang icon
+  (T10b). Login Items still shows a generic icon, as it takes one only from
+  a parent app (T10c, decided against).
+- The daemon and the probes' child test binaries started by tests are
+  stopped when a test fails (T21).

@@ -13,4 +13,4 @@ No tag yet.
   (revision 22).
 - Signed as `io.github.thescottbot.tfii`, an identifier awaiting the author,
   and installed by the macOS installer (WE10).
-
+- The executable a test keeps running is stopped when the test fails (T21).

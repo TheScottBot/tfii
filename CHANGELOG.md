@@ -30,5 +30,9 @@ No tag yet. Built so far against the protocol schema in
   shows the icon beside them; the provider's Accessibility grant must be
   made again once after upgrading (T10b, deviation DM2 in
   `packaging/macos`).
+- Test runs leave nothing behind: every child a Rust test starts is stopped
+  when the test fails, the packaging tests end on a signal, the panel's
+  interface tests show nothing on the screen, and the checks stop and fail a
+  test stage that leaves a process running from its build folders (T21).
 
 No author gate is cleared yet; TESTING.md lists those outstanding.

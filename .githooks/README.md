@@ -20,9 +20,15 @@ before any check starts.
 ## The checks, listed once
 
 `checks.sh` lists every check as a named stage: `format`, `repository`,
-`duplicate-code`, `swift-format`, `typescript`, `clippy`, `rust-tests`, `swift-build`,
-`swift-tests`, `commit-messages` and `message-file`, with the groups `commit`
-and `push`. The hooks run its stages, and each continuous integration step runs
+`duplicate-code`, `swift-format`, `typescript`, `clippy`, `leftover-check`,
+`rust-tests`, `swift-build`, `swift-tests`, `commit-messages` and
+`message-file`, with the groups `commit` and `push`. `rust-tests`,
+`swift-tests` and `macos-packaging` run their tests in process groups of
+their own, and after each, passed or failed, any process left in those
+groups from the target or build folders is named and stopped, and the
+stage fails (TESTING.md, "Tests leave nothing behind"); `leftover-check`
+runs that check against planted leftovers
+(`.githooks/tests/test-leftover-check.sh`). The hooks run its stages, and each continuous integration step runs
 one stage with `sh .githooks/checks.sh`, so a check is added or changed in one
 place. Every Rust build treats warnings as errors.
 

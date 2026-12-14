@@ -97,6 +97,10 @@ jobs:
       - uses: actions/checkout@v7
       - run: sh .githooks/checks.sh format
       - run: sh .githooks/checks.sh clippy
+      # The leftover process check against planted leftovers (T21); it does
+      # not run on Windows, where the check does not.
+      - if: runner.os == 'macOS'
+        run: sh .githooks/checks.sh leftover-check
       - run: sh .githooks/checks.sh rust-tests
       # The packaging scripts install into temporary home folders with a
       # stand in for launchctl, so the runner is left as it was (WE10).

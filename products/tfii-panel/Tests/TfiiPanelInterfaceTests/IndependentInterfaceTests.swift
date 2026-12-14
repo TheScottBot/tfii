@@ -14,7 +14,7 @@ import TfiiProtocol
 import XCTest
 
 @MainActor
-final class IndependentInterfaceTests: XCTestCase {
+final class IndependentInterfaceTests: UnseenWindowsTestCase {
   private static let untouched: UInt8 = 0xAB
 
   // MARK: The C ABI, misused
@@ -128,7 +128,7 @@ final class IndependentInterfaceTests: XCTestCase {
   // MARK: The status item
 
   func testTheStatusItemShowsTheMutedStateAndSaysWhyForBothFaults() throws {
-    let controller = StatusItemController(target: TrayMenuTarget { _ in })
+    let controller = UnseenWindows.statusItemController(target: TrayMenuTarget { _ in })
     defer { controller.remove() }
     let thyme = try PanelResources.loadBuiltInTheme(.thyme).get().theme
     let faults: [(DaemonLinkState, String)] = [

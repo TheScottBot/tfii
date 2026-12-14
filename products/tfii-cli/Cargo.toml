@@ -22,6 +22,8 @@ tokio.workspace = true
 # through typify; no default features, so it never fetches a remote schema
 # (Plan record dependency record).
 jsonschema = { version = "=0.61.2", default-features = false }
+# The guard that stops a child the tests start however a test ends (T21).
+tfii-provider-contract = { path = "../../shared/rust/tfii-provider-contract" }
 
 [lints]
 workspace = true

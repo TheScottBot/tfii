@@ -17,4 +17,5 @@ No tag yet.
 - The protocol README marked as the contract document (WE10).
 - The tray icon crate writes the app icon's PNG images, with no new
   dependency, for `packaging/macos/make-app-icon.sh` (T10b).
-
+- `SpawnedChild` in the provider contract crate: a child a test starts,
+  killed and reaped when dropped, so a failing test leaves no process (T21).

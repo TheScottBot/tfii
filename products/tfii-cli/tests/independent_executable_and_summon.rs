@@ -27,6 +27,7 @@ use tfii_cli::summon_link::{CommandLinkOpener, LinkOpenFailure, LinkOpener, SUMM
 use tfii_client::endpoint::{SOCKET_DIRECTORY_UNDER_HOME, SOCKET_FILE_NAME};
 use tfii_protocol::codec::{ProtocolMessage, decode_line, encode_line};
 use tfii_protocol::generated::{PROTOCOL_VERSION, Request, SessionGrant};
+use tfii_provider_contract::spawned_child::SpawnedChild;
 
 /// A home directory of this test's own, short enough for a socket path.
 fn scratch_home(name: &str) -> PathBuf {
@@ -174,7 +175,8 @@ fn watch_stopped_by_sigint_ends_promptly_by_that_signal_with_only_whole_lines_wr
         .env("HOME", &home)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command.spawn().expect("starts");
+    // Held so a failing assertion before the signal stops it too.
+    let mut child = SpawnedChild::spawn(&mut command);
     let mut stdout = BufReader::new(child.stdout.take().expect("piped"));
     let mut first_line = String::new();
     stdout

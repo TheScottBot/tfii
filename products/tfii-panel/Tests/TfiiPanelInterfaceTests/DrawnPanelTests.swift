@@ -11,7 +11,7 @@ import XCTest
 /// fonts found through CoreText, accessibility elements for the field, the
 /// count, the list and its rows, and every buffer released on dismissal.
 @MainActor
-final class DrawnPanelTests: XCTestCase {
+final class DrawnPanelTests: UnseenWindowsTestCase {
   private var announcements: [String] = []
 
   /// A Finder window result; the application's name varies so a row's
@@ -53,7 +53,7 @@ final class DrawnPanelTests: XCTestCase {
       viewModel: viewModel, styleSheet: PanelStyleSheet(theme: loaded, preferences: .none),
       announce: { [unowned self] text in self.announcements.append(text) },
       makeSurface: { panel, firstResponder in
-        KeyedWindowSurface(PanelWindowSurface(panel: panel, firstResponder: firstResponder))
+        KeyedWindowSurface(UnseenWindows.surface(panel: panel, firstResponder: firstResponder))
       })
     viewModel.onChange = { [weak controller] _ in controller?.render() }
     return (controller, viewModel)
@@ -244,7 +244,7 @@ final class RecordingPresenter: PanelPresenter {
 /// The setting takes effect at the next summon: the style is chosen when the
 /// panel is summoned and kept until it is dismissed.
 @MainActor
-final class PanelPresenterRouterTests: XCTestCase {
+final class PanelPresenterRouterTests: UnseenWindowsTestCase {
   private var chosen = PanelStyle.drawn
 
   func testTheStyleIsChosenAtSummonAndKeptUntilDismissal() async throws {
@@ -321,7 +321,7 @@ final class LoggingSurface: PanelSurface {
 /// refused with the native panel's notice, and a frame refused for any
 /// reason brings the native panel up before the drawn one goes.
 @MainActor
-final class DrawnPanelFallbackTests: XCTestCase {
+final class DrawnPanelFallbackTests: UnseenWindowsTestCase {
   private var surfaceLog: [String] = []
   private var reported: [String] = []
   private let recorder = LogRecorder()
@@ -339,7 +339,7 @@ final class DrawnPanelFallbackTests: XCTestCase {
       viewModel: viewModel, styleSheet: styleSheet, announce: { _ in },
       makeSurface: { [unowned self] panel, queryField in
         LoggingSurface(
-          PanelWindowSurface(panel: panel, queryField: queryField), name: "native",
+          UnseenWindows.surface(panel: panel, queryField: queryField), name: "native",
           log: { entry in self.surfaceLog.append(entry) })
       }, observesViewModel: false)
     let recorder = recorder
@@ -347,7 +347,7 @@ final class DrawnPanelFallbackTests: XCTestCase {
       viewModel: viewModel, styleSheet: styleSheet, announce: { _ in },
       makeSurface: { [unowned self] panel, firstResponder in
         LoggingSurface(
-          PanelWindowSurface(panel: panel, firstResponder: firstResponder), name: "drawn",
+          UnseenWindows.surface(panel: panel, firstResponder: firstResponder), name: "drawn",
           log: { entry in self.surfaceLog.append(entry) })
       }, log: PanelLog { line in recorder.record(line) })
     let router = PanelPresenterRouter(
@@ -418,7 +418,7 @@ final class DrawnPanelFallbackTests: XCTestCase {
 /// An input method's replacement range is honoured while composing, as a
 /// reconversion of text already typed asks.
 @MainActor
-final class DrawnPanelReplacementRangeTests: XCTestCase {
+final class DrawnPanelReplacementRangeTests: UnseenWindowsTestCase {
   /// A drawn panel summoned in Thyme, with no results.
   private func summonedPanel() async throws -> (PanelViewModel, DrawnPanelController) {
     _ = NSApplication.shared
@@ -428,7 +428,7 @@ final class DrawnPanelReplacementRangeTests: XCTestCase {
       viewModel: viewModel, styleSheet: PanelStyleSheet(theme: theme, preferences: .none),
       announce: { _ in },
       makeSurface: { panel, firstResponder in
-        KeyedWindowSurface(PanelWindowSurface(panel: panel, firstResponder: firstResponder))
+        KeyedWindowSurface(UnseenWindows.surface(panel: panel, firstResponder: firstResponder))
       })
     viewModel.onChange = { [weak controller] _ in controller?.render() }
     await viewModel.summon(by: .link)

@@ -8,12 +8,13 @@
 
 use std::os::unix::net::UnixListener;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use tfii_browser_native_host::bridge_values::BridgeValues;
 use tfii_client::DaemonEndpoint;
 use tfii_provider_contract::fixtures::ScratchDirectory;
+use tfii_provider_contract::spawned_child::SpawnedChild;
 
 const HOST: &str = env!("CARGO_BIN_EXE_tfii-browser-native-host");
 
@@ -36,15 +37,16 @@ fn listen_as_the_daemon(home: &Path) -> UnixListener {
     listener
 }
 
-fn start_host(home: &Path, arguments: &[&str]) -> Child {
-    Command::new(HOST)
-        .args(arguments)
-        .env("HOME", home)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the host starts")
+/// The host, held so a failing assertion stops it too.
+fn start_host(home: &Path, arguments: &[&str]) -> SpawnedChild {
+    SpawnedChild::spawn(
+        Command::new(HOST)
+            .args(arguments)
+            .env("HOME", home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
 }
 
 fn accepted_within(listener: &UnixListener, limit: Duration) -> bool {

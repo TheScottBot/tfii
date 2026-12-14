@@ -40,7 +40,7 @@ final class PanelSurfaceDouble: PanelSurface {
 /// when it is already shown without it, and a panel that could not take
 /// focus says so.
 @MainActor
-final class PanelFocusTests: XCTestCase {
+final class PanelFocusTests: UnseenWindowsTestCase {
   private func makeController(surface: PanelSurfaceDouble) throws -> (
     PanelWindowController, PanelViewModel
   ) {

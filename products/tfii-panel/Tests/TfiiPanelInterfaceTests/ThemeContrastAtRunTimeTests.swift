@@ -9,7 +9,7 @@ import XCTest
 /// platform's colours, strengthened where they fall short (DP3), and sizes
 /// in light and in dark.
 @MainActor
-final class ThemeContrastAtRunTimeTests: XCTestCase {
+final class ThemeContrastAtRunTimeTests: UnseenWindowsTestCase {
   private let appearances: [NSAppearance.Name] = [.aqua, .darkAqua]
 
   func testThymeFromTheBundleMeetsAAForEveryPairAndTextSize() throws {
@@ -100,7 +100,7 @@ final class ThemeContrastAtRunTimeTests: XCTestCase {
       viewModel: viewModel, styleSheet: PanelStyleSheet(theme: system, preferences: .none),
       announce: { _ in },
       makeSurface: { panel, queryField in
-        KeyedWindowSurface(PanelWindowSurface(panel: panel, queryField: queryField))
+        KeyedWindowSurface(UnseenWindows.surface(panel: panel, queryField: queryField))
       })
     for appearanceName in [NSAppearance.Name.aqua, .darkAqua, .aqua] {
       let appearance = try XCTUnwrap(NSAppearance(named: appearanceName))

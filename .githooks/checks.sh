@@ -25,6 +25,9 @@
 #                     then assembled and signed ad hoc,
 #                     installed into and uninstalled from temporary home
 #                     folders with launchctl replaced by a stand in
+#   leftover-check    the leftover process check below, against planted
+#                     leftovers, through the real stages with a stand in for
+#                     cargo; skipped where the check is
 #   macos-release     the whole macOS release built and signed ad hoc, as
 #                     packaging/macos/build-release.sh builds it; in
 #                     continuous integration, not in push, as it builds
@@ -45,7 +48,8 @@
 #   message-file      one message file, as the commit-msg hook is given it
 #   commit            format, repository, duplicate-code, and swift-format
 #                     where swift is installed
-#   push              commit, then clippy, rust-tests, typescript, on
+#   push              commit, then clippy, leftover-check, rust-tests,
+#                     typescript, on
 #                     macOS with swift, swift-build, swift-tests and
 #                     swift-release, on macOS, macos-packaging, and on
 #                     Windows with PowerShell 7,
@@ -58,6 +62,17 @@
 # values are taken and the variables cleared at once: only the stages that
 # read git are pointed at that repository and index, with this directory as
 # the work tree, and no other stage, and no test, inherits them.
+#
+# The stages that run tests, rust-tests, swift-tests and macos-packaging,
+# must leave no process behind (T21). Each runs its tests in process groups
+# of their own, under a time limit; a process a test starts stays in its
+# group even once its parent has gone. After each stage, passed or failed,
+# every process still in one of this run's groups whose executable lies
+# under the stage's folders (CARGO_TARGET_DIR, or target, and the panel's
+# .build) is named, stopped, and fails the stage. A process another run
+# started, from the same folders or not, is in another group and left
+# alone. On the way out, a signal included, the group still running is
+# stopped whole.
 
 set -eu
 
@@ -100,6 +115,10 @@ run_with_time_limit() {
     "$@" </dev/null &
     limited_job=$!
     set +m
+    # Its group, which is the job's own number, is kept for the leftover
+    # check, and stopped on the way out if the job still runs then.
+    stage_process_groups="$stage_process_groups $limited_job"
+    running_process_group=$limited_job
     (
         waited_seconds=0
         while kill -0 "$limited_job" 2>/dev/null; do
@@ -117,6 +136,7 @@ run_with_time_limit() {
     watchdog_job=$!
     limited_status=0
     wait "$limited_job" || limited_status=$?
+    running_process_group=
     kill "$watchdog_job" 2>/dev/null || true
     wait "$watchdog_job" 2>/dev/null || true
     return "$limited_status"
@@ -130,6 +150,163 @@ with_git_pointers() {
         "$@"
     fi
 }
+
+# The folders the test stages build into and run from, one per line,
+# resolved through links as lsof and /proc report executables. A folder not
+# made yet holds nothing to run.
+watched_folders() {
+    for watched_folder in "${CARGO_TARGET_DIR:-target}" "$panel_directory/.build"; do
+        if [ -d "$watched_folder" ]; then
+            (cd "$watched_folder" && pwd -P)
+        fi
+    done
+}
+
+# The executable of each listed process, as PID PATH lines.
+executables_of() {
+    if [ -z "$*" ]; then
+        return 0
+    fi
+    case $(uname -s) in
+        Darwin)
+            # The first text file lsof lists for a process is its executable.
+            lsof -nP -w -a -p "$(printf '%s\n' "$@" | paste -s -d , -)" -d txt -Fpn 2>/dev/null |
+                awk '/^p/ { pid = substr($0, 2); first = 1; next }
+                    /^n/ { if (first) { print pid, substr($0, 2); first = 0 } }' || true
+            ;;
+        Linux)
+            for listed_number in "$@"; do
+                if executable_path=$(readlink "/proc/$listed_number/exe" 2>/dev/null); then
+                    printf '%s %s\n' "$listed_number" "$executable_path"
+                fi
+            done
+            ;;
+    esac
+}
+
+# Every process still in one of this run's process groups whose executable
+# lies under a watched folder, as PID PATH lines. A folder matches only as a
+# whole name: target does not hold target-dev.
+processes_left_in_stage_groups() {
+    if [ -z "$stage_process_groups" ]; then
+        return 0
+    fi
+    folders_to_watch=$(watched_folders)
+    if [ -z "$folders_to_watch" ]; then
+        return 0
+    fi
+    # shellcheck disable=SC2086 # the numbers are split on purpose
+    executables_of $(ps -axo pid=,pgid= | GROUPS_OF_RUN="$stage_process_groups" awk '
+        BEGIN { count = split(ENVIRON["GROUPS_OF_RUN"], groups, " ")
+                for (group_index = 1; group_index <= count; group_index++) wanted[groups[group_index]] = 1 }
+        ($2 in wanted) { print $1 }') |
+        WATCHED="$folders_to_watch" awk '
+        BEGIN { count = split(ENVIRON["WATCHED"], folders, "\n") }
+        {
+            path = substr($0, index($0, " ") + 1)
+            for (folder_index = 1; folder_index <= count; folder_index++) {
+                if (index(path, folders[folder_index] "/") == 1) { print; next }
+            }
+        }'
+}
+
+# Where the leftover check runs: lsof on macOS and /proc on Linux. Elsewhere,
+# Windows' shells among them, the test stages run as they always did.
+leftovers_are_checked() {
+    case $(uname -s) in
+        Darwin) command -v lsof >/dev/null 2>&1 ;;
+        Linux) [ -d /proc/self ] ;;
+        *) return 1 ;;
+    esac
+}
+
+# The stage whose leftovers are checked when it ends, empty outside one, the
+# process groups its tests ran in, and the group running now, if any.
+watched_stage=
+stage_process_groups=
+running_process_group=
+
+# Runs one test command of a watched stage in a process group of its own,
+# with a limit in seconds that TFII_TEST_TIME_LIMIT_SECONDS may change, so a
+# hung test fails the stage rather than holding it for ever.
+run_tests() {
+    if leftovers_are_checked; then
+        run_with_time_limit "${TFII_TEST_TIME_LIMIT_SECONDS:-1800}" "$@"
+    else
+        "$@"
+    fi
+}
+
+begin_watching_stage() {
+    watched_stage=$1
+    stage_process_groups=
+    if ! leftovers_are_checked; then
+        say "leftover processes are not checked on $(uname -s)"
+    fi
+}
+
+# Names and stops every process the watched stage left running. Returns 1
+# when there were any.
+stop_processes_left_by_stage() {
+    stopped_stage=$watched_stage
+    watched_stage=
+    if ! leftovers_are_checked; then
+        return 0
+    fi
+    left_processes=$(processes_left_in_stage_groups)
+    stage_process_groups=
+    if [ -z "$left_processes" ]; then
+        return 0
+    fi
+    printf 'checks: %s left these processes running; they are stopped:\n' "$stopped_stage" >&2
+    printf '%s\n' "$left_processes" | while read -r left_number left_path; do
+        printf '  %s %s\n' "$left_number" "$left_path" >&2
+        kill -TERM "$left_number" 2>/dev/null || true
+    done
+    left_numbers=$(printf '%s\n' "$left_processes" | cut -d ' ' -f 1)
+    stop_wait_tenths=0
+    while [ "$stop_wait_tenths" -lt 20 ]; do
+        still_running=no
+        for left_number in $left_numbers; do
+            if kill -0 "$left_number" 2>/dev/null; then
+                still_running=yes
+            fi
+        done
+        if [ "$still_running" = no ]; then
+            break
+        fi
+        sleep 0.1
+        stop_wait_tenths=$((stop_wait_tenths + 1))
+    done
+    # One that ignored TERM is killed.
+    for left_number in $left_numbers; do
+        kill -KILL "$left_number" 2>/dev/null || true
+    done
+    return 1
+}
+
+# On the way out, after a failed stage or a signal: the leftovers of the
+# watched stage are named and stopped, then the group still running, such as
+# a packaging suite in its own group, which a Ctrl-C does not reach, is
+# stopped whole. The exit status stays what it was.
+clean_up_on_exit() {
+    exit_status=$?
+    if [ -n "$watched_stage" ]; then
+        stop_processes_left_by_stage || true
+    fi
+    if [ -n "$running_process_group" ]; then
+        kill -TERM -- "-$running_process_group" 2>/dev/null || true
+        sleep 1
+        kill -KILL -- "-$running_process_group" 2>/dev/null || true
+    fi
+    exit "$exit_status"
+}
+trap clean_up_on_exit EXIT
+# sh carries on after a trap handler that does not exit, so each signal
+# exits, with its own status, through the EXIT trap.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 swift_is_installed() {
     command -v swift >/dev/null 2>&1
@@ -146,6 +323,9 @@ build_repository_checks() {
 check_stage() {
     stage_name=$1
     shift
+    case $stage_name in
+        rust-tests | swift-tests | macos-packaging) begin_watching_stage "$stage_name" ;;
+    esac
     case $stage_name in
         format)
             require cargo "install Rust through rustup"
@@ -196,7 +376,15 @@ check_stage() {
         rust-tests)
             require cargo "install Rust through rustup"
             say "rust-tests: the workspace"
-            cargo test --locked --workspace
+            run_tests cargo test --locked --workspace
+            ;;
+        leftover-check)
+            if leftovers_are_checked; then
+                say "leftover-check: planted leftovers are caught and stopped"
+                sh .githooks/tests/test-leftover-check.sh
+            else
+                say "leftover-check: leftover processes are not checked on $(uname -s), so not tested"
+            fi
             ;;
         swift-build)
             require swift "install Xcode or a Swift toolchain"
@@ -212,7 +400,7 @@ check_stage() {
             # The panel links the tray icon renderer's Rust static library, which
             # SwiftPM cannot build itself.
             sh "$panel_directory/scripts/build-rust-library.sh"
-            (cd "$panel_directory" && swift test)
+            run_tests sh -c 'cd "$1" && swift test' sh "$panel_directory"
             ;;
         swift-release)
             require swift "install Xcode or a Swift toolchain"
@@ -329,6 +517,7 @@ check_stage() {
         push)
             check_stage commit
             check_stage clippy
+            check_stage leftover-check
             check_stage rust-tests
             check_stage typescript
             if [ "$(uname -s)" = Darwin ] && swift_is_installed; then
@@ -354,6 +543,11 @@ check_stage() {
             exit 2
             ;;
     esac
+    if [ -n "$watched_stage" ] && [ "$watched_stage" = "$stage_name" ]; then
+        if ! stop_processes_left_by_stage; then
+            fail "$stage_name left processes running, named above"
+        fi
+    fi
 }
 
 if [ $# -eq 0 ]; then

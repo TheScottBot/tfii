@@ -193,6 +193,23 @@ stop_panel_running_from() {
     fi
 }
 
+# Whether a list of lines holds the given line exactly. No pipe is used: a
+# reader such as grep -q that stops at its first match closes the pipe, and
+# where SIGPIPE is ignored, as git ignores it for its hooks, a shell writer
+# then fails on every write and keeps its unwritten output buffered, which
+# bash flushes into the next command substitution, so a loop's variable
+# grows without end.
+list_holds_line() {
+    case "
+$2
+" in
+        *"
+$1
+"*) return 0 ;;
+    esac
+    return 1
+}
+
 receipt_holds_line() {
     [ -f "$receipt_file" ] && grep -F -x -q "$1" "$receipt_file"
 }
@@ -256,15 +273,22 @@ passes_through_a_link_below_home() {
 # the user's Applications folder and places the panel through it, and the
 # panel's own place being a link is left alone by both scripts.
 receipt_panel_is_allowed() {
-    receipt_path_is_plain "$1" && panel_places | grep -F -x -q "$1"
+    receipt_path_is_plain "$1" && list_holds_line "$1" "$(panel_places)"
 }
 
+# Each walk up is bounded: it stops at HOME, at the root, when dirname
+# gives back what it was given, or after 64 steps, whichever comes first.
 installer_folders_and_parents() {
     for installer_folder in "$tfii_support_folder" "$executables_folder" "$logs_folder" \
         "$launch_agents_folder" "$HOME/Applications"; do
-        while [ "$installer_folder" != "$HOME" ] && [ "$installer_folder" != / ]; do
+        walk_steps=0
+        while [ "$installer_folder" != "$HOME" ] && [ "$installer_folder" != / ] &&
+            [ "$walk_steps" -lt 64 ]; do
             printf '%s\n' "$installer_folder"
-            installer_folder=$(dirname "$installer_folder")
+            parent_folder=$(dirname "$installer_folder")
+            [ "$parent_folder" != "$installer_folder" ] || break
+            installer_folder=$parent_folder
+            walk_steps=$((walk_steps + 1))
         done
     done
 }
@@ -273,12 +297,12 @@ receipt_folder_is_allowed() {
     allowed_candidate=$1
     receipt_path_is_plain "$allowed_candidate" || return 1
     passes_through_a_link_below_home "$allowed_candidate" && return 1
-    installer_folders_and_parents | grep -F -x -q "$allowed_candidate" && return 0
+    list_holds_line "$allowed_candidate" "$(installer_folders_and_parents)" && return 0
     case $allowed_candidate in
         # A case pattern's star also matches a slash, so this is any depth.
         "$support_folder"/*/NativeMessagingHosts) return 0 ;;
         "$support_folder"/*)
-            receipt_entries folder | grep -F -x -q "$allowed_candidate/NativeMessagingHosts" && return 0
+            list_holds_line "$allowed_candidate/NativeMessagingHosts" "$(receipt_entries folder)" && return 0
             ;;
     esac
     return 1

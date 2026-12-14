@@ -21,7 +21,13 @@ Rust library, and calls `assemble-release.sh`, which writes
   `products/tfii-panel/AppBundle/Info.plist`, the executable in
   `Contents/MacOS`, and SwiftPM's `TfiiPanel_TfiiPanelModel.bundle` whole in
   `Contents/Resources`, where `Bundle.module` looks for it in an app; without
-  it the panel stops at launch.
+  it the panel stops at launch;
+- `.tfii-assembly`, a marker with fixed text. The output folder is replaced
+  whole on each assembly, so `assemble-release.sh` replaces only a folder
+  that is new, empty, or holds this marker and nothing but `bin` (only the
+  four executables) and `tfii.app`; any other folder named by `--output` is
+  refused and left alone. A release folder assembled before the marker
+  existed is refused once: remove it by hand.
 
 Each is signed with `codesign --force --sign IDENTITY --identifier IDENTIFIER`:
 
@@ -140,7 +146,13 @@ leaves; the user's own files kept; uninstalling twice; a failed
 `unregister` reported while everything else is still removed, and a second
 run finishing; refusing to remove
 another app; that no script names a tool that changes a privacy setting; and
-that the real launchctl was never run. The same stage runs
+that the real launchctl was never run; a home folder and the scripts
+reached through a linked folder, as macOS's own temporary folders under
+`/var` are; and refusing to assemble into a folder that is not an earlier
+assembly: a user's folder, an unmarked one shaped like an assembly, or a
+marked one holding a file of another's. The suite ignores SIGPIPE, as git does for the hook that runs it,
+and the stage stops each suite after 600 seconds
+(`TFII_PACKAGING_TIME_LIMIT_SECONDS`), so a hang fails fast. The same stage runs
 `tests/probe-packaging-t10.sh`, the edge cases found in testing: home folder
 names holding spaces, quotes, parentheses and brackets; another app where the
 panel goes refused before anything changes; tampered receipts; linked

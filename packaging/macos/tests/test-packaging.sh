@@ -15,6 +15,11 @@
 
 set -eu
 
+# git runs its hooks with SIGPIPE ignored, and the pre-push hook runs this
+# suite, so it is ignored here too: a writer whose reader has gone then sees
+# a write error instead of ending, which once made a loop never finish.
+trap '' PIPE
+
 tests_folder=$(cd "$(dirname "$0")" && pwd)
 packaging_folder=$(cd "$tests_folder/.." && pwd)
 repository_root=$(cd "$packaging_folder/../.." && pwd)
@@ -151,12 +156,19 @@ prepare_release() {
     printf 'resource\n' >"$stand_in_panel/$panel_resource_bundle/Contents/Resources/marker.txt"
     cp /usr/bin/true "$stand_in_panel/$panel_executable"
     release_folder="$scratch_root/release"
+    assemble_into "$release_folder" >/dev/null ||
+        fail "the release for the tests could not be assembled"
+    # Assembling again over an earlier assembly replaces it.
+    assemble_into "$release_folder" >/dev/null ||
+        fail "the release could not be assembled over the earlier one"
+}
+
+assemble_into() {
     sh "$packaging_folder/assemble-release.sh" --identity - \
         --executables "$executables_source" \
         --panel-executable "$stand_in_panel/$panel_executable" \
         --panel-resources "$stand_in_panel/$panel_resource_bundle" \
-        --output "$release_folder" >/dev/null ||
-        fail "the release for the tests could not be assembled"
+        --output "$1"
 }
 
 # Tests
@@ -214,6 +226,37 @@ test_assembly_fails_on_a_missing_executable_and_writes_nothing() {
         record_failure "assembly succeeded without the provider"
     fi
     check "nothing written" test ! -e "$scratch_root/planted-output"
+}
+
+test_assembly_refuses_an_output_folder_that_is_not_an_earlier_assembly() {
+    users_folder="$scratch_root/users-folder-$current_test"
+    mkdir -p "$users_folder"
+    printf 'mine\n' >"$users_folder/precious.txt"
+    if assemble_into "$users_folder" >/dev/null 2>&1; then
+        record_failure "assembly succeeded into a folder of the user's"
+    fi
+    check "the user's file is kept" test -f "$users_folder/precious.txt"
+}
+
+test_assembly_refuses_a_folder_like_an_assembly_without_its_marker() {
+    users_folder="$scratch_root/users-folder-$current_test"
+    mkdir -p "$users_folder/bin" "$users_folder/$panel_bundle_name"
+    cp "$executables_source/$daemon_executable" "$users_folder/bin/$daemon_executable"
+    if assemble_into "$users_folder" >/dev/null 2>&1; then
+        record_failure "assembly succeeded into an unmarked folder"
+    fi
+    check "the unmarked folder's bin is kept" test -f "$users_folder/bin/$daemon_executable"
+}
+
+test_assembly_refuses_a_marked_assembly_holding_a_foreign_file() {
+    marked_folder="$scratch_root/marked-$current_test"
+    assemble_into "$marked_folder" >/dev/null || record_failure "the first assembly failed"
+    check "the assembly is marked" test -f "$marked_folder/.tfii-assembly"
+    printf 'mine\n' >"$marked_folder/bin/my own tool"
+    if assemble_into "$marked_folder" >/dev/null 2>&1; then
+        record_failure "assembly replaced a marked folder holding a foreign file"
+    fi
+    check "the foreign file is kept" test -f "$marked_folder/bin/my own tool"
 }
 
 test_install_places_everything_and_loads_every_launch_agent() {
@@ -344,6 +387,28 @@ test_uninstall_leaves_the_home_folder_as_it_was() {
     check_equal "nothing loaded" "$(loaded_labels)" ""
     check_contains "the grants are left to the user" "$uninstall_output" "minus button"
     check_contains "the provider's grant is named" "$uninstall_output" "$provider_executable"
+}
+
+# macOS's own temporary folders are under /var, a link to /private/var, so
+# a home folder, and the scripts, reached through a linked folder must work
+# as any other, and leave the home folder as it was.
+test_a_home_and_scripts_under_a_linked_folder_round_trip() {
+    new_home
+    real_parent="$scratch_root/real-parent-$current_test"
+    linked_parent="$scratch_root/linked-parent-$current_test"
+    mkdir -p "$real_parent/home/Library/Application Support/Firefox"
+    ln -s "$real_parent" "$linked_parent"
+    ln -s "$repository_root" "$scratch_root/linked-tree-$current_test"
+    linked_packaging="$scratch_root/linked-tree-$current_test/packaging/macos"
+    test_home="$linked_parent/home"
+    before=$(snapshot "$real_parent/home")
+    check "install through the links" \
+        in_test_home sh "$linked_packaging/install.sh" --from "$release_folder"
+    check_equal "loaded" "$(loaded_labels)" "$(expected_loaded_labels)"
+    check "uninstall through the links" in_test_home sh "$linked_packaging/uninstall.sh"
+    check_equal "the home folder is as it was" "$(snapshot "$real_parent/home")" "$before"
+    check_equal "nothing loaded" "$(loaded_labels)" ""
+    check "the linked folder is kept" test -L "$linked_parent"
 }
 
 test_uninstall_also_removes_what_the_daemon_left() {

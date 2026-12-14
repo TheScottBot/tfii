@@ -88,6 +88,39 @@ require() {
     fi
 }
 
+# Runs a command with a limit in seconds, so a hang fails the stage instead of
+# holding it for ever. The command runs in its own process group (job
+# control, `set -m`, which the macOS sh allows in a script), so everything it
+# started is stopped with it when the limit passes.
+run_with_time_limit() {
+    time_limit_seconds=$1
+    shift
+    set -m
+    "$@" </dev/null &
+    limited_job=$!
+    set +m
+    (
+        waited_seconds=0
+        while kill -0 "$limited_job" 2>/dev/null; do
+            if [ "$waited_seconds" -ge "$time_limit_seconds" ]; then
+                printf 'checks: stopped after %s seconds: %s\n' "$time_limit_seconds" "$*" >&2
+                kill -TERM -- "-$limited_job" 2>/dev/null || true
+                sleep 2
+                kill -KILL -- "-$limited_job" 2>/dev/null || true
+                exit 0
+            fi
+            sleep 1
+            waited_seconds=$((waited_seconds + 1))
+        done
+    ) &
+    watchdog_job=$!
+    limited_status=0
+    wait "$limited_job" || limited_status=$?
+    kill "$watchdog_job" 2>/dev/null || true
+    wait "$watchdog_job" 2>/dev/null || true
+    return "$limited_status"
+}
+
 with_git_pointers() {
     if [ -n "$checks_git_directory" ]; then
         env GIT_DIR="$checks_git_directory" GIT_INDEX_FILE="$checks_git_index_file" \
@@ -197,10 +230,14 @@ check_stage() {
             say "macos-packaging: the executables the scripts install"
             cargo build --quiet --locked -p tfiid -p tfii-cli \
                 -p tfii-provider-macos-windows -p tfii-browser-native-host
+            # Each suite takes under two minutes; the limit, which
+            # TFII_PACKAGING_TIME_LIMIT_SECONDS may change, makes a hang
+            # fail fast.
+            packaging_time_limit=${TFII_PACKAGING_TIME_LIMIT_SECONDS:-600}
             say "macos-packaging: assemble, install and uninstall in temporary home folders"
-            sh packaging/macos/tests/test-packaging.sh
+            run_with_time_limit "$packaging_time_limit" sh packaging/macos/tests/test-packaging.sh
             say "macos-packaging: the edge cases the T10 test round probed"
-            sh packaging/macos/tests/probe-packaging-t10.sh
+            run_with_time_limit "$packaging_time_limit" sh packaging/macos/tests/probe-packaging-t10.sh
             ;;
         macos-release)
             require cargo "install Rust through rustup"

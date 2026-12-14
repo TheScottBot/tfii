@@ -630,6 +630,102 @@ probe_a_home_with_trailing_slashes_writes_plain_receipt_lines() {
     expect_equal "the home is as it was" "$(snapshot "$plain_home")" "$before"
 }
 
+# Round 4 probe (test-T10, 14 December 2026): assembly removes its output
+# folder first, so a folder of the user's that merely holds a bin folder
+# must not pass for an earlier assembly.
+probe_assembly_never_removes_a_folder_holding_only_a_users_bin() {
+    users_folder="$scratch_root/users-folder-$current_probe"
+    mkdir -p "$users_folder/bin"
+    printf 'mine\n' >"$users_folder/bin/my-own-tool"
+    sh "$packaging_folder/assemble-release.sh" --identity - \
+        --executables "$executables_source" \
+        --panel-executable "$stand_in_panel/$panel_executable" \
+        --panel-resources "$stand_in_panel/$panel_resource_bundle" \
+        --output "$users_folder" >/dev/null 2>&1 || true
+    expect "the user's own tool is kept" test -f "$users_folder/bin/my-own-tool"
+}
+
+# Round 5 probes (test-T10, 14 December 2026): the assembly marker.
+assemble_into() {
+    sh "$packaging_folder/assemble-release.sh" --identity - \
+        --executables "$executables_source" \
+        --panel-executable "$stand_in_panel/$panel_executable" \
+        --panel-resources "$stand_in_panel/$panel_resource_bundle" \
+        --output "$1" >/dev/null 2>&1
+}
+
+marker_text="tfii macOS release assembly, replaced whole by assemble-release.sh"
+
+# A folder that would pass for an assembly but for one planted entry; the
+# planted user file beside it must survive.
+expect_assembly_refused_and_kept() {
+    if assemble_into "$1"; then
+        record_failure "assembly replaced $2"
+    fi
+    expect "the user's file is kept ($2)" test -f "$1/../keep-$(basename "$1")/mine.txt"
+}
+
+new_marked_folder() {
+    marked="$scratch_root/marked-$current_probe-$1"
+    keep="$scratch_root/keep-marked-$current_probe-$1"
+    mkdir -p "$marked/bin" "$keep"
+    printf 'mine\n' >"$keep/mine.txt"
+    printf '%s\n' "$marker_text" >"$marked/.tfii-assembly"
+}
+
+probe_assembly_refuses_links_and_odd_markers() {
+    new_marked_folder bin-link
+    rmdir "$marked/bin"
+    ln -s "$keep" "$marked/bin"
+    expect_assembly_refused_and_kept "$marked" "a bin that is a link"
+
+    new_marked_folder app-link
+    ln -s "$keep" "$marked/$panel_bundle_name"
+    expect_assembly_refused_and_kept "$marked" "a tfii.app that is a link"
+
+    new_marked_folder marker-link
+    rm "$marked/.tfii-assembly"
+    printf '%s\n' "$marker_text" >"$keep/marker"
+    ln -s "$keep/marker" "$marked/.tfii-assembly"
+    mv "$keep/marker" "$keep/marker-kept"
+    printf '%s\n' "$marker_text" >"$keep/marker"
+    expect_assembly_refused_and_kept "$marked" "a marker that is a link"
+
+    new_marked_folder marker-folder
+    rm "$marked/.tfii-assembly"
+    mkdir "$marked/.tfii-assembly"
+    expect_assembly_refused_and_kept "$marked" "a marker that is a folder"
+
+    new_marked_folder marker-text
+    printf 'something else\n' >"$marked/.tfii-assembly"
+    expect_assembly_refused_and_kept "$marked" "a marker with other text"
+
+    new_marked_folder link-in-bin
+    ln -s "$keep/mine.txt" "$marked/bin/my-tool"
+    expect_assembly_refused_and_kept "$marked" "a link of the user's in bin"
+
+    new_marked_folder newline-name
+    : >"$marked/bin/tfiid
+my-tool"
+    : >"$marked/my
+bin"
+    expect_assembly_refused_and_kept "$marked" "names holding a line break"
+
+    new_marked_folder hidden
+    : >"$marked/.hidden-of-mine"
+    expect_assembly_refused_and_kept "$marked" "a hidden file"
+}
+
+probe_assembly_replaces_its_own_earlier_assembly_and_an_empty_folder() {
+    own="$scratch_root/own-$current_probe"
+    assemble_into "$own" || record_failure "the first assembly failed"
+    assemble_into "$own" || record_failure "assembling over its own earlier assembly failed"
+    expect "the marker is there" test -f "$own/.tfii-assembly"
+    empty="$scratch_root/empty-$current_probe"
+    mkdir -p "$empty"
+    assemble_into "$empty" || record_failure "assembling into an empty folder failed"
+}
+
 probe_the_real_launchctl_was_never_run() {
     expect "no call reached the tripwire" test ! -e "$scratch_root/tripwire-calls"
 }

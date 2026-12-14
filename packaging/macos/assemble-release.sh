@@ -70,6 +70,64 @@ case $output_folder in
     *) output_folder="$PWD/$output_folder" ;;
 esac
 
+# The output folder is removed before assembling, so it must be new, empty,
+# or an earlier assembly: one holding the marker file below with its fixed
+# text, and nothing else but bin, holding only the four executables, and the
+# panel. Any other folder, such as a user's own with a bin of their tools, is
+# refused and never removed. The marker is written before anything else, so
+# an assembly that failed part way can be assembled over.
+assembly_marker_name=.tfii-assembly
+assembly_marker_text="tfii macOS release assembly, replaced whole by assemble-release.sh"
+
+# Prints each entry of a folder, hidden ones included, one name a line.
+folder_entry_names() {
+    for present_entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        if [ -e "$present_entry" ] || [ -L "$present_entry" ]; then
+            basename "$present_entry"
+        fi
+    done
+}
+
+refuse_output() {
+    fail "$output_folder $1, so it is not an earlier assembly and is left alone"
+}
+
+if [ -e "$output_folder" ] || [ -L "$output_folder" ]; then
+    [ -d "$output_folder" ] && [ ! -L "$output_folder" ] ||
+        fail "$output_folder is not a folder, so it is left alone"
+    output_entries=$(folder_entry_names "$output_folder")
+    if [ -n "$output_entries" ]; then
+        marker_path="$output_folder/$assembly_marker_name"
+        [ -f "$marker_path" ] && [ ! -L "$marker_path" ] &&
+            [ "$(cat "$marker_path")" = "$assembly_marker_text" ] ||
+            refuse_output "has no $assembly_marker_name marker"
+        # Read a line at a time, never split or globbed, so a name with a
+        # space or a wildcard is compared as written.
+        while IFS= read -r output_entry; do
+            case $output_entry in
+                "$assembly_marker_name") ;;
+                bin | "$panel_bundle_name")
+                    [ -d "$output_folder/$output_entry" ] && [ ! -L "$output_folder/$output_entry" ] ||
+                        refuse_output "holds $output_entry, which is not a folder"
+                    ;;
+                *) refuse_output "holds $output_entry" ;;
+            esac
+        done <<OUTPUT_ENTRIES
+$output_entries
+OUTPUT_ENTRIES
+        if [ -d "$output_folder/bin" ]; then
+            bin_entries=$(folder_entry_names "$output_folder/bin")
+            while IFS= read -r bin_entry; do
+                [ -n "$bin_entry" ] || continue
+                list_holds_line "$bin_entry" "$(printf '%s\n' $command_line_executables)" ||
+                    refuse_output "holds bin/$bin_entry"
+            done <<BIN_ENTRIES
+$bin_entries
+BIN_ENTRIES
+        fi
+    fi
+fi
+
 if [ "$signing_identity" = - ]; then
     say "signing ad hoc: macOS ties a grant to one exact ad hoc build, so this release is for tests only"
 fi
@@ -91,8 +149,13 @@ assemble_panel_bundle() {
     ditto "$panel_resources_source" "$assembled_panel/Contents/Resources/$panel_resource_bundle"
 }
 
+write_assembly_marker() {
+    printf '%s\n' "$assembly_marker_text" >"$output_folder/$assembly_marker_name"
+}
+
 perform "remove the earlier assembly in $output_folder" rm -rf "$output_folder"
 perform "create $assembled_executables" mkdir -p "$assembled_executables"
+perform "mark $output_folder as an assembly" write_assembly_marker
 for executable in $command_line_executables; do
     identifier=$(identifier_for_executable "$executable")
     perform "copy $executable into $assembled_executables" \

@@ -165,7 +165,7 @@ register_native_host() {
         registration_status=$?
     fi
     support_folders_snapshot | while IFS= read -r present_folder; do
-        if ! printf '%s\n' "$folders_before" | grep -F -x -q "$present_folder"; then
+        if ! list_holds_line "$present_folder" "$folders_before"; then
             record_in_receipt "folder $present_folder"
         fi
     done

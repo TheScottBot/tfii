@@ -14,6 +14,7 @@ members = [
     "shared/rust/tfii-tray-icon",
     "shared/rust/tfii-drawn-panel",
     "shared/rust/tfii-drawn-panel-ffi",
+    "shared/rust/tfii-displayable-text",
     "products/tfiid",
     "products/tfiid/crates/registry",
     "products/tfiid/crates/search",

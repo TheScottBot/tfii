@@ -119,52 +119,21 @@ pub fn publishable_application(
     })
 }
 
-/// Whether `text` shows anything at all. Text of only white space, control
-/// characters and characters that draw nothing (zero width spaces and joiners,
-/// direction marks and isolates, the byte order mark, the soft hyphen, and
-/// the Hangul fillers) reads as blank, so a window titled only with them is
-/// untitled. Section 12's terminal stripping in the command line
-/// (`products/tfii-cli/src/terminal_text.rs`) removes C0, DEL and C1 and its
-/// `DISGUISING_CHARACTERS`: the Arabic letter mark, zero width characters
-/// and direction marks, the line and paragraph separators, the bidirectional
-/// embeddings, overrides and isolates, the invisible operators and the byte
-/// order mark. Every one of those reads as blank here too; this set is wider,
-/// adding the soft hyphen, the variation selectors, the Hangul fillers and
-/// the other characters below that draw nothing. It is kept here because no
-/// shared crate holds such a set and products may not depend on each other,
-/// so the two overlap until a shared crate holds one.
+/// Whether `text` shows anything at all: whether a character that is
+/// neither white space nor a letter that draws nothing (the Egyptian
+/// hieroglyph blanks, the Khitan filler, the musical null notehead) is left
+/// once the shared rule for provider text
+/// (`shared/rust/tfii-displayable-text`) has removed control characters,
+/// the disguising characters (bidirectional controls, zero width
+/// characters, separators, the soft hyphen, the Hangul fillers, tag
+/// characters and the other invisible format characters it lists), and any
+/// joiner or variation selector with no character it applies to. A
+/// window titled only with those is untitled. The command line and the
+/// panels show titles by the same rule, so a title published here is never
+/// shown as blank there. The title itself is published exactly as read.
 #[must_use]
 pub fn shows_anything(text: &str) -> bool {
-    text.chars().any(|character| {
-        !(character.is_whitespace() || character.is_control() || draws_nothing(character))
-    })
-}
-
-/// Unicode's default ignorable characters that a title may carry, plus the
-/// Hangul fillers, which are letters by category but draw nothing.
-fn draws_nothing(character: char) -> bool {
-    matches!(
-        character,
-        '\u{00ad}'
-            | '\u{034f}'
-            | '\u{061c}'
-            | '\u{115f}'
-            | '\u{1160}'
-            | '\u{17b4}'
-            | '\u{17b5}'
-            | '\u{180b}'..='\u{180f}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{3164}'
-            | '\u{fe00}'..='\u{fe0f}'
-            | '\u{feff}'
-            | '\u{ffa0}'
-            | '\u{fff0}'..='\u{fff8}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0000}'..='\u{e0fff}'
-    )
+    tfii_displayable_text::shows_anything(text)
 }
 
 /// The facts to publish about one window, if it may be published.

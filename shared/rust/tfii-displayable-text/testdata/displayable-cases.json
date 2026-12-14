@@ -1,0 +1,332 @@
+[
+  {
+    "why": "a family joined by ZWJ is one emoji and stays whole",
+    "text": "👨\u200d👩\u200d👧\u200d👦",
+    "displayable": "👨\u200d👩\u200d👧\u200d👦",
+    "shows_anything": true
+  },
+  {
+    "why": "a ZWJ after an emoji presentation selector still joins",
+    "text": "🏳\ufe0f\u200d🌈",
+    "displayable": "🏳\ufe0f\u200d🌈",
+    "shows_anything": true
+  },
+  {
+    "why": "a heart on fire keeps its selector and joiner",
+    "text": "❤\ufe0f\u200d🔥",
+    "displayable": "❤\ufe0f\u200d🔥",
+    "shows_anything": true
+  },
+  {
+    "why": "a skin tone modifier before a ZWJ is a visible neighbour",
+    "text": "🧑🏽\u200d💻",
+    "displayable": "🧑🏽\u200d💻",
+    "shows_anything": true
+  },
+  {
+    "why": "Persian writes ZWNJ between letters that must not join",
+    "text": "می\u200cخواهم",
+    "displayable": "می\u200cخواهم",
+    "shows_anything": true
+  },
+  {
+    "why": "Devanagari asks for a half form with ZWJ after the virama",
+    "text": "क्\u200dष",
+    "displayable": "क्\u200dष",
+    "shows_anything": true
+  },
+  {
+    "why": "no script joins ASCII, so a joiner beside it only disguises",
+    "text": "gnp\u200d.exe a\u200cb",
+    "displayable": "gnp.exe ab",
+    "shows_anything": true
+  },
+  {
+    "why": "a joiner at the start or the end joins nothing",
+    "text": "\u200d👩 👩\u200d",
+    "displayable": "👩 👩",
+    "shows_anything": true
+  },
+  {
+    "why": "a joiner beside white space joins nothing",
+    "text": "👩 \u200d👩\u200c 👩",
+    "displayable": "👩 👩 👩",
+    "shows_anything": true
+  },
+  {
+    "why": "a run of joiners keeps only its last, so one joiner is left between two emoji",
+    "text": "👩\u200d\u200d👩 👩\u200c\u200d👩",
+    "displayable": "👩\u200d👩 👩\u200d👩",
+    "shows_anything": true
+  },
+  {
+    "why": "text of only joiners is blank",
+    "text": "\u200d\u200c",
+    "displayable": "",
+    "shows_anything": false
+  },
+  {
+    "why": "a joiner is judged by its neighbours once the always removed are gone",
+    "text": "👩\u202e\u200d👧",
+    "displayable": "👩\u200d👧",
+    "shows_anything": true
+  },
+  {
+    "why": "a joiner before a selector joins nothing, and the selector then follows the emoji it modifies",
+    "text": "👩\u200d\ufe0f",
+    "displayable": "👩\ufe0f",
+    "shows_anything": true
+  },
+  {
+    "why": "a selector does not apply to an ASCII letter, so it goes, and the joiner after the letter joins nothing",
+    "text": "a\ufe0f\u200d👧",
+    "displayable": "a👧",
+    "shows_anything": true
+  },
+  {
+    "why": "tag characters spelling hidden text after a title are removed",
+    "text": "Plan\udb40\udc69\udb40\udc67\udb40\udc6e\udb40\udc6f\udb40\udc72\udb40\udc65\udb40\udc7f",
+    "displayable": "Plan",
+    "shows_anything": true
+  },
+  {
+    "why": "the flag of England is a black flag with tags and stays whole",
+    "text": "🏴\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+    "displayable": "🏴\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+    "shows_anything": true
+  },
+  {
+    "why": "the flag of Scotland stays whole",
+    "text": "🏴\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f",
+    "displayable": "🏴\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f",
+    "shows_anything": true
+  },
+  {
+    "why": "the flag of Wales stays whole",
+    "text": "🏴\udb40\udc67\udb40\udc62\udb40\udc77\udb40\udc6c\udb40\udc73\udb40\udc7f",
+    "displayable": "🏴\udb40\udc67\udb40\udc62\udb40\udc77\udb40\udc6c\udb40\udc73\udb40\udc7f",
+    "shows_anything": true
+  },
+  {
+    "why": "a subdivision flag outside the recommended three shows as the black flag",
+    "text": "🏴\udb40\udc75\udb40\udc73\udb40\udc74\udb40\udc78\udb40\udc7f",
+    "displayable": "🏴",
+    "shows_anything": true
+  },
+  {
+    "why": "the tags of England without the cancel tag are not a flag",
+    "text": "🏴\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67",
+    "displayable": "🏴",
+    "shows_anything": true
+  },
+  {
+    "why": "a tag more than England's before the cancel tag is not a flag",
+    "text": "🏴\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc78\udb40\udc7f",
+    "displayable": "🏴",
+    "shows_anything": true
+  },
+  {
+    "why": "England's tags after anything but the black flag are not a flag",
+    "text": "😀\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+    "displayable": "😀",
+    "shows_anything": true
+  },
+  {
+    "why": "hidden text after a whole flag is removed and the flag kept",
+    "text": "🏴\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f\udb40\udc68\udb40\udc69\udb40\udc7f",
+    "displayable": "🏴\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+    "shows_anything": true
+  },
+  {
+    "why": "capital tag letters never spell a flag",
+    "text": "🏴\udb40\udc47\udb40\udc42\udb40\udc45\udb40\udc4e\udb40\udc47\udb40\udc7f",
+    "displayable": "🏴",
+    "shows_anything": true
+  },
+  {
+    "why": "the deprecated language tag and its tag letters are removed",
+    "text": "a\udb40\udc01\udb40\udc65\udb40\udc6eb",
+    "displayable": "ab",
+    "shows_anything": true
+  },
+  {
+    "why": "an emoji presentation selector after its base stays",
+    "text": "❤\ufe0f ☕\ufe0e",
+    "displayable": "❤\ufe0f ☕\ufe0e",
+    "shows_anything": true
+  },
+  {
+    "why": "an ideographic variation selector after its ideograph stays",
+    "text": "葛\udb40\udd00城",
+    "displayable": "葛\udb40\udd00城",
+    "shows_anything": true
+  },
+  {
+    "why": "only one selector that applies to a character stays, so a run of selectors cannot carry hidden bytes behind it",
+    "text": "😀\ufe0f\ufe0e\udb40\udd00\udb40\udd01\ufe01",
+    "displayable": "😀\ufe0f",
+    "shows_anything": true
+  },
+  {
+    "why": "a selector at the start or after white space modifies nothing",
+    "text": "\ufe0fa \ufe0fb",
+    "displayable": "a b",
+    "shows_anything": true
+  },
+  {
+    "why": "a keycap keeps the selector after its digit",
+    "text": "1\ufe0f\u20e3",
+    "displayable": "1\ufe0f\u20e3",
+    "shows_anything": true
+  },
+  {
+    "why": "a Mongolian free variation selector after its letter stays, the vowel separator goes",
+    "text": "ᠠ\u180bᠢ ᠠ\u180eᠢ",
+    "displayable": "ᠠ\u180bᠢ ᠠᠢ",
+    "shows_anything": true
+  },
+  {
+    "why": "the soft hyphen, Mongolian vowel separator, deprecated format characters and interlinear annotation characters are removed",
+    "text": "gnp\u00ad\u180e\u206a\u206b\u206c\u206d\u206e\u206f\ufff9\ufffa\ufffb.exe",
+    "displayable": "gnp.exe",
+    "shows_anything": true
+  },
+  {
+    "why": "bidirectional controls, marks and isolates are removed",
+    "text": "\u202egnp.exe\u202c\u2066\u2067\u2068\u2069\u202a\u202b\u202d\u200e\u200f\u061c",
+    "displayable": "gnp.exe",
+    "shows_anything": true
+  },
+  {
+    "why": "zero width characters, the byte order mark and the separators are removed",
+    "text": "a\u200bb\u2060c\ufeffd\u2028e\u2029f",
+    "displayable": "abcdef",
+    "shows_anything": true
+  },
+  {
+    "why": "the combining grapheme joiner, Khmer inherent vowels and the musical and shorthand format controls are removed",
+    "text": "a\u034fb\u17b4c\u17b5d\ud834\udd73e\ud82f\udca0f",
+    "displayable": "abcdef",
+    "shows_anything": true
+  },
+  {
+    "why": "the Egyptian hieroglyph format controls are removed",
+    "text": "𓀀\ud80d\udc30𓀁\ud80d\udc3f",
+    "displayable": "𓀀𓀁",
+    "shows_anything": true
+  },
+  {
+    "why": "control characters, escape among them, are removed",
+    "text": "\u001b[2JTitle\u0007\u000a\u0009\u0085",
+    "displayable": "[2JTitle",
+    "shows_anything": true
+  },
+  {
+    "why": "Hangul fillers draw nothing, so with spaces they are blank",
+    "text": "\u3164\u115f\u1160\uffa0\u00a0\u3000",
+    "displayable": "\u00a0\u3000",
+    "shows_anything": false
+  },
+  {
+    "why": "only tags, only selectors, or only a separator is blank",
+    "text": "\udb40\udc41\ufe0f\ufe0f\u2028",
+    "displayable": "",
+    "shows_anything": false
+  },
+  {
+    "why": "a lone black flag is an emoji in its own right",
+    "text": "🏴",
+    "displayable": "🏴",
+    "shows_anything": true
+  },
+  {
+    "why": "the Braille blank is a Braille character, so it is kept and shows",
+    "text": "\u2800",
+    "displayable": "\u2800",
+    "shows_anything": true
+  },
+  {
+    "why": "text in any script with no invisible character is kept as it is",
+    "text": "Café ☕ שלום 日本語 🙂 tab-31 / Actions",
+    "displayable": "Café ☕ שלום 日本語 🙂 tab-31 / Actions",
+    "shows_anything": true
+  },
+  {
+    "why": "a selector after an ASCII letter applies to nothing, so it cannot carry a hidden byte per letter",
+    "text": "P\ufe0fl\udb40\udd50a\udb40\udd01n\ufe00",
+    "displayable": "Plan",
+    "shows_anything": true
+  },
+  {
+    "why": "a selector after the Braille blank applies to nothing",
+    "text": "Plan\u2800\udb40\udd10\u2800\ufe01",
+    "displayable": "Plan\u2800\u2800",
+    "shows_anything": true
+  },
+  {
+    "why": "a keycap base takes the emoji selector only when the keycap follows, and never the text one",
+    "text": "1\ufe0f\u20e3 2\ufe0e",
+    "displayable": "1\ufe0f\u20e3 2",
+    "shows_anything": true
+  },
+  {
+    "why": "an emoji takes only the text or emoji presentation selector",
+    "text": "😀\udb40\udd00 ❤\ufe01 ☕\ufe0e",
+    "displayable": "😀 ❤ ☕\ufe0e",
+    "shows_anything": true
+  },
+  {
+    "why": "an ideograph takes an ideographic or standardized variation selector, not a presentation selector",
+    "text": "葛\ufe0f葛\ufe00葛\udb40\udd01",
+    "displayable": "葛葛\ufe00葛\udb40\udd01",
+    "shows_anything": true
+  },
+  {
+    "why": "a mathematical operator keeps its standardized variant, a Latin letter does not",
+    "text": "\u2269\ufe00 x\ufe00",
+    "displayable": "\u2269\ufe00 x",
+    "shows_anything": true
+  },
+  {
+    "why": "a Mongolian free variation selector applies only to a Mongolian letter",
+    "text": "ᠠ\u180c a\u180c 一\u180b",
+    "displayable": "ᠠ\u180c a 一",
+    "shows_anything": true
+  },
+  {
+    "why": "a selector after a whole flag or a white space applies to nothing",
+    "text": "🏴\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f\ufe0f \ufe0f",
+    "displayable": "🏴\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f ",
+    "shows_anything": true
+  },
+  {
+    "why": "the Egyptian hieroglyph blanks and the musical null notehead draw nothing, so with white space they are blank, though kept; the Khitan filler is removed",
+    "text": "\ud80d\udc41\ud80d\udc42\ud81b\udfe4\ud834\udd59 ",
+    "displayable": "\ud80d\udc41\ud80d\udc42\ud834\udd59 ",
+    "shows_anything": false
+  },
+  {
+    "why": "a blank letter between two letters is kept, and the text shows",
+    "text": "a\ud834\udd59b\ud80d\udc41c",
+    "displayable": "a\ud834\udd59b\ud80d\udc41c",
+    "shows_anything": true
+  },
+  {
+    "why": "a digit or a hash without a keycap after it loses its selector, so digits cannot carry hidden bits",
+    "text": "Invoice 2\ufe0f026 #\ufe0f *\ufe0f\u20e3",
+    "displayable": "Invoice 2026 # *\ufe0f\u20e3",
+    "shows_anything": true
+  },
+  {
+    "why": "the Khitan filler draws nothing and is removed like the Hangul fillers, with any selector after it",
+    "text": "Plan\ud81b\udfe4\udb40\udd66\ud81b\udfe4\udb40\udd6f",
+    "displayable": "Plan",
+    "shows_anything": true
+  },
+  {
+    "why": "a joiner beside a character that draws nothing joins nothing",
+    "text": "\ud80d\udc41\u200d\ud80d\udc41 葛\u200d\ud834\udd59",
+    "displayable": "\ud80d\udc41\ud80d\udc41 葛\ud834\udd59",
+    "shows_anything": true
+  }
+]

@@ -119,6 +119,69 @@ fn a_title_of_only_invisible_characters_is_untitled_and_one_with_any_visible_cha
     );
 }
 
+/// The blank title test is the shared rule plus white space
+/// (`tfii-displayable-text`, F1): tag characters, the soft hyphen, the
+/// Mongolian vowel separator, the interlinear annotation characters, the
+/// deprecated format characters, and joiners or selectors with nothing to
+/// modify are all blank; a joined emoji or a subdivision flag shows.
+#[test]
+fn a_title_of_only_shared_invisible_characters_is_untitled_and_joined_emoji_are_kept() {
+    let double = WindowSystemDouble::trusted();
+    double.launch(EDITOR, EDITOR_BUNDLE, EDITOR_NAME);
+    let invisible = [
+        "\u{e0001}\u{e0065}\u{e006e}\u{e007f}",
+        "\u{ad}\u{180e}\u{fff9}\u{fffa}\u{fffb}",
+        "\u{206a}\u{206b}\u{206c}\u{206d}\u{206e}\u{206f}",
+        "\u{fe0f}\u{200d}\u{e0100} \u{180b}",
+        "\u{13430}\u{1bca0}\u{1d173}\u{2028}",
+    ];
+    for (number, title) in (1_u64..).zip(invisible) {
+        double.open_window(
+            EDITOR,
+            window(number, Some(title), Some(STANDARD_WINDOW_SUBROLE)),
+        );
+    }
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+    let wales = "\u{1f3f4}\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}";
+    double.open(EDITOR, 8, family);
+    double.open(EDITOR, 9, wales);
+    let (provider, _, snapshot) = started_with_snapshot(&double);
+    let mut titles = titles_of(&snapshot);
+    titles.sort();
+    let mut expected = vec![family.to_owned(), wales.to_owned()];
+    expected.sort();
+    assert_eq!(titles, expected, "published exactly as read");
+    assert_eq!(
+        provider
+            .counters()
+            .count(Unpublishable::Untitled.category()),
+        5
+    );
+}
+
+/// The provider's blank test agrees with every case the command line and
+/// the panel share.
+#[test]
+fn the_blank_title_test_agrees_with_every_shared_case() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../shared/rust/tfii-displayable-text/testdata/displayable-cases.json");
+    let cases: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("cases readable"))
+            .expect("cases are JSON");
+    let cases = cases.as_array().expect("a list of cases");
+    assert!(cases.len() >= 40);
+    for case in cases {
+        let text = case["text"].as_str().expect("text");
+        let shows = case["shows_anything"].as_bool().expect("shows_anything");
+        assert_eq!(
+            tfii_provider_macos_windows::publishing_rule::shows_anything(text),
+            shows,
+            "{}",
+            case["why"]
+        );
+    }
+}
+
 #[test]
 fn an_application_without_a_bundle_identifier_or_a_name_publishes_no_windows_and_is_counted() {
     let double = WindowSystemDouble::trusted();

@@ -1204,6 +1204,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tfii-client",
+ "tfii-displayable-text",
  "tfii-protocol",
  "tokio",
 ]
@@ -1216,6 +1217,15 @@ dependencies = [
  "serde_json",
  "tfii-protocol",
  "tokio",
+]
+
+[[package]]
+name = "tfii-displayable-text"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1268,6 +1278,7 @@ dependencies = [
  "objc2-foundation",
  "serde_json",
  "tfii-client",
+ "tfii-displayable-text",
  "tfii-protocol",
  "tfii-provider-contract",
  "tokio",

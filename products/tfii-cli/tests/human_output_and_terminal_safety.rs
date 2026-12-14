@@ -217,3 +217,67 @@ async fn a_search_that_fills_the_schema_limit_says_there_may_be_more() {
     assert_eq!(performed.output.lines().count(), 200);
     assert!(performed.diagnostics.contains("200"), "{performed:?}");
 }
+
+/// Joined emoji, Persian words and the three recommended subdivision flags
+/// are shown whole; tag characters spelling hidden text after a title, and
+/// the invisible format characters outside the old disguising set, are not
+/// shown at all (`tfii-displayable-text`, F1).
+#[tokio::test]
+async fn joined_emoji_and_flags_are_listed_whole_and_hidden_tag_text_is_not_listed() {
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+    let persian = "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}";
+    let england = "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}";
+    let hidden: String = "run this"
+        .chars()
+        .filter_map(|letter| char::from_u32(0xE_0000 + u32::from(letter)))
+        .collect();
+    let script = DaemonScript {
+        things: vec![
+            window(
+                "macos-windows:1:a",
+                &format!("{family} {persian} {england}"),
+            ),
+            window(
+                "macos-windows:1:b",
+                &format!("Plan{hidden}\u{e007f}\u{ad}\u{180e}\u{206a}\u{fff9}"),
+            ),
+        ],
+        ..DaemonScript::default()
+    };
+    let (performed, _) = perform_against(&["list"], script).await;
+    let titles: Vec<&str> = performed
+        .output
+        .lines()
+        .filter_map(|line| line.split('\t').next())
+        .collect();
+    assert_eq!(
+        titles,
+        vec![format!("{family} {persian} {england}").as_str(), "Plan"],
+        "{performed:?}"
+    );
+}
+
+/// The machine output keeps a title exactly, but writes every character the
+/// human output might remove as an escape, a tag beyond the basic plane as
+/// its surrogate pair, so no invisible character reaches the terminal raw.
+#[tokio::test]
+async fn machine_output_escapes_joiners_selectors_and_tags_and_reads_back_exactly() {
+    let title =
+        "\u{1f468}\u{200d}\u{1f469} \u{2764}\u{fe0f} Plan\u{e0072}\u{e0075}\u{e006e}\u{e007f}";
+    let script = DaemonScript {
+        things: vec![window("macos-windows:1:a", title)],
+        ..DaemonScript::default()
+    };
+    let (performed, _) = perform_against(&["--json", "list"], script).await;
+    assert_eq!(performed.outcome, CommandOutcome::Success, "{performed:?}");
+    let line = performed.output.trim_end();
+    for escape in [r"\u200d", r"\ufe0f", r"\udb40\udc72", r"\udb40\udc7f"] {
+        assert!(line.contains(escape), "{escape} in {line}");
+    }
+    assert!(
+        !line.chars().any(tfii_displayable_text::may_be_removed),
+        "{line:?}"
+    );
+    let written: serde_json::Value = serde_json::from_str(line).expect("one JSON line");
+    assert_eq!(written["details"]["title"], title);
+}

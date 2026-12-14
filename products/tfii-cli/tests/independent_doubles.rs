@@ -545,13 +545,42 @@ pub async fn perform(arguments: &[&str], connector: &impl DaemonConnector) -> Pe
 /// act on or that hide or reorder text (bidirectional overrides,
 /// isolates and marks, zero width characters, the byte order mark), and
 /// the line and paragraph separators.
+///
+/// Re-aimed by test-F1 (14 December 2026) to the rule adopted in F1, still
+/// written here from Unicode 17 rather than read from the product: every
+/// `Default_Ignorable_Code_Point` (which holds the soft hyphen, the Hangul
+/// fillers, U+180E, U+206A to U+206F and the tag characters), the
+/// interlinear annotation characters U+FFF9 to U+FFFB and the Egyptian
+/// hieroglyph format controls U+13430 to U+1343F, and (round 3) the Khitan
+/// small script filler U+16FE4, a zero width filler. The joiners and the
+/// variation selectors are hazards too: the human output keeps one only
+/// where it joins or modifies a visible character, and the machine output
+/// escapes every one.
 #[must_use]
 pub fn is_terminal_hazard(character: char) -> bool {
     let code_point = u32::from(character);
     character.is_control()
         || matches!(
             code_point,
-            0x061C | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x2069 | 0xFEFF
+            0x00AD
+                | 0x034F
+                | 0x061C
+                | 0x115F..=0x1160
+                | 0x17B4..=0x17B5
+                | 0x180B..=0x180F
+                | 0x200B..=0x200F
+                | 0x2028..=0x202E
+                | 0x2060..=0x206F
+                | 0x3164
+                | 0xFE00..=0xFE0F
+                | 0xFEFF
+                | 0xFFA0
+                | 0xFFF0..=0xFFFB
+                | 0x1_3430..=0x1_343F
+                | 0x1_6FE4
+                | 0x1_BCA0..=0x1_BCA3
+                | 0x1_D173..=0x1_D17A
+                | 0xE_0000..=0xE_0FFF
         )
 }
 

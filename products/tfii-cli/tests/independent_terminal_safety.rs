@@ -136,6 +136,15 @@ async fn provider_text_never_adds_a_line_or_a_field_to_the_human_output() {
 /// Checked against this file's own definition of a hazard
 /// ([`is_terminal_hazard`] in the independent doubles), written apart from
 /// the product's table.
+///
+/// Re-aimed by test-F1 (14 December 2026, rounds 1 and 2): since F1 a
+/// joiner or a variation selector may be kept where it joins or modifies a
+/// character, so they are hazards here that `printable` may keep. In code
+/// point order none is kept: both joiners follow U+200A, white space; and
+/// each run of selectors follows a character no selector applies to, U+180A
+/// (the Mongolian nirugu, punctuation rather than a letter), U+FDFF (an
+/// Arabic ligature) and U+DFFFF (a noncharacter, every tag between being
+/// removed). So every hazard goes.
 #[test]
 fn printable_strips_every_hazard_in_the_whole_of_unicode_and_keeps_the_rest() {
     let mut every_scalar = String::new();
@@ -239,7 +248,6 @@ fn every_human_route_is_exercised_with_text_at_each_bound() {
 /// format category with Python's `unicodedata` 17.0.0: every bidirectional
 /// control class and both separators are covered, these are not.
 #[tokio::test]
-#[ignore = "suggestion T6 round 2: invisible format characters outside the disguising set pass"]
 async fn invisible_format_characters_outside_the_disguising_set_do_not_reach_the_terminal() {
     let invisible: String = [
         0x00AD, 0x180E, 0x206A, 0x206F, 0xFFF9, 0xFFFA, 0xFFFB, 0xE0001, 0xE0041, 0xE007F,

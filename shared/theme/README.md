@@ -93,7 +93,8 @@ The built in files themselves are read by the format's rules alone.
   overrides and isolates, zero widths, tags and U+FEFF), or a line or
   paragraph separator (Zl, Zp), by Unicode 17's tables. Nor may it hold the
   invisible characters of other categories: the combining grapheme joiner,
-  the Hangul and half width fillers, the Khmer inherent vowels, the variation
+  the Hangul and half width fillers, the Khitan small script filler U+16FE4,
+  the Khmer inherent vowels, the variation
   selectors, the Braille blank U+2800, and the whole of the tags and variation
   selectors supplement, the Egyptian format controls, the shorthand format
   controls and the musical formatting controls. Such characters make a name
@@ -104,6 +105,15 @@ The built in files themselves are read by the format's rules alone.
   a name must be written without them. The pattern writes scalars beyond the
   basic plane as themselves, so a validator reads it in Unicode mode. Lengths
   count Unicode scalars.
+- Visible text is deliberately its own list, not the shared rule for provider
+  text in `shared/rust/tfii-displayable-text`. A theme is a file its author
+  can correct, so a name holding an invisible character is refused whole;
+  provider text is a title someone searches for, so its invisible characters
+  are removed and joiners and selectors kept where they join or modify a
+  visible character. The list here also belongs to the theme format and its
+  schema pattern, which change only with `format_version`. It refuses every
+  character the provider text rule may remove, which the panel's tests check,
+  so a theme name never holds what a title could not show.
 - A token whose schema allows it may be `system`, meaning the platform's own
   value: its colour, font, size or panel geometry for the system's current
   appearance. A panel resolves `system` at run time and resolves it again when

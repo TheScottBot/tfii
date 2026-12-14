@@ -6,8 +6,9 @@ enum ThemeText {
   /// Scalars no visible text may hold: every control (Cc), format character
   /// (Cf), and line or paragraph separator (Zl, Zp) by Unicode 17's tables,
   /// and the invisible characters of other categories: the combining
-  /// grapheme joiner, the Hangul and half width fillers, the Khmer inherent
-  /// vowels, the Mongolian free variation selectors, the Braille blank, the
+  /// grapheme joiner, the Hangul and half width fillers, the Khitan small
+  /// script filler, the Khmer inherent vowels, the Mongolian free variation
+  /// selectors, the Braille blank, the
   /// variation selectors, the whole tags and variation selectors supplement
   /// block, the Egyptian format controls block, the shorthand format
   /// controls and the musical formatting controls, and the specials. Each
@@ -18,7 +19,8 @@ enum ThemeText {
     0x115F...0x1160, 0x17B4...0x17B5, 0x180B...0x180F, 0x200B...0x200F, 0x2028...0x202E,
     0x2060...0x206F, 0x2800...0x2800, 0x3164...0x3164, 0xFE00...0xFE0F, 0xFEFF...0xFEFF,
     0xFFA0...0xFFA0, 0xFFF0...0xFFFB, 0x1_10BD...0x1_10BD, 0x1_10CD...0x1_10CD,
-    0x1_3430...0x1_345F, 0x1_BCA0...0x1_BCA3, 0x1_D173...0x1_D17A, 0xE_0000...0xE_0FFF,
+    0x1_3430...0x1_345F, 0x1_6FE4...0x1_6FE4, 0x1_BCA0...0x1_BCA3, 0x1_D173...0x1_D17A,
+    0xE_0000...0xE_0FFF,
   ]
 
   /// Spaces, which visible text may hold but not consist of.

@@ -5,6 +5,9 @@ import XCTest
 /// Provider text loses what the command line strips (section 12), so a
 /// title cannot reorder, hide or break the panel's own words.
 final class ProviderTextTests: XCTestCase {
+  /// Re-aimed by test-F1 (14 December 2026): since F1 the deprecated format
+  /// characters U+206A to U+206F are removed too, so the neighbour just past
+  /// them is U+2070, a superscript zero.
   func testEveryDisguisingCharacterIsRemovedAndItsNeighboursKept() throws {
     for range in ProviderText.disguisingCharacters {
       for value in [range.lowerBound, range.upperBound] {
@@ -14,13 +17,17 @@ final class ProviderTextTests: XCTestCase {
           "U+\(String(value, radix: 16, uppercase: true)) kept")
       }
     }
-    let neighbours = "\u{061B}\u{200A}\u{2027}\u{202F}\u{205F}\u{206A}\u{FEFE}"
+    let neighbours = "\u{061B}\u{200A}\u{2027}\u{202F}\u{205F}\u{2070}\u{FEFE}"
     XCTAssertEqual(ProviderText.displayable(neighbours), neighbours)
   }
 
-  /// The set is the command line's, read from its source, so the two cannot
-  /// drift apart until they share one source.
-  func testTheSetIsExactlyTheCommandLinesDisguisingCharacters() throws {
+  /// The command line and the panel cannot drift apart. Re-aimed by test-F1
+  /// (14 December 2026): the command line no longer holds a table of its
+  /// own; it takes the rule from `shared/rust/tfii-displayable-text`, whose
+  /// tables `SharedDisplayableTextTests` checks equal to the panel's. This
+  /// checks the command line still takes both its stripping and its machine
+  /// output escapes from that crate and has not grown a table again.
+  func testTheCommandLineTakesItsSetFromTheSharedRule() throws {
     var directory = URL(fileURLWithPath: #filePath)
     for _ in 0..<4 {
       directory.deleteLastPathComponent()
@@ -28,18 +35,8 @@ final class ProviderTextTests: XCTestCase {
     let source = try String(
       contentsOf: directory.appendingPathComponent("tfii-cli/src/terminal_text.rs"),
       encoding: .utf8)
-    let start = try XCTUnwrap(source.range(of: "DISGUISING_CHARACTERS: &[(u32, u32)] = &["))
-    let end = try XCTUnwrap(source.range(of: "];", range: start.upperBound..<source.endIndex))
-    let table = source[start.upperBound..<end.lowerBound]
-    let pairs = try NSRegularExpression(pattern: "\\(0x([0-9A-F]+), 0x([0-9A-F]+)\\)")
-      .matches(in: String(table), range: NSRange(table.startIndex..., in: table))
-      .map { match -> ClosedRange<UInt32> in
-        let text = String(table)
-        let first = UInt32(text[Range(match.range(at: 1), in: text)!], radix: 16)!
-        let last = UInt32(text[Range(match.range(at: 2), in: text)!], radix: 16)!
-        return first...last
-      }
-    XCTAssertFalse(pairs.isEmpty)
-    XCTAssertEqual(ProviderText.disguisingCharacters, pairs)
+    XCTAssertTrue(source.contains("tfii_displayable_text::displayable(text)"))
+    XCTAssertTrue(source.contains("tfii_displayable_text::may_be_removed(character)"))
+    XCTAssertFalse(source.contains("pub const"), "a table of the command line's own")
   }
 }

@@ -43,13 +43,16 @@ author's gate.
 - `src/publishing_rule.rs`: section 9's rule. A window is published when its
   title shows something and either its subrole is `AXStandardWindow` or it
   reports itself minimised (`AXMinimized` true), whatever its subrole then
-  (T7a, the author's decision of 13 December 2026): a title of
-  only white space, control characters or characters that draw nothing (zero
-  width spaces and joiners, direction marks, the byte order mark, the soft
-  hyphen, the Hangul fillers) is untitled. The command line's terminal
-  stripping removes C0, DEL, C1 and its `DISGUISING_CHARACTERS`, all of which
-  read as blank here too; this set is wider. No shared crate holds such a
-  set, so the two overlap until one does. Its application
+  (T7a, the author's decision of 13 December 2026): a title is untitled
+  when nothing but white space and letters that draw nothing (the Egyptian
+  hieroglyph blanks, the Khitan filler, the musical null notehead) is left
+  after the shared rule for provider
+  text in `shared/rust/tfii-displayable-text` (F1), the one the command line
+  and the panels show titles by: control characters, the disguising
+  characters (zero width spaces, direction marks and isolates, separators,
+  the byte order mark, the soft hyphen, the Hangul fillers, tag characters
+  and the other invisible format characters it lists), and joiners or
+  variation selectors with no character they apply to. Its application
   needs a bundle identifier and a name within the schema's bounds. Frames are
   rounded to whole points and dropped when outside the schema's bounds.
 - `src/window_tracker.rs`: matches each read to the windows already known by

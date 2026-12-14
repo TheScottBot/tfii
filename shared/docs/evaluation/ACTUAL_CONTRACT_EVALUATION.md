@@ -1127,3 +1127,77 @@ findings.
 Found in passing: search latency rises from about p99 1.5 ms to 5.6 ms while a
 provider sends 100 changes a second, because the search index is rebuilt on
 every change; a follow-up for WE4.
+
+## 21. One rule for showing provider text (F1; 14 December 2026)
+
+`tfii-displayable-text` is a pure crate with no dependencies holding the one
+rule by which provider supplied text is shown: the command line's human
+output and the escapes of its machine output (section 12), the panels' rows
+and tray menu (section 13), and the macOS provider's blank title test
+(section 9). Before it, the command line, the provider and the panel each had
+a set of their own, and the command line's let the soft hyphen, U+180E,
+U+206A to U+206F, U+FFF9 to U+FFFB and tag characters through, while all
+three removed the joiners and so split joined emoji.
+
+- Always removed: control characters, and every default ignorable code point
+  of Unicode 17 except the joiners and variation selectors, plus the line and
+  paragraph separators, the interlinear annotation characters and the
+  Egyptian hieroglyph format controls. The visible prefixed number marks
+  (U+0600 to U+0605 and the like) and the Braille blank U+2800 are kept.
+- Joiners (U+200C, U+200D) are kept only between two visible characters that
+  are not ASCII, judged once the always removed are gone and looking past a
+  selector on the character before. A joiner at either end, beside white
+  space or ASCII, or before another joiner or a selector is removed, so a run
+  keeps only its last. Family emoji and Persian and Indic words survive; the
+  residual risk is that a kept joiner is invisible, so two titles may look
+  alike, but it can neither reorder nor hide text.
+- Variation selectors (U+180B to U+180D, U+180F, U+FE00 to U+FE0F, U+E0100 to
+  U+E01EF) are kept only directly after a character they apply to, and only
+  one: U+FE0E and U+FE0F after an emoji, U+FE0F also after a keycap base
+  (`#`, `*`, `0` to `9`) when U+20E3 follows it, U+FE00 to U+FE0D after an
+  ideograph or a visible character (no mark, space or unassigned code point)
+  of Myanmar and its extensions, the mathematical operators and their
+  supplement, Phags-pa or Manichaean, the ideographic variation selectors
+  after an ideograph, and the Mongolian free variation selectors after a
+  Mongolian letter. None survives after another ASCII character, the
+  Braille blank, white space, a tag or a character that draws nothing (finding 1 of F1's first test round:
+  one selector per visible character had carried a byte per character). The
+  residual: the one selector kept can still be chosen, so an emoji carries a
+  bit, a character of a standardized block one of fourteen values, and an
+  ideograph about a byte. The emoji, ideographic and Mongolian bases were
+  generated from Swift 6.4.2's `Unicode.Scalar.Properties` (`isEmoji`
+  without ASCII, skin tone modifiers and regional indicators;
+  `isIdeographic`; Mongolian Lo), Unicode 17.0, by a one time script whose
+  predicates the panel test `testTheGeneratedBaseTablesMatchSwiftsUnicodeProperties`
+  holds and checks on every run. No Unicode data file is vendored: the exact
+  lists (`emoji-variation-sequences.txt`, `StandardizedVariants.txt`, the
+  Ideographic Variation Database) would narrow the residual to registered
+  sequences, and need the author's approval to download and vendor.
+- Letters and symbols that draw nothing but are characters in their own
+  right (the Egyptian hieroglyph full and half blanks, the musical null
+  notehead) are kept, but a title of only them and white space is blank, no
+  selector applies to them and no joiner joins them. The Hangul fillers,
+  default ignorable and used to make names look blank, and the Khitan small
+  script filler, a mark with the `Ideographic` property that would otherwise
+  take a selector behind nothing, are removed; theme visible text now
+  refuses the Khitan filler too, in `ThemeText` and the schema pattern, so a
+  theme name still never holds what a title cannot show. A panel test checks
+  that no selector base is blank, removed, a mark, a format character, a
+  space, private use or unassigned. Joiners still join marks, since an Indic
+  half form needs a joiner after the virama; with no category data in Rust,
+  a joiner between two unassigned or private use characters is kept, one at
+  most per gap.
+- Subdivision flags: only England, Scotland and Wales, the three Unicode
+  recommends for general interchange, keep their tags, and only as the exact
+  sequence after U+1F3F4. Any other tag sequence leaves the black flag alone.
+  Keeping every well formed sequence would let any lower case letters and
+  digits ride hidden behind a black flag; removing all tags would show those
+  three flags as black flags.
+
+The panel's Swift `ProviderText` holds a copy of the tables, since linking
+the crate for one function would need a C ABI of its own; its tests read the
+tables from the crate's source and run the crate's
+`testdata/displayable-cases.json`, as the crate and the provider do. The
+theme format's visible text stays its own list: it refuses rather than
+strips, belongs to the theme format and its schema pattern, and refuses
+every character this rule may remove, which a panel test checks.

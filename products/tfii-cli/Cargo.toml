@@ -12,6 +12,7 @@ publish.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tfii-client = { path = "../../shared/rust/tfii-client" }
+tfii-displayable-text = { path = "../../shared/rust/tfii-displayable-text" }
 tfii-protocol = { path = "../../shared/rust/tfii-protocol" }
 tokio.workspace = true
 

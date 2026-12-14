@@ -1,0 +1,22 @@
+[package]
+name = "tfii-displayable-text"
+description = "The one set of invisible characters removed from provider supplied text before it is shown, and the blank title rule built on it; pure"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# No dependencies: the rule needs only the code point tables below and the
+# standard library's control and white space properties, which Swift reads
+# the same way, so the panel's copy can be checked against this one.
+[dependencies]
+
+[dev-dependencies]
+proptest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

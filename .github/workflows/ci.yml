@@ -6,6 +6,9 @@ name: ci
 
 on:
   push:
+    # Check branches carry a workflow of their own that reports without
+    # failing; this one runs on main and every other branch.
+    branches-ignore: ['check/**']
   pull_request:
 
 env:

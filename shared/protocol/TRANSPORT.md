@@ -24,9 +24,15 @@ marks:
   macOS, including the socket path, every bound in the bounds table, the
   operations each role is offered, the cursor and identity rules, and the
   names of logged events and categories, was accepted on 13 December 2026.
-- **Awaiting the author:** the Windows transport only: the pipe name, its
-  security descriptor and the token check (section 1, Windows), which wait for
-  WD15 and experiment 11.
+- **Awaiting the author:** the whole Windows transport (sections 1 and 2,
+  Windows). WD15 is proposed, not decided, on the evidence of experiment 11
+  (specification revision 27): the named pipe, its name's form, its security
+  descriptor, the first instance rule, the client's impersonation level, the
+  client's check of the server's user, the daemon's peer check, the new start
+  failure category `pipe_name_taken`, the new client failure
+  `server_user_mismatch`, and the Windows meanings of the existing categories
+  `user_unknown` and `daemon_already_listening`. Each is marked
+  "Proposed, awaiting the author" where it appears.
 
 Where a behaviour is specified and not yet built, it says so and names the
 item that builds it.
@@ -99,13 +105,77 @@ socket: the daemon is not running.
 
 ### Windows
 
-Not built. WD15 chooses a named pipe whose security descriptor admits only the
-user's security identifier, with the client's user read from its process
-token. The pipe name, its security descriptor and the token check wait for
-experiment 11 on the author's Windows machine (awaiting the author). Until
-then the daemon refuses to start on Windows with `endpoint_unknown`, since no
-socket path can be formed there, and the Rust client refuses to connect, by
-name, with no fallback.
+Not built yet: a follow up item builds it, and until then the daemon refuses
+to start on Windows with `endpoint_unknown`, and the Rust client refuses to
+connect, by name, with no fallback. What it builds is proposed by WD15
+(specification revision 27), from experiment 11 on the author's Windows
+machine, whose results the author keeps privately, and awaits the author.
+
+The daemon listens on a named pipe, local to the machine.
+
+| Value | Content | Status |
+|---|---|---|
+| Pipe name | `\\.\pipe\tfii-<user SID>-<session id>`: the user's security identifier in its string form, and the Remote Desktop Services session id of the daemon's process (`ProcessIdToSessionId`) in decimal | Proposed, awaiting the author |
+| Security descriptor | `D:P(A;;GA;;;<user SID>)`: protected, so nothing is inherited, with one entry granting the user full access | Proposed, awaiting the author (WD15) |
+| Remote clients | Refused, with `PIPE_REJECT_REMOTE_CLIENTS` on every instance | Proposed, awaiting the author (WD15) |
+| First instance | Created with `FILE_FLAG_FIRST_PIPE_INSTANCE` | Proposed, awaiting the author (WD15) |
+| Client impersonation level | `SECURITY_SQOS_PRESENT` with `SECURITY_IDENTIFICATION` | Proposed, awaiting the author (WD15) |
+
+The name is per user and per session, so two sessions of the same user, such
+as a console session and a remote one, each have their own daemon and never
+meet. Every process of the user in a session forms the same name, so no
+environment variable is needed. The name holds no secret, and the pipe
+namespace is machine wide, so another user can create the name first, with a
+descriptor of their own. The security descriptor keeps other users out of
+connections into the daemon's own pipe only; what keeps a client from talking
+to another user's pipe of that name is the client's check of the server's
+user (below).
+
+What the daemon does when it starts, in order:
+
+1. Reads its own user's security identifier from its process token, and its
+   session id. If either cannot be read it stops with `user_unknown`.
+2. Creates the first instance of the pipe with `FILE_FLAG_FIRST_PIPE_INSTANCE`,
+   `PIPE_REJECT_REMOTE_CLIENTS` and the security descriptor above. Holding
+   that instance is what the lock file is on macOS: at most one daemon per
+   name listens, and Windows removes the name when the last instance closes,
+   however the process ends, so nothing stale is left behind.
+3. If creating the first instance fails with `ERROR_ACCESS_DENIED` (5), the
+   name is already held, by another daemon or by another process of the user.
+   Experiment 11 saw that error, not `ERROR_PIPE_BUSY` or
+   `ERROR_ALREADY_EXISTS`, when a name was held. To say which it is, the
+   daemon connects to the holder as a client, checks the holder's user as
+   every client does (below), and sends a hello only to a holder of its own
+   user: a daemon that answers stops it with `daemon_already_listening`;
+   anything else, another user's process included, stops it with
+   `pipe_name_taken`, whose detail says the name may be held by another user
+   to keep tfii out. Either way it stops, and never takes the name over.
+4. Creates each later instance, one waiting for each next client, with the
+   same security descriptor and `PIPE_REJECT_REMOTE_CLIENTS`, without the
+   first instance flag.
+
+How a client connects:
+
+1. Forms the name as above from its own token and session.
+2. Opens it with `CreateFile`, passing `SECURITY_SQOS_PRESENT` with
+   `SECURITY_IDENTIFICATION`, so that whatever process holds the instance it
+   reaches can learn who it is but can never act as it. A process of the user
+   can add an instance of a held name without the first instance flag, which
+   experiment 11 confirmed, and a client may then reach that process instead
+   of the daemon. That is inside WD15's boundary, the user's own processes,
+   and the identification level keeps it from becoming more.
+3. Before it sends anything, reads the server's process id with
+   `GetNamedPipeServerProcessId`, opens that process for limited query, reads
+   the user's security identifier from its process token, and compares it
+   with its own. If they differ, or either cannot be read, it closes the
+   connection and fails with `server_user_mismatch`, a client failure that
+   says another user may hold the pipe's name. It never retries that
+   connection as if the daemon were missing. In Rust, `tfii-client` reports
+   it by name.
+4. Treats an absent name, or every instance busy, as it treats a missing or
+   refused socket on macOS: a provider retries with backoff (section 3).
+
+Section 2 says how the daemon checks the client's user on Windows.
 
 ### Start failures
 
@@ -119,8 +189,8 @@ which names no path either.
 
 | Category | Cause |
 |---|---|
-| `endpoint_unknown` | No socket path: `HOME` unset or empty, the joined path over 103 bytes, or Windows, until WD15 is built |
-| `user_unknown` | The daemon's own user id could not be read |
+| `endpoint_unknown` | No socket path: `HOME` unset or empty, the joined path over 103 bytes, or Windows, until the Windows transport is built |
+| `user_unknown` | The daemon's own user id could not be read; on Windows, its security identifier or its session id (proposed, awaiting the author) |
 | `runtime_unavailable` | The asynchronous runtime could not start |
 | `configuration_refused` | A bound in the daemon's configuration is invalid |
 | `directory_not_private` | The socket directory's mode is not 0700; the detail gives the mode |
@@ -128,7 +198,8 @@ which names no path either.
 | `directory_is_a_link` | The socket directory is a symbolic link |
 | `socket_path_taken` | Something other than the user's socket is at the socket path, or the socket directory's path is not a directory |
 | `lock_path_taken` | Something other than a plain file is at the lock file's path |
-| `daemon_already_listening` | Another daemon holds the lock |
+| `daemon_already_listening` | Another daemon holds the lock; on Windows, a daemon of the user holds the pipe's name and answers a hello there (proposed, awaiting the author) |
+| `pipe_name_taken` | Windows only: the pipe's name is held by a process that is not a daemon of the user, possibly another user's, squatting on the name to keep tfii out (proposed, awaiting the author) |
 | `bind_failed` | Any other operating system error while preparing or binding |
 
 The category names are accepted.
@@ -139,6 +210,22 @@ The daemon accepts only peers running as its own user. On every accepted
 connection it reads the peer's effective user id from the kernel
 (`getpeereid`, as captured at connection time) and compares it with its own.
 The process id is never used, because it can be reused.
+
+On Windows (not built yet, section 1; proposed by WD15 and awaiting the
+author) the pipe's security descriptor already admits only the user; the
+daemon checks again on every accepted connection.
+It reads the client's process id with `GetNamedPipeClientProcessId`, opens
+that process for limited query, reads the user's security identifier from
+its process token, and compares it with its own. Here the process id is used
+only to reach the token while the connection is open, and a process of
+another user could not have connected in its place. Experiment 11 read the
+same user both this way and by impersonating the client at the
+identification level, which is an equally valid second source. A peer whose
+process or token cannot be read is refused as `peer_user_unknown`, and
+another user's as `peer_user_mismatch`. A client of the same user running at
+low integrity, or in an AppContainer, is expected to be refused by the pipe's
+default integrity label, and an elevated client of the same user to connect;
+WE5's Windows tests check both.
 
 - Another user's peer is refused.
 - A peer whose credentials cannot be read is refused, since it cannot be shown
@@ -646,7 +733,7 @@ for a reconnect.
 | How it ended | Counted as |
 |---|---|
 | `goodbye` | Ended by goodbye |
-| No goodbye, a provider tfii owns | An unexpected end; its next session of the same provider id is counted as a restart. The daemon starts nothing itself: the provider's own `LaunchAgent` restarts it (WD2) |
+| No goodbye, a provider tfii owns | An unexpected end; its next session of the same provider id is counted as a restart. On macOS the daemon starts nothing itself: the provider's own `LaunchAgent` restarts it (WD2). On Windows, WD19 proposes that the daemon start the window provider again after its backoff (specification revision 27, awaiting the author) |
 | No goodbye, a provider whose lifecycle belongs to another application, such as the browser bridge's native host | Ended by its owning application, never a failure and never restarted |
 
 ### Reconnecting and continuity

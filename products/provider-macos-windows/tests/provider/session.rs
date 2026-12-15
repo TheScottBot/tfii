@@ -151,9 +151,21 @@ async fn a_focus_held_up_by_one_long_read_is_answered_timed_out_by_its_deadline_
     // One read that takes longer than the whole focus budget, and that the
     // platform cannot give up part way, as one message stuck in a slow
     // application.
-    double.change(|state| state.read_delay = Duration::from_millis(2_500));
+    let begun = double.change(|state| {
+        state.read_delay = Duration::from_millis(2_500);
+        state.reads_begun
+    });
     double.signal(PlatformSignal::WindowsChanged(EDITOR));
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    // Wait until the slow read is under way, however busy the machine is,
+    // so the focus request below is the one held up behind it.
+    let started = std::time::Instant::now();
+    while double.inspect(|state| state.reads_begun) == begun {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the slow read never began"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     // The session answers at its own deadline, the budget from the request,
     // and the answer reaches the daemon inside its focus timeout, which is
     // the bound the contract sets; the budget leaves the difference for the

@@ -84,6 +84,9 @@ pub struct DoubleState {
     pub forgotten: Vec<ProcessIdentifier>,
     /// How long every read takes, as a slow application's many messages do.
     pub read_delay: Duration,
+    /// Reads begun, counted before each read's delay, so a test can wait
+    /// until a slow read is under way.
+    pub reads_begun: usize,
 }
 
 impl DoubleState {
@@ -308,7 +311,10 @@ impl WindowSystem for WindowSystemDouble {
         process_id: ProcessIdentifier,
         limit: usize,
     ) -> Result<Vec<WindowReading<DoubleWindow>>, ReadFailure> {
-        let delay = self.inspect(|state| state.read_delay);
+        let delay = self.change(|state| {
+            state.reads_begun += 1;
+            state.read_delay
+        });
         std::thread::sleep(delay);
         self.change(|state| {
             state.reads.push(process_id);

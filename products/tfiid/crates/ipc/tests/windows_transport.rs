@@ -37,7 +37,9 @@ use tfiid_ipc::transport::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 
-use win32_support::{RefusedToken, access_list_of, client_impersonation_level, elevated, open_as};
+use win32_support::{
+    RefusedToken, access_list_of, client_impersonation_level, elevated, full_sid_string, open_as,
+};
 
 /// `SecurityIdentification` in `SECURITY_IMPERSONATION_LEVEL`.
 const SECURITY_IDENTIFICATION_LEVEL: i32 = 1;
@@ -136,12 +138,20 @@ async fn the_first_instance_carries_the_protected_descriptor_naming_only_the_use
     let user = current_process_user().expect("this process's user");
     let read_back = access_list_of(&accepted.stream).expect("the descriptor reads back");
     // Windows maps generic all to the file object's all access when the
-    // pipe is made, so either may be read back; either way one protected
-    // entry, for the user alone.
-    let as_written = security_descriptor_for(&user);
-    let as_mapped = format!("D:P(A;;FA;;;{user})");
-    assert!(
-        read_back == as_written || read_back == as_mapped,
+    // pipe is made, so either may be read back, and it writes a well known
+    // user by its alias, such as LA for the built in administrator; either
+    // way one protected entry, for the user alone.
+    assert!(security_descriptor_for(&user).starts_with("D:P(A;;GA;;;"));
+    let (rights, trustee) = read_back
+        .strip_prefix("D:P(A;;")
+        .and_then(|entry| entry.strip_suffix(')'))
+        .and_then(|entry| entry.split_once(";;;"))
+        .unwrap_or_else(|| panic!("one protected allow entry: {read_back}"));
+    assert!(matches!(rights, "GA" | "FA"), "{read_back}");
+    assert!(!trustee.contains(')'), "one entry only: {read_back}");
+    assert_eq!(
+        full_sid_string(trustee).expect("the entry names an identifier"),
+        user.to_string(),
         "{read_back}"
     );
 }

@@ -10,8 +10,8 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use tfii_client::win32::{LocalMemory, current_process_user};
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
-    SE_KERNEL_OBJECT,
+    ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
+    ConvertStringSidToSidW, GetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::{
     CreateRestrictedToken, DACL_SECURITY_INFORMATION, DuplicateTokenEx, GetTokenInformation,
@@ -198,6 +198,36 @@ pub fn access_list_of(server: &impl AsRawHandle) -> std::io::Result<String> {
             std::ptr::null_mut(),
         )
     })?;
+    // SAFETY: Windows just wrote `written`, allocated by `LocalAlloc`.
+    unsafe { owned_wide_string(written) }
+}
+
+/// The full string form of a security identifier given in any form the
+/// descriptor language accepts, such as `LA`, the alias Windows writes back
+/// for the built in administrator.
+pub fn full_sid_string(given: &str) -> std::io::Result<String> {
+    let wide: Vec<u16> = given.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut sid: *mut std::ffi::c_void = std::ptr::null_mut();
+    // SAFETY: `wide` is null terminated and outlives the call; `sid` is a
+    // valid place for the identifier Windows allocates.
+    failed_if_zero(unsafe { ConvertStringSidToSidW(wide.as_ptr(), &raw mut sid) })?;
+    // SAFETY: allocated by `LocalAlloc` for the caller to free.
+    let sid = unsafe { LocalMemory::from_local_alloc(sid) };
+    let mut written: *mut u16 = std::ptr::null_mut();
+    // SAFETY: `sid` is the valid identifier Windows just made and is kept
+    // alive by `sid`; `written` is a valid place for the string.
+    failed_if_zero(unsafe { ConvertSidToStringSidW(sid.as_ptr(), &raw mut written) })?;
+    // SAFETY: Windows just wrote `written`, allocated by `LocalAlloc`.
+    unsafe { owned_wide_string(written) }
+}
+
+/// Reads and frees a null terminated wide string Windows allocated.
+///
+/// # Safety
+///
+/// `written` must be a null terminated string allocated by `LocalAlloc`,
+/// owned by nothing else.
+unsafe fn owned_wide_string(written: *mut u16) -> std::io::Result<String> {
     // SAFETY: allocated by `LocalAlloc` for the caller to free.
     let text = unsafe { LocalMemory::from_local_alloc(written.cast()) };
     let mut units = Vec::new();

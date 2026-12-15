@@ -14,8 +14,7 @@ repeat them.
 ## Status of each value
 
 The Thing and protocol contracts were frozen on 13 December 2026, at WE5
-(specification, WE5 and revision 23). Every value here carries one of two
-marks:
+(specification, WE5 and revision 23). Every value here is marked:
 
 - **Accepted:** the author has accepted it, and it is frozen. A change needs a
   specification revision and, where it breaks a peer, a new protocol version.
@@ -24,15 +23,24 @@ marks:
   macOS, including the socket path, every bound in the bounds table, the
   operations each role is offered, the cursor and identity rules, and the
   names of logged events and categories, was accepted on 13 December 2026.
-- **Awaiting the author:** the whole Windows transport (sections 1 and 2,
-  Windows). WD15 is proposed, not decided, on the evidence of experiment 11
-  (specification revision 27): the named pipe, its name's form, its security
-  descriptor, the first instance rule, the client's impersonation level, the
-  client's check of the server's user, the daemon's peer check, the new start
-  failure category `pipe_name_taken`, the new client failure
-  `server_user_mismatch`, and the Windows meanings of the existing categories
-  `user_unknown` and `daemon_already_listening`. Each is marked
-  "Proposed, awaiting the author" where it appears.
+- **Accepted (author, 15 December 2026):** the whole Windows transport
+  (sections 1 and 2, Windows), proposed by WD15 in specification revision 27
+  on the evidence of experiment 11 and decided as proposed in revision 28: the
+  named pipe, its name's form, its security descriptor, the first instance
+  rule, the client's impersonation level, the client's check of the server's
+  user, the daemon's peer check, the new start failure category
+  `pipe_name_taken`, the new client failure `server_user_mismatch`, and the
+  Windows meanings of the existing categories `user_unknown` and
+  `daemon_already_listening`. They are frozen as the macOS values are; the
+  Windows transport is not built yet (section 1).
+
+One additive change to the frozen contracts was approved by the author on 15
+December 2026 (specification revision 28, WD23): an optional process id for
+each session in the `providers.list` result, so that a consumer on Windows
+can lend the foreground to the window provider's process alone. It needs a
+new minor protocol version and is not built yet: item T23 builds it, in the
+schema, the generated Rust and Swift, the daemon, the command line and the
+panel.
 
 Where a behaviour is specified and not yet built, it says so and names the
 item that builds it.
@@ -107,19 +115,20 @@ socket: the daemon is not running.
 
 Not built yet: a follow up item builds it, and until then the daemon refuses
 to start on Windows with `endpoint_unknown`, and the Rust client refuses to
-connect, by name, with no fallback. What it builds is proposed by WD15
+connect, by name, with no fallback. What it builds was proposed by WD15
 (specification revision 27), from experiment 11 on the author's Windows
-machine, whose results the author keeps privately, and awaits the author.
+machine, whose results the author keeps privately, and accepted by the author
+as proposed on 15 December 2026 (specification revision 28).
 
 The daemon listens on a named pipe, local to the machine.
 
 | Value | Content | Status |
 |---|---|---|
-| Pipe name | `\\.\pipe\tfii-<user SID>-<session id>`: the user's security identifier in its string form, and the Remote Desktop Services session id of the daemon's process (`ProcessIdToSessionId`) in decimal | Proposed, awaiting the author |
-| Security descriptor | `D:P(A;;GA;;;<user SID>)`: protected, so nothing is inherited, with one entry granting the user full access | Proposed, awaiting the author (WD15) |
-| Remote clients | Refused, with `PIPE_REJECT_REMOTE_CLIENTS` on every instance | Proposed, awaiting the author (WD15) |
-| First instance | Created with `FILE_FLAG_FIRST_PIPE_INSTANCE` | Proposed, awaiting the author (WD15) |
-| Client impersonation level | `SECURITY_SQOS_PRESENT` with `SECURITY_IDENTIFICATION` | Proposed, awaiting the author (WD15) |
+| Pipe name | `\\.\pipe\tfii-<user SID>-<session id>`: the user's security identifier in its string form, and the Remote Desktop Services session id of the daemon's process (`ProcessIdToSessionId`) in decimal | Accepted (author, 15 December 2026) |
+| Security descriptor | `D:P(A;;GA;;;<user SID>)`: protected, so nothing is inherited, with one entry granting the user full access | Accepted (author, 15 December 2026; WD15) |
+| Remote clients | Refused, with `PIPE_REJECT_REMOTE_CLIENTS` on every instance | Accepted (author, 15 December 2026; WD15) |
+| First instance | Created with `FILE_FLAG_FIRST_PIPE_INSTANCE` | Accepted (author, 15 December 2026; WD15) |
+| Client impersonation level | `SECURITY_SQOS_PRESENT` with `SECURITY_IDENTIFICATION` | Accepted (author, 15 December 2026; WD15) |
 
 The name is per user and per session, so two sessions of the same user, such
 as a console session and a remote one, each have their own daemon and never
@@ -190,7 +199,7 @@ which names no path either.
 | Category | Cause |
 |---|---|
 | `endpoint_unknown` | No socket path: `HOME` unset or empty, the joined path over 103 bytes, or Windows, until the Windows transport is built |
-| `user_unknown` | The daemon's own user id could not be read; on Windows, its security identifier or its session id (proposed, awaiting the author) |
+| `user_unknown` | The daemon's own user id could not be read; on Windows, its security identifier or its session id (accepted, author, 15 December 2026) |
 | `runtime_unavailable` | The asynchronous runtime could not start |
 | `configuration_refused` | A bound in the daemon's configuration is invalid |
 | `directory_not_private` | The socket directory's mode is not 0700; the detail gives the mode |
@@ -198,8 +207,8 @@ which names no path either.
 | `directory_is_a_link` | The socket directory is a symbolic link |
 | `socket_path_taken` | Something other than the user's socket is at the socket path, or the socket directory's path is not a directory |
 | `lock_path_taken` | Something other than a plain file is at the lock file's path |
-| `daemon_already_listening` | Another daemon holds the lock; on Windows, a daemon of the user holds the pipe's name and answers a hello there (proposed, awaiting the author) |
-| `pipe_name_taken` | Windows only: the pipe's name is held by a process that is not a daemon of the user, possibly another user's, squatting on the name to keep tfii out (proposed, awaiting the author) |
+| `daemon_already_listening` | Another daemon holds the lock; on Windows, a daemon of the user holds the pipe's name and answers a hello there (accepted, author, 15 December 2026) |
+| `pipe_name_taken` | Windows only: the pipe's name is held by a process that is not a daemon of the user, possibly another user's, squatting on the name to keep tfii out (accepted, author, 15 December 2026) |
 | `bind_failed` | Any other operating system error while preparing or binding |
 
 The category names are accepted.
@@ -211,8 +220,8 @@ connection it reads the peer's effective user id from the kernel
 (`getpeereid`, as captured at connection time) and compares it with its own.
 The process id is never used, because it can be reused.
 
-On Windows (not built yet, section 1; proposed by WD15 and awaiting the
-author) the pipe's security descriptor already admits only the user; the
+On Windows (not built yet, section 1; WD15, accepted by the author on 15
+December 2026) the pipe's security descriptor already admits only the user; the
 daemon checks again on every accepted connection.
 It reads the client's process id with `GetNamedPipeClientProcessId`, opens
 that process for limited query, reads the user's security identifier from
@@ -476,6 +485,15 @@ providers are enabled and at most 16 sessions listed for one provider, which
 the configuration checks when the daemon starts; were the listing ever too
 long, it would be refused with `internal_error` (`snapshot_too_large`).
 
+Not built yet (item T23, specification revision 28, WD23): each session also
+carries an optional process id. On Windows the daemon reads it from the pipe
+with `GetNamedPipeClientProcessId` when the session connects, and a consumer
+in front lends the foreground with `AllowSetForegroundWindow` to the process
+of the window provider's live session, and to no other, just before it sends
+`things.focus`. On macOS the daemon reads no process id (section 2) and leaves
+the field out. The field arrives with a new minor protocol version; its exact
+name and bounds are set in the schema by T23.
+
 ### `changes.subscribe`
 
 A subscription carries the registry's change feed.
@@ -733,7 +751,7 @@ for a reconnect.
 | How it ended | Counted as |
 |---|---|
 | `goodbye` | Ended by goodbye |
-| No goodbye, a provider tfii owns | An unexpected end; its next session of the same provider id is counted as a restart. On macOS the daemon starts nothing itself: the provider's own `LaunchAgent` restarts it (WD2). On Windows, WD19 proposes that the daemon start the window provider again after its backoff (specification revision 27, awaiting the author) |
+| No goodbye, a provider tfii owns | An unexpected end; its next session of the same provider id is counted as a restart. On macOS the daemon starts nothing itself: the provider's own `LaunchAgent` restarts it (WD2). On Windows the daemon starts the window provider again after its backoff, from 1 second doubling to at most 60 seconds (WD19, specification revision 28); its supervisor is not built yet |
 | No goodbye, a provider whose lifecycle belongs to another application, such as the browser bridge's native host | Ended by its owning application, never a failure and never restarted |
 
 ### Reconnecting and continuity

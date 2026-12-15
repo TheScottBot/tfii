@@ -1,6 +1,6 @@
 //! Every value the provider is built around, held once (datum 0.7). Values
-//! marked open await the author (Appendix A of specification revision 27,
-//! or the reruns of experiments 9 and 10).
+//! marked open wait for the reruns of experiments 9 and 10; the rest are
+//! as Appendix A gives them, accepted by the author in revision 28.
 
 use std::time::Duration;
 
@@ -60,11 +60,10 @@ pub struct ProviderTimings {
     /// second, so a window retitled many times a second is reindexed once a
     /// second and its latest title is never more than a second late.
     pub coalescing_interval: Duration,
-    /// The periodic full read behind the event hook (section 9). Open,
-    /// awaiting the author (Appendix A, Windows: periodic resync interval):
-    /// 30 seconds, the single interval Appendix A gives as the alternative
-    /// to 5 seconds while the panel is open, since the protocol does not
-    /// tell a provider when the panel is open. Experiment 9's longest
+    /// The periodic full read behind the event hook (section 9; Appendix A,
+    /// Windows: periodic resync interval, accepted in revision 28): 30
+    /// seconds, the interval Appendix A gives until a provider can be told
+    /// the panel is open, when it becomes 5 seconds. Experiment 9's longest
     /// silence between events was under 30 seconds.
     pub resync_interval: Duration,
     /// How long after a window's first signal it is read, so a burst of
@@ -73,8 +72,8 @@ pub struct ProviderTimings {
     pub signal_settle: Duration,
     /// How long a focus waits, at most, for the window to be in front and
     /// not minimised before it is reported as failed (section 9: a short
-    /// bounded wait). Open, awaiting the author (Appendix A, Windows: the
-    /// focus success check's wait): 300 milliseconds, inside the daemon's
+    /// bounded wait; Appendix A, Windows: the focus success check's wait,
+    /// accepted in revision 28): 300 milliseconds, inside the daemon's
     /// two second focus timeout; experiment 10 waited 500.
     pub focus_confirmation: Duration,
     /// How often a focus looks again while it waits.

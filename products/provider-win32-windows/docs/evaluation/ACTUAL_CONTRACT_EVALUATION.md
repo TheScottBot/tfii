@@ -7,12 +7,12 @@ The Plan stage record for the Windows window provider. Shared facts are in
 
 | Item | Where read or run | State on 15 December 2026 |
 |---|---|---|
-| Enumeration, attributes and event hooks (WD16) | `windows-sys` 0.61.2 bindings, read 15 December 2026; the experiment kit's `WindowSurvey.cs` and `NativeMethods.cs` | Read; WD16 as proposed in revision 27, awaiting the author: Win32 alone, no UI Automation |
+| Enumeration, attributes and event hooks (WD16) | `windows-sys` 0.61.2 bindings, read 15 December 2026; the experiment kit's `WindowSurvey.cs` and `NativeMethods.cs` | Read; WD16 decided as proposed in revision 28: Win32 alone, no UI Automation |
 | Publishing rule (experiment 9) | Section 9, revision 27 | Built to it; experiment 9's own results are held privately |
 | Virtual desktops (experiment 10) | Section 9, revision 27; `IVirtualDesktopManager` in `shobjidl_core.h` | Built to it: a shell cloaked window on another desktop is published, and a failed query counts as not |
 | Foreground restrictions and elevation (WF17, WF18, WF24) | Section 9, revision 27; the kit's `ForegroundProbe.cs` and `ProbeProgram.cs` | Built to it; whether a token of an elevated process can be read is the author gate's |
 | The foreground lent by the consumer (WD23) | Section 9, revision 27 | Consumers' part, not this provider's: it is correct with or without the right lent |
-| Resync interval and focus confirmation wait | Appendix A, revision 27 | 30 seconds and 300 milliseconds, as proposed, awaiting the author |
+| Resync interval and focus confirmation wait | Appendix A, revision 28 | 30 seconds (5 seconds once a provider can be told the panel is open) and 300 milliseconds, accepted by the author on 15 December 2026 |
 | Windows transport (WD15) | Section 4 | Not built: the executable ends with `endpoint_unknown` |
 | Minimum Windows version (WD11) | Experiments 9 to 14 | Not done |
 

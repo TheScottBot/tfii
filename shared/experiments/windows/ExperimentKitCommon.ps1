@@ -13,7 +13,7 @@ The file is plain ASCII because Windows PowerShell 5.1 reads a script without
 a byte order mark in the system code page.
 #>
 
-$script:ExperimentKitVersion = '1.0.0'
+$script:ExperimentKitVersion = '1.1.0'
 
 # Every wait for the author has a limit, so an unattended run still ends.
 $script:SetupWaitLimitSeconds = 900
@@ -51,8 +51,10 @@ $script:KitFileNames = @(
     'Invoke-Experiment09WindowEnumeration.ps1', 'Invoke-Experiment10BackgroundFocus.ps1', 'Invoke-Experiment11NamedPipe.ps1',
     'Invoke-Experiment12KeyboardTriggers.ps1', 'Invoke-Experiment13ScheduledTask.ps1',
     'Invoke-Experiment15Policies.ps1', 'Invoke-Experiment17BrowserTabs.ps1',
+    'Invoke-Rerun09WindowEnumeration.ps1', 'Invoke-Rerun10ConsumerFocus.ps1', 'Invoke-Rerun12KeyboardTriggers.ps1',
+    'Invoke-Rerun13ScheduledTaskRepetition.ps1',
     'ProbeProgram.cs', 'NativeMethods.cs', 'WindowSurvey.cs', 'WindowEventWatch.cs', 'ForegroundProbe.cs',
-    'PipeProbe.cs', 'KeyboardProbe.cs', 'HeartbeatProbe.cs', 'tfii-experiment-probe.exe'
+    'PipeProbe.cs', 'KeyboardProbe.cs', 'HeartbeatProbe.cs', 'PublishingRule.cs', 'SummonProbe.cs', 'tfii-experiment-probe.exe'
 )
 
 # The probe experiments 9 to 13 compile, with the .NET Framework compiler
@@ -87,8 +89,11 @@ $script:WellKnownProgramNames = @(
 # ControlType.TabItem, AutomationElementIdentifiers.NameProperty,
 # SelectionItemPatternIdentifiers.ElementSelectedEvent, the pattern methods
 # the kit calls and the classes it names. .NET: a type name in a namespace
-# the kit uses, System.Object and the like, and any exception name.
+# the kit uses, System.Object and the like, and any exception name. Window
+# classes: the dotted class names Windows gives its own windows, such as a
+# Store application's Windows.UI.Core.CoreWindow, each label capitalised.
 $script:KitVocabularyPatterns = @(
+    '^(Windows\.UI|Windows\.Internal|Microsoft\.UI)(\.[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*)+$',
     '^ControlType\.[A-Z][A-Za-z]+$',
     '^(AutomationElementIdentifiers|[A-Z][A-Za-z]+PatternIdentifiers)\.[A-Z][A-Za-z]+(Property|Event|Pattern)$',
     '^(SelectionItemPattern\.Select|InvokePattern\.Invoke)$',
@@ -121,6 +126,7 @@ function New-ExperimentSession {
         ProbeBuildFolderRemoved = $null
         OtherProgramNames = @()
         KeptProgramNames = @()
+        Rerun = $false
     }
     $candidateLocations = Get-OutputLocationCandidates -ExperimentSession $session
     foreach ($candidateLocation in $candidateLocations) {
@@ -810,6 +816,7 @@ function Complete-ExperimentSession {
         languageMode = [string]$ExecutionContext.SessionState.LanguageMode
         outputLocation = $ExperimentSession.OutputLocationKind
         outputLocationReason = $ExperimentSession.OutputLocationReason
+        rerun = [bool]$ExperimentSession.Rerun
         experimentChoices = $ExperimentSession.ExperimentChoices
         probeBuild = $ExperimentSession.ProbeBuild
         probeBuildFolderRemoved = $ExperimentSession.ProbeBuildFolderRemoved
@@ -1315,12 +1322,14 @@ function Copy-ProbeRecord {
 
 function Invoke-WindowSurvey {
     <# Runs the probe's enumeration of top level windows and returns its
-       survey record, its window records and its outcome. #>
+       survey record, its window records, all its records (Store frames
+       among them) and its outcome. #>
     param([hashtable]$Experiment)
     $surveyRun = Invoke-ProbeOnce -Experiment $Experiment -ProbeArguments @('windows') -TimeLimitSeconds 60
     $surveyRecords = Select-ProbeRecords -ProbeRecords $surveyRun.Records -RecordKind 'survey'
     return @{
         Outcome = $surveyRun.Outcome
+        Records = $surveyRun.Records
         Survey = $(if ($surveyRecords.Count -gt 0) { $surveyRecords[0] } else { $null })
         Windows = (Select-ProbeRecords -ProbeRecords $surveyRun.Records -RecordKind 'window')
     }
@@ -1344,7 +1353,11 @@ function Invoke-ProbeExperiment {
     Write-Host ('tfii experiment ' + $ExperimentNumber + ': ' + $IntroductionLines[0]) -ForegroundColor Green
     foreach ($introductionLine in @($IntroductionLines | Select-Object -Skip 1)) { Write-Host $introductionLine }
     $isStandalone = $null -eq $ExperimentSession
-    if ($isStandalone) { $ExperimentSession = New-ExperimentSession }
+    if ($isStandalone) {
+        $ExperimentSession = New-ExperimentSession
+        # A rerun run alone says so in its manifest, as the whole rerun does.
+        $ExperimentSession.Rerun = $ExperimentNumber.EndsWith('(rerun)')
+    }
     # Ctrl+C still runs the finally, so the compiled probe is never left in
     # probe-build when this experiment made its own session.
     try {

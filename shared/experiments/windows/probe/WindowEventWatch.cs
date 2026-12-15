@@ -1,8 +1,16 @@
 // Experiment 9's event watch: out of context window event hooks for a timed
 // period while the author acts, checked against a poll of every top level
 // window once a second. A change the poll sees with no matching event is a
-// gap in the hooks. A ready record says when the hooks are installed. Only
-// counts, kinds and times are written; no title.
+// gap in the hooks. The same changes are also counted for the windows the
+// publishing rule would publish only, which is what tfii's provider follows.
+// A ready record says when the hooks are installed. Only counts, kinds and
+// times are written; no title.
+//
+// An event's time is stored for its window before the top level test, since
+// a create can arrive after its window is already gone, when the test can no
+// longer say it was top level; and a destroy counts as top level when either
+// of the last two polls knew the window, since it can arrive after the next
+// poll has dropped it.
 
 using System;
 using System.Collections.Generic;
@@ -44,6 +52,9 @@ namespace TfiiExperimentProbe
         private static readonly Dictionary<IntPtr, long> AppearedAt = new Dictionary<IntPtr, long>();
         private static readonly List<PollChange> Changes = new List<PollChange>();
         private static Dictionary<IntPtr, WindowState> lastSnapshot = new Dictionary<IntPtr, WindowState>();
+        private static Dictionary<IntPtr, WindowState> earlierSnapshot = new Dictionary<IntPtr, WindowState>();
+        private static HashSet<IntPtr> lastPublishable = new HashSet<IntPtr>();
+        private static readonly List<PollChange> PublishableChanges = new List<PollChange>();
         private static IntPtr lastForeground;
         private static long watchStartedAt;
         private static long lastEventAt;
@@ -72,6 +83,26 @@ namespace TfiiExperimentProbe
             new[] { "minimisedChanged", "minimiseStart", "minimiseEnd" },
             new[] { "cloakedChanged", "cloaked", "uncloaked" },
             new[] { "foregroundChanged", "foreground" }
+        };
+
+        // For the windows the publishing rule would publish: a new window
+        // that is publishable, a publishable one that went, and a known one
+        // that became or stopped being publishable, with the events a
+        // provider would re-evaluate a window on.
+        private static readonly string[][] PublishableKindsAndEvents =
+        {
+            new[] { "appeared", "create", "show", "uncloaked" },
+            new[] { "disappeared", "destroy", "hide", "cloaked" },
+            new[] { "becamePublishable", "show", "uncloaked", "nameChange", "minimiseEnd", "create", "foreground" },
+            new[] { "stoppedBeingPublishable", "hide", "cloaked", "nameChange", "minimiseStart", "destroy" }
+        };
+
+        // The lifecycle event alone for a window that appeared or went, as
+        // create and destroy reliability is asked about on its own.
+        private static readonly string[][] PublishableLifecycleEvents =
+        {
+            new[] { "appeared", "create" },
+            new[] { "disappeared", "destroy" }
         };
 
         internal static void Watch(ProbeOutput output, ProbeArguments probeArguments)
@@ -146,10 +177,11 @@ namespace TfiiExperimentProbe
             {
                 return;
             }
+            StoreTime(windowHandle, tally.KindText, eventAt);
             // A destroyed window has no ancestor left to ask, so it counts as
-            // top level when the last poll knew it as one.
+            // top level when either of the last two polls knew it as one.
             bool isTopLevel = tally.KindText == "destroy"
-                ? lastSnapshot.ContainsKey(windowHandle)
+                ? lastSnapshot.ContainsKey(windowHandle) || earlierSnapshot.ContainsKey(windowHandle)
                 : NativeMethods.GetAncestor(windowHandle, NativeMethods.AncestorRoot) == windowHandle;
             if (!isTopLevel)
             {
@@ -169,7 +201,6 @@ namespace TfiiExperimentProbe
                 longestQuietMilliseconds = Math.Max(longestQuietMilliseconds, eventAt - lastEventAt);
             }
             lastEventAt = eventAt;
-            StoreTime(windowHandle, tally.KindText, eventAt);
             if (tally.KindText == "nameChange")
             {
                 string programText = ProgramFacts.ForProcess(WindowSurvey.ProcessOf(windowHandle)).ProgramText ?? "(unreadable)";
@@ -206,9 +237,18 @@ namespace TfiiExperimentProbe
                 currentSnapshot[state.WindowHandle] = state;
             }
             IntPtr foregroundWindow = NativeMethods.GetForegroundWindow();
+            HashSet<IntPtr> currentPublishable = new HashSet<IntPtr>();
+            foreach (WindowState state in currentSnapshot.Values)
+            {
+                if (PublishingRule.Publishes(state))
+                {
+                    currentPublishable.Add(state.WindowHandle);
+                }
+            }
             if (compare)
             {
                 pollCount += 1;
+                ComparePublishable(polledAt, currentSnapshot, currentPublishable);
                 foreach (KeyValuePair<IntPtr, WindowState> currentEntry in currentSnapshot)
                 {
                     WindowState before;
@@ -255,19 +295,46 @@ namespace TfiiExperimentProbe
                     AddChange(polledAt, foregroundWindow, "foregroundChanged");
                 }
             }
+            earlierSnapshot = lastSnapshot;
             lastSnapshot = currentSnapshot;
+            lastPublishable = currentPublishable;
             lastForeground = foregroundWindow;
             lastPollAt = polledAt;
         }
 
+        private static void ComparePublishable(long polledAt, Dictionary<IntPtr, WindowState> currentSnapshot, HashSet<IntPtr> currentPublishable)
+        {
+            foreach (IntPtr publishableWindow in currentPublishable)
+            {
+                if (lastPublishable.Contains(publishableWindow))
+                {
+                    continue;
+                }
+                AddChange(PublishableChanges, polledAt, publishableWindow, lastSnapshot.ContainsKey(publishableWindow) ? "becamePublishable" : "appeared");
+            }
+            foreach (IntPtr earlierPublishable in lastPublishable)
+            {
+                if (currentPublishable.Contains(earlierPublishable))
+                {
+                    continue;
+                }
+                AddChange(PublishableChanges, polledAt, earlierPublishable, currentSnapshot.ContainsKey(earlierPublishable) ? "stoppedBeingPublishable" : "disappeared");
+            }
+        }
+
         private static void AddChange(long polledAt, IntPtr windowHandle, string kindText)
+        {
+            AddChange(Changes, polledAt, windowHandle, kindText);
+        }
+
+        private static void AddChange(List<PollChange> changeList, long polledAt, IntPtr windowHandle, string kindText)
         {
             PollChange change = new PollChange();
             change.PolledAt = polledAt;
             change.PreviousPollAt = lastPollAt;
             change.WindowHandle = windowHandle;
             change.KindText = kindText;
-            Changes.Add(change);
+            changeList.Add(change);
         }
 
         private static bool HasMatchingEvent(PollChange change, string[] changeKindAndEvents)
@@ -289,6 +356,21 @@ namespace TfiiExperimentProbe
                 }
             }
             return false;
+        }
+
+        // The changes of one kind, or, given the kind's events, those of them
+        // with a matching event.
+        private static long CountChanges(List<PollChange> changeList, string kindText, string[] changeKindAndEvents)
+        {
+            long changeCount = 0;
+            foreach (PollChange change in changeList)
+            {
+                if (change.KindText == kindText && (changeKindAndEvents == null || HasMatchingEvent(change, changeKindAndEvents)))
+                {
+                    changeCount += 1;
+                }
+            }
+            return changeCount;
         }
 
         private static void WriteFindings(ProbeOutput output, long watchEndedAt, uint pollMilliseconds)
@@ -316,18 +398,24 @@ namespace TfiiExperimentProbe
             }
             foreach (string[] changeKindAndEvents in ChangeKindsAndEvents)
             {
-                long changeCount = 0;
-                long matchedCount = 0;
-                foreach (PollChange change in Changes)
+                output.Write("pollChange", "kind", changeKindAndEvents[0], "count", CountChanges(Changes, changeKindAndEvents[0], null), "withMatchingEvent", CountChanges(Changes, changeKindAndEvents[0], changeKindAndEvents));
+            }
+            foreach (string[] publishableKindAndEvents in PublishableKindsAndEvents)
+            {
+                string kindText = publishableKindAndEvents[0];
+                string[] lifecycleEvents = null;
+                foreach (string[] lifecycleKindAndEvent in PublishableLifecycleEvents)
                 {
-                    if (change.KindText != changeKindAndEvents[0])
+                    if (lifecycleKindAndEvent[0] == kindText)
                     {
-                        continue;
+                        lifecycleEvents = lifecycleKindAndEvent;
                     }
-                    changeCount += 1;
-                    matchedCount += HasMatchingEvent(change, changeKindAndEvents) ? 1 : 0;
                 }
-                output.Write("pollChange", "kind", changeKindAndEvents[0], "count", changeCount, "withMatchingEvent", matchedCount);
+                output.Write("publishableChange",
+                    "kind", kindText,
+                    "count", CountChanges(PublishableChanges, kindText, null),
+                    "withMatchingEvent", CountChanges(PublishableChanges, kindText, publishableKindAndEvents),
+                    "withLifecycleEvent", lifecycleEvents == null ? -1 : CountChanges(PublishableChanges, kindText, lifecycleEvents));
             }
             List<KeyValuePair<string, long>> programCounts = new List<KeyValuePair<string, long>>(NameChangesByProgram);
             programCounts.Sort(delegate (KeyValuePair<string, long> first, KeyValuePair<string, long> second) { return second.Value.CompareTo(first.Value); });

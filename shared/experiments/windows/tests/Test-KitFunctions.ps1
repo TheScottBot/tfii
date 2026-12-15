@@ -64,7 +64,10 @@ $leakCases = @(
     @{ Name = 'the logon domain'; Text = 'account FABKITDOM\jdoe-kitcheck'; Forbidden = @('FABKITDOM', 'jdoe-kitcheck') },
     @{ Name = 'a user name joined by underscores'; Text = 'owner adm_jdoe-kitcheck and jdoe-kitcheck_adm'; Forbidden = @('jdoe-kitcheck') },
     @{ Name = 'a profile folder named apart from the user'; Text = 'C:\Users\jd-profkit\AppData\Local\x.json and c:\USERS\JD-PROFKIT\Desktop'; Forbidden = @('jd-profkit') },
-    @{ Name = 'short 8.3 names'; Text = 'C:\Users\JDOE-K~1\AppData and C:\FABRIK~2\x'; Forbidden = @('JDOE-K', 'FABRIK') }
+    @{ Name = 'short 8.3 names'; Text = 'C:\Users\JDOE-K~1\AppData and C:\FABRIK~2\x'; Forbidden = @('JDOE-K', 'FABRIK') },
+    # The window class exemption is for capitalised system class names
+    # only: a host under the same labels, written as hosts are, is not one.
+    @{ Name = 'a host named like a system window class'; Text = 'windows.ui.contoso.example and Windows.UI.Core.contoso.example'; Forbidden = @('contoso') }
 )
 
 # Values the redaction must leave exactly as they are.
@@ -78,7 +81,14 @@ $keptValues = @(
     'http://localhost:8080/x',
     '<domain>',
     '<email address>',
-    '<short name>'
+    '<short name>',
+    # System window classes: a Store application's core window and frame,
+    # and other dotted classes Windows gives its own windows.
+    'Windows.UI.Core.CoreWindow',
+    'ApplicationFrameWindow',
+    'Windows.UI.Input.InputSite.WindowClass',
+    'Windows.UI.Composition.DesktopWindowContentBridge',
+    'Microsoft.UI.Content.DesktopChildSiteBridge'
 )
 
 function Test-Survives {

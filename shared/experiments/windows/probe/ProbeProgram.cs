@@ -2,7 +2,9 @@
 // by the experiment kit with the .NET Framework compiler, with one mode for
 // each experiment that needs a real executable (9 to 13 of the
 // specification's section 17). It is built as a windowless program, so it
-// never shows a window and never holds the foreground.
+// never shows a window and never holds the foreground, except in the summon
+// modes of the rerun of experiment 12, which show one small window of their
+// own for two seconds to see whether it can come to the front.
 //
 // Every mode writes its findings to standard output, one record per line: a
 // record kind, then name=value fields, separated by tabs, with backslash,
@@ -52,6 +54,15 @@ namespace TfiiExperimentProbe
                         return 0;
                     case "focus":
                         ForegroundProbe.TryFocus(output, probeArguments);
+                        return 0;
+                    case "provider-focus":
+                        ForegroundProbe.ServeFocus(output, probeArguments);
+                        return 0;
+                    case "summon-hot-key":
+                        SummonProbe.SummonOnHotKey(output, probeArguments);
+                        return 0;
+                    case "summon-double-tap":
+                        SummonProbe.SummonOnDoubleTap(output, probeArguments);
                         return 0;
                     case "pipe-server":
                         PipeProbe.Serve(output, probeArguments);
@@ -232,9 +243,9 @@ namespace TfiiExperimentProbe
                 try
                 {
                     string inputLine;
-                    while ((inputLine = Console.In.ReadLine()) != null)
+                    while ((inputLine = StandardInputSignal.Input.ReadLine()) != null)
                     {
-                        if (inputLine.Trim() == "stop")
+                        if (StandardInputSignal.IsCommand(inputLine, "stop"))
                         {
                             break;
                         }
@@ -275,7 +286,7 @@ namespace TfiiExperimentProbe
                 try
                 {
                     string inputLine;
-                    while ((inputLine = Console.In.ReadLine()) != null && inputLine.Trim() != "stop")
+                    while ((inputLine = StandardInputSignal.Input.ReadLine()) != null && !StandardInputSignal.IsCommand(inputLine, "stop"))
                     {
                     }
                 }
@@ -288,6 +299,90 @@ namespace TfiiExperimentProbe
             stopReader.IsBackground = true;
             stopReader.Start();
             stopped.WaitOne(TimeSpan.FromSeconds(timeLimitSeconds));
+        }
+    }
+
+    // Standard input as the kit writes it, and one line from it within a
+    // time limit, for a mode that waits for a signal rather than running a
+    // message loop.
+    internal static class StandardInputSignal
+    {
+        private static readonly object InputLock = new object();
+        private static TextReader input;
+
+        // The kit's .NET Framework writer to the probe's input uses the
+        // kit's console code page, and on a UTF-8 console starts with a byte
+        // order mark. Console.In would decode those bytes with the probe's
+        // own console code page (the probe has its own hidden console), so
+        // the mark arrives as three other characters and the first line
+        // never matches. The raw stream is read as UTF-8 instead, with the
+        // mark detected and dropped; the kit writes only ASCII lines.
+        internal static TextReader Input
+        {
+            get
+            {
+                lock (InputLock)
+                {
+                    if (input == null)
+                    {
+                        input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false), true);
+                    }
+                    return input;
+                }
+            }
+        }
+
+        internal static bool IsCommand(string inputLine, string commandText)
+        {
+            return inputLine != null && inputLine.Trim().TrimStart('\uFEFF').Trim() == commandText;
+        }
+
+        // Null at the limit or when the input closes; endOfInput says which.
+        internal static string ReadLine(long timeLimitSeconds, out bool endOfInput)
+        {
+            string receivedLine = null;
+            bool inputEnded = false;
+            ManualResetEvent received = new ManualResetEvent(false);
+            Thread lineReader = new Thread(delegate ()
+            {
+                try
+                {
+                    receivedLine = Input.ReadLine();
+                    inputEnded = receivedLine == null;
+                }
+                catch (IOException)
+                {
+                    // A closed or missing standard input is no signal.
+                    inputEnded = true;
+                }
+                received.Set();
+            });
+            lineReader.IsBackground = true;
+            lineReader.Start();
+            bool finished = received.WaitOne(TimeSpan.FromSeconds(timeLimitSeconds));
+            endOfInput = finished && inputEnded;
+            return finished ? receivedLine : null;
+        }
+
+        // The line's first code units in hex, at most eight, so a record
+        // shows what arrived without carrying more of it.
+        internal static string LeadingCodeUnits(string inputLine)
+        {
+            if (inputLine == null)
+            {
+                return "";
+            }
+            StringBuilder codeUnits = new StringBuilder();
+            for (int unitIndex = 0; unitIndex < Math.Min(8, inputLine.Length); unitIndex += 1)
+            {
+                if (unitIndex > 0)
+                {
+                    codeUnits.Append(' ');
+                }
+                // U+ keeps a lone unit such as 0067 from reading as a number.
+                codeUnits.Append("U+").Append(((int)inputLine[unitIndex]).ToString("X4"));
+            }
+            return codeUnits.ToString();
         }
     }
 

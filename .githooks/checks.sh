@@ -38,10 +38,12 @@
 #                     by the kit's own build function, and the redaction fed
 #                     the strings that once leaked; in continuous
 #                     integration only (GITHUB_ACTIONS set), also the probe's
-#                     modes run, the hook checked with keys sent to it, and
+#                     modes run, the hook checked with keys sent to it,
 #                     experiment 13's task removal checked on a planted
-#                     failure, since they install a keyboard hook and
-#                     register a scheduled task
+#                     failure, the reruns' probe modes run with windows and
+#                     keys of the test's own, and the rerun of experiment
+#                     13 run with a real task, since they install a
+#                     keyboard hook, send keys and register scheduled tasks
 #   commit-messages   the message of every commit after BASE up to TIP, as
 #                     recorded; TIP defaults to HEAD and BASE to the commit
 #                     in .githooks/history-baseline
@@ -461,8 +463,12 @@ check_stage() {
                 powershell.exe -NoProfile -NonInteractive -File "$experiment_kit_tests/Test-HookKeepsModifiersOnly.ps1"
                 say "experiment-kit: experiment 13 removes its task after a failure"
                 powershell.exe -NoProfile -NonInteractive -File "$experiment_kit_tests/Test-ScheduledTaskCleanup.ps1"
+                say "experiment-kit: the probe's modes the reruns added"
+                powershell.exe -NoProfile -NonInteractive -File "$experiment_kit_tests/Test-RerunModes.ps1"
+                say "experiment-kit: the rerun of experiment 13 with a real task"
+                powershell.exe -NoProfile -NonInteractive -File "$experiment_kit_tests/Test-RerunScheduledTask.ps1"
             else
-                say "not in continuous integration: the probe mode, hook and task tests skipped"
+                say "not in continuous integration: the probe mode, hook, task and rerun tests skipped"
             fi
             ;;
         commit-messages)

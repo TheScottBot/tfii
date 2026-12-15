@@ -29,15 +29,17 @@ namespace TfiiExperimentProbe
 
     internal static class WindowSurvey
     {
-        private const long StyleCaption = 0x00C00000L;
-        private const long StylePopup = 0x80000000L;
-        private const long StyleChild = 0x40000000L;
-        private const long StyleDisabled = 0x08000000L;
-        private const long ExtendedToolWindow = 0x00000080L;
-        private const long ExtendedAppWindow = 0x00040000L;
-        private const long ExtendedNoActivate = 0x08000000L;
-        private const long ExtendedTopmost = 0x00000008L;
+        internal const long StyleCaption = 0x00C00000L;
+        internal const long StylePopup = 0x80000000L;
+        internal const long StyleChild = 0x40000000L;
+        internal const long StyleDisabled = 0x08000000L;
+        internal const long ExtendedToolWindow = 0x00000080L;
+        internal const long ExtendedAppWindow = 0x00040000L;
+        internal const long ExtendedNoActivate = 0x08000000L;
+        internal const long ExtendedTopmost = 0x00000008L;
         private const int WindowLimit = 5000;
+        private const string StoreFrameClass = "ApplicationFrameWindow";
+        private const string StoreCoreWindowClass = "Windows.UI.Core.CoreWindow";
 
         private static IVirtualDesktopManager desktopManager;
         private static string desktopManagerProblem;
@@ -212,8 +214,42 @@ namespace TfiiExperimentProbe
                     "topmost", (state.ExtendedStyle & ExtendedTopmost) != 0,
                     "width", state.Width,
                     "height", state.Height,
-                    "isForeground", state.WindowHandle == foregroundWindow);
+                    "isForeground", state.WindowHandle == foregroundWindow,
+                    "probePublishes", PublishingRule.Publishes(state));
+                if (state.ClassText == StoreFrameClass)
+                {
+                    WriteStoreFrame(output, state);
+                }
             }
+        }
+
+        // A Store application's frame belongs to ApplicationFrameHost; the
+        // application itself owns the core window the frame hosts as a child,
+        // so that child's program is the one a published window must name.
+        // A suspended or minimised application's core window can leave the
+        // frame, which is recorded as not found.
+        private static void WriteStoreFrame(ProbeOutput output, WindowState frameState)
+        {
+            IntPtr coreWindow = IntPtr.Zero;
+            EnumWindowsCallback findCoreWindow = delegate (IntPtr childWindow, IntPtr callbackParameter)
+            {
+                StringBuilder childClass = new StringBuilder(256);
+                NativeMethods.GetClassName(childWindow, childClass, childClass.Capacity);
+                if (childClass.ToString() == StoreCoreWindowClass && ProcessOf(childWindow) != frameState.ProcessId)
+                {
+                    coreWindow = childWindow;
+                    return false;
+                }
+                return true;
+            };
+            NativeMethods.EnumChildWindows(frameState.WindowHandle, findCoreWindow, IntPtr.Zero);
+            GC.KeepAlive(findCoreWindow);
+            ProgramFacts hostedFacts = coreWindow == IntPtr.Zero ? null : ProgramFacts.ForProcess(ProcessOf(coreWindow));
+            output.Write("storeFrame",
+                "windowHandle", frameState.WindowHandle,
+                "coreWindowFound", coreWindow != IntPtr.Zero,
+                "hostedProgramText", hostedFacts == null ? null : hostedFacts.ProgramText,
+                "hostedIntegrityText", hostedFacts == null ? null : hostedFacts.IntegrityText);
         }
 
         internal static IntPtr ParseWindowHandle(ProbeArguments probeArguments)

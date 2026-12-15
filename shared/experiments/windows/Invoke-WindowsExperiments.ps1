@@ -10,6 +10,19 @@ to run, runs the chosen ones into one results folder, and makes one zip of it.
   13  a per user scheduled task that restarts on failure
   17  browser tabs through UI Automation (read only)
 
+With -Rerun it offers instead the reruns of experiments 9, 10, 12 and 13,
+with further questions:
+
+   9  a window on another virtual desktop, a visible Store application, and
+      event reliability for the windows the publishing rule would publish
+  10  focus through the path tfii will use: the kit's console, in front,
+      grants the background probe the right to take the foreground
+  12  Right Shift double taps at a comfortable pace and over an elevated
+      window, whether the front application also acts on each chord, and
+      whether a summon can bring a window of the probe's own to the front
+  13  a scheduled task with a logon trigger and a repetition trigger every
+      minute: does it start its program again after it is killed
+
 What it reads and changes: whatever the chosen experiment scripts read and
 change; each states its own list at its top. Experiments 9 to 13 compile a
 small probe on this machine into the results folder, and the kit deletes it
@@ -23,8 +36,9 @@ Usage, from this folder in Windows PowerShell:
     .\Invoke-WindowsExperiments.ps1
     .\Invoke-WindowsExperiments.ps1 -Experiments 9,10   # run these without asking
     .\Invoke-WindowsExperiments.ps1 -IncludeTitles      # experiment 17's tab titles in full
+    .\Invoke-WindowsExperiments.ps1 -Rerun -Experiments 9,10,12,13   # the whole rerun
 #>
-param([int[]]$Experiments, [switch]$IncludeTitles)
+param([int[]]$Experiments, [switch]$IncludeTitles, [switch]$Rerun)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
@@ -39,11 +53,20 @@ $experimentCatalogue = @(
     @{ Number = 13; FileName = 'Invoke-Experiment13ScheduledTask.ps1'; Description = 'a scheduled task that restarts on failure, about 7 minutes' },
     @{ Number = 17; FileName = 'Invoke-Experiment17BrowserTabs.ps1'; Description = 'browser tabs through UI Automation, 15 minutes to an hour' }
 )
+$rerunCatalogue = @(
+    @{ Number = 9; FileName = 'Invoke-Rerun09WindowEnumeration.ps1'; Description = 'rerun: another virtual desktop, a Store application, and events for published windows, about 8 minutes' },
+    @{ Number = 10; FileName = 'Invoke-Rerun10ConsumerFocus.ps1'; Description = 'rerun: focus granted by the window in front, about 15 minutes' },
+    @{ Number = 12; FileName = 'Invoke-Rerun12KeyboardTriggers.ps1'; Description = 'rerun: Right Shift double taps, chords, and summoning a window, about 10 minutes; tell IT first' },
+    @{ Number = 13; FileName = 'Invoke-Rerun13ScheduledTaskRepetition.ps1'; Description = 'rerun: a scheduled task that repeats every minute, about 6 minutes' }
+)
+if ($Rerun) { $experimentCatalogue = $rerunCatalogue }
 
 Write-Host 'tfii Windows experiment kit' -ForegroundColor Green
+if ($Rerun) { Write-Host 'The rerun of experiments 9, 10, 12 and 13.' -ForegroundColor Green }
 Write-Host 'Each experiment is asked first; the default is no. Each one says what it does before it starts.'
 
 $experimentSession = New-ExperimentSession
+$experimentSession.Rerun = [bool]$Rerun
 $choiceRecord = Start-ExperimentRecord -ExperimentSession $experimentSession -ScriptName 'Invoke-WindowsExperiments.ps1' -ResultFileName $null
 $chosenExperiments = @()
 foreach ($catalogueEntry in $experimentCatalogue) {
@@ -66,7 +89,7 @@ try {
     # recorded in the manifest rather than ending the session.
     foreach ($chosenExperiment in $chosenExperiments) {
         $scriptArguments = @{ ExperimentSession = $experimentSession }
-        if ($chosenExperiment.Number -eq 17) { $scriptArguments.IncludeTitles = [bool]$IncludeTitles }
+        if ($chosenExperiment.Number -eq 17 -and -not $Rerun) { $scriptArguments.IncludeTitles = [bool]$IncludeTitles }
         try {
             & (Join-Path $PSScriptRoot $chosenExperiment.FileName) @scriptArguments
         }

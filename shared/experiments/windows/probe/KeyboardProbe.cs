@@ -15,15 +15,15 @@ namespace TfiiExperimentProbe
     {
         private const int EventCapacity = 20000;
         private const int DeliveryCapacity = 1000;
-        private const uint NoRepeat = 0x4000;
+        internal const uint NoRepeat = 0x4000;
         private const int FlagExtended = 0x01;
         private const int FlagLowerIntegrityInjected = 0x02;
-        private const int FlagInjected = 0x10;
+        internal const int FlagInjected = 0x10;
         private const int LeftControlKey = 0xA2;
         private const int AltGrControlScanCode = 0x21D;
 
         // Left and right Shift, Control and Alt, then left and right Windows.
-        private static readonly int[] ModifierKeys = { 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C };
+        internal static readonly int[] ModifierKeys = { 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C };
 
         private static readonly int[] StoredKeys = new int[EventCapacity];
         private static readonly bool[] StoredDowns = new bool[EventCapacity];

@@ -19,3 +19,10 @@ No tag yet.
   dependency, for `packaging/macos/make-app-icon.sh` (T10b).
 - `SpawnedChild` in the provider contract crate: a child a test starts,
   killed and reaped when dropped, so a failing test leaves no process (T21).
+- The Windows experiment kit's rerun (`-Rerun`) of experiments 9, 10, 12
+  and 13, kit version 1.1.0: windows on another virtual desktop and Store
+  application frames, event reliability for published windows only, focus
+  granted by a foreground consumer with `AllowSetForegroundWindow`, Right
+  Shift rounds, a yes or no per chord, a window summoned by a hot key and
+  by a double tap, and a task repeating every minute; system window class
+  names kept by the redaction (E3).

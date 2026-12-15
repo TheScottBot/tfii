@@ -1,4 +1,4 @@
-# Windows experiment kit: experiments 9 to 13, 15 and 17
+# Windows experiment kit: experiments 9 to 13, 15 and 17, and the rerun
 
 Experiments from `docs/SPECIFICATION.md`, section 17, for the managed work
 Windows machine:
@@ -27,6 +27,9 @@ Windows machine:
   10 and 100 tabs, which events arrive, and whether a tab can be brought to the
   front (WD22). Read only.
 
+**The rerun** (`-Rerun`) repeats experiments 9, 10, 12 and 13 with further
+questions; see [The rerun](#the-rerun) below.
+
 Nothing tries to get round a policy. If something is refused, that refusal is
 recorded as a finding and the kit carries on. Every experiment is asked first
 and skipped unless you answer yes, and each says what it does before it
@@ -45,7 +48,9 @@ compiler that ships with Windows
 per run into a `probe-build` folder inside the results folder, so it carries
 no mark of the web, and the kit deletes that folder at the end. It is a
 windowless program: it never shows a window and never takes the foreground
-for itself. If the compiler is missing, or the probe is refused (application
+for itself, except in the rerun of experiment 12, where it shows one small
+window titled "tfii experiment probe window" for two seconds after each
+trigger, to see whether that window can come to the front. If the compiler is missing, or the probe is refused (application
 control, say), the experiment records that and stops cleanly. Experiments 9
 to 13 need PowerShell's full language mode; in a restricted mode they record
 that and stop.
@@ -73,6 +78,16 @@ Please **tell IT before you run the kit, and in any case before experiment
   you have told IT before it starts.
 - Experiment 13 registers a scheduled task for your account, with a logon
   trigger, and removes it about seven minutes later.
+- In the rerun: experiment 10's rerun opens a small window of its own,
+  "tfii experiment consumer", and compiles its calls to
+  `AllowSetForegroundWindow` with `Add-Type`, which PowerShell logs as
+  suspicious content (event 4104); **experiment 12's rerun installs the low
+  level keyboard hook again**, twice (the modifiers only hook of experiment
+  12, then a second that watches for a Right Shift double tap and keeps
+  nothing but the time of the last Right Shift press), and asks you to
+  confirm you have told IT; experiment 13's rerun registers a task for your
+  account with a logon trigger and a trigger that repeats every minute,
+  starts it, kills its program, and removes it about six minutes later.
 
 ## Steps
 
@@ -100,6 +115,14 @@ Please **tell IT before you run the kit, and in any case before experiment
    It asks, for each experiment in turn, whether to run it; the default is
    no. To skip the questions, name the experiments:
    `.\Invoke-WindowsExperiments.ps1 -Experiments 9,10,11,12,13`.
+
+   For the rerun, the whole of it in one line:
+
+   ```
+   .\Invoke-WindowsExperiments.ps1 -Rerun -Experiments 9,10,12,13
+   ```
+
+   or `.\Invoke-WindowsExperiments.ps1 -Rerun` to be asked about each.
 
 3. **If PowerShell refuses to run it**, with a message that running scripts
    is disabled or that the file is not digitally signed: do not change the
@@ -144,6 +167,10 @@ Please **tell IT before you run the kit, and in any case before experiment
 | 12 | about 15 minutes | Confirm you told IT; double tap each modifier over an application of your choice and say what was in front and whether anything acted on it; optionally more rounds, an elevated application and the lock screen; a round at a comfortable pace; then press the key chords it registered, over 120 seconds |
 | 13 | about 7 minutes | Confirm; then wait |
 | 17 | 15 minutes to an hour | Set up browser windows (ordinary, minimised, private, another desktop); open 10 and then 100 tabs; read `edge://accessibility`; use tabs for 90 seconds while it listens |
+| 9, rerun | about 8 minutes | Open a Store application (Calculator) and a window to move; pick both from a list; move that window to another virtual desktop when asked; check the list again; then for 120 seconds open and close windows as it asks |
+| 10, rerun | about 15 minutes | Set up an ordinary, a minimised, an other desktop and (if you have one) an elevated window where typing three letters does no harm; pick each by number; for each of three grants, click into another application, then the button of the small "tfii experiment consumer" window, then type three letters without clicking and say where they appeared |
+| 12, rerun | about 10 minutes | Confirm you told IT; double tap Right Shift five times at a comfortable pace, and optionally over an elevated application; press each registered chord once and answer yes or no; then press Ctrl+Alt+Space once, and double tap Right Shift once, over another application, and say whether the small window came to the front |
+| 13, rerun | about 6 minutes | Confirm; then wait |
 
 Details of each:
 
@@ -185,6 +212,73 @@ Details of each:
   window closed), delete that task in Task Scheduler (Task Scheduler
   Library) and the `probe-build` folder in the results folder yourself.
 
+## The rerun
+
+Each rerun asks the questions below, and reuses its experiment's code where
+it can.
+
+- **Experiment 9, rerun.** The kit surveys the windows, you pick from the
+  list the window you will move to another virtual desktop and the Store
+  application, move the window when asked, and the kit surveys again. It
+  records the moved window before and after (cloaked value, whether the
+  documented desktop query placed it and what that query returned, whether
+  the publishing rule would publish it), what the desktop query returned
+  for every visible window, and each Store application frame with the
+  program of the core window it hosts, which is the application a
+  published window must name. Then a 120 second event watch counts the
+  changes the poll sees for the windows the publishing rule would publish
+  only: windows that appeared or went, matched to a create or destroy
+  event, and windows that became or stopped being publishable, matched to
+  an event a provider would act on. The probe's matching of appeared and
+  disappeared windows is fixed: each event is kept for its window before
+  the top level test (a create can arrive after its window has gone), and
+  a destroy counts when either of the last two polls knew the window. It
+  also counts the windows where the probe's own copy of the publishing
+  rule, which the watch uses, disagrees with the kit's.
+- **Experiment 10, rerun.** Can a windowless provider bring a window to
+  the front when the consumer in front grants it the right first? That is
+  the path tfii means to use. For each chosen window and each of three
+  grants, the kit starts the windowless probe as the provider, which
+  waits, and opens a small window of its own, "tfii experiment consumer",
+  with one button; you click into another application, then click that
+  button. The small window, as the consumer, then calls
+  `AllowSetForegroundWindow` with the provider's process id, or with
+  `ASFW_ANY`, or grants nothing (the control), and signals the provider,
+  which restores the window if it is minimised, calls
+  `SetForegroundWindow`, and checks every 50 ms for up to half a second
+  whether the window is in front (`GetForegroundWindow`) and not minimised
+  (`IsIconic`); the small window then closes. The kit records which
+  program held the foreground when it granted, whether that was the small
+  window, and what the grant returned. The PowerShell console is not the
+  consumer, since its window and keyboard belong to the console host or
+  Windows Terminal rather than to PowerShell. You then type
+  three letters without clicking: the kit records whether any reached its
+  own window (never the letters themselves), and you say where they
+  appeared. Choose windows where three stray letters do no harm, and delete
+  them afterwards.
+- **Experiment 12, rerun.** Two Right Shift rounds with experiment 12's
+  modifiers only hook: five double taps at a comfortable pace, and, if you
+  have one, double taps over an elevated application, which asks whether
+  the hook sees Right Shift while an elevated window is in front. Then experiment 12's chords are registered and, chord by chord
+  with Ctrl+Alt+Space first, you press the chord over an application and
+  answer yes or no: did that application, or Windows, also act on it? Last,
+  the summon test: a probe that has just received Ctrl+Alt+Space, and then
+  one that has just seen a Right Shift double tap (two presses within
+  350 ms, no other modifier between), shows a small window of its own,
+  calls `SetForegroundWindow`, and records half a second later whether that
+  window is in front; it closes the window two seconds later.
+- **Experiment 13, rerun.** The task, "tfii experiment 13 rerun probe", has
+  a logon trigger and a time trigger repeating every minute with no end,
+  `MultipleInstances` IgnoreNew and no execution time limit (`PT0S`); the
+  kit records what Task Scheduler stored. It starts the task, starts it
+  again at once and waits through a repetition (a running instance must
+  not be duplicated), kills the probe, and waits up to two and a half
+  minutes for a start. The task is always removed and checked gone. Both
+  triggers expire 30 minutes after the task is registered, so a task left
+  behind by a stopped kit stops starting the probe, at logon too; if the kit is
+  stopped before it removes the task, delete it in Task Scheduler (Task
+  Scheduler Library) and the `probe-build` folder yourself.
+
 ## What is in the folder
 
 | File | What it is |
@@ -197,9 +291,13 @@ Details of each:
 | `Invoke-Experiment13ScheduledTask.ps1` | Experiment 13 alone |
 | `Invoke-Experiment15Policies.ps1` | Experiment 15 alone |
 | `Invoke-Experiment17BrowserTabs.ps1` | Experiment 17 alone; `-IncludeTitles` records tab titles in full |
+| `Invoke-Rerun09WindowEnumeration.ps1` | The rerun of experiment 9 alone; it, and each rerun below, uses its experiment's script for the parts they share |
+| `Invoke-Rerun10ConsumerFocus.ps1` | The rerun of experiment 10 alone |
+| `Invoke-Rerun12KeyboardTriggers.ps1` | The rerun of experiment 12 alone |
+| `Invoke-Rerun13ScheduledTaskRepetition.ps1` | The rerun of experiment 13 alone |
 | `ExperimentKitCommon.ps1` | Shared parts: results folder, questions with time limits, placeholders, building and running the probe, manifest, zip |
 | `probe\*.cs` | The probe's C# source, one file per experiment plus the shared parts |
-| `tests\*.ps1` | Checks run by continuous integration on Windows (parsing, file writes, the probe's build and modes against helper windows of their own, the redaction, the hook, the task's removal); not needed on the work machine, and not to be run there: some install a hook, send keys, open windows or register a task |
+| `tests\*.ps1` | Checks run by continuous integration on Windows (parsing, file writes, the probe's build and modes against helper windows of their own, the redaction, the hook, the task's removal, and the reruns' modes and task); not needed on the work machine, and not to be run there: some install a hook, send keys, open windows or register and start a task. See [Continuous integration](#continuous-integration) |
 
 Each script says at its top what it does and what it changes.
 
@@ -220,8 +318,11 @@ The results folder (`tfii-experiments-` and a timestamp) goes on the Desktop,
 or in your user folder if the Desktop is redirected (to OneDrive, say) or
 cannot be written to. It holds readable JSON files, one per experiment run
 (`experiment-09-window-enumeration.json`, `experiment-15-policies.json` and
-so on), and `manifest.json` (kit version, which experiments you chose, the
-probe build, scripts, start and end times, PowerShell version and language
+so on, and for the rerun `rerun-09-window-enumeration.json`,
+`rerun-10-consumer-focus.json`, `rerun-12-keyboard-triggers.json` and
+`rerun-13-scheduled-task-repetition.json`), and `manifest.json` (kit
+version, whether it was the rerun, which experiments you chose, the probe
+build, scripts, start and end times, PowerShell version and language
 mode). Each experiment's file lists every problem it met, under
 `recordedProblems`, and your answers, under `authorAnswers`. The zip, made
 beside the folder, holds only these JSON files: never the probe, its
@@ -248,3 +349,38 @@ What is kept out or replaced, in every file:
   (`<current user SID>`, `<logon session SID>` and so on).
 - In experiment 12, no key other than the eight modifiers ever reaches the
   probe's memory, and only each round's own modifier's presses are recorded.
+- Window class names are kept only for public software; the dotted class
+  names Windows gives its own windows (`Windows.UI.Core.CoreWindow` and the
+  like, each label capitalised) are kept as they are rather than read as a
+  domain.
+- In experiment 10's rerun, the letters you type are never recorded, only
+  whether any reached the kit's window.
+
+## Continuous integration
+
+The stage `experiment-kit` of `.githooks/checks.sh`, run by the
+`experiment-kit` job on a Windows runner: every script parsed by Windows
+PowerShell 5.1 and PowerShell 7 (`Test-KitParse.ps1`), no file write
+outside the allowed ones (`Test-KitWrites.ps1`), the probe built by the
+kit's own build function (`Test-ProbeBuild.ps1`), and the redaction and the
+title description (`Test-KitFunctions.ps1`). On a runner only, since they
+install a keyboard hook, send keys, open windows and register tasks:
+
+| Test | What it checks |
+|---|---|
+| `Test-ProbeModes.ps1` | Experiments 9 to 12's probe modes against helper windows of the test's own |
+| `Test-HookKeepsModifiersOnly.ps1` | The hook stores Left Shift and not a letter sent with it |
+| `Test-ScheduledTaskCleanup.ps1` | Experiment 13 removes its task after a planted failure |
+| `Test-RerunModes.ps1` | The probe's publishing rule agrees with the kit's on every window; the watch's counts for published windows as helpers come and go, with a destroyed helper's going matched by its destroy event; rerun 10's consumer window, pressed by the test, granting to the provider's process, to any process (`ASFW_ANY`) and not at all, the provider restoring a minimised helper after each, and giving up without go; rerun 12's summon window after Ctrl+Alt+Space and after a Right Shift double tap, closed by its own timer, and no double tap from taps too far apart or with Left Shift between; every probe stopped at the end |
+| `Test-RerunScheduledTask.ps1` | Rerun 13 with a real task: removed after a planted failure; stored with both triggers, each with an end boundary, a repetition every minute with no end, IgnoreNew and PT0S; started, not duplicated by a second start or a repetition; killed; removed, with no probe left |
+
+`HelperWindow.ps1`, `KeyboardInput.ps1` and `TaskPresence.ps1` are the
+tests' shared helpers. What needs a person, or a machine set up as the
+work machine is, cannot run there and is checked only by the run itself:
+another virtual desktop (the runner has one desktop, and making another
+needs the shell's keys or an undocumented interface), a Store application
+(the runner has none), an elevated window, which application was in front
+or also acted on a chord, and where typed letters land. Whether a window
+reaches the front on the runner is printed as a finding, not checked, since
+it depends on the runner's session; so is whether the rerun's task starts
+again after the kill.

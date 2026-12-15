@@ -20,5 +20,6 @@ TESTING.md gives the rule.
 The repository checks themselves run as the stage `repository`. The nightly
 workflow runs Miri over `tfii-protocol` and fuzzes `decode_line`,
 `render_frame` and `font_bytes`. The Windows experiment kit is tested by the
-stage `experiment-kit` on Windows. The repository's TESTING.md lists every
-stage.
+stage `experiment-kit` on Windows; the kit's README says which tests run
+only on a runner and which parts of the rerun only a person can check. The
+repository's TESTING.md lists every stage.

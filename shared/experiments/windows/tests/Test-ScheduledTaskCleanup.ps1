@@ -23,6 +23,7 @@ at the end.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Invoke-Experiment13ScheduledTask.ps1')
+. (Join-Path $PSScriptRoot 'TaskPresence.ps1')
 
 $failures = @()
 $scratchFolderPath = Join-Path ([System.IO.Path]::GetTempPath()) ('tfii-task-check-' + [guid]::NewGuid().ToString('N'))
@@ -36,29 +37,6 @@ $kitGetRegisteredTaskFacts = ${function:Get-RegisteredTaskFacts}
 $script:plantedRegistration = $null
 $script:presenceAfterRegistration = $null
 
-function Get-TaskPresence {
-    <# Whether the probe task exists, as Get-ScheduledTask and schtasks each
-       see it, without the kit's Test-ScheduledTaskPresent. Every task is
-       listed, since asking for the root folder alone is an error when it
-       is empty; an error from Get-ScheduledTask stops the test rather than
-       reading as absent. #>
-    $listedTasks = @(Get-ScheduledTask | Where-Object { $_.TaskPath -eq '\' -and $_.TaskName -eq $probeTaskName })
-    # schtasks exits with 0 when it finds the task, and its messages, on
-    # either stream, are dropped. Within this function only, its error
-    # lines do not stop the test, since a task not found is one.
-    $ErrorActionPreference = 'Continue'
-    & schtasks.exe /query /tn ('\' + $probeTaskName) 2>&1 | Out-Null
-    $schtasksExitCode = $LASTEXITCODE
-    return @{ ScheduledTask = ($listedTasks.Count -gt 0); Schtasks = ($schtasksExitCode -eq 0); SchtasksExitCode = $schtasksExitCode }
-}
-
-function Format-TaskPresence {
-    param([hashtable]$Presence)
-    if ($null -eq $Presence) { return 'not checked' }
-    return ('Get-ScheduledTask ' + $(if ($Presence.ScheduledTask) { 'finds it' } else { 'does not find it' }) +
-        ', schtasks /query exits ' + $Presence.SchtasksExitCode)
-}
-
 function Invoke-PlantedFailure {
     <# Runs the experiment with one failure planted, and reports whether the
        task was registered, whether the planted failure was what stopped it,
@@ -66,7 +44,7 @@ function Invoke-PlantedFailure {
     param([string]$CaseName)
     $script:plantedRegistration = $null
     $script:presenceAfterRegistration = $null
-    $caseFacts = @{ Name = $CaseName; StoppedByPlant = $false; PresenceBefore = (Get-TaskPresence) }
+    $caseFacts = @{ Name = $CaseName; StoppedByPlant = $false; PresenceBefore = (Get-TaskPresence -TaskName $probeTaskName) }
     # A task left by an earlier case would make this one prove nothing, and
     # the experiment would leave it alone, so the case is not run.
     if ($caseFacts.PresenceBefore.ScheduledTask -or $caseFacts.PresenceBefore.Schtasks) {
@@ -83,7 +61,7 @@ function Invoke-PlantedFailure {
     }
     $caseFacts.Registered = $null -ne $script:plantedRegistration -and $script:plantedRegistration.registered
     $caseFacts.PresenceAfterRegistration = $script:presenceAfterRegistration
-    $caseFacts.PresenceAfterwards = Get-TaskPresence
+    $caseFacts.PresenceAfterwards = Get-TaskPresence -TaskName $probeTaskName
     Write-Host ('  ' + $CaseName + ': just after the registration, ' + (Format-TaskPresence -Presence $caseFacts.PresenceAfterRegistration) +
         '; after the experiment, ' + (Format-TaskPresence -Presence $caseFacts.PresenceAfterwards))
     return $caseFacts
@@ -94,7 +72,7 @@ try {
     function Register-ProbeTask {
         param([hashtable]$Experiment, [string]$HeartbeatFolderPath)
         $script:plantedRegistration = & $kitRegisterProbeTask -Experiment $Experiment -HeartbeatFolderPath $HeartbeatFolderPath
-        $script:presenceAfterRegistration = Get-TaskPresence
+        $script:presenceAfterRegistration = Get-TaskPresence -TaskName $probeTaskName
         throw 'planted: a failure after the task was created, before the registration returned'
     }
     $caseResults = @(Invoke-PlantedFailure -CaseName 'a failure inside the registration')
@@ -103,7 +81,7 @@ try {
     function Register-ProbeTask {
         param([hashtable]$Experiment, [string]$HeartbeatFolderPath)
         $script:plantedRegistration = & $kitRegisterProbeTask -Experiment $Experiment -HeartbeatFolderPath $HeartbeatFolderPath
-        $script:presenceAfterRegistration = Get-TaskPresence
+        $script:presenceAfterRegistration = Get-TaskPresence -TaskName $probeTaskName
         return $script:plantedRegistration
     }
     function Get-RegisteredTaskFacts {

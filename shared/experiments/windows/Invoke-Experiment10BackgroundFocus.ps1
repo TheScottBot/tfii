@@ -166,10 +166,14 @@ function Invoke-BackgroundFocusExperiment {
     return $results
 }
 
-Invoke-ProbeExperiment -ExperimentSession $ExperimentSession -ExperimentNumber '10' -ScriptName 'Invoke-Experiment10BackgroundFocus.ps1' `
-    -ResultFileName 'experiment-10-background-focus.json' `
-    -IntroductionLines @(
-        'focusing a window from a windowless background process',
-        'A small windowless program tries to bring chosen windows to the front, with public functions only, and records what Windows allows.',
-        'It changes only which window is in front. It takes about 10 minutes, with up to nine attempts.') `
-    -ExperimentBody { param([hashtable]$Experiment) Invoke-BackgroundFocusExperiment -Experiment $Experiment }
+# Dot sourced (by its rerun, which reuses its functions), the script only
+# defines its functions; run, it runs the experiment.
+if ($MyInvocation.InvocationName -ne '.') {
+    Invoke-ProbeExperiment -ExperimentSession $ExperimentSession -ExperimentNumber '10' -ScriptName 'Invoke-Experiment10BackgroundFocus.ps1' `
+        -ResultFileName 'experiment-10-background-focus.json' `
+        -IntroductionLines @(
+            'focusing a window from a windowless background process',
+            'A small windowless program tries to bring chosen windows to the front, with public functions only, and records what Windows allows.',
+            'It changes only which window is in front. It takes about 10 minutes, with up to nine attempts.') `
+        -ExperimentBody { param([hashtable]$Experiment) Invoke-BackgroundFocusExperiment -Experiment $Experiment }
+}

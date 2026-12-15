@@ -16,7 +16,8 @@ What it does, through the kit's probe (compiled on this machine, windowless):
     delivery delays, the longest quiet gap, and changes the poll saw with
     no matching event
   - works out, for every window, the reasons a publishing rule could give
-    for leaving it out
+    for leaving it out, and counts the watch's changes again for the
+    windows that rule would publish only
 
 Titles are shown on this screen only. They are recorded as a length, the
 kinds of characters in them and any invisible characters, unless the author
@@ -156,6 +157,20 @@ function Get-SurveySummary {
     return $summary
 }
 
+function Get-PollChangeFindings {
+    <# The poll's changes of one record kind, each with the share that no
+       event matched. #>
+    param([object[]]$ProbeRecords, [string]$RecordKind)
+    $pollChanges = @()
+    foreach ($changeRecord in (Select-ProbeRecords -ProbeRecords $ProbeRecords -RecordKind $RecordKind)) {
+        $changeFinding = Copy-ProbeRecord -ProbeRecord $changeRecord
+        # Read by index: the key is named count, like a dictionary's own property.
+        if ($changeFinding['count'] -gt 0) { $changeFinding.missedShare = [math]::Round(1 - ($changeFinding['withMatchingEvent'] / $changeFinding['count']), 3) }
+        $pollChanges += , $changeFinding
+    }
+    return , $pollChanges
+}
+
 function Invoke-EventWatch {
     <# Starts the probe's event watch, shows the author what to do while it
        runs, then stops it and returns its counts, with program names
@@ -178,14 +193,10 @@ function Invoke-EventWatch {
     $eventKinds = @()
     foreach ($kindRecord in (Select-ProbeRecords -ProbeRecords $watchRun.Records -RecordKind 'eventKind')) { $eventKinds += , (Copy-ProbeRecord -ProbeRecord $kindRecord) }
     $watchFacts.eventKinds = $eventKinds
-    $pollChanges = @()
-    foreach ($changeRecord in (Select-ProbeRecords -ProbeRecords $watchRun.Records -RecordKind 'pollChange')) {
-        $changeFinding = Copy-ProbeRecord -ProbeRecord $changeRecord
-        # Read by index: the key is named count, like a dictionary's own property.
-        if ($changeFinding['count'] -gt 0) { $changeFinding.missedShare = [math]::Round(1 - ($changeFinding['withMatchingEvent'] / $changeFinding['count']), 3) }
-        $pollChanges += , $changeFinding
-    }
-    $watchFacts.changesSeenByPolling = $pollChanges
+    $watchFacts.changesSeenByPolling = Get-PollChangeFindings -ProbeRecords $watchRun.Records -RecordKind 'pollChange'
+    # The same changes for the windows the publishing rule would publish
+    # only, as the provider follows them.
+    $watchFacts.publishableChangesSeenByPolling = Get-PollChangeFindings -ProbeRecords $watchRun.Records -RecordKind 'publishableChange'
     $nameChanges = [ordered]@{}
     foreach ($nameChangeRecord in (Select-ProbeRecords -ProbeRecords $watchRun.Records -RecordKind 'nameChanges')) {
         Add-ProtectedDictionaryEntry -Dictionary $nameChanges -ExternalName (ConvertTo-RecordedProgramName -ExperimentSession $Experiment.Session -ProgramName $nameChangeRecord.programText) -EntryValue $nameChangeRecord['count']
@@ -284,10 +295,14 @@ function Invoke-WindowEnumerationExperiment {
     return $results
 }
 
-Invoke-ProbeExperiment -ExperimentSession $ExperimentSession -ExperimentNumber '9' -ScriptName 'Invoke-Experiment09WindowEnumeration.ps1' `
-    -ResultFileName 'experiment-09-window-enumeration.json' `
-    -IntroductionLines @(
-        'top level windows and window events through Win32',
-        'This lists the windows of the applications you open and watches window events while you work. It changes nothing.',
-        'It takes about 10 minutes, most of it opening applications.') `
-    -ExperimentBody { param([hashtable]$Experiment) Invoke-WindowEnumerationExperiment -Experiment $Experiment }
+# Dot sourced (by its rerun, which reuses its functions), the script only
+# defines its functions; run, it runs the experiment.
+if ($MyInvocation.InvocationName -ne '.') {
+    Invoke-ProbeExperiment -ExperimentSession $ExperimentSession -ExperimentNumber '9' -ScriptName 'Invoke-Experiment09WindowEnumeration.ps1' `
+        -ResultFileName 'experiment-09-window-enumeration.json' `
+        -IntroductionLines @(
+            'top level windows and window events through Win32',
+            'This lists the windows of the applications you open and watches window events while you work. It changes nothing.',
+            'It takes about 10 minutes, most of it opening applications.') `
+        -ExperimentBody { param([hashtable]$Experiment) Invoke-WindowEnumerationExperiment -Experiment $Experiment }
+}

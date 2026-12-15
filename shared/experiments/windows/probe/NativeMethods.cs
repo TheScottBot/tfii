@@ -14,6 +14,24 @@ namespace TfiiExperimentProbe
 
     internal delegate IntPtr LowLevelKeyboardCallback(int hookCode, IntPtr messageKind, IntPtr keyInformation);
 
+    internal delegate IntPtr WindowProcedure(IntPtr windowHandle, uint messageKind, IntPtr wordParameter, IntPtr longParameter);
+
+    // WNDCLASSW, for the one small window of the summon test (rerun 12).
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct WindowClass
+    {
+        public uint Style;
+        public WindowProcedure Procedure;
+        public int ClassExtraBytes;
+        public int WindowExtraBytes;
+        public IntPtr Instance;
+        public IntPtr Icon;
+        public IntPtr Cursor;
+        public IntPtr Background;
+        public string MenuName;
+        public string ClassName;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct ThreadMessage
     {
@@ -88,6 +106,8 @@ namespace TfiiExperimentProbe
         internal const uint AncestorRoot = 2;
         internal const int DwmAttributeCloaked = 14;
         internal const int ShowWindowRestore = 9;
+        internal const int ShowWindowShow = 5;
+        internal const uint WindowMessageApplication = 0x8000;
 
         internal const uint ProcessQueryLimitedInformation = 0x1000;
         internal const uint TokenQuery = 0x0008;
@@ -163,6 +183,23 @@ namespace TfiiExperimentProbe
         [DllImport("user32.dll")]
         internal static extern IntPtr GetAncestor(IntPtr windowHandle, uint relation);
 
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool EnumChildWindows(IntPtr parentWindow, EnumWindowsCallback callback, IntPtr callbackParameter);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        internal static extern ushort RegisterClassW(ref WindowClass windowClass);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        internal static extern IntPtr CreateWindowExW(uint extendedStyle, string className, string windowName, uint style, int left, int top, int width, int height, IntPtr parentWindow, IntPtr menu, IntPtr instance, IntPtr creationParameter);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        internal static extern IntPtr DefWindowProcW(IntPtr windowHandle, uint messageKind, IntPtr wordParameter, IntPtr longParameter);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool DestroyWindow(IntPtr windowHandle);
+
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool GetWindowRect(IntPtr windowHandle, out WindowRectangle rectangle);
@@ -184,6 +221,9 @@ namespace TfiiExperimentProbe
 
         [DllImport("dwmapi.dll")]
         internal static extern int DwmGetWindowAttribute(IntPtr windowHandle, int attribute, out int attributeValue, int attributeSize);
+
+        [DllImport("kernel32.dll")]
+        internal static extern void SetLastError(uint errorCode);
 
         [DllImport("user32.dll")]
         internal static extern IntPtr GetForegroundWindow();

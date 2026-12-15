@@ -19,3 +19,6 @@ No tag yet.
   a parent app (T10c, decided against).
 - The daemon and the probes' child test binaries started by tests are
   stopped when a test fails (T21).
+- Protocol 0.2: each session in the `providers` result carries the process
+  id its transport read, Windows only, and only for a consumer that
+  negotiated 0.2 (T23, WD23).

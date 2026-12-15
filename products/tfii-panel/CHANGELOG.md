@@ -17,3 +17,5 @@ No tag yet.
 - The interrobang app icon, `AppIcon.icns` in `Contents/Resources` (T10b).
 - The interface tests show their panels and status item fully transparent,
   and fail a test that leaves a window anyone could see (T21).
+- Speaks protocol 0.2 and decodes the optional provider process id in the
+  `providers` result; the macOS panel lends nothing (T23).

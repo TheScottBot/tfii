@@ -14,3 +14,4 @@ No tag yet.
 - The host signed as `io.github.thescottbot.tfii-browser-native-host`, and
   registered and unregistered by the macOS installer (WE10).
 - The native host started by its tests is stopped when a test fails (T21).
+- The extension and the native host speak protocol 0.2 (T23).

@@ -31,16 +31,26 @@ The Thing and protocol contracts were frozen on 13 December 2026, at WE5
   user, the daemon's peer check, the new start failure category
   `pipe_name_taken`, the new client failure `server_user_mismatch`, and the
   Windows meanings of the existing categories `user_unknown` and
-  `daemon_already_listening`. They are frozen as the macOS values are; the
-  Windows transport is not built yet (section 1).
+  `daemon_already_listening`. They are frozen as the macOS values are. The
+  Windows transport is built (item T24, 15 December 2026) and awaits its
+  first run on Windows continuous integration (section 1).
+- **Accepted (author, 15 December 2026):** the Windows
+  bounds the transport needed that WD15 did not give, each marked where it
+  appears in section 1: how long a daemon reaching the holder of its name
+  waits out a busy pipe and an unanswered hello, how often it tries its
+  first instance again when that holder is gone, and how long a consumer
+  waits out a busy pipe.
 
 One additive change to the frozen contracts was approved by the author on 15
 December 2026 (specification revision 28, WD23): an optional process id for
 each session in the `providers.list` result, so that a consumer on Windows
-can lend the foreground to the window provider's process alone. It needs a
-new minor protocol version and is not built yet: item T23 builds it, in the
-schema, the generated Rust and Swift, the daemon, the command line and the
-panel.
+can lend the foreground to the window provider's process alone. Item T23
+built it as protocol version 0.2: the field `process_id` in the schema, the
+generated Rust, Swift and TypeScript, the daemon, the command line, and the
+lending decision in `shared/rust/tfii-foreground-lending` for the Windows
+panel to use. The daemon fills the field from the process id its transport
+reads, which only the Windows pipe does, so it waits for the pipe (item
+T24) to read one.
 
 Where a behaviour is specified and not yet built, it says so and names the
 item that builds it.
@@ -113,12 +123,12 @@ socket: the daemon is not running.
 
 ### Windows
 
-Not built yet: a follow up item builds it, and until then the daemon refuses
-to start on Windows with `endpoint_unknown`, and the Rust client refuses to
-connect, by name, with no fallback. What it builds was proposed by WD15
-(specification revision 27), from experiment 11 on the author's Windows
-machine, whose results the author keeps privately, and accepted by the author
-as proposed on 15 December 2026 (specification revision 28).
+Built by item T24 on 15 December 2026, in `tfiid-ipc` and `tfii-client`;
+its Windows tests await their first run on Windows continuous integration.
+It was proposed by WD15 (specification revision 27), from experiment 11 on
+the author's Windows machine, whose results the author keeps privately, and
+accepted by the author as proposed on 15 December 2026 (specification
+revision 28).
 
 The daemon listens on a named pipe, local to the machine.
 
@@ -159,6 +169,15 @@ What the daemon does when it starts, in order:
    anything else, another user's process included, stops it with
    `pipe_name_taken`, whose detail says the name may be held by another user
    to keep tfii out. Either way it stops, and never takes the name over.
+   Two bounds keep this short (accepted by the author, 15 December 2026): a holder
+   whose every instance is busy is tried again for at most 1 second, the
+   pause doubling from 10 to at most 100 milliseconds; and a holder that
+   does not answer the hello within 6 seconds, the client library's call
+   timeout, is not a daemon. A holder whose pipe is gone by the time it is
+   reached, as when a daemon ends while another starts, has freed the name,
+   so the daemon creates its first instance again rather than stopping, at
+   most 3 times in all (accepted by the author, 15 December 2026); a name still
+   held after that stops it with `pipe_name_taken`.
 4. Creates each later instance, one waiting for each next client, with the
    same security descriptor and `PIPE_REJECT_REMOTE_CLIENTS`, without the
    first instance flag.
@@ -182,7 +201,12 @@ How a client connects:
    connection as if the daemon were missing. In Rust, `tfii-client` reports
    it by name.
 4. Treats an absent name, or every instance busy, as it treats a missing or
-   refused socket on macOS: a provider retries with backoff (section 3).
+   refused socket on macOS: a provider retries with backoff (section 3). A
+   consumer, which does not wait for a daemon that is not there, still waits
+   out a busy pipe, which lasts only between one client's connect and the
+   daemon's next instance: at most 500 milliseconds, the pause doubling from
+   5 to at most 50 (accepted by the author, 15 December 2026). In Rust,
+   `ConsumerClient::connect` does this.
 
 Section 2 says how the daemon checks the client's user on Windows.
 
@@ -198,7 +222,7 @@ which names no path either.
 
 | Category | Cause |
 |---|---|
-| `endpoint_unknown` | No socket path: `HOME` unset or empty, the joined path over 103 bytes, or Windows, until the Windows transport is built |
+| `endpoint_unknown` | No socket path: `HOME` unset or empty, or the joined path over 103 bytes |
 | `user_unknown` | The daemon's own user id could not be read; on Windows, its security identifier or its session id (accepted, author, 15 December 2026) |
 | `runtime_unavailable` | The asynchronous runtime could not start |
 | `configuration_refused` | A bound in the daemon's configuration is invalid |
@@ -220,8 +244,8 @@ connection it reads the peer's effective user id from the kernel
 (`getpeereid`, as captured at connection time) and compares it with its own.
 The process id is never used, because it can be reused.
 
-On Windows (not built yet, section 1; WD15, accepted by the author on 15
-December 2026) the pipe's security descriptor already admits only the user; the
+On Windows (section 1; WD15, accepted by the author on 15 December 2026;
+built by T24) the pipe's security descriptor already admits only the user; the
 daemon checks again on every accepted connection.
 It reads the client's process id with `GetNamedPipeClientProcessId`, opens
 that process for limited query, reads the user's security identifier from
@@ -283,7 +307,8 @@ same as no daemon running, so a provider retries a refused connect with
 backoff rather than giving up at the first refusal. It does the same for a
 socket that does not exist yet, as when a provider starts beside the daemon
 at login, and gives up after a bound of its own choosing. In Rust,
-`tfii_client::daemon_wait` does both; a refused hello is never retried.
+`tfii_client::daemon_wait` does both, and on Windows waits for a missing or
+busy pipe the same way; a refused hello is never retried.
 
 ### Hello first
 
@@ -485,14 +510,19 @@ providers are enabled and at most 16 sessions listed for one provider, which
 the configuration checks when the daemon starts; were the listing ever too
 long, it would be refused with `internal_error` (`snapshot_too_large`).
 
-Not built yet (item T23, specification revision 28, WD23): each session also
-carries an optional process id. On Windows the daemon reads it from the pipe
-with `GetNamedPipeClientProcessId` when the session connects, and a consumer
-in front lends the foreground with `AllowSetForegroundWindow` to the process
-of the window provider's live session, and to no other, just before it sends
-`things.focus`. On macOS the daemon reads no process id (section 2) and leaves
-the field out. The field arrives with a new minor protocol version; its exact
-name and bounds are set in the schema by T23.
+Each session may also carry `process_id`, the schema's `ProcessId`, an
+integer from 0 to 4,294,967,295, added in protocol version 0.2 (item T23,
+specification revision 28, WD23). On Windows the daemon reads it from the
+pipe with `GetNamedPipeClientProcessId` when the session connects (the pipe
+is built by item T24) and leaves it out if that read fails; on macOS the
+daemon reads no process id (section 2) and leaves the field out. It is sent
+only to a consumer that negotiated minor version 2 or later, since a peer
+never sends anything newer than the negotiated version. A consumer in front
+lends the foreground with `AllowSetForegroundWindow` to the process of the
+live session of the Thing's own provider, and to no other, just before it
+sends `things.focus`: only when that provider has exactly one live session
+carrying a process id, never to 4,294,967,295 (`ASFW_ANY`, every process)
+nor to 0, and it sends `things.focus` whether or not it lent.
 
 ### `changes.subscribe`
 

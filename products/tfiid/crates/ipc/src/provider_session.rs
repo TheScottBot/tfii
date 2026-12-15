@@ -11,9 +11,9 @@ use tfii_protocol::bounded::BoundedVec;
 use tfii_protocol::codec::ProtocolMessage;
 use tfii_protocol::generated::{
     Detail, FeedChange, FocusFailure, FocusOutcome, HelloParams, MethodName, Notification,
-    ProtocolVersion, ProvidedThing, ProviderChange, ProviderChangesParams, ProviderFocusParams,
-    ProviderId, ProviderSnapshotParams, ProviderStatus, RefusalReason, Request, RequestId,
-    RequestJsonrpc, Response, ResultBody,
+    ProcessId, ProtocolVersion, ProvidedThing, ProviderChange, ProviderChangesParams,
+    ProviderFocusParams, ProviderId, ProviderSnapshotParams, ProviderStatus, RefusalReason,
+    Request, RequestId, RequestJsonrpc, Response, ResultBody,
 };
 use tfiid_registry::{ProviderSessionHello, SessionEpoch, SessionRefusal};
 use tokio::sync::{mpsc, oneshot};
@@ -185,6 +185,10 @@ fn admit<Stream>(
             can_focus: *can_focus,
             status: ProviderStatus::Healthy,
             focus_route,
+            // Every u32 is within the ProcessId bound.
+            process_id: link
+                .peer_process_id
+                .and_then(|process_id| ProcessId::new(i64::from(process_id))),
         },
     );
     state.thing_accounts.open(epoch);

@@ -4,7 +4,7 @@
 
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
-import { stringLengthBounds } from "../src/generated/protocol.js";
+import { protocolVersion, stringLengthBounds } from "../src/generated/protocol.js";
 import {
   afterCoalescing,
   bridgeValues,
@@ -41,7 +41,8 @@ test("the hello names the bridge, both kinds with session continuity, and the br
     method: "hello",
     params: {
       role: "provider",
-      protocol: { major: 0, minor: 1 },
+      // The version this build speaks, from the schema through the generator.
+      protocol: { major: protocolVersion.major, minor: protocolVersion.minor },
       provider_id: bridgeValues.providerId,
       display_name: bridgeValues.providerDisplayName,
       instance_label: "Firefox",

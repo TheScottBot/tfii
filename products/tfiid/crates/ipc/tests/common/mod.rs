@@ -3,6 +3,7 @@
 //! provider double; consumers are the client library or a raw peer.
 #![allow(dead_code)]
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -62,11 +63,23 @@ impl Drop for TestDaemon {
     }
 }
 
-/// Rewrites every accepted peer's user, to simulate another user at the peer
-/// check boundary, since a test cannot connect as another user for real.
+/// What a listener double changes about each accepted peer.
+#[derive(Default)]
+pub struct PeerRewrite {
+    /// Every peer's credentials appear so, to simulate another user at the
+    /// peer check boundary, since a test cannot connect as another user for
+    /// real.
+    pub credentials: Option<PeerCredentials>,
+    /// Peer process ids handed out in turn, one to each accepted
+    /// connection, as the Windows pipe reads them (WD23); a connection after
+    /// they run out has none.
+    pub process_ids: Option<VecDeque<u32>>,
+}
+
+/// Rewrites every accepted peer as its [`PeerRewrite`] says.
 pub struct ImpersonatingListener {
     inner: UnixSocketListener,
-    reported: PeerCredentials,
+    rewrite: PeerRewrite,
 }
 
 impl ConnectionListener for ImpersonatingListener {
@@ -74,7 +87,12 @@ impl ConnectionListener for ImpersonatingListener {
 
     async fn accept(&mut self) -> std::io::Result<AcceptedConnection<Self::Stream>> {
         let mut accepted = self.inner.accept().await?;
-        accepted.peer = self.reported;
+        if let Some(credentials) = self.rewrite.credentials {
+            accepted.peer = credentials;
+        }
+        if let Some(process_ids) = self.rewrite.process_ids.as_mut() {
+            accepted.peer_process_id = process_ids.pop_front();
+        }
         Ok(accepted)
     }
 }
@@ -93,6 +111,30 @@ pub fn start_daemon_reporting(
     bounds: DaemonBounds,
     reported: Option<PeerCredentials>,
 ) -> TestDaemon {
+    start_daemon_rewriting(
+        bounds,
+        reported.map(|credentials| PeerRewrite {
+            credentials: Some(credentials),
+            process_ids: None,
+        }),
+    )
+}
+
+/// Starts a daemon whose transport reads a peer process id for each
+/// connection, `process_ids` in the order the connections arrive, as the
+/// Windows pipe does (WD23).
+pub fn start_daemon_reading_process_ids(process_ids: &[u32]) -> TestDaemon {
+    start_daemon_rewriting(
+        test_bounds(),
+        Some(PeerRewrite {
+            credentials: None,
+            process_ids: Some(process_ids.iter().copied().collect()),
+        }),
+    )
+}
+
+/// Starts a daemon; with `rewrite`, every accepted peer is rewritten so.
+pub fn start_daemon_rewriting(bounds: DaemonBounds, rewrite: Option<PeerRewrite>) -> TestDaemon {
     let scratch = ScratchDirectory::new();
     let endpoint =
         DaemonEndpoint::for_home_directory(scratch.path()).expect("a short scratch path");
@@ -130,15 +172,15 @@ pub fn start_daemon_reporting(
     );
     let listener = UnixSocketListener::bind(&endpoint, daemon_user).expect("binds");
     let serving_daemon = Arc::clone(&daemon);
-    let serving = match reported {
+    let serving = match rewrite {
         None => tokio::spawn(async move {
             serving_daemon.serve(listener).await;
         }),
-        Some(reported) => tokio::spawn(async move {
+        Some(rewrite) => tokio::spawn(async move {
             serving_daemon
                 .serve(ImpersonatingListener {
                     inner: listener,
-                    reported,
+                    rewrite,
                 })
                 .await;
         }),

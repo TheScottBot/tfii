@@ -7,6 +7,17 @@ pub const UNSAFE_ALLOWED_PATH_PREFIXES: &[&str] = &[
     "products/provider-win32-windows/",
     // The C ABI over the drawn panel renderer and the tray icon (section 3, WD21).
     "shared/rust/tfii-drawn-panel-ffi/",
+    // The one AllowSetForegroundWindow call a consumer lends the foreground
+    // to the Thing's own provider with (section 9, WD23).
+    "shared/rust/tfii-foreground-lending/src/win32.rs",
+    // The Windows named pipe (WD15, T24): the client's connection at the
+    // identification level and its check of the server's user.
+    "shared/rust/tfii-client/src/win32/",
+    // The daemon's pipe: its security descriptor, the peer's process id
+    // and token user.
+    "products/tfiid/crates/ipc/src/win32/",
+    // The Windows transport tests' own token and descriptor reads.
+    "products/tfiid/crates/ipc/tests/win32_support/",
 ];
 
 /// Crates that must stay pure (section 3): they may depend only on the crates

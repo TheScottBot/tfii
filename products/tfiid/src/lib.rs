@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use tfii_client::DaemonEndpoint;
+use tfii_client::endpoint::EndpointError;
 use tfii_protocol::generated::{PROTOCOL_VERSION, ProviderId};
 use tfiid_ipc::clock::RuntimeClock;
 use tfiid_ipc::configuration::{
@@ -36,13 +37,13 @@ pub const OWNED_PROVIDERS: [(&str, bool); 2] = [("macos-windows", true), ("win32
 /// so its lifecycle belongs to the browser and it is not in the owned table.
 pub const BROWSER_BRIDGE_PROVIDER_ID: &str = "browser-bridge";
 
-/// The platform's listener.
+/// The platform's listener: the Unix domain socket on macOS.
 #[cfg(unix)]
 pub type PlatformListener = tfiid_ipc::transport::UnixSocketListener;
-/// The platform's listener: on Windows it refuses to bind until WD15's named
-/// pipe is built.
+/// The platform's listener: the per user, per session named pipe on Windows
+/// (WD15).
 #[cfg(windows)]
-pub type PlatformListener = tfiid_ipc::transport::WindowsNamedPipeListener;
+pub type PlatformListener = tfiid_ipc::transport::NamedPipeListener;
 
 fn provider_id_of(text: &str) -> ProviderId {
     ProviderId::try_from(text)
@@ -84,9 +85,10 @@ pub fn in_memory_configuration() -> DaemonConfiguration {
 pub enum StartError {
     Configuration(ConfigurationError),
     Bind(BindError),
-    /// The daemon's own user could not be read.
+    /// The daemon's own user could not be read; on Windows, its security
+    /// identifier or its session id.
     UserUnknown,
-    /// No socket path: no home directory, or no transport on this platform.
+    /// No socket path: no home directory, or a path too long.
     EndpointUnknown,
     /// The async runtime could not start.
     RuntimeUnavailable,
@@ -111,6 +113,21 @@ pub fn started_line() -> String {
 }
 
 impl StartError {
+    /// Why the daemon has no endpoint: on Windows, a user or session that
+    /// could not be read is `user_unknown`, as TRANSPORT.md says; anything
+    /// else is `endpoint_unknown`.
+    #[must_use]
+    pub const fn from_endpoint_error(endpoint_error: &EndpointError) -> Self {
+        match endpoint_error {
+            EndpointError::UserUnknown => Self::UserUnknown,
+            EndpointError::HomeDirectoryUnknown
+            | EndpointError::NotAbsolute
+            | EndpointError::PathTooLong { .. }
+            | EndpointError::NoParentDirectory
+            | EndpointError::PipeNameInvalid(_) => Self::EndpointUnknown,
+        }
+    }
+
     /// The failure's category, as the start failure line gives it.
     #[must_use]
     pub const fn category(&self) -> &'static str {
@@ -122,7 +139,7 @@ impl StartError {
             Self::Bind(BindError::SocketPathTaken) => "socket_path_taken",
             Self::Bind(BindError::LockPathTaken) => "lock_path_taken",
             Self::Bind(BindError::DaemonAlreadyListening) => "daemon_already_listening",
-            Self::Bind(BindError::TransportUnavailable(_)) => "transport_unavailable",
+            Self::Bind(BindError::PipeNameTaken) => "pipe_name_taken",
             Self::Bind(BindError::Io(_)) => "bind_failed",
             Self::UserUnknown => "user_unknown",
             Self::EndpointUnknown => "endpoint_unknown",
@@ -150,14 +167,16 @@ impl StartError {
                 "something other than a socket is at the socket path".to_owned()
             }
             Self::Bind(BindError::DaemonAlreadyListening) => {
-                "another daemon holds the daemon lock".to_owned()
+                "another daemon of this user is listening".to_owned()
+            }
+            Self::Bind(BindError::PipeNameTaken) => {
+                "the pipe's name is held by a process that is not a tfii daemon of this user; \
+                 it may be another user's, keeping tfii out"
+                    .to_owned()
             }
             Self::Bind(BindError::LockPathTaken) => {
                 "something other than a plain file is at the daemon lock file, tfiid.lock"
                     .to_owned()
-            }
-            Self::Bind(BindError::TransportUnavailable(_)) => {
-                "no transport is built for this platform".to_owned()
             }
             Self::UserUnknown => "the daemon's own user could not be read".to_owned(),
             Self::EndpointUnknown => "no socket path".to_owned(),
@@ -205,7 +224,7 @@ impl std::error::Error for StartError {}
 /// # Errors
 ///
 /// When the bounds are refused, or the listener cannot bind.
-pub fn compose(
+pub async fn compose(
     endpoint: &DaemonEndpoint,
     daemon_user: PeerUser,
     event_log: Arc<dyn EventLog>,
@@ -219,6 +238,54 @@ pub fn compose(
         event_log,
     })
     .map_err(StartError::Configuration)?;
-    let listener = PlatformListener::bind(endpoint, daemon_user).map_err(StartError::Bind)?;
+    // Binding a socket does not wait; it is awaited all the same so compose
+    // has one signature on every platform.
+    #[cfg(unix)]
+    let bound = std::future::ready(PlatformListener::bind(endpoint, daemon_user)).await;
+    // On Windows, binding may reach the holder of a held name to say which
+    // failure it is (TRANSPORT.md, section 1, Windows, step 3).
+    #[cfg(windows)]
+    let bound = PlatformListener::bind(endpoint, daemon_user).await;
+    let listener = bound.map_err(StartError::Bind)?;
     Ok((daemon, listener))
+}
+
+#[cfg(test)]
+mod tests {
+    use tfiid_ipc::transport::BindError;
+
+    use tfii_client::endpoint::EndpointError;
+
+    use super::{StartError, start_failed_line};
+
+    #[test]
+    fn a_pipe_name_held_by_anything_but_a_daemon_of_the_user_has_its_own_category() {
+        let failure = StartError::Bind(BindError::PipeNameTaken);
+        assert_eq!(failure.category(), "pipe_name_taken");
+        assert!(
+            failure.detail().contains("another user"),
+            "{}",
+            failure.detail()
+        );
+        let written: serde_json::Value =
+            serde_json::from_str(&start_failed_line(&failure)).expect("one JSON object");
+        assert_eq!(written["category"], "pipe_name_taken");
+    }
+
+    #[test]
+    fn an_endpoint_without_a_readable_user_stops_the_daemon_as_user_unknown() {
+        let failure = StartError::from_endpoint_error(&EndpointError::UserUnknown);
+        assert_eq!(failure.category(), "user_unknown");
+        assert_eq!(failure.category(), EndpointError::UserUnknown.category());
+        let failure = StartError::from_endpoint_error(&EndpointError::HomeDirectoryUnknown);
+        assert_eq!(failure.category(), "endpoint_unknown");
+    }
+
+    #[test]
+    fn a_daemon_of_the_user_already_listening_keeps_its_category_on_every_platform() {
+        assert_eq!(
+            StartError::Bind(BindError::DaemonAlreadyListening).category(),
+            "daemon_already_listening"
+        );
+    }
 }

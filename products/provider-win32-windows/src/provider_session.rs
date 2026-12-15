@@ -17,6 +17,7 @@
 use std::future::Future;
 use std::time::Instant;
 
+use tfii_client::transport::{ConnectError, SERVER_USER_MISMATCH};
 use tfii_client::{
     ClientError, DaemonEndpoint, DaemonWait, ProviderClient, ProviderHello, SendError, WaitEvent,
 };
@@ -51,15 +52,20 @@ pub fn provider_hello() -> ProviderHello {
 ///
 /// Parallel by intent to the macOS provider's `SessionEnd`
 /// (`products/provider-macos-windows/src/provider_session.rs`), which has
-/// one more end, its engine stopping: the same categories, kept per product
-/// until the follow up item of T11's finding M3 moves both into a shared
-/// crate. Change one, change the other.
+/// one more end, its engine stopping, and one fewer, the Windows client's
+/// refusal of another user's pipe, which a Unix socket never gives: the
+/// same categories otherwise, kept per product until the follow up item of
+/// T11's finding M3 moves both into a shared crate. Change one, change the
+/// other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionEnd {
     /// The daemon was not listening by the end of the wait, or could not be
-    /// reached in a way waiting cannot mend, as on Windows until the named
-    /// pipe of WD15 is built.
+    /// reached in a way waiting cannot mend.
     DaemonUnreachable,
+    /// The pipe was held by a process that is not the user's, or whose user
+    /// could not be read, so nothing was sent (TRANSPORT.md, section 1,
+    /// Windows, step 3); its category is the client library's.
+    ServerUserMismatch,
     /// The daemon refused the hello.
     HelloRefused,
     /// The daemon closed the connection.
@@ -75,10 +81,10 @@ impl SessionEnd {
     /// did not answer, or one that refused the hello.
     #[must_use]
     pub const fn not_connected(failure: &ClientError) -> Self {
-        if let ClientError::Connect(_) = failure {
-            Self::DaemonUnreachable
-        } else {
-            Self::HelloRefused
+        match failure {
+            ClientError::Connect(ConnectError::ServerUserMismatch(_)) => Self::ServerUserMismatch,
+            ClientError::Connect(ConnectError::Io(_)) => Self::DaemonUnreachable,
+            ClientError::Hello(_) | ClientError::WrongGrant => Self::HelloRefused,
         }
     }
 
@@ -89,6 +95,7 @@ impl SessionEnd {
             Self::Terminated => "terminated",
             Self::ConnectionEnded => "connection_ended",
             Self::DaemonUnreachable => "daemon_unreachable",
+            Self::ServerUserMismatch => SERVER_USER_MISMATCH,
             Self::HelloRefused => "hello_refused",
             Self::SendFailed => "send_failed",
         }
@@ -282,5 +289,40 @@ async fn sleep_until(when: Option<Instant>) {
     match when {
         Some(when) => tokio::time::sleep_until(tokio::time::Instant::from_std(when)).await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tfii_client::ClientError;
+    use tfii_client::connection::CallError;
+    use tfii_client::named_pipe::ServerUserMismatch;
+    use tfii_client::transport::ConnectError;
+
+    use super::SessionEnd;
+
+    #[test]
+    fn a_pipe_held_by_another_user_ends_the_session_by_the_clients_own_category() {
+        for mismatch in [
+            ServerUserMismatch::AnotherUser,
+            ServerUserMismatch::Unreadable,
+        ] {
+            let failure = ConnectError::ServerUserMismatch(mismatch);
+            let category = failure.category();
+            let ended = SessionEnd::not_connected(&ClientError::Connect(failure));
+            assert_eq!(ended, SessionEnd::ServerUserMismatch);
+            assert_eq!(ended.category(), category);
+            assert_eq!(ended.category(), "server_user_mismatch");
+        }
+    }
+
+    #[test]
+    fn a_daemon_not_reached_and_a_refused_hello_keep_their_categories() {
+        let unreachable = SessionEnd::not_connected(&ClientError::Connect(ConnectError::Io(
+            std::io::ErrorKind::NotFound.into(),
+        )));
+        assert_eq!(unreachable.category(), "daemon_unreachable");
+        let refused = SessionEnd::not_connected(&ClientError::Hello(CallError::TimedOut));
+        assert_eq!(refused.category(), "hello_refused");
     }
 }

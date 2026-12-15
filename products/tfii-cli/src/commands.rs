@@ -11,10 +11,11 @@ use serde::Serialize;
 use tfii_client::bounds::list_capacity;
 use tfii_client::framing::WriteError;
 use tfii_client::{CallError, ConsumerClient, SubscriptionError};
+use tfii_foreground_lending::{ForegroundLender, lend_foreground};
 use tfii_protocol::bounded::BoundedInteger;
 use tfii_protocol::generated::{
-    FocusOutcome, ListLimit, Query, RefusalReason, SearchLimit, SearchResult, SearchResultList,
-    ThingId,
+    FocusOutcome, ListLimit, ProviderId, Query, RefusalReason, SearchLimit, SearchResult,
+    SearchResultList, ThingId,
 };
 
 use crate::arguments::{Command, Invocation, OutputFormat, parse_command_line, usage_text};
@@ -47,16 +48,19 @@ const SEARCH_LIMIT: SearchLimit = largest(PhantomData);
 /// have had more to give.
 const SEARCH_RESULTS_CAPACITY: usize = list_capacity(PhantomData::<SearchResultList>);
 
-/// Reads the command line and performs it.
+/// Reads the command line and performs it. `lender` lends the foreground
+/// before a focus, on Windows (section 9, WD23); with none, as on macOS,
+/// nothing is lent and nothing more is asked of the daemon.
 pub async fn perform_command_line(
     arguments: &[OsString],
     connector: &impl DaemonConnector,
     opener: &impl LinkOpener,
+    lender: Option<&dyn ForegroundLender>,
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> CommandOutcome {
     match parse_command_line(arguments) {
-        Ok(invocation) => perform(invocation, connector, opener, output, diagnostics).await,
+        Ok(invocation) => perform(invocation, connector, opener, lender, output, diagnostics).await,
         Err(usage_error) => {
             // Standard error is the last place left to report to; if it
             // cannot be written either, the exit code still says why.
@@ -78,6 +82,7 @@ pub async fn perform(
     invocation: Invocation,
     connector: &impl DaemonConnector,
     opener: &impl LinkOpener,
+    lender: Option<&dyn ForegroundLender>,
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> CommandOutcome {
@@ -100,7 +105,13 @@ pub async fn perform(
                     return CommandOutcome::DaemonUnavailable;
                 }
             };
-            let outcome = match perform_with_daemon(daemon_command, &mut client, &mut printer).await
+            let outcome = match perform_with_daemon(
+                daemon_command,
+                &mut client,
+                lender,
+                &mut printer,
+            )
+            .await
             {
                 Ok(outcome) => outcome,
                 Err(Stopped::Call(call_error)) => printer.call_failed(&call_error),
@@ -144,6 +155,7 @@ impl From<std::io::Error> for Stopped {
 async fn perform_with_daemon(
     command: Command,
     client: &mut ConsumerClient,
+    lender: Option<&dyn ForegroundLender>,
     printer: &mut Printer<'_>,
 ) -> Result<CommandOutcome, Stopped> {
     match command {
@@ -162,8 +174,8 @@ async fn perform_with_daemon(
             }
             Ok(CommandOutcome::Success)
         }
-        Command::FocusById { thing_id } => focus(client, thing_id, printer).await,
-        Command::FocusOnlyMatch { query } => focus_only_match(client, query, printer).await,
+        Command::FocusById { thing_id } => focus(client, thing_id, None, lender, printer).await,
+        Command::FocusOnlyMatch { query } => focus_only_match(client, query, lender, printer).await,
         Command::Providers => {
             for provider in client.providers().await? {
                 printer.show(&provider, || provider_lines(&provider))?;
@@ -220,11 +232,19 @@ async fn searched(
     Ok(results)
 }
 
+/// Lends the foreground to the process of the Thing's provider, when there
+/// is a lender, then focuses the Thing. `provider` is the Thing's provider
+/// when it is already known, from a search result.
 async fn focus(
     client: &mut ConsumerClient,
     thing_id: ThingId,
+    provider: Option<ProviderId>,
+    lender: Option<&dyn ForegroundLender>,
     printer: &mut Printer<'_>,
 ) -> Result<CommandOutcome, Stopped> {
+    if let Some(lender) = lender {
+        lend_before_focus(client, &thing_id, provider, lender).await;
+    }
     let outcome = client.focus(thing_id.clone()).await?;
     let shown_id = printable(&thing_id);
     match &outcome {
@@ -248,12 +268,37 @@ async fn focus(
     }
 }
 
+/// Lends the foreground to the live session of the Thing's provider just
+/// before `focus` (section 9, WD23): its provider from `things.get` unless
+/// known, then its process id from `providers`. Whatever comes of it, the
+/// focus is sent next: a Thing the daemon does not know, a call that fails,
+/// no process id, or a refused lending leave the focus result to report.
+async fn lend_before_focus(
+    client: &mut ConsumerClient,
+    thing_id: &ThingId,
+    provider: Option<ProviderId>,
+    lender: &dyn ForegroundLender,
+) {
+    let provider = match provider {
+        Some(provider) => provider,
+        None => match client.get(thing_id.clone()).await {
+            Ok(thing) => thing.provider,
+            Err(_) => return,
+        },
+    };
+    if let Ok(providers) = client.providers().await {
+        // A refusal is the focus result's to report, as foreground_refused.
+        let _ = lend_foreground(lender, &provider, &providers);
+    }
+}
+
 /// Focuses the one Thing the daemon matches to `query`. More than one match
 /// is refused and every match listed, so a macro pad never focuses a guess
 /// (section 12).
 async fn focus_only_match(
     client: &mut ConsumerClient,
     query: Query,
+    lender: Option<&dyn ForegroundLender>,
     printer: &mut Printer<'_>,
 ) -> Result<CommandOutcome, Stopped> {
     let results = client.search(query, SEARCH_LIMIT).await?;
@@ -262,7 +307,17 @@ async fn focus_only_match(
             printer.explain("no Thing matches the query");
             Ok(CommandOutcome::NotFound)
         }
-        [only_match] => focus(client, only_match.thing.id.clone(), printer).await,
+        [only_match] => {
+            let provider = Some(only_match.thing.provider.clone());
+            focus(
+                client,
+                only_match.thing.id.clone(),
+                provider,
+                lender,
+                printer,
+            )
+            .await
+        }
         matches => {
             let at_least = if matches.len() >= SEARCH_RESULTS_CAPACITY {
                 "at least "

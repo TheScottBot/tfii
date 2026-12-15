@@ -14,6 +14,24 @@ serde_json.workspace = true
 tfii-protocol = { path = "../tfii-protocol" }
 tokio.workspace = true
 
+# The Win32 calls of the Windows transport, the version already in the lock
+# file, with only the areas `src/win32` calls switched on: tokens and their
+# users, a process's session, a pipe's server process, and the
+# identification level flag (TRANSPORT.md, section 1, Windows).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Pipes",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+] }
+
+# Windows' own string form of an identifier, compared with the portable one.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Security_Authorization"] }
+
 [dev-dependencies]
 # The paused clock, so the write timeout's tests pass in no real time.
 tokio = { workspace = true, features = ["test-util"] }

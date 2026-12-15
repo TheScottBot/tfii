@@ -411,6 +411,7 @@ async fn perform_into_refusing_output(
         &arguments,
         &healthy_daemon(),
         &OpenerDouble::answering(Ok(())),
+        None,
         &mut RefusingOutput { failure },
         &mut diagnostics,
     )

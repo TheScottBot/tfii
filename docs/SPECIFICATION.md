@@ -187,7 +187,7 @@ products/browser-bridge/
 ```
 
 - **MUST:** the registry and search crates declare `#![forbid(unsafe_code)]` and depend on no platform, user interface or transport crate. A CI check fails if they import one (WE1).
-- **MUST:** `unsafe` appears only in an explicit list of platform code. Each block carries a comment explaining why it is sound (datum 0.6). A CI check enforces the list. As designed, the list holds `products/provider-macos-windows`, `products/provider-win32-windows` and `shared/rust/tfii-drawn-panel-ffi` (WD21); any other entry, such as a peer credential call or a pipe security descriptor in `ipc`, is added when first needed with its reason recorded.
+- **MUST:** `unsafe` appears only in an explicit list of platform code. Each block carries a comment explaining why it is sound (datum 0.6). A CI check enforces the list. As designed, the list holds `products/provider-macos-windows`, `products/provider-win32-windows` and `shared/rust/tfii-drawn-panel-ffi` (WD21), and `shared/rust/tfii-foreground-lending/src/win32.rs`, the one `AllowSetForegroundWindow` call a consumer makes to lend the foreground to the Thing's own provider (section 9, WD23; T23); and, for the Windows named pipe (WD15; T24), `shared/rust/tfii-client/src/win32/` (the client's connection at the identification level and its check of the server's user), `products/tfiid/crates/ipc/src/win32/` (the daemon's pipe security descriptor, the peer's process id and token user) and `products/tfiid/crates/ipc/tests/win32_support/` (the Windows transport tests' token and descriptor reads), accepted by the author on 15 December 2026. Any other entry is added when first needed with its reason recorded.
 - **MUST:** each window provider is its own product, depending only on `shared`: the protocol types, the client library and the provider contract suite. It never depends on the daemon's crates. That gives it its own executable and identifier (WD2, section 22) and keeps the Module B rule that products never depend on each other.
 - **MUST:** products depend on `shared` and never on each other (Module B).
 - **MUST:** every type that crosses a process boundary, in Rust, Swift (WD3), TypeScript and the Windows panel's language (WD17), is generated from `shared/protocol`. CI regenerates them and fails on any difference. No language writes those types by hand.
@@ -220,7 +220,7 @@ A Thing is an independently discoverable and focusable resource. Examples:
 - AI conversation and coding sessions
 - anything a third party application registers
 
-The core never needs to understand how a kind of Thing works. The schema is owned by `shared/protocol` and was frozen by the author at WE5 on 13 December 2026 (datum 0.11, revision 23). Revision 28 makes one author approved additive change to the frozen contracts, outside the Thing: an optional process id for each session in the `providers` result (WD23, section 11), with a new minor protocol version, built by T23.
+The core never needs to understand how a kind of Thing works. The schema is owned by `shared/protocol` and was frozen by the author at WE5 on 13 December 2026 (datum 0.11, revision 23). Revision 28 makes one author approved additive change to the frozen contracts, outside the Thing: an optional process id for each session in the `providers` result (WD23, section 11), with a new minor protocol version, built by T23: the session's `process_id`, the schema's existing `ProcessId` (0 to 4,294,967,295), in protocol version 0.2.
 
 ### Fields
 
@@ -373,7 +373,7 @@ Experiments 9 and 10 were run on 15 December 2026, their results held privately 
 
 Windows lets a process set the foreground window only if it already holds the foreground, was started by the process that does, or was allowed by it. Experiment 10 confirmed WF17: a windowless background process was refused once the user had moved to another application, and Windows flashed the target's taskbar button instead; the same call succeeded while the process still held the right. The window provider is such a process, so the consumer that is in front when the user acts lends it the right: the panel, which holds the foreground when the user confirms a result, or the command line, which the foreground terminal started.
 
-- **MUST:** on Windows, a consumer lends its foreground right with `AllowSetForegroundWindow` immediately before it sends `focus`, naming the window provider's process alone: the process id of the window provider's live session in the `providers` result (WD23, revision 28; the field is built by T23). It never lends to every process (`ASFW_ANY`). A consumer whose lending fails, because it does not hold the foreground, or that finds no process id for the window provider, still sends `focus`, and the result reports the refusal. The lent right itself stays provisional until the rerun of experiment 10 (section 17).
+- **MUST:** on Windows, a consumer lends its foreground right with `AllowSetForegroundWindow` immediately before it sends `focus`, naming the process of the Thing's own provider alone: the process id of that provider's live session in the `providers` result, lent only when the provider has exactly one live session carrying a process id (WD23, revision 28; built by T23 as `process_id`, the schema's `ProcessId`, 0 to 4,294,967,295, in protocol 0.2; the decision is `shared/rust/tfii-foreground-lending`). It never lends to every process (`ASFW_ANY`), nor to process 0. A consumer whose lending fails, because it does not hold the foreground, or that finds no process id for the Thing's provider, still sends `focus`, and the result reports the refusal. The lent right itself stays provisional until the rerun of experiment 10 (section 17). For a browser tab the Thing's provider is the browser bridge's native host, and whether a right lent to the host reaches the browser that must take the foreground is unverified: an open point for the Windows browser bridge (WE8), not decided here.
 - **MUST:** the provider restores a minimised window first (`ShowWindow` with `SW_RESTORE`, only if `IsIconic`), then calls `SetForegroundWindow`. `SetForegroundWindow` alone does not restore a minimised window.
 - **MUST:** the provider reports focused only if, after a short bounded wait (Appendix A: 300 milliseconds), `GetForegroundWindow` is the target, or a window the target owns, and the target is not minimised. Otherwise it reports failed focus with the existing reason, `foreground_refused`, or `elevated_target` for an elevated process's window; the wait sits inside section 8's focus timeout. It never trusts the return value of `SetForegroundWindow`: experiment 10 saw it return true and make a minimised window the foreground window while it stayed minimised, so the user saw nothing (WF24).
 
@@ -407,7 +407,7 @@ Safari is outside this specification's delivery (WD10, section 20).
 - **MUST:** on every accepted connection, the daemon checks the peer's user (its user id on macOS, its user's security identifier on Windows, read from the client's process token) against its own and refuses a mismatch (WD6 covers going further).
 - **MUST:** every connection starts with a hello naming the protocol version and the role (consumer or provider). The daemon refuses an unsupported major version, with a reason.
 - **MUST:** capabilities are discoverable: kinds offered, filter fields, and the operations each role may call.
-- **MUST:** consumer operations are: list, search, get one Thing, focus, list providers with each live session's instance label and status, and, on Windows, the session's process id, read by the daemon from the pipe, so a consumer can lend the foreground to the window provider alone (WD23, revision 28: an optional field, built by T23), and subscribe to changes. Provider operations are the lifecycle in section 5.
+- **MUST:** consumer operations are: list, search, get one Thing, focus, list providers with each live session's instance label and status, and, on Windows, the session's process id, read by the daemon from the pipe, so a consumer can lend the foreground to the Thing's own provider alone (WD23, revision 28: the optional field `process_id`, the schema's `ProcessId`, built by T23 in protocol 0.2 and sent only to a consumer that negotiated minor version 2 or later), and subscribe to changes. Provider operations are the lifecycle in section 5.
 - **MUST:** messages are bounded before parsing, unknown fields and methods are rejected, and every field has a bound from the schema (datum 0.10).
 - **MUST:** the protocol carries no operation that runs a command, opens a path or launches anything (WR1, WR14). Focus is the only action that crosses to a provider.
 - **MUST:** the framing and encoding are language neutral and versioned (WD4), so a shell, Swift, TypeScript or any other language can speak it without linking anything.
@@ -679,7 +679,7 @@ Each phase carries the datum's five headings.
 
 - **Work:** the socket with directory and file permissions; peer user checks; role handling; consumer operations; provider sessions; subscriptions without replay; focus routing with timeouts; recognising a new session after an unexpected end as a restart; the `tfii-client` library; the provider contract suite and both doubles (WD2, WD6).
 - **Excluded:** concrete providers and consumers; launching or supervising any provider on macOS (WD2). On Windows the daemon's supervisor of the window provider, decided by WD19 (revision 28), is built in WE13.
-- **Assumptions to verify:** the socket path. On Windows, WD15 as decided in revision 28 and the pipe name in `shared/protocol/TRANSPORT.md`; the Windows transport is built after the rest of WE5, by its own item.
+- **Assumptions to verify:** the socket path. On Windows, WD15 as decided in revision 28 and the pipe name in `shared/protocol/TRANSPORT.md`; the Windows transport is built after the rest of WE5, by its own item (T24, built 15 December 2026; its Windows tests await their first run on Windows continuous integration, and the bounds it proposes are in `shared/protocol/TRANSPORT.md`, section 1, awaiting the author).
 - **Tests first:**
   - a connection from another user id is refused (simulated at the peer check boundary)
   - a provider id not enabled in configuration is refused
@@ -698,7 +698,7 @@ Each phase carries the datum's five headings.
   - on Windows: a peer whose process token cannot be read is refused as unknown, and another user's (simulated at the peer check boundary) as a mismatch
   - on Windows: a second daemon meets access denied and stops as already listening; a name held by a process that is not a daemon, or by another user's process (simulated), stops it with `pipe_name_taken`
   - on Windows: a client opens at the identification level, and refuses a server whose process token user is not its own, or cannot be read, with `server_user_mismatch` before it has written a byte
-  - on Windows: `providers.list` gives each provider session the process id the daemon read from the pipe (WD23, built by T23)
+  - on Windows: `providers.list` gives each provider session the process id the daemon read from the pipe (WD23, built by T23 as `process_id` in protocol 0.2)
 - **Done when:** green, plus the author freezes the Thing and protocol contracts.
 
 ### WE6: command line interface
@@ -711,7 +711,7 @@ Each phase carries the datum's five headings.
   - ambiguous focus is refused and the matches listed
   - machine output validated against the schema
   - a title with escape sequences printed safely
-  - on Windows, `focus` lends the foreground to the window provider's process, named by the `providers` result (WD23), before sending, and still sends `focus` when lending fails, reporting the refusal with the focus failed exit code
+  - on Windows, `focus` lends the foreground to the process of the Thing's own provider, named by the `providers` result (WD23), before sending, and still sends `focus` when lending fails, reporting the refusal with the focus failed exit code
   - `summon` opens exactly `tfii://summon` through the platform's link opener (behind a test double), and exits with the panel unavailable code when nothing answers it
 - **Done when:** green.
 
@@ -806,7 +806,7 @@ Each phase carries the datum's five headings.
   - the same view model, detector, configuration, clash table and theme tests as WE9, against the Windows clash table and reading the same theme files
   - a chord refused with 1409 is reported, naming the chord, and no other chord is registered instead
   - only Right Shift is accepted for the double tap; the synthetic Left Control Windows sends with AltGr never resets the detector
-  - before sending `focus`, the panel lends the foreground to the window provider's process, named by the `providers` result (WD23), and still sends `focus` when lending fails
+  - before sending `focus`, the panel lends the foreground to the process of the Thing's own provider, named by the `providers` result (WD23), and still sends `focus` when lending fails
   - automated accessibility checks through UI Automation
   - token contrast checks for every text size
   - the tray icon's golden images from WE9 pass unchanged on Windows, and the notification area icon shows exactly the renderer's pixels

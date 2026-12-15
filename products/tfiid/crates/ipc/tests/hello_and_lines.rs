@@ -9,7 +9,7 @@ mod common;
 
 use common::{raw_consumer_hello, raw_provider_hello, start_daemon};
 use serde_json::json;
-use tfii_protocol::generated::MAX_MESSAGE_BYTES;
+use tfii_protocol::generated::{MAX_MESSAGE_BYTES, PROTOCOL_VERSION};
 use tfii_provider_contract::raw_peer::RawRead;
 use tfiid_ipc::events::RefusalCategory;
 
@@ -41,7 +41,11 @@ async fn a_peer_a_minor_version_ahead_is_answered_at_the_lower_minor() {
         .await
         .expect("sent");
     let answer = peer.expect_message().await;
-    assert_eq!(answer["result"]["protocol"], json!({"major":0,"minor":1}));
+    // The lower minor is this daemon's own.
+    assert_eq!(
+        answer["result"]["protocol"],
+        json!({"major":0,"minor":PROTOCOL_VERSION.minor.get()})
+    );
     assert_eq!(answer["result"]["session"], json!({"role":"consumer"}));
 }
 

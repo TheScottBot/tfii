@@ -140,15 +140,27 @@ async fn every_command_that_needs_the_daemon_is_daemon_unavailable_when_it_canno
     }
 }
 
-#[tokio::test]
-async fn no_daemon_listening_at_the_real_endpoint_is_daemon_unavailable() {
+/// An endpoint where no daemon listens: a socket path in a directory that
+/// does not exist.
+#[cfg(unix)]
+fn absent_endpoint() -> DaemonEndpoint {
     let socket_path = std::env::temp_dir()
         .join(format!("tfii-cli-{}-absent", std::process::id()))
         .join("tfiid.sock");
     assert!(!socket_path.exists());
-    let connector = EndpointConnector::at(
-        DaemonEndpoint::at_socket_path(socket_path).expect("a short absolute path"),
-    );
+    DaemonEndpoint::at_socket_path(socket_path).expect("a short absolute path")
+}
+
+/// An endpoint where no daemon listens: a pipe name nothing has created.
+#[cfg(windows)]
+fn absent_endpoint() -> DaemonEndpoint {
+    DaemonEndpoint::at_pipe_name(format!(r"\\.\pipe\tfii-cli-{}-absent", std::process::id()))
+        .expect("a local pipe name")
+}
+
+#[tokio::test]
+async fn no_daemon_listening_at_the_real_endpoint_is_daemon_unavailable() {
+    let connector = EndpointConnector::at(absent_endpoint());
     let performed = perform_with(
         &["providers"],
         &connector,
@@ -325,6 +337,7 @@ async fn output_to_a_closed_pipe_ends_quietly_with_success() {
             &arguments,
             &common::ScriptedConnector::new(script.clone()),
             &RecordingLinkOpener::answering(),
+            None,
             &mut ClosedPipe,
             &mut diagnostics,
         )

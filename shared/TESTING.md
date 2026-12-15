@@ -12,6 +12,7 @@ the rest of the workspace, or one crate at a time:
 | `tfii-repository-checks` | `cargo test --locked -p tfii-repository-checks` | each check against planted violations, and commit messages |
 | `tfii-tray-icon` | `cargo test --locked -p tfii-tray-icon` | golden images per size and theme, legibility and the muted rule; the app icon's iconset names and PNG files decoding to the renderer's exact pixels |
 | `tfii-drawn-panel`, `tfii-drawn-panel-ffi` | `cargo test --locked -p tfii-drawn-panel -p tfii-drawn-panel-ffi` | golden frames for every theme and state at 100% and 200%, time and memory bounds, and the C ABI |
+| `tfii-foreground-lending` | `cargo test --locked -p tfii-foreground-lending` | which process is lent the foreground before a focus (the live session of the Thing's own provider, never process 0 or `ASFW_ANY`, none when unknown or ambiguous), through a recording lender double; on Windows, that the every process value is `ASFW_ANY` |
 
 `tfii_provider_contract::spawned_child::SpawnedChild` is the one guard every
 Rust test that starts a process holds it in (T21); the repository's

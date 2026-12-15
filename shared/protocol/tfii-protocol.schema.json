@@ -4,7 +4,7 @@
   "description": "JSON-RPC 2.0, one message per line (WD4). The single source of every message and type (section 3). Provisional until frozen at WE5. Bounds are Appendix A values, accepted by the author on 12 December 2026.",
   "x-tfii-protocol-version": {
     "major": 0,
-    "minor": 1
+    "minor": 2
   },
   "x-tfii-max-message-bytes": 4194304,
   "$defs": {
@@ -660,8 +660,12 @@
         },
         "status": {
           "$ref": "#/$defs/ProviderStatus"
+        },
+        "process_id": {
+          "$ref": "#/$defs/ProcessId"
         }
-      }
+      },
+      "description": "One live provider session. On Windows its process id is the provider's process as the daemon read it from the pipe when the session connected (protocol 0.2, WD23), so a consumer can lend the foreground to it alone. The process id is left out on macOS, and for a consumer that negotiated protocol 0.1."
     },
     "SessionSummaryList": {
       "type": "array",

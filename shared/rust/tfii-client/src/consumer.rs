@@ -13,6 +13,7 @@ use tfii_protocol::generated::{
 };
 
 use crate::connection::{CallError, ConnectionCounters, ProtocolConnection};
+use crate::daemon_wait::{BUSY_PIPE_WAIT, TransportKind, wait_out_busy_pipe};
 use crate::endpoint::DaemonEndpoint;
 use crate::transport::{ConnectError, TransportStream, connect};
 
@@ -64,7 +65,9 @@ pub struct ConsumerClient {
 }
 
 impl ConsumerClient {
-    /// Connects to the daemon and says hello as a consumer.
+    /// Connects to the daemon and says hello as a consumer. On Windows a
+    /// pipe busy for a moment is waited out within [`BUSY_PIPE_WAIT`]; a
+    /// daemon that is not there is not waited for.
     ///
     /// # Errors
     ///
@@ -73,7 +76,11 @@ impl ConsumerClient {
         endpoint: &DaemonEndpoint,
         client_name: ClientName,
     ) -> Result<Self, ClientError> {
-        let stream = connect(endpoint).await.map_err(ClientError::Connect)?;
+        let stream = wait_out_busy_pipe(&BUSY_PIPE_WAIT, TransportKind::CURRENT, || {
+            connect(endpoint)
+        })
+        .await
+        .map_err(ClientError::Connect)?;
         Self::over_stream(stream, client_name).await
     }
 

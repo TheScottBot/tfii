@@ -130,6 +130,8 @@ pub(crate) struct PeerLink<Stream> {
     pub(crate) lines: BoundedLineReader<ReadHalf<Stream>>,
     writer: WriteHalf<Stream>,
     pub(crate) shared: Arc<DaemonShared>,
+    /// The process id the transport read for this peer, if any (WD23).
+    pub(crate) peer_process_id: Option<u32>,
 }
 
 impl<Stream: TransportStream> PeerLink<Stream> {
@@ -298,6 +300,7 @@ pub(crate) async fn serve_connection<Stream: TransportStream + Sync>(
         lines: BoundedLineReader::new(read_half),
         writer,
         shared,
+        peer_process_id: accepted.peer_process_id,
     };
     let Some((request_id, hello)) = await_hello(&mut link, place_taken).await else {
         link.close().await;

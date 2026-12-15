@@ -15,6 +15,7 @@ members = [
     "shared/rust/tfii-drawn-panel",
     "shared/rust/tfii-drawn-panel-ffi",
     "shared/rust/tfii-displayable-text",
+    "shared/rust/tfii-foreground-lending",
     "products/tfiid",
     "products/tfiid/crates/registry",
     "products/tfiid/crates/search",

@@ -89,6 +89,7 @@ pub(crate) async fn serve_consumer<Stream: TransportStream>(
         link.close().await;
         return;
     };
+    let negotiated_minor = protocol.minor.get();
     let welcome = consumer_welcome(&link, hello_request_id, protocol);
     if !link.send(&welcome).await {
         link.close().await;
@@ -104,7 +105,8 @@ pub(crate) async fn serve_consumer<Stream: TransportStream>(
             next = next_line(&mut link.lines, &mut line_deadline, &link.shared) => {
                 match link.after_hello(next).await {
                     Incoming::Message(message) => {
-                        handle_consumer_message(&mut link, &mut subscription, message).await
+                        handle_consumer_message(&mut link, &mut subscription, negotiated_minor, message)
+                            .await
                     }
                     Incoming::Refused => true,
                     Incoming::Finished => false,
@@ -169,6 +171,7 @@ fn consumer_welcome<Stream>(
 async fn handle_consumer_message<Stream: TransportStream>(
     link: &mut PeerLink<Stream>,
     subscription: &mut Option<Arc<SubscriberQueue>>,
+    negotiated_minor: i64,
     message: ProtocolMessage,
 ) -> bool {
     match message {
@@ -202,7 +205,7 @@ async fn handle_consumer_message<Stream: TransportStream>(
                 .await
         }
         ProtocolMessage::Request(Request::ProvidersList { id, .. }) => {
-            list_providers(link, id).await
+            list_providers(link, id, negotiated_minor).await
         }
         ProtocolMessage::Request(Request::ChangesSubscribe { id, params, .. }) => {
             subscribe(link, subscription, id, params.query.as_ref()).await
@@ -426,12 +429,20 @@ const fn provider_unavailable() -> FocusOutcome {
     }
 }
 
+/// The minor version of protocol major 0 that added the provider process id
+/// to each session summary (WD23, specification revision 28).
+const PROCESS_ID_SINCE_MINOR: i64 = 2;
+
 /// Lists each enabled provider with a live session, in provider id order,
-/// its sessions in the order they began.
+/// its sessions in the order they began. Each session carries the process
+/// id its transport read, if any, but only for a consumer that negotiated a
+/// minor version that has the field: a peer is never sent anything newer.
 async fn list_providers<Stream: TransportStream>(
     link: &mut PeerLink<Stream>,
     request_id: RequestId,
+    negotiated_minor: i64,
 ) -> bool {
+    let sends_process_ids = negotiated_minor >= PROCESS_ID_SINCE_MINOR;
     let summaries = {
         let state = link.shared.lock();
         // Every enabled provider, so one that is down is listed with no
@@ -465,6 +476,7 @@ async fn list_providers<Stream: TransportStream>(
             entry.0.display_name = session.display_name.clone();
             entry.1.push(SessionSummary {
                 instance_label: session.instance_label.clone(),
+                process_id: session.process_id.filter(|_| sends_process_ids),
                 status: session.status.clone(),
             });
         }

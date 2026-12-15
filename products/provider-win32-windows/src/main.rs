@@ -5,8 +5,9 @@
 //! ends the process ends, to be started again. It writes structured lines to
 //! standard error and never a window's title.
 //!
-//! Until the named pipe of WD15 is built, the daemon cannot be reached on
-//! Windows, so the executable ends at once with `endpoint_unknown`.
+//! It reaches the daemon on the per user, per session named pipe of WD15,
+//! named from this process's user and session; if either cannot be read it
+//! ends at once with `user_unknown` (TRANSPORT.md, section 1, Windows).
 
 use std::process::ExitCode;
 
@@ -23,8 +24,9 @@ fn main() -> ExitCode {
         eprintln!("{}", start_failed_line(category));
         ExitCode::FAILURE
     };
-    let Ok(endpoint) = DaemonEndpoint::for_current_user() else {
-        return failed("endpoint_unknown");
+    let endpoint = match DaemonEndpoint::for_current_user() {
+        Ok(endpoint) => endpoint,
+        Err(endpoint_error) => return failed(endpoint_error.category()),
     };
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_io()

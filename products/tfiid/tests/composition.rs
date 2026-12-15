@@ -21,7 +21,9 @@ async fn the_composed_daemon_serves_an_enabled_provider_and_a_consumer_over_its_
     let scratch = ScratchDirectory::new();
     let endpoint = DaemonEndpoint::for_home_directory(scratch.path()).expect("short");
     let user = current_user().expect("own user");
-    let (daemon, listener) = compose(&endpoint, user, Arc::new(QuietEventLog)).expect("composes");
+    let (daemon, listener) = compose(&endpoint, user, Arc::new(QuietEventLog))
+        .await
+        .expect("composes");
     let daemon = Arc::new(daemon);
     let serving_daemon = Arc::clone(&daemon);
     let serving = tokio::spawn(async move { serving_daemon.serve(listener).await });
@@ -140,7 +142,7 @@ fn the_start_line_is_one_json_object_naming_the_version_and_configuration_seam()
     assert!(written.get("socket_path").is_none());
     assert_eq!(
         written["protocol"],
-        serde_json::json!({"major":0,"minor":1})
+        serde_json::json!({"major":0,"minor":2})
     );
     assert_eq!(
         written["configuration"],

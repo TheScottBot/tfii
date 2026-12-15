@@ -7,7 +7,7 @@ stage `rust-tests` runs the workspace.
 |---|---|---|
 | Registry | `cargo test --locked -p tfiid-registry` | the store, sessions and epochs, snapshot reconciliation and its bounds, the parent tree, aliases, the associator and the change feed, with property tests and independent probes |
 | Search | `cargo test --locked -p tfiid-search` | the query grammar, matching, ranking, context lines, recency and collapse; `search_latency` is a benchmark run in release by hand |
-| IPC | `cargo test --locked -p tfiid-ipc` | peer and socket checks, hello and line handling, bounds, provider sessions and restarts, subscriptions and filtered subscriptions, focus and consumer operations, the provider contract suite against the server |
+| IPC | `cargo test --locked -p tfiid-ipc` | peer and socket checks, hello and line handling, bounds, provider sessions and restarts, subscriptions and filtered subscriptions, focus and consumer operations, the provider process id in the `providers` result (`provider_process_ids.rs`: filled from the transport's read through a listener double, left out on the Unix socket and for a consumer at protocol 0.1), the provider contract suite against the server |
 | Composition | `cargo test --locked -p tfiid` | the composed daemon end to end, that it never starts a process, its log lines, and `listening_and_storage.rs` (WE10) |
 
 `tests/listening_and_storage.rs` runs the real `tfiid` executable as its

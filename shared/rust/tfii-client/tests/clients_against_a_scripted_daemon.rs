@@ -130,7 +130,7 @@ async fn a_consumer_says_hello_first_with_its_role_name_and_this_builds_version(
     assert_eq!(hello["method"], "hello");
     assert_eq!(hello["params"]["role"], "consumer");
     assert_eq!(hello["params"]["client_name"], "panel");
-    assert_eq!(hello["params"]["protocol"], json!({"major":0,"minor":1}));
+    assert_eq!(hello["params"]["protocol"], json!({"major":0,"minor":2}));
     daemon.send(&consumer_welcome(&hello["id"])).await;
     let consumer = connecting.await.expect("joins").expect("welcomed");
     assert_eq!(consumer.welcome().operations.len(), 1);

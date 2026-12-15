@@ -28,13 +28,16 @@ fn failed(failure: &StartError) -> ExitCode {
 }
 
 async fn serve() -> ExitCode {
-    let Ok(endpoint) = DaemonEndpoint::for_current_user() else {
-        return failed(&StartError::EndpointUnknown);
+    // On Windows the pipe's name is formed from the user's security
+    // identifier and the session id (TRANSPORT.md, section 1).
+    let endpoint = match DaemonEndpoint::for_current_user() {
+        Ok(endpoint) => endpoint,
+        Err(endpoint_error) => return failed(&StartError::from_endpoint_error(&endpoint_error)),
     };
-    let Ok(daemon_user) = daemon_user() else {
+    let Ok(daemon_user) = tfiid_ipc::peer::current_user() else {
         return failed(&StartError::UserUnknown);
     };
-    match compose(&endpoint, daemon_user, Arc::new(StandardErrorEventLog)) {
+    match compose(&endpoint, daemon_user, Arc::new(StandardErrorEventLog)).await {
         Ok((daemon, listener)) => {
             eprintln!("{}", started_line());
             daemon.serve(listener).await;
@@ -42,18 +45,4 @@ async fn serve() -> ExitCode {
         }
         Err(start_error) => failed(&start_error),
     }
-}
-
-#[cfg(unix)]
-fn daemon_user() -> std::io::Result<tfiid_ipc::peer::PeerUser> {
-    tfiid_ipc::peer::current_user()
-}
-
-/// On Windows the user is a security identifier from the process token,
-/// read once the named pipe is built (WD15, experiment 11).
-#[cfg(windows)]
-fn daemon_user() -> std::io::Result<tfiid_ipc::peer::PeerUser> {
-    Err(std::io::Error::other(
-        "the Windows transport is not built: it awaits experiment 11 (WD15)",
-    ))
 }

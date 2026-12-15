@@ -1,8 +1,10 @@
-//! Where the daemon listens (section 11). The path is held here, once, so the
-//! daemon that binds it and every client that connects to it read the same
-//! value (datum 0.7). The value is open for the author (Appendix A, socket
-//! directory and file path).
+//! Where the daemon listens (section 11). The address is formed here, once,
+//! so the daemon that listens on it and every client that connects to it
+//! read the same value (datum 0.7): on macOS the socket path under the
+//! user's home directory, on Windows the per user, per session pipe name
+//! (TRANSPORT.md, section 1; both accepted by the author).
 
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
 
 /// The socket's directory, under the user's home directory. It sits beside
@@ -23,10 +25,14 @@ pub const SOCKET_FILE_NAME: &str = "tfiid.sock";
 /// failing later with an operating system error that does not say why.
 pub const MAXIMUM_SOCKET_PATH_BYTES: usize = 103;
 
-/// The daemon's address on this machine.
+/// The daemon's address on this machine: a socket path on macOS, a pipe
+/// name on Windows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaemonEndpoint {
+    #[cfg(unix)]
     socket_path: PathBuf,
+    #[cfg(windows)]
+    pipe_name: String,
 }
 
 /// Why no endpoint could be formed.
@@ -41,9 +47,11 @@ pub enum EndpointError {
     PathTooLong { bytes: usize },
     /// A path with no parent directory to hold at mode 0700.
     NoParentDirectory,
-    /// This platform's transport is not built yet (see
-    /// [`crate::transport::TransportUnavailable`]).
-    TransportUnavailable(crate::transport::TransportUnavailable),
+    /// On Windows, the user's security identifier or the session id could
+    /// not be read from this process, so the pipe's name cannot be formed.
+    UserUnknown,
+    /// On Windows, a pipe name Windows could not create.
+    PipeNameInvalid(crate::named_pipe::PipeNameInvalid),
 }
 
 impl std::fmt::Display for EndpointError {
@@ -56,13 +64,36 @@ impl std::fmt::Display for EndpointError {
                 "the socket path is {bytes} bytes, over the limit of {MAXIMUM_SOCKET_PATH_BYTES}"
             ),
             Self::NoParentDirectory => write!(formatter, "the socket path has no directory"),
-            Self::TransportUnavailable(unavailable) => write!(formatter, "{unavailable}"),
+            Self::UserUnknown => write!(
+                formatter,
+                "this process's user or session could not be read, so the pipe has no name"
+            ),
+            Self::PipeNameInvalid(invalid) => write!(formatter, "{invalid}"),
         }
     }
 }
 
 impl std::error::Error for EndpointError {}
 
+impl EndpointError {
+    /// The start failure category for a process that has no endpoint
+    /// (TRANSPORT.md, section 1, start failures): `user_unknown` when this
+    /// process's user or session could not be read, as only Windows needs
+    /// them for the name, and `endpoint_unknown` otherwise.
+    #[must_use]
+    pub const fn category(&self) -> &'static str {
+        match self {
+            Self::UserUnknown => "user_unknown",
+            Self::HomeDirectoryUnknown
+            | Self::NotAbsolute
+            | Self::PathTooLong { .. }
+            | Self::NoParentDirectory
+            | Self::PipeNameInvalid(_) => "endpoint_unknown",
+        }
+    }
+}
+
+#[cfg(unix)]
 impl DaemonEndpoint {
     /// An endpoint at an explicit socket path, as tests and the daemon double
     /// use.
@@ -104,14 +135,8 @@ impl DaemonEndpoint {
     ///
     /// # Errors
     ///
-    /// When `HOME` is unset, the resulting path is unusable, or, on Windows,
-    /// always, until the named pipe of WD15 is built.
+    /// When `HOME` is unset, or the resulting path is unusable.
     pub fn for_current_user() -> Result<Self, EndpointError> {
-        if cfg!(windows) {
-            return Err(EndpointError::TransportUnavailable(
-                crate::transport::TransportUnavailable::WindowsNamedPipeAwaitsExperiment11,
-            ));
-        }
         let home = std::env::var_os("HOME")
             .filter(|home| !home.is_empty())
             .ok_or(EndpointError::HomeDirectoryUnknown)?;
@@ -131,19 +156,46 @@ impl DaemonEndpoint {
     }
 }
 
-#[cfg(test)]
+#[cfg(windows)]
+impl DaemonEndpoint {
+    /// An endpoint at an explicit pipe name, as tests use.
+    ///
+    /// # Errors
+    ///
+    /// When the name is not a local pipe name Windows can create.
+    pub fn at_pipe_name(pipe_name: String) -> Result<Self, EndpointError> {
+        crate::named_pipe::check_pipe_name(&pipe_name).map_err(EndpointError::PipeNameInvalid)?;
+        Ok(Self { pipe_name })
+    }
+
+    /// The endpoint for the user running this process in its session:
+    /// `\\.\pipe\tfii-<user SID>-<session id>`, read from this process's
+    /// token and session, so every process of the user in the session forms
+    /// the same name.
+    ///
+    /// # Errors
+    ///
+    /// When the user's security identifier or the session id cannot be read.
+    pub fn for_current_user() -> Result<Self, EndpointError> {
+        let user = crate::win32::current_process_user().map_err(|_| EndpointError::UserUnknown)?;
+        let session_id =
+            crate::win32::current_session_id().map_err(|_| EndpointError::UserUnknown)?;
+        Self::at_pipe_name(crate::named_pipe::pipe_name_for(&user, session_id))
+    }
+
+    #[must_use]
+    pub fn pipe_name(&self) -> &str {
+        &self.pipe_name
+    }
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{DaemonEndpoint, EndpointError, MAXIMUM_SOCKET_PATH_BYTES};
 
-    /// The root an absolute path starts from on this platform: a path with
-    /// no drive is not absolute on Windows, so `/` alone would be refused
-    /// there as relative.
-    #[cfg(unix)]
     const ABSOLUTE_ROOT: &str = "/";
-    #[cfg(windows)]
-    const ABSOLUTE_ROOT: &str = "C:\\";
 
     /// This platform's separator, so a path built here has exactly the
     /// bytes counted.
@@ -200,5 +252,25 @@ mod tests {
             DaemonEndpoint::for_home_directory(Path::new(&long_home)),
             Err(EndpointError::PathTooLong { .. })
         ));
+    }
+}
+
+#[cfg(test)]
+mod category_tests {
+    use super::EndpointError;
+    use crate::named_pipe::PipeNameInvalid;
+
+    #[test]
+    fn an_unreadable_user_or_session_is_user_unknown_and_the_rest_endpoint_unknown() {
+        assert_eq!(EndpointError::UserUnknown.category(), "user_unknown");
+        for unknown in [
+            EndpointError::HomeDirectoryUnknown,
+            EndpointError::NotAbsolute,
+            EndpointError::PathTooLong { bytes: 104 },
+            EndpointError::NoParentDirectory,
+            EndpointError::PipeNameInvalid(PipeNameInvalid::NotLocal),
+        ] {
+            assert_eq!(unknown.category(), "endpoint_unknown", "{unknown:?}");
+        }
     }
 }

@@ -19,6 +19,7 @@ use tfii_client::envelope::{changes_event, refusal_response, success_response};
 use tfii_client::framing::{BoundedLineReader, LineRead, write_message};
 use tfii_client::transport::ConnectError;
 use tfii_client::{ClientError, ConsumerClient};
+use tfii_foreground_lending::ForegroundLender;
 use tfii_protocol::codec::{ProtocolMessage, decode_line};
 use tfii_protocol::generated::{
     ChangesEventParams, ClientName, ContextLine, Cursor, FocusOutcome, KindDeclaration,
@@ -45,6 +46,8 @@ pub struct DaemonScript {
     pub focus_outcome: Option<FocusOutcome>,
     pub focus_refusal: Option<(RefusalReason, String)>,
     pub providers: Vec<ProviderSummary>,
+    /// The answer to every `providers.list`, in place of the listing.
+    pub providers_refusal: Option<(RefusalReason, String)>,
     pub kinds: Vec<KindDeclaration>,
     /// Sent after the subscription is granted; then the daemon goes away.
     pub events: Vec<ChangesEventParams>,
@@ -208,11 +211,42 @@ pub async fn perform_with(
     connector: &impl DaemonConnector,
     opener: &impl LinkOpener,
 ) -> CommandRun {
+    perform_through(arguments, connector, opener, None).await
+}
+
+/// Performs one command line with a foreground lender, as on Windows.
+pub async fn perform_lending(
+    arguments: &[&str],
+    connector: &impl DaemonConnector,
+    lender: &dyn ForegroundLender,
+) -> CommandRun {
+    perform_through(
+        arguments,
+        connector,
+        &RecordingLinkOpener::answering(),
+        Some(lender),
+    )
+    .await
+}
+
+async fn perform_through(
+    arguments: &[&str],
+    connector: &impl DaemonConnector,
+    opener: &impl LinkOpener,
+    lender: Option<&dyn ForegroundLender>,
+) -> CommandRun {
     let arguments: Vec<OsString> = arguments.iter().map(OsString::from).collect();
     let mut output = Vec::new();
     let mut diagnostics = Vec::new();
-    let outcome =
-        perform_command_line(&arguments, connector, opener, &mut output, &mut diagnostics).await;
+    let outcome = perform_command_line(
+        &arguments,
+        connector,
+        opener,
+        lender,
+        &mut output,
+        &mut diagnostics,
+    )
+    .await;
     CommandRun {
         outcome,
         output: String::from_utf8(output).expect("the command line client writes UTF-8"),
@@ -328,15 +362,24 @@ fn reply_to(script: &DaemonScript, request: &Request) -> ProtocolMessage {
                     "outcome": outcome.clone().unwrap_or(FocusOutcome::Focused)}),
             ),
         },
-        Request::ProvidersList { id, .. } => success(
-            *id,
-            json!({"method": "providers.list", "providers": script.providers}),
-        ),
+        Request::ProvidersList { id, .. } => match &script.providers_refusal {
+            Some((reason, message)) => refusal_response(*id, *reason, message),
+            None => success(
+                *id,
+                json!({"method": "providers.list", "providers": script.providers}),
+            ),
+        },
         Request::ChangesSubscribe { id, .. } => match &script.subscription_refusal {
             Some((reason, message)) => refusal_response(*id, *reason, message),
             None => success(*id, json!({"method": "changes.subscribe"})),
         },
-        Request::ThingsGet { id, .. } | Request::ProviderFocus { id, .. } => refusal_response(
+        Request::ThingsGet { id, params, .. } => {
+            match script.things.iter().find(|thing| thing.id == params.id) {
+                Some(thing) => success(*id, json!({"method": "things.get", "thing": thing})),
+                None => refusal_response(*id, RefusalReason::NotFound, "no live Thing has this id"),
+            }
+        }
+        Request::ProviderFocus { id, .. } => refusal_response(
             *id,
             RefusalReason::InternalError,
             "the scripted daemon was not asked for this",

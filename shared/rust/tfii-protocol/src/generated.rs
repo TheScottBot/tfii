@@ -1803,11 +1803,13 @@ impl ::std::convert::From<crate::bounded::BoundedInteger<1, 9_007_199_254_740_99
         Self::Provider(value)
     }
 }
-#[doc = "`SessionSummary`"]
+#[doc = "One live provider session. On Windows its process id is the provider's process as the daemon read it from the pipe when the session connected (protocol 0.2, WD23), so a consumer can lend the foreground to it alone. The process id is left out on macOS, and for a consumer that negotiated protocol 0.1."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct SessionSummary {
     pub instance_label: InstanceLabel,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub process_id: ::std::option::Option<crate::bounded::BoundedInteger<0, 4_294_967_295>>,
     pub status: ProviderStatus,
 }
 #[doc = "`SuccessJsonrpc`"]
@@ -2137,7 +2139,7 @@ pub type WindowNumber = crate::bounded::BoundedInteger<0, 9_007_199_254_740_991>
 /// The protocol version this build speaks.
 pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion {
     major: crate::bounded::BoundedInteger::new_const(0),
-    minor: crate::bounded::BoundedInteger::new_const(1),
+    minor: crate::bounded::BoundedInteger::new_const(2),
 };
 /// The largest message in bytes, checked before parsing.
 pub const MAX_MESSAGE_BYTES: usize = 4_194_304;

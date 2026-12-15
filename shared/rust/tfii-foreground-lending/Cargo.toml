@@ -1,0 +1,23 @@
+[package]
+name = "tfii-foreground-lending"
+description = "Lending the foreground to the provider of a Thing before a focus on Windows (section 9, WD23), for the command line and the Windows panel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+tfii-protocol = { path = "../tfii-protocol" }
+
+# The one Win32 call, `AllowSetForegroundWindow`, from the version already in
+# the lock file, with only its area switched on.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

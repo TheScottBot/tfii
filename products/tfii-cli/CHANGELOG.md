@@ -14,3 +14,6 @@ No tag yet.
 - Signed as `io.github.thescottbot.tfii`, an identifier awaiting the author,
   and installed by the macOS installer (WE10).
 - The executable a test keeps running is stopped when the test fails (T21).
+- On Windows, `focus` lends the foreground to the process of the Thing's
+  provider before it sends `focus`, and sends it whatever lending gives
+  (T23, WD23, through `shared/rust/tfii-foreground-lending`).

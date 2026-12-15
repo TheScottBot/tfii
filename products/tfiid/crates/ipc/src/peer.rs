@@ -2,12 +2,23 @@
 //! compared with the daemon's own, and a mismatch is refused. Same user is
 //! the boundary WD6 settles on; code signature checks are later hardening.
 
-/// A connecting process's user: its effective user id on macOS, captured by
-/// the kernel when it connected. The process id is never used, because it can
-/// be reused by another process.
+/// How a user is known: its effective user id on Unix.
+#[cfg(unix)]
+pub type UserId = u32;
+/// How a user is known: its security identifier on Windows, read from a
+/// process token.
+#[cfg(windows)]
+pub type UserId = tfii_client::named_pipe::SecurityIdentifier;
+
+/// A connecting process's user. On macOS it is the effective user id the
+/// kernel captured when the peer connected, and the process id is never
+/// used, because it can be reused by another process. On Windows it is the
+/// security identifier of the user in the client process's token, reached
+/// through the process id while the connection is open (TRANSPORT.md,
+/// section 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PeerUser {
-    pub user_id: u32,
+    pub user_id: UserId,
 }
 
 /// What the kernel said about a connecting peer.
@@ -58,7 +69,7 @@ impl PeerUserCheck {
     /// The credentials a credential read gave: a peer already gone is told
     /// apart from one whose credentials could not be read.
     #[must_use]
-    pub fn credentials_from(read: std::io::Result<u32>) -> PeerCredentials {
+    pub fn credentials_from(read: std::io::Result<UserId>) -> PeerCredentials {
         match read {
             Ok(user_id) => PeerCredentials::User(PeerUser { user_id }),
             Err(read_error)
@@ -95,7 +106,20 @@ pub fn current_user() -> std::io::Result<PeerUser> {
     })
 }
 
-#[cfg(test)]
+/// The daemon's own user, from its process token: the value a client's
+/// token user is compared with (TRANSPORT.md, section 1, Windows, step 1).
+///
+/// # Errors
+///
+/// When the token or its user cannot be read.
+#[cfg(windows)]
+pub fn current_user() -> std::io::Result<PeerUser> {
+    Ok(PeerUser {
+        user_id: tfii_client::win32::current_process_user()?,
+    })
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::{PeerCredentials, PeerRefusal, PeerUser, PeerUserCheck};
 
@@ -151,7 +175,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn the_daemons_own_user_is_read_from_the_kernel() {
         let user = super::current_user().expect("a socket pair");

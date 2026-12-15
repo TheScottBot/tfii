@@ -1,5 +1,6 @@
-//! The `tfii` executable: the command line, the user's own daemon endpoint
-//! and the platform's link opener, handed to [`perform_command_line`].
+//! The `tfii` executable: the command line, the user's own daemon endpoint,
+//! the platform's link opener and foreground lender, handed to
+//! [`perform_command_line`].
 #![forbid(unsafe_code)]
 
 use std::ffi::OsString;
@@ -10,6 +11,7 @@ use tfii_cli::command_outcome::CommandOutcome;
 use tfii_cli::commands::perform_command_line;
 use tfii_cli::daemon_connector::EndpointConnector;
 use tfii_cli::summon_link::platform_link_opener;
+use tfii_foreground_lending::{ForegroundLender, platform_lender};
 
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -28,10 +30,16 @@ fn main() -> ExitCode {
             return ExitCode::from(CommandOutcome::Failure.exit_code());
         }
     };
+    // On Windows the foreground is lent to the window provider before a
+    // focus (section 9, WD23); on macOS there is no lender.
+    let lender = platform_lender();
     let outcome = runtime.block_on(perform_command_line(
         &arguments,
         &EndpointConnector::for_current_user(),
         &platform_link_opener(),
+        lender
+            .as_ref()
+            .map(|lender| lender as &dyn ForegroundLender),
         &mut std::io::stdout().lock(),
         &mut std::io::stderr().lock(),
     ));

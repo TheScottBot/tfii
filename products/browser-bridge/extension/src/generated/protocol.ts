@@ -875,12 +875,15 @@ export interface SearchResult {
   context: ContextLine;
 }
 /**
+ * One live provider session. On Windows its process id is the provider's process as the daemon read it from the pipe when the session connected (protocol 0.2, WD23), so a consumer can lend the foreground to it alone. The process id is left out on macOS, and for a consumer that negotiated protocol 0.1.
+ *
  * This interface was referenced by `TfiiProtocolDefinitions`'s JSON-Schema
  * via the `definition` "SessionSummary".
  */
 export interface SessionSummary {
   instance_label: InstanceLabel;
   status: ProviderStatus;
+  process_id?: ProcessId;
 }
 /**
  * This interface was referenced by `TfiiProtocolDefinitions`'s JSON-Schema
@@ -1007,7 +1010,7 @@ export interface Failure {
 /** The protocol version this build speaks. */
 export const protocolVersion = {
   "major": 0,
-  "minor": 1
+  "minor": 2
 } as const;
 
 /** The longest message in bytes, not counting its line feed. */

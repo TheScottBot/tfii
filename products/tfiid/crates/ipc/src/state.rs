@@ -14,7 +14,8 @@ use tfii_client::bounds::list_capacity;
 use tfii_client::wire_budget::{list_byte_budget, split_by_count_and_size};
 use tfii_protocol::generated::{
     ChangesEventParams, DisplayName, FeedChange, FocusOutcome, InstanceLabel, KindDeclaration,
-    LocalId, ProviderId, ProviderStatus, Sequence, SnapshotPart, Thing, ThingId, ThingList,
+    LocalId, ProcessId, ProviderId, ProviderStatus, Sequence, SnapshotPart, Thing, ThingId,
+    ThingList,
 };
 use tfiid_registry::{
     FocusRoute, IdentityScope, MutationOutcome, Refusal, Registry, SessionEpoch, ThingIdentity,
@@ -95,6 +96,9 @@ pub(crate) struct LiveProviderSession {
     pub(crate) can_focus: bool,
     pub(crate) status: ProviderStatus,
     pub(crate) focus_route: mpsc::Sender<FocusAssignment>,
+    /// The process id the transport read for the session's connection: on
+    /// Windows only, so a consumer can lend it the foreground (WD23).
+    pub(crate) process_id: Option<ProcessId>,
 }
 
 pub(crate) struct DaemonState {

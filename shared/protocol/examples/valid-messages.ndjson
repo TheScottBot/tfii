@@ -26,7 +26,7 @@
 {"jsonrpc":"2.0","id":6,"result":{"method":"things.focus","outcome":{"result":"focused"}}}
 {"jsonrpc":"2.0","id":6,"result":{"method":"things.focus","outcome":{"result":"not_found"}}}
 {"jsonrpc":"2.0","id":6,"result":{"method":"things.focus","outcome":{"result":"failed","reason":"application_not_activated","detail":"Firefox did not become active"}}}
-{"jsonrpc":"2.0","id":7,"result":{"method":"providers.list","providers":[{"provider_id":"browser-bridge","display_name":"Browser bridge","sessions":[{"instance_label":"Firefox","status":{"state":"healthy"}}]}]}}
+{"jsonrpc":"2.0","id":7,"result":{"method":"providers.list","providers":[{"provider_id":"browser-bridge","display_name":"Browser bridge","sessions":[{"instance_label":"Firefox","status":{"state":"healthy"}}]},{"provider_id":"win32-windows","display_name":"Windows","sessions":[{"instance_label":"Windows","status":{"state":"healthy"},"process_id":4321}]}]}}
 {"jsonrpc":"2.0","id":8,"result":{"method":"changes.subscribe"}}
 {"jsonrpc":"2.0","id":9,"result":{"method":"provider.focus","outcome":{"result":"failed","reason":"timed_out"}}}
 {"jsonrpc":"2.0","id":10,"error":{"code":-32601,"message":"unknown method things.delete"}}

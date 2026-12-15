@@ -2512,18 +2512,25 @@ public enum SessionGrant: Sendable, Hashable, Codable {
   }
 }
 
+/// One live provider session. On Windows its process id is the provider's process as the
+/// daemon read it from the pipe when the session connected (protocol 0.2, WD23), so a
+/// consumer can lend the foreground to it alone. The process id is left out on macOS, and for
+/// a consumer that negotiated protocol 0.1.
 public struct SessionSummary: Sendable, Hashable, Codable {
   public let instanceLabel: InstanceLabel
   public let status: ProviderStatus
+  public let processId: ProcessId?
 
-  public init(instanceLabel: InstanceLabel, status: ProviderStatus) {
+  public init(instanceLabel: InstanceLabel, status: ProviderStatus, processId: ProcessId? = nil) {
     self.instanceLabel = instanceLabel
     self.status = status
+    self.processId = processId
   }
 
   private enum CodingKeys: String, CodingKey, CaseIterable {
     case instanceLabel = "instance_label"
     case status = "status"
+    case processId = "process_id"
   }
 
   public init(from decoder: any Decoder) throws {
@@ -2531,12 +2538,14 @@ public struct SessionSummary: Sendable, Hashable, Codable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     self.instanceLabel = try container.decode(InstanceLabel.self, forKey: .instanceLabel)
     self.status = try container.decode(ProviderStatus.self, forKey: .status)
+    self.processId = try container.decodeIfPresent(ProcessId.self, forKey: .processId)
   }
 
   public func encode(to encoder: any Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(instanceLabel, forKey: .instanceLabel)
     try container.encode(status, forKey: .status)
+    try container.encodeIfPresent(processId, forKey: .processId)
   }
 }
 
@@ -2925,7 +2934,7 @@ public struct WindowNumber: Sendable, Hashable, Codable {
 
 /// The protocol version this build speaks.
 public let protocolVersion = ProtocolVersion(
-  major: VersionNumber(uncheckedValue: 0), minor: VersionNumber(uncheckedValue: 1))
+  major: VersionNumber(uncheckedValue: 0), minor: VersionNumber(uncheckedValue: 2))
 
 /// The largest message in bytes, checked before parsing.
 public let maximumMessageBytes = 4_194_304

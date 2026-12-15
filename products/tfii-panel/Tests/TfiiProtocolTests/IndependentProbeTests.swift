@@ -82,7 +82,7 @@ final class IndependentProbeTests: XCTestCase {
 
   /// The developer's tests cover the envelope and params only; a plant that
   /// let ThingDetails accept an unknown key passed all of them. This visits
-  /// every object of every example, 176 in all.
+  /// every object of every example, 179 in all.
   func testAnUnknownKeyIsRefusedInEveryObjectOfEveryExample() throws {
     var visited = 0
     for (position, line) in try ProbeSupport.exampleLines().enumerated() {
@@ -97,7 +97,7 @@ final class IndependentProbeTests: XCTestCase {
           "example \(position) with an unknown key at /\(path.joined(separator: "/"))")
       }
     }
-    XCTAssertEqual(visited, 176)
+    XCTAssertEqual(visited, 179)
   }
 
   /// Before item T16 the Rust codec accepted each of these, against the

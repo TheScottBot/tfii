@@ -445,8 +445,15 @@ pub async fn perform_os(
 ) -> Performed {
     let mut output = Vec::new();
     let mut diagnostics = Vec::new();
-    let outcome =
-        perform_command_line(&arguments, connector, opener, &mut output, &mut diagnostics).await;
+    let outcome = perform_command_line(
+        &arguments,
+        connector,
+        opener,
+        None,
+        &mut output,
+        &mut diagnostics,
+    )
+    .await;
     Performed {
         outcome,
         output: String::from_utf8(output).expect("standard output is UTF-8"),
@@ -491,6 +498,7 @@ pub async fn perform_slowly(arguments: &[&str], connector: &impl DaemonConnector
         &arguments,
         connector,
         &OpenerDouble::answering(Ok(())),
+        None,
         &mut output,
         &mut diagnostics,
     )

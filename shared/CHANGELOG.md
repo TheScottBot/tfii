@@ -26,3 +26,8 @@ No tag yet.
   Shift rounds, a yes or no per chord, a window summoned by a hot key and
   by a double tap, and a task repeating every minute; system window class
   names kept by the redaction (E3).
+- Protocol 0.2: an optional `process_id` on each session of the `providers`
+  result, with the Rust, Swift and TypeScript types regenerated (T23, WD23).
+- `tfii-foreground-lending`: which process a consumer lends the foreground
+  to before a focus on Windows, and the one `AllowSetForegroundWindow` call
+  (T23, WD23).

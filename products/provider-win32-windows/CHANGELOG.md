@@ -9,5 +9,12 @@ CHANGELOG.md says what applies to every product.
 
 No tag yet.
 
-- A placeholder executable (WE1); the provider itself is WE11's.
-
+- A placeholder executable (WE1).
+- The window provider (WE11, T11): enumeration with `EnumWindows`, an out of
+  context `SetWinEventHook` with a 30 second resync, per window coalescing,
+  section 9's publishing rule of revision 27, tfii's own windows included,
+  focus confirmed by looking within 300 milliseconds, a window the target
+  owns in front counting as focused, the elevated mark read at
+  publication, and the `elevated_target` and `foreground_refused`
+  failures. No change to shared
+  code; `Cargo.lock` gains this crate's dependencies.

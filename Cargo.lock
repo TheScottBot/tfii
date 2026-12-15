@@ -1288,6 +1288,15 @@ dependencies = [
 [[package]]
 name = "tfii-provider-win32-windows"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tfii-client",
+ "tfii-displayable-text",
+ "tfii-protocol",
+ "tfii-provider-contract",
+ "tokio",
+ "windows-sys",
+]
 
 [[package]]
 name = "tfii-repository-checks"

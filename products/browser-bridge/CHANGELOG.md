@@ -9,6 +9,9 @@ CHANGELOG.md says what applies to every product.
 
 No tag yet.
 
+- The extension's version is 0.2.0: it waits for the host's settings
+  message (T28), which an extension of 0.1.0 does not understand, so a
+  host of this version needs it.
 - The extension and the native host on macOS, with manifests for Edge,
   Chrome and Firefox (WE8); Firefox found by its own folder on macOS (T8a).
 - The host signed as `io.github.thescottbot.tfii-browser-native-host`, and

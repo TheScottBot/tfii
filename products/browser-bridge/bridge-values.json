@@ -11,7 +11,7 @@
   "settings_message_method": "bridge.settings",
   "settings_message_major_version": 1,
   "settings_message_minor_version": 0,
-  "extension_version": "0.1.0",
+  "extension_version": "0.2.0",
   "native_host_name": "io.github.thescottbot.tfii_browser_bridge",
   "native_host_description": "The tfii browser bridge: tabs and windows to the tfii daemon",
   "firefox_extension_id": "tfii-browser-bridge@thescottbot.github.io",

@@ -232,20 +232,22 @@ real release ad hoc in continuous integration.
 
 ## Decisions the specification does not settle
 
-Taken for T10 and awaiting the author:
+Taken for T10 and settled by the author on 16 December 2026:
 
-- The app bundle's name. The file is `tfii.app`; its `CFBundleName`, set in
+- The app bundle's name stays `tfii.app`; its `CFBundleName`, set in
   `products/tfii-panel/AppBundle/Info.plist`, is `The fuck is it?`. System
   Settings lists the panel by its file name, `tfii`, beside
   `tfii-provider-macos-windows` (checked by the author on 14 December 2026).
-- The executables' folder, `~/Library/Application Support/tfii/bin`, as The
-  Front Buttons installs its own, needing no administrator rights; the
-  command line client is not put on PATH. The background bundles go in the
-  same folder (T10b), beside the two bare executables, so one folder holds
-  everything the installer runs; PATH is unaffected, as a bundle is a
-  folder.
-- The panel's login start is left to its own Start at login, recorded as
-  deviation DM1 in [IMPLEMENTATION_DEVIATIONS.md](IMPLEMENTATION_DEVIATIONS.md).
+- The executables' folder stays `~/Library/Application Support/tfii/bin`, as
+  The Front Buttons installs its own, needing no administrator rights. The
+  background bundles go in the same folder (T10b), beside the two bare
+  executables, so one folder holds everything the installer runs. The
+  command line client is reached through an optional link,
+  `~/.local/bin/tfii`, which the installer offers and the uninstaller
+  removes (T26).
+- The panel's login start stays the panel's own Start at login, which the
+  panel offers once, on its first launch (T27); recorded as deviation DM1 in
+  [IMPLEMENTATION_DEVIATIONS.md](IMPLEMENTATION_DEVIATIONS.md).
 - The user's own files in `~/Library/Application Support/tfii` are kept by
   the uninstaller, and so are the panel's settings, in
   `~/Library/Preferences/io.github.thescottbot.tfii-panel.plist`; the

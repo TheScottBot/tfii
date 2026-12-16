@@ -41,9 +41,11 @@ and enables login start".
 - The automated tests cannot exercise either route: they use a stand in
   panel and a fake launchctl, and must never touch the real login items.
 
-**Author's decision:** awaiting the author, at the WE10 gate. The gate itself,
-the double tap summoning the panel after a reboot, needs Start at login
-chosen once from the panel's menu after installing.
+**Author's decision:** accepted, 16 December 2026, with one addition: the
+panel asks once, on its first launch, whether to start at login, and
+registers itself only on a yes (T27). The installer still changes no login
+setting. The WE10 gate, the double tap summoning the panel after a reboot,
+needs that yes, or Start at login chosen from the panel's menu.
 
 **Covering test:** `test_install_places_everything_and_loads_every_launch_agent`
 in `tests/test-packaging.sh` checks both LaunchAgents carry `RunAtLoad` and

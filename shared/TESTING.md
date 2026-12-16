@@ -23,4 +23,13 @@ workflow runs Miri over `tfii-protocol` and fuzzes `decode_line`,
 `render_frame` and `font_bytes`. The Windows experiment kit is tested by the
 stage `experiment-kit` on Windows; the kit's README says which tests run
 only on a runner and which parts of the rerun only a person can check. The
+same stage runs `Test-TestBuildKit.ps1` for the Windows test build kit
+(T25, `experiments/windows/test-build`), with hidden Windows PowerShell
+processes standing in for the three programs: the process record, stop
+touching only the processes it recorded, the CLI runner's time limit,
+start's refusals and its clean up after a failed start, titles and an
+unkept query's standard error kept only as descriptions, the bundle
+redacted, and every path it writes inside its folder. The try
+itself, with the real daemon, provider and CLI on a Windows desktop, is
+checked only by the author running it. The
 repository's TESTING.md lists every stage.

@@ -1,0 +1,62 @@
+# The Windows test build (T25): the daemon, the Windows window provider and
+# the command line client built in release from one commit, with the test
+# build kit's scripts, as one artefact for the first try by hand on the
+# author's Windows machine. It runs only when started by hand, never on a
+# push or a pull request, so no push can make a run of it, red or green.
+name: windows-test-build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Warnings as errors, as every other Rust build in this repository.
+  RUSTFLAGS: -D warnings
+
+jobs:
+  windows-test-build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      # The toolchain is the one rust-toolchain.toml pins, which rustup
+      # installs on first use, as in ci.yml.
+      - run: cargo build --release --locked -p tfiid -p tfii-cli -p tfii-provider-win32-windows
+      # The artefact mirrors the repository's layout, so the kit's scripts
+      # find ExperimentKitCommon.ps1 one folder up as they do in the tree.
+      # Every executable the build made is copied, so this workflow names
+      # none of them; the kit's start script says if one it needs is absent.
+      - name: Assemble the kit
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kitFolder = 'tfii-windows-test-build/test-build'
+          New-Item -ItemType Directory -Path $kitFolder | Out-Null
+          Copy-Item -Path 'shared/experiments/windows/ExperimentKitCommon.ps1' -Destination 'tfii-windows-test-build'
+          Copy-Item -Path 'shared/experiments/windows/test-build/*' -Destination $kitFolder
+          Copy-Item -Path 'target/release/*.exe' -Destination $kitFolder
+          $packages = (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages |
+            Where-Object { $_.name -in @('tfiid', 'tfii-cli', 'tfii-provider-win32-windows') } |
+            ForEach-Object { [ordered]@{ name = $_.name; version = $_.version } }
+          $buildInformation = [ordered]@{
+            commit = $env:GITHUB_SHA
+            workflowRun = $env:GITHUB_RUN_ID
+            builtAt = (Get-Date).ToUniversalTime().ToString('o')
+            profile = 'release'
+            rustc = (rustc --version)
+            cargo = (cargo --version)
+            packages = @($packages)
+          }
+          $buildInformation | ConvertTo-Json -Depth 4 | Set-Content -Path "$kitFolder/build-info.json" -Encoding utf8NoBOM
+          Get-ChildItem -Path 'tfii-windows-test-build' -Recurse | Select-Object -ExpandProperty FullName
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tfii-windows-test-build
+          path: tfii-windows-test-build
+          if-no-files-found: error
+          retention-days: 14

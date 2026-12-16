@@ -35,10 +35,13 @@
 #   experiment-kit    the Windows experiment kit, on Windows: every script
 #                     parsed by Windows PowerShell 5.1 and PowerShell 7, no
 #                     file write outside the allowed ones, the probe built
-#                     by the kit's own build function, and the redaction fed
-#                     the strings that once leaked; in continuous
-#                     integration only (GITHUB_ACTIONS set), also the probe's
-#                     modes run, the hook checked with keys sent to it,
+#                     by the kit's own build function, the redaction fed
+#                     the strings that once leaked, and the test build
+#                     kit's process record, stop, output and bundle (T25),
+#                     with hidden PowerShell processes of its own; in
+#                     continuous integration only (GITHUB_ACTIONS set),
+#                     also the probe's modes run, the hook checked with
+#                     keys sent to it,
 #                     experiment 13's task removal checked on a planted
 #                     failure, the reruns' probe modes run with windows and
 #                     keys of the test's own, and the rerun of experiment
@@ -453,6 +456,11 @@ check_stage() {
             powershell.exe -NoProfile -NonInteractive -File "$experiment_kit_tests/Test-ProbeBuild.ps1"
             say "experiment-kit: the redaction and the title description"
             powershell.exe -NoProfile -NonInteractive -File "$experiment_kit_tests/Test-KitFunctions.ps1"
+            # It starts only hidden Windows PowerShell processes of its own,
+            # which sleep or write one line, and stops every one, so it runs
+            # on any Windows machine.
+            say "experiment-kit: the test build kit's process record, stop, output and bundle"
+            powershell.exe -NoProfile -NonInteractive -File "$experiment_kit_tests/Test-TestBuildKit.ps1"
             # These install a keyboard hook, send keys and register a
             # scheduled task, so they run on a CI runner only, never from a
             # push on someone's own Windows machine.

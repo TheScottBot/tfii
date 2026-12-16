@@ -297,6 +297,7 @@ it can.
 | `Invoke-Rerun13ScheduledTaskRepetition.ps1` | The rerun of experiment 13 alone |
 | `ExperimentKitCommon.ps1` | Shared parts: results folder, questions with time limits, placeholders, building and running the probe, manifest, zip |
 | `probe\*.cs` | The probe's C# source, one file per experiment plus the shared parts |
+| `test-build\` | Not an experiment: the scripts of the Windows test build (T25), which start, try, stop and bundle a release build of tfii itself; see `test-build\README.md`. They use this kit's shared parts |
 | `tests\*.ps1` | Checks run by continuous integration on Windows (parsing, file writes, the probe's build and modes against helper windows of their own, the redaction, the hook, the task's removal, and the reruns' modes and task); not needed on the work machine, and not to be run there: some install a hook, send keys, open windows or register and start a task. See [Continuous integration](#continuous-integration) |
 
 Each script says at its top what it does and what it changes.
@@ -342,6 +343,10 @@ What is kept out or replaced, in every file:
   underscore (`adm_` and the user name) is still found.
 - The compiler's messages, if the probe does not build, keep file names
   only, never the folder the kit is in.
+- In error messages and names read from outside the kit, a path outside
+  the profile loses its folders: a drive rooted path becomes `<path>`,
+  keeping a final file name such as `tfiid.exe`, and a network path becomes
+  `<network path>`; a pipe name stays.
 - Programs are recorded by file name only, never their folder, and only
   public software by name: any other program is `<other program N>` unless
   you choose to keep its name, and its window class is replaced with it.
@@ -362,8 +367,10 @@ The stage `experiment-kit` of `.githooks/checks.sh`, run by the
 `experiment-kit` job on a Windows runner: every script parsed by Windows
 PowerShell 5.1 and PowerShell 7 (`Test-KitParse.ps1`), no file write
 outside the allowed ones (`Test-KitWrites.ps1`), the probe built by the
-kit's own build function (`Test-ProbeBuild.ps1`), and the redaction and the
-title description (`Test-KitFunctions.ps1`). On a runner only, since they
+kit's own build function (`Test-ProbeBuild.ps1`), the redaction and the
+title description (`Test-KitFunctions.ps1`), and the test build kit's
+process record, stop, output and bundle (`Test-TestBuildKit.ps1`), with
+hidden PowerShell processes of the test's own. On a runner only, since they
 install a keyboard hook, send keys, open windows and register tasks:
 
 | Test | What it checks |

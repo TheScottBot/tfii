@@ -31,3 +31,12 @@ No tag yet.
 - `tfii-foreground-lending`: which process a consumer lends the foreground
   to before a focus on Windows, and the one `AllowSetForegroundWindow` call
   (T23, WD23).
+- The Windows test build kit (T25): the `windows-test-build` workflow,
+  started by hand only, builds the daemon, the Windows window provider and
+  the CLI in release with four PowerShell scripts that start them, guide a
+  try of `tfii providers`, `list`, `search` and `focus --only-match`, stop
+  exactly what they started, and bundle the results through the experiment
+  kit's redaction. The experiment kit's `Protect-ExternalName` now also
+  removes the folders of absolute paths outside the profile from error
+  messages and external names; `Start-RedirectedProgram` can share the
+  console and `Get-UnixMilliseconds` can take a time.

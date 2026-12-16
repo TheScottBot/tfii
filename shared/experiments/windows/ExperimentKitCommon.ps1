@@ -387,10 +387,32 @@ function Wait-ForAuthor {
 
 function Protect-ExternalName {
     <# A name read from outside the kit (a registry value or subkey name, a
-       policy name, an add-on ID) gets the same redaction as a value. #>
+       policy name, an add-on ID) or an error message gets the same
+       redaction as a value, and then any absolute path left in it, one
+       outside the profile, loses its folders (Protect-AbsolutePathText). #>
     param([string]$ExternalName)
     if ($null -eq $script:IdentifyingValuesForNames) { $script:IdentifyingValuesForNames = @(Get-IdentifyingValueList) }
-    return Protect-IdentifyingString -Text (Protect-ExternalText -Text $ExternalName) -IdentifyingValues $script:IdentifyingValuesForNames
+    $protectedName = Protect-IdentifyingString -Text (Protect-ExternalText -Text $ExternalName) -IdentifyingValues $script:IdentifyingValuesForNames
+    return Protect-AbsolutePathText -Text $protectedName
+}
+
+function Protect-AbsolutePathText {
+    <# Replaces the folders of every drive rooted path (D:\Projects\x\tool.exe)
+       and every network path (\\server\share\x) in a text, since a folder
+       name outside the profile can name a person, a project or the
+       organisation. A drive rooted path keeps its last part only when that
+       is a file name with one of a few extensions, which says which program
+       or file was meant; a network path is replaced whole. A pipe name
+       (\\.\pipe\x) is not a network path and stays. Written as plain
+       replacements, with no script block, so it works in ConstrainedLanguage
+       mode. #>
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return $Text }
+    $folderPart = '(?:[^\\/:*?"<>|\r\n]+\\)*'
+    $protectedText = $Text -replace ('(?<![A-Za-z0-9])[A-Za-z]:\\' + $folderPart + '([A-Za-z0-9_.-]+\.(?:exe|dll|ps1|psm1|json|log|txt|msi|cs))(?![A-Za-z0-9_.-])'), '<path>\$1'
+    $protectedText = $protectedText -replace ('(?<![A-Za-z0-9<])[A-Za-z]:\\' + $folderPart + '[^\\/:*?"<>|\s]*'), '<path>'
+    $protectedText = $protectedText -replace ('(?<!\\)\\\\(?:[A-Za-z0-9<][^\\/:*?"|\s]*)\\' + $folderPart + '[^\\/:*?"<>|\s]*'), '<network path>'
+    return $protectedText
 }
 
 function Add-ProtectedDictionaryEntry {
@@ -911,8 +933,10 @@ function Get-TextDescription {
 
 function Get-UnixMilliseconds {
     <# Milliseconds since 1970 in UTC, the clock the probe writes, so the
-       script's prompts and the probe's records line up. #>
-    return [long](((Get-Date).ToUniversalTime() - [datetime]'1970-01-01T00:00:00').TotalMilliseconds)
+       script's prompts and the probe's records line up; of now, or of the
+       time given. #>
+    param([datetime]$PointInTime = (Get-Date))
+    return [long](($PointInTime.ToUniversalTime() - [datetime]'1970-01-01T00:00:00').TotalMilliseconds)
 }
 
 function Show-TimedInstructions {
@@ -1136,13 +1160,16 @@ function Start-RedirectedProgram {
     <# Starts a program with no window and its standard streams redirected,
        so its output stays in memory and nothing it prints is written to
        disk. Records a refusal to start (application control, say). #>
-    param([hashtable]$Experiment, [string]$ProgramPath, [string]$ArgumentText, [string]$WorkingFolderPath, [string]$StepName)
+    param([hashtable]$Experiment, [string]$ProgramPath, [string]$ArgumentText, [string]$WorkingFolderPath, [string]$StepName, [switch]$ShareConsole)
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
     $startInfo.FileName = $ProgramPath
     $startInfo.Arguments = $ArgumentText
     $startInfo.WorkingDirectory = $WorkingFolderPath
     $startInfo.UseShellExecute = $false
-    $startInfo.CreateNoWindow = $true
+    # With -ShareConsole the program shares this console, as a command typed
+    # at this prompt would, which matters to what Windows lets it do with
+    # the foreground (the test build kit's tfii.exe).
+    $startInfo.CreateNoWindow = -not $ShareConsole
     $startInfo.RedirectStandardInput = $true
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true

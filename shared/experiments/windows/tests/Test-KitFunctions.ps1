@@ -131,6 +131,24 @@ try {
         if ($protectedValue -cne $keptValue) { $failures += ($keptValue + ' was changed to ' + $protectedValue) }
     }
 
+    # Absolute paths outside the profile, in an external name or an error
+    # message: their folders go, a file name with a known extension stays,
+    # and a pipe name is not a network path.
+    $pathCases = @(
+        @{ Text = 'Cannot find path ''D:\Fabrikam Projects\ledger\tfiid.exe'' because it does not exist.'; Forbidden = @('Fabrikam', 'ledger'); Kept = @('<path>\tfiid.exe', 'because it does not exist') },
+        @{ Text = 'Access to the path E:\Kitcheck Secret\notes is denied.'; Forbidden = @('Kitcheck Secret', 'notes'); Kept = @('<path> is denied.') },
+        @{ Text = 'copy from \\fileserver\share\Fabrikam Plans\x.msi failed'; Forbidden = @('fileserver', 'share', 'Fabrikam'); Kept = @('<network path> failed') },
+        @{ Text = 'the pipe \\.\pipe\tfii-kitcheck is busy'; Forbidden = @(); Kept = @('\\.\pipe\tfii-kitcheck is busy') }
+    )
+    foreach ($pathCase in $pathCases) {
+        $protectedPath = Protect-ExternalName -ExternalName $pathCase.Text
+        $survivors = Test-Survives -Text $protectedPath -Forbidden $pathCase.Forbidden
+        if ($survivors.Count -gt 0) { $failures += ('a path leaked ' + ($survivors -join ', ') + ': ' + $protectedPath) }
+        foreach ($keptPart in $pathCase.Kept) {
+            if ($protectedPath.IndexOf($keptPart) -lt 0) { $failures += ('the path redaction lost ' + $keptPart + ': ' + $protectedPath) }
+        }
+    }
+
     # The title description: counts only, unless the text is asked for.
     $titleText = 'Inbox - jane ' + [char]0x200B + [char]0x4E2D
     $describedTitle = Get-TextDescription -Text $titleText

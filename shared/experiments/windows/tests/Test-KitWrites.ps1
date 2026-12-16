@@ -29,7 +29,12 @@ $allowedWrites = @(
     'Invoke-Experiment13ScheduledTask.ps1|Set-Content -LiteralPath $exitRequestPath -Value ''exit'' -Encoding ASCII',
     'Invoke-Experiment15Policies.ps1|Set-Content -LiteralPath $scriptProbePath -Value ''Write-Output (''''probe script ran, language mode '''' + $ExecutionContext.SessionState.LanguageMode)'' -Encoding ASCII',
     'Invoke-Experiment15Policies.ps1|Set-Content -LiteralPath $batchProbePath -Value ''@echo probe batch file ran'' -Encoding ASCII',
-    'Invoke-Experiment15Policies.ps1|Start-Process -FilePath $ExecutablePath -ArgumentList $ArgumentText -NoNewWindow -PassThru -RedirectStandardOutput $outputFiles[0].Path -RedirectStandardError $outputFiles[1].Path'
+    'Invoke-Experiment15Policies.ps1|Start-Process -FilePath $ExecutablePath -ArgumentList $ArgumentText -NoNewWindow -PassThru -RedirectStandardOutput $outputFiles[0].Path -RedirectStandardError $outputFiles[1].Path',
+    # The test build kit's programs write their standard error to a log in
+    # the kit's folder, which the function checks before starting them; the
+    # bundle passes each log through Write-ResultFile.
+    'test-build\TestBuildCommon.ps1|Start-Process -FilePath $ProgramPath -ArgumentList $ArgumentList -WorkingDirectory $WorkingFolderPath -WindowStyle Hidden -RedirectStandardError $LogPath -PassThru',
+    'test-build\TestBuildCommon.ps1|Start-Process -FilePath $ProgramPath -WorkingDirectory $WorkingFolderPath -WindowStyle Hidden -RedirectStandardError $LogPath -PassThru'
 )
 $writeCommandPattern = '^(Out-File|Set-Content|Add-Content|Export-.+|Tee-Object|Start-Transcript)$'
 $anyTargetMethodPattern = '^(WriteAll.+|AppendAll.+)$'

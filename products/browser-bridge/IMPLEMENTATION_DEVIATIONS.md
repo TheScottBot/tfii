@@ -49,7 +49,8 @@ excluded, and no host excluded. Nothing yet reads a setting from the section
 **Reason:** the configuration file's format is not yet specified, and the
 path from it to the extension (through the native host) is not designed.
 
-**Author's decision:** pending.
+**Author's decision:** not accepted, 16 December 2026: the configuration
+file is to be built and read (T28).
 
 **Covering test:** `a private window and its tabs are never reported by
 default`, `a private window is reported when the configuration enables it`, and
@@ -68,7 +69,7 @@ the extension and the native host both read; the daemon's
 **Reason:** products do not depend on each other, and the daemon reads no
 file of this product. Moving the id to `shared/` is the coordinator's call.
 
-**Author's decision:** pending.
+**Author's decision:** accepted, 16 December 2026.
 
 **Covering test:** none ties the two; the daemon's composition tests use its
 constant and the native host's tests use the file's.
@@ -91,7 +92,7 @@ identifiers differ, are named as the stable browser.
 **Reason:** an extension cannot read its browser's bundle identifier or
 executable path.
 
-**Author's decision:** pending.
+**Author's decision:** accepted, 16 December 2026.
 
 **Covering test:** `each supported browser is named by its own application on
 each platform` and `an unrecognised Chromium browser is named Chromium rather
@@ -110,7 +111,8 @@ its default extension icon.
 self distributed add-on (Firefox, WD14) for now; the tray icon's design (T19)
 can be drawn at the sizes a store needs when one is chosen.
 
-**Author's decision:** pending.
+**Author's decision:** accepted, 16 December 2026, until the extension is
+listed in a store.
 
 **Covering test:** none.
 
@@ -148,8 +150,8 @@ pins the one sided rule, so any change to it is deliberate, and the tracker
 holds a follow-up to revisit this when a window provider without a process
 id appears.
 
-**Author's decision:** pending; removing the bounds as well is a one line
-change in `anchored_thing`.
+**Author's decision:** accepted, 16 December 2026; removing the bounds as
+well would be a one line change in `anchored_thing`.
 
 **Covering test:**
 `a_windows_number_and_title_from_the_extension_are_removed_and_only_its_bounds_kept`
@@ -177,7 +179,7 @@ count of such tabs is logged.
 the site's host; for the rest no rule can be checked, and a `file:` path or
 a `data:` URL may hold anything.
 
-**Author's decision:** pending.
+**Author's decision:** accepted, 16 December 2026.
 
 **Covering test:** the URL tests in `extension/tests/identity-and-settings.test.ts`
 and `a tab whose URL is wrapped too deep to judge is not reported, and is

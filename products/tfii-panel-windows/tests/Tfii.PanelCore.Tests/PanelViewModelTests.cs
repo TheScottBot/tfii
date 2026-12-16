@@ -1,0 +1,199 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Tfii.PanelCore.Daemon;
+using Tfii.PanelCore.ViewModel;
+using Tfii.Protocol;
+
+namespace Tfii.PanelCore.Tests;
+
+[TestClass]
+public sealed class PanelViewModelTests
+{
+    [TestMethod]
+    public async Task SummoningShowsThePanelEmptyAndSearches()
+    {
+        ScriptedClient client = new();
+        PanelViewModel model = Model(client);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        Assert.IsTrue(model.IsShown);
+        Assert.AreEqual(1, model.FocusRequests);
+        Assert.AreEqual(string.Empty, client.Queries.Single());
+        Assert.AreEqual(2, model.Rows.Count);
+        Assert.AreEqual(0, model.SelectedIndex);
+        Assert.AreEqual("2 results", model.Announcement);
+    }
+
+    [TestMethod]
+    public async Task EveryProviderTextIsShownThroughTheSharedRule()
+    {
+        PanelViewModel model = Model(new ScriptedClient());
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        PanelResultRow row = model.Rows[0];
+        Assert.AreEqual("[Inbox]", row.Title);
+        Assert.AreEqual("[Outlook context]", row.Context);
+        Assert.AreEqual("[Window]", row.KindLabel);
+        Assert.AreEqual("[Outlook]", row.ApplicationName);
+        Assert.AreEqual("[Inbox], [Window], [Outlook], [Outlook context]", row.AccessibilityLabel);
+    }
+
+    [TestMethod]
+    public async Task TheSelectionMovesWithinTheRowsAndIsKeptAcrossSearches()
+    {
+        ScriptedClient client = new();
+        PanelViewModel model = Model(client);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        model.MoveSelection(SelectionMove.Up);
+        Assert.AreEqual(0, model.SelectedIndex);
+        model.MoveSelection(SelectionMove.Down);
+        model.MoveSelection(SelectionMove.Down);
+        Assert.AreEqual(1, model.SelectedIndex);
+        client.ReversedResults = true;
+        await model.QueryChangedAsync("o", CancellationToken.None);
+        Assert.AreEqual(0, model.SelectedIndex);
+        Assert.AreEqual("t2", model.Rows[0].ThingId.Value);
+    }
+
+    [TestMethod]
+    public async Task ConfirmingFocusesTheSelectedThingThroughItsProviderAndDismisses()
+    {
+        ScriptedClient client = new();
+        PanelViewModel model = Model(client);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        model.Select(1);
+        await model.ConfirmAsync(CancellationToken.None);
+        Assert.AreEqual(("t2", "win32-windows"), client.Focuses.Single());
+        Assert.IsFalse(model.IsShown);
+    }
+
+    [TestMethod]
+    public async Task AFailedFocusKeepsThePanelWithItsReasonAndDetail()
+    {
+        ScriptedClient client = new() { Outcome = new FocusOutcome.Failed(FocusFailure.ForegroundRefused, new Detail("not in front")) };
+        PanelViewModel model = Model(client);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        await model.ConfirmAsync(CancellationToken.None);
+        Assert.IsTrue(model.IsShown);
+        Assert.AreEqual("Could not focus it: the system refused to bring it forward. [not in front]", model.Notice!.Text);
+    }
+
+    [TestMethod]
+    public async Task AnUnreachableDaemonIsShownInPlaceOfResults()
+    {
+        ScriptedClient client = new() { SearchFailure = new DaemonCallFailure.Unreachable("tfiid is not running") };
+        PanelViewModel model = Model(client);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        Assert.AreEqual(0, model.Rows.Count);
+        Assert.AreEqual("tfiid cannot be reached: tfiid is not running", model.Notice!.Text);
+    }
+
+    [TestMethod]
+    public async Task ARefusedQueryShowsTheDaemonsMessageThroughTheRule()
+    {
+        ScriptedClient client = new() { SearchFailure = new DaemonCallFailure.Refused(RefusalReason.InvalidQuery, -32602, "unbalanced") };
+        PanelViewModel model = Model(client);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        Assert.AreEqual("The search was refused: [unbalanced]", model.Notice!.Text);
+    }
+
+    [TestMethod]
+    public async Task AQueryOverTheBoundIsNotSent()
+    {
+        ScriptedClient client = new();
+        PanelViewModel model = Model(client);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        await model.QueryChangedAsync(new string('q', Query.MaximumLength + 1), CancellationToken.None);
+        Assert.AreEqual(1, client.Queries.Count);
+        Assert.IsInstanceOfType(model.Notice, typeof(PanelNotice.QueryTooLong));
+    }
+
+    [TestMethod]
+    public async Task TheTriggerDismissesAShownPanelAndOtherOriginsFocusIt()
+    {
+        PanelViewModel model = Model(new ScriptedClient());
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        await model.SummonAsync(SummonOrigin.TrayMenu, CancellationToken.None);
+        Assert.IsTrue(model.IsShown);
+        Assert.AreEqual(2, model.FocusRequests);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        Assert.IsFalse(model.IsShown);
+    }
+
+    [TestMethod]
+    public async Task LosingFocusWhileAFocusIsInFlightDoesNotDismiss()
+    {
+        ScriptedClient client = new();
+        PanelViewModel model = Model(client);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        client.DuringFocus = () => model.Dismiss(DismissReason.LostFocus);
+        client.Outcome = new FocusOutcome.NotFound();
+        await model.ConfirmAsync(CancellationToken.None);
+        Assert.IsTrue(model.IsShown);
+        Assert.IsInstanceOfType(model.Notice, typeof(PanelNotice.ThingGone));
+    }
+
+    [TestMethod]
+    public async Task ThePanelNotTakingFocusIsShownAboveAnyOtherNotice()
+    {
+        ScriptedClient client = new() { SearchFailure = new DaemonCallFailure.TimedOut() };
+        PanelViewModel model = Model(client);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        model.PanelDidNotTakeFocus();
+        Assert.IsInstanceOfType(model.Notice, typeof(PanelNotice.PanelNotFocused));
+        model.PanelTookFocus();
+        Assert.IsInstanceOfType(model.Notice, typeof(PanelNotice.DaemonCallFailed));
+    }
+
+    [TestMethod]
+    public void TheResultCountIsWords()
+    {
+        Assert.AreEqual("No results", PanelViewModel.ResultCountText(0));
+        Assert.AreEqual("1 result", PanelViewModel.ResultCountText(1));
+        Assert.AreEqual("3 results", PanelViewModel.ResultCountText(3));
+    }
+
+    private static PanelViewModel Model(ScriptedClient client) => new(client, new MarkingDisplayableText(), new RecordingLog());
+
+    private sealed class ScriptedClient : IPanelDaemonClient
+    {
+        public List<string> Queries { get; } = [];
+
+        public List<(string Thing, string Provider)> Focuses { get; } = [];
+
+        public bool ReversedResults { get; set; }
+
+        public DaemonCallFailure? SearchFailure { get; set; }
+
+        public FocusOutcome Outcome { get; set; } = new FocusOutcome.Focused();
+
+        public System.Action? DuringFocus { get; set; }
+
+        public Task<DaemonAnswer<DaemonSearchAnswer>> SearchAsync(Query query, CancellationToken cancellation)
+        {
+            Queries.Add(query.Value);
+            if (SearchFailure is not null)
+            {
+                return Task.FromResult(DaemonAnswer<DaemonSearchAnswer>.Failed(SearchFailure));
+            }
+
+            SearchResult[] results = [Result("t1", "Inbox"), Result("t2", "Calendar")];
+            KindDeclaration window = KindDeclaration.FromJson(JsonDocument.Parse("""{"kind":"window","continuity":"session","display_name":"Window"}""").RootElement);
+            return Task.FromResult(DaemonAnswer<DaemonSearchAnswer>.Success(
+                new DaemonSearchAnswer(ReversedResults ? Enumerable.Reverse(results).ToArray() : results, [window])));
+        }
+
+        public Task<DaemonAnswer<FocusOutcome>> FocusAsync(ThingId thing, ProviderId provider, CancellationToken cancellation)
+        {
+            Focuses.Add((thing.Value, provider.Value));
+            DuringFocus?.Invoke();
+            return Task.FromResult(DaemonAnswer<FocusOutcome>.Success(Outcome));
+        }
+
+        private static SearchResult Result(string thingId, string title) =>
+            SearchResult.FromJson(JsonDocument.Parse(
+                DaemonLines.SearchResult(thingId, title).Replace("\"context\":\"Outlook\"", "\"context\":\"Outlook context\"", System.StringComparison.Ordinal)).RootElement);
+    }
+}

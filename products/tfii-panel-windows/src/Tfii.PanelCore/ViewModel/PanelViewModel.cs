@@ -1,0 +1,395 @@
+// The panel's state, as the macOS panel's PanelViewModel.swift holds it: the
+// query, the result rows, the selection and each row's context line, and the
+// notice shown in place of results. It knows nothing of WinUI; T12b's window
+// draws it and feeds it keys. Every text from a provider is shown through the
+// shared displayable text rule. Calls are made on the panel's one UI thread.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Tfii.PanelCore.Daemon;
+using Tfii.Protocol;
+
+namespace Tfii.PanelCore.ViewModel;
+
+public enum SummonOrigin
+{
+    Trigger,
+    Link,
+    TrayMenu,
+}
+
+public enum SelectionMove
+{
+    Up,
+    Down,
+    First,
+    Last,
+}
+
+public enum DismissReason
+{
+    Escape,
+    LostFocus,
+    Trigger,
+    Focused,
+}
+
+/// <summary>One result as the panel shows it.</summary>
+public sealed record PanelResultRow(
+    ThingId ThingId,
+    ProviderId Provider,
+    string Title,
+    string Context,
+    string KindLabel,
+    string ApplicationName,
+    string ApplicationIdentifier,
+    Icon? Icon,
+    string? UnavailableReason)
+{
+    /// <summary>What a screen reader reads for the row.</summary>
+    public string AccessibilityLabel => string.Join(
+        ", ",
+        new[] { Title, KindLabel, ApplicationName, Context, UnavailableReason ?? string.Empty }
+            .Where(part => part.Length > 0));
+}
+
+public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText displayableText, IPanelLog log)
+{
+    private int searchGeneration;
+    private int? announcedResultCount;
+    private bool focusInFlight;
+    private PanelNotice? noticeBehindFocus;
+
+    public bool IsShown { get; private set; }
+
+    /// <summary>How many times the window should take keyboard focus.</summary>
+    public int FocusRequests { get; private set; }
+
+    /// <summary>The query as typed.</summary>
+    public string QueryText { get; private set; } = string.Empty;
+
+    public IReadOnlyList<PanelResultRow> Rows { get; private set; } = [];
+
+    public int? SelectedIndex { get; private set; }
+
+    public PanelNotice? Notice { get; private set; }
+
+    /// <summary>The last text for a screen reader to announce.</summary>
+    public string? Announcement { get; private set; }
+
+    public int AnnouncementCount { get; private set; }
+
+    public event EventHandler? Changed;
+
+    public static string ResultCountText(int count) => count switch
+    {
+        0 => "No results",
+        1 => "1 result",
+        _ => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{count} results"),
+    };
+
+    /// <summary>Shows the panel, empty, and searches; the trigger dismisses a shown panel.</summary>
+    public async Task SummonAsync(SummonOrigin origin, CancellationToken cancellation)
+    {
+        if (IsShown)
+        {
+            if (origin == SummonOrigin.Trigger)
+            {
+                Dismiss(DismissReason.Trigger);
+            }
+            else
+            {
+                FocusRequests++;
+                OnChanged();
+            }
+
+            return;
+        }
+
+        IsShown = true;
+        FocusRequests++;
+        QueryText = string.Empty;
+        Rows = [];
+        SelectedIndex = null;
+        Notice = null;
+        noticeBehindFocus = null;
+        announcedResultCount = null;
+        OnChanged();
+        await SearchAsync(cancellation).ConfigureAwait(true);
+    }
+
+    public void Dismiss(DismissReason reason)
+    {
+        if (!IsShown || (reason == DismissReason.LostFocus && focusInFlight))
+        {
+            return;
+        }
+
+        IsShown = false;
+        searchGeneration++;
+        Rows = [];
+        SelectedIndex = null;
+        Notice = null;
+        noticeBehindFocus = null;
+        OnChanged();
+    }
+
+    public async Task QueryChangedAsync(string text, CancellationToken cancellation)
+    {
+        if (!IsShown)
+        {
+            return;
+        }
+
+        QueryText = text;
+        await SearchAsync(cancellation).ConfigureAwait(true);
+    }
+
+    public void MoveSelection(SelectionMove move)
+    {
+        if (SelectedIndex is not int current || Rows.Count == 0)
+        {
+            return;
+        }
+
+        SelectedIndex = move switch
+        {
+            SelectionMove.Up => Math.Max(0, current - 1),
+            SelectionMove.Down => Math.Min(Rows.Count - 1, current + 1),
+            SelectionMove.First => 0,
+            _ => Rows.Count - 1,
+        };
+        OnChanged();
+    }
+
+    public void Select(int index)
+    {
+        if (index < 0 || index >= Rows.Count)
+        {
+            return;
+        }
+
+        SelectedIndex = index;
+        OnChanged();
+    }
+
+    /// <summary>Focuses the selected Thing; the panel goes on a success and stays with a notice otherwise.</summary>
+    public async Task ConfirmAsync(CancellationToken cancellation)
+    {
+        if (focusInFlight || !IsShown || SelectedIndex is not int index || index >= Rows.Count)
+        {
+            return;
+        }
+
+        PanelResultRow row = Rows[index];
+        searchGeneration++;
+        focusInFlight = true;
+        DaemonAnswer<FocusOutcome> answer;
+        try
+        {
+            answer = await client.FocusAsync(row.ThingId, row.Provider, cancellation).ConfigureAwait(true);
+        }
+        finally
+        {
+            focusInFlight = false;
+        }
+
+        switch (answer.Value)
+        {
+            case FocusOutcome.Focused:
+                Record("focus_result", "focused");
+                Dismiss(DismissReason.Focused);
+                return;
+            case FocusOutcome.NotFound:
+                Record("focus_result", "not_found");
+                ShowAfterFocus(new PanelNotice.ThingGone());
+                return;
+            case FocusOutcome.Failed failed:
+                Record("focus_result", "failed");
+                ShowAfterFocus(new PanelNotice.FocusFailed(
+                    failed.Reason,
+                    failed.Detail is Detail detail ? displayableText.Displayable(detail.Value) : null));
+                return;
+            default:
+                ShowAfterFocus(FailureNotice(answer.Failure!));
+                return;
+        }
+    }
+
+    public void PanelDidNotTakeFocus()
+    {
+        if (!IsShown)
+        {
+            return;
+        }
+
+        if (Notice is PanelNotice shown and not PanelNotice.PanelNotFocused)
+        {
+            noticeBehindFocus = shown;
+        }
+
+        Notice = new PanelNotice.PanelNotFocused();
+        Announce(Notice.Text);
+        OnChanged();
+    }
+
+    public void PanelTookFocus()
+    {
+        if (Notice is not PanelNotice.PanelNotFocused)
+        {
+            return;
+        }
+
+        Notice = noticeBehindFocus;
+        noticeBehindFocus = null;
+        OnChanged();
+    }
+
+    private async Task SearchAsync(CancellationToken cancellation)
+    {
+        searchGeneration++;
+        int generation = searchGeneration;
+        Query boundedQuery;
+        try
+        {
+            boundedQuery = new Query(QueryText);
+        }
+        catch (ProtocolBoundException)
+        {
+            ShowFailure(new PanelNotice.QueryTooLong(Query.MaximumLength));
+            return;
+        }
+
+        DaemonAnswer<DaemonSearchAnswer> answer = await client.SearchAsync(boundedQuery, cancellation).ConfigureAwait(true);
+        if (!IsShown || generation != searchGeneration)
+        {
+            return;
+        }
+
+        if (answer.Value is DaemonSearchAnswer found)
+        {
+            Apply(found);
+            return;
+        }
+
+        PanelNotice notice = answer.Failure is DaemonCallFailure.Refused { Reason: RefusalReason.InvalidQuery } refused
+            ? new PanelNotice.QueryRefused(displayableText.Displayable(refused.Message))
+            : FailureNotice(answer.Failure!);
+        ShowFailure(notice);
+    }
+
+    private PanelNotice FailureNotice(DaemonCallFailure failure)
+    {
+        return failure switch
+        {
+            DaemonCallFailure.Unreachable or DaemonCallFailure.ServerUserMismatch =>
+                new PanelNotice.DaemonUnreachable(failure.Explanation),
+            DaemonCallFailure.Refused refused =>
+                new PanelNotice.DaemonCallFailed($"tfiid refused the request: {displayableText.Displayable(refused.Message)}"),
+            _ => new PanelNotice.DaemonCallFailed(failure.Explanation),
+        };
+    }
+
+    private void Apply(DaemonSearchAnswer found)
+    {
+        Dictionary<string, string> kindLabels = new(StringComparer.Ordinal);
+        foreach (KindDeclaration declaration in found.Kinds)
+        {
+            kindLabels.TryAdd(declaration.Kind.Value, declaration.DisplayName?.Value ?? declaration.Kind.Value);
+        }
+
+        ThingId? previouslySelected = SelectedIndex is int index && index < Rows.Count ? Rows[index].ThingId : null;
+        Rows = found.Results.Select(result => RowFor(result, kindLabels)).ToArray();
+        if (Rows.Count == 0)
+        {
+            SelectedIndex = null;
+        }
+        else
+        {
+            int kept = Rows.ToList().FindIndex(row => row.ThingId.Equals(previouslySelected));
+            SelectedIndex = kept >= 0 ? kept : 0;
+        }
+
+        if (Notice is not PanelNotice.PanelNotFocused)
+        {
+            Notice = null;
+        }
+
+        noticeBehindFocus = null;
+        if (announcedResultCount != Rows.Count)
+        {
+            announcedResultCount = Rows.Count;
+            Announce(ResultCountText(Rows.Count));
+        }
+
+        OnChanged();
+    }
+
+    private PanelResultRow RowFor(SearchResult result, Dictionary<string, string> kindLabels)
+    {
+        ThingDetails details = result.Thing.Details;
+        string? unavailableReason = details.Focusable is Focusability.NotFocusable notFocusable
+            ? $"cannot be focused: {ReasonText.ForNotFocusable(notFocusable.Reason)}"
+            : null;
+        string kind = kindLabels.TryGetValue(details.Kind.Value, out string? label) ? label : details.Kind.Value;
+        return new PanelResultRow(
+            result.Thing.Id,
+            result.Thing.Provider,
+            displayableText.Displayable(details.Title.Value),
+            displayableText.Displayable(result.Context.Value),
+            displayableText.Displayable(kind),
+            displayableText.Displayable(details.Application.DisplayName.Value),
+            details.Application.BundleIdentifier.Value,
+            details.Icon,
+            unavailableReason);
+    }
+
+    private void ShowFailure(PanelNotice failureNotice)
+    {
+        Rows = [];
+        SelectedIndex = null;
+        SetNotice(failureNotice);
+        announcedResultCount = null;
+        Announce(failureNotice.Text);
+        OnChanged();
+    }
+
+    private void ShowAfterFocus(PanelNotice failureNotice)
+    {
+        IsShown = true;
+        SetNotice(failureNotice);
+        Announce(failureNotice.Text);
+        OnChanged();
+    }
+
+    private void SetNotice(PanelNotice failureNotice)
+    {
+        if (Notice is PanelNotice.PanelNotFocused)
+        {
+            noticeBehindFocus = failureNotice;
+        }
+        else
+        {
+            Notice = failureNotice;
+        }
+    }
+
+    private void Announce(string text)
+    {
+        Announcement = text;
+        AnnouncementCount++;
+    }
+
+    private void Record(string eventName, string outcome)
+    {
+        log.Record(eventName, new Dictionary<string, string> { ["outcome"] = outcome });
+    }
+
+    private void OnChanged()
+    {
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+}

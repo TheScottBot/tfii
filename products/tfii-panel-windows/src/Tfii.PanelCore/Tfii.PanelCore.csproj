@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Tfii.PanelCore</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Tfii.Protocol/Tfii.Protocol.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../../../shared/theme/tfii-theme.schema.json" LogicalName="Tfii.Theme.tfii-theme.schema.json" />
+    <EmbeddedResource Include="../../../../shared/theme/thyme.json" LogicalName="Tfii.Theme.thyme.json" />
+    <EmbeddedResource Include="../../../../shared/theme/system.json" LogicalName="Tfii.Theme.system.json" />
+    <EmbeddedResource Include="../../../../shared/theme/name-confusables.json" LogicalName="Tfii.Theme.name-confusables.json" />
+  </ItemGroup>
+</Project>

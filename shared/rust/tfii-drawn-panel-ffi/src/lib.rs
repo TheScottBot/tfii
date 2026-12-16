@@ -1,7 +1,9 @@
 //! The C ABI over tfii's drawn panel and tray icon (specification section 3,
 //! WD21), linked into both panel apps: the macOS panel's Swift and the
 //! Windows panel's C#. The tray icon is here; the drawn panel is in
-//! `drawn_panel`. `include/tfii_drawn_panel_ffi.h` declares the tray icon's
+//! `drawn_panel`; lending the foreground and the displayable text rule,
+//! which the Windows panel reaches here rather than copying, are in
+//! `panel_rules`. `include/tfii_drawn_panel_ffi.h` declares the tray icon's
 //! functions and values for the apps, `include/tfii_drawn_panel.h` the drawn
 //! panel's, and tests keep each equal to its source.
 //!
@@ -15,14 +17,16 @@
 //!
 //! This crate is on the unsafe allowlist (section 3), for two reasons only:
 //! exporting unmangled symbols, and turning the caller's pointer and length
-//! into a slice in `caller_buffer`, and in `drawn_panel` each pointer the
-//! drawn panel's caller passes. Everything else is the safe
+//! into a slice in `caller_buffer`, and in `drawn_panel` and `panel_rules`
+//! each pointer their callers pass. Everything else is the safe
 //! `tfii-tray-icon` and `tfii-drawn-panel` API.
 #![allow(unsafe_code)]
 
 pub mod drawn_panel;
+pub mod panel_rules;
 
 pub use drawn_panel::*;
+pub use panel_rules::*;
 
 use tfii_tray_icon::{
     BYTES_PER_PIXEL, MAXIMUM_TRAY_ICON_PIXELS, MINIMUM_TRAY_ICON_PIXELS, ThemeColour,

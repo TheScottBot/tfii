@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Tfii.Protocol/Tfii.Protocol.csproj" />
+    <Project Path="src/Tfii.PanelCore/Tfii.PanelCore.csproj" />
+    <Project Path="src/Tfii.PanelWin32/Tfii.PanelWin32.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Tfii.PanelCore.Tests/Tfii.PanelCore.Tests.csproj" />
+    <Project Path="tests/Tfii.PanelWin32.Tests/Tfii.PanelWin32.Tests.csproj" />
+  </Folder>
+</Solution>

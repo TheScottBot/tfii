@@ -1,0 +1,281 @@
+{
+  "x-tfii-protocol-version": {
+    "major": 2,
+    "minor": 7
+  },
+  "x-tfii-max-message-bytes": 1024,
+  "$defs": {
+    "VersionNumber": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535
+    },
+    "RequestId": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "Offset": {
+      "type": "integer",
+      "minimum": -5,
+      "maximum": 5
+    },
+    "Name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "A name."
+    },
+    "Note": {
+      "type": "string",
+      "maxLength": 16
+    },
+    "Flag": {
+      "type": "boolean"
+    },
+    "Flags": {
+      "type": "array",
+      "maxItems": 2,
+      "items": {
+        "$ref": "#/$defs/Flag"
+      }
+    },
+    "Reason": {
+      "enum": [
+        "permission_missing",
+        "other"
+      ]
+    },
+    "ProtocolVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "major",
+        "minor"
+      ],
+      "properties": {
+        "major": {
+          "$ref": "#/$defs/VersionNumber"
+        },
+        "minor": {
+          "$ref": "#/$defs/VersionNumber"
+        }
+      }
+    },
+    "Holder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "display_name",
+        "protocol"
+      ],
+      "properties": {
+        "display_name": {
+          "$ref": "#/$defs/Name"
+        },
+        "protocol": {
+          "$ref": "#/$defs/ProtocolVersion"
+        },
+        "note": {
+          "$ref": "#/$defs/Note"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "Empty": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {}
+    },
+    "Status": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "const": "healthy"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason"
+          ],
+          "properties": {
+            "state": {
+              "const": "not_healthy"
+            },
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "detail": {
+              "$ref": "#/$defs/Note"
+            }
+          }
+        }
+      ]
+    },
+    "Request": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "things.list"
+            },
+            "params": {
+              "$ref": "#/$defs/Flags"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "things.get"
+            },
+            "params": {
+              "$ref": "#/$defs/Empty"
+            }
+          }
+        }
+      ]
+    },
+    "Notification": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "second"
+            },
+            "params": {
+              "$ref": "#/$defs/Empty"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "third"
+            },
+            "params": {
+              "$ref": "#/$defs/Empty"
+            }
+          }
+        }
+      ]
+    },
+    "NullableRequestId": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RequestId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Response": {
+      "oneOf": [
+        {
+          "title": "Success",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "id",
+            "result"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "result": {
+              "$ref": "#/$defs/Holder"
+            }
+          }
+        },
+        {
+          "title": "Failure",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jsonrpc",
+            "id",
+            "error"
+          ],
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/NullableRequestId"
+            },
+            "error": {
+              "$ref": "#/$defs/Status"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

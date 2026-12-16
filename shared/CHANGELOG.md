@@ -28,6 +28,23 @@ No tag yet.
   names kept by the redaction (E3).
 - Protocol 0.2: an optional `process_id` on each session of the `providers`
   result, with the Rust, Swift and TypeScript types regenerated (T23, WD23).
+- `tfii-csharp-codegen`, the generator of strict C# types from the schema
+  for the Windows panel, its output checked for drift by the repository
+  check (T12a, WD17).
+- `tfii-rust-codegen` gains `schema_reading`, what the Swift and C#
+  generators read from the schema the same way (names, literals, wrapped
+  descriptions, object fields, choice selection, the protocol's fixed
+  values), and `generator_testing`, the small schema and assertions their
+  tests share; `tfii-swift-codegen` uses them, its output unchanged, and now
+  also refuses a `ProtocolVersion` that does not require major then minor
+  (T12a, datum 0.7).
+- `tfii-drawn-panel-ffi` gains `tfii_lend_foreground` and
+  `tfii_displayable_text` (`include/tfii_panel_rules.h`), so the Windows
+  panel calls the lending decision and the displayable text rule rather
+  than copying them (T12a).
+- `tfii-drawn-panel-ffi`: `tfii_lend_foreground` and
+  `tfii_displayable_text` write 0 to their output before any work, so a
+  fault caught inside the library leaves the 0 the header promises (T12a).
 - `tfii-foreground-lending`: which process a consumer lends the foreground
   to before a focus on Windows, and the one `AllowSetForegroundWindow` call
   (T23, WD23).

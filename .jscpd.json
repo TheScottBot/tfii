@@ -10,8 +10,11 @@
     "**/target/**",
     "**/.build/**",
     "**/node_modules/**",
+    "**/bin/**",
+    "**/obj/**",
     "shared/rust/tfii-protocol/src/generated.rs",
     "products/tfii-panel/Sources/TfiiProtocol/Generated.swift",
+    "products/tfii-panel-windows/src/Tfii.Protocol/Generated.cs",
     "products/browser-bridge/extension/src/generated/protocol.ts",
     "products/browser-bridge/extension/src/generated/protocol-validators.ts",
     "products/browser-bridge/extension/src/generated/bridge-values.ts"

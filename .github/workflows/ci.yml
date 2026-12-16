@@ -133,3 +133,40 @@ jobs:
       - run: sh .githooks/checks.sh swift-tests
       - run: sh .githooks/checks.sh swift-release
       - run: sh .githooks/checks.sh macos-release
+
+  # The Windows panel (T12a): the generated C# types, the portable core and
+  # its thin Win32 layer, restored against the committed lock files, built
+  # with warnings as errors, and tested.
+  windows-panel:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: products/tfii-panel-windows/global.json
+      # The C ABI library the Win32 tests load, from the workspace's lock file.
+      - run: cargo build --locked -p tfii-drawn-panel-ffi
+      # Direct packages are pinned exactly, and every dependency by the
+      # committed packages.lock.json files (RestorePackagesWithLockFile in
+      # Directory.Build.props); --locked-mode fails the restore rather than
+      # changing them.
+      - run: dotnet restore products/tfii-panel-windows/Tfii.PanelWindows.slnx --locked-mode
+      # Every warning is an error (Directory.Build.props), and no unsafe code.
+      - run: >
+          dotnet build products/tfii-panel-windows/Tfii.PanelWindows.slnx
+          --no-restore --configuration Release
+          -p:TfiiPanelRulesLibraryDirectory="$GITHUB_WORKSPACE/target/debug"
+      # The portable core: triggers, detector, clash table, themes, daemon
+      # client, lending order and view model, with doubles for every Win32
+      # call; the drift tests read the Rust and Swift sources and the shared
+      # theme README from the checkout.
+      - run: >
+          dotnet test products/tfii-panel-windows/tests/Tfii.PanelCore.Tests
+          --no-build --configuration Release
+      # The thin Win32 layer against Windows itself and the C ABI library.
+      - run: >
+          dotnet test products/tfii-panel-windows/tests/Tfii.PanelWin32.Tests
+          --no-build --configuration Release

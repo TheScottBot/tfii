@@ -165,8 +165,9 @@ shared/protocol/                 the protocol schema: the single source of every
 shared/rust/tfii-protocol/       Rust types generated from the schema, plus the bounded codec
 shared/rust/tfii-client/         the Rust client library: connect, hello, call, subscribe
 shared/rust/tfii-swift-codegen/  the generator of strict Swift Codable types from the schema (WD5)
+shared/rust/tfii-csharp-codegen/ the generator of strict C# types from the schema, for the Windows panel (WD17)
 shared/rust/tfii-drawn-panel/    the drawn panel's pure renderer and model: theme, layout, text and pixels; no platform code (WD21)
-shared/rust/tfii-drawn-panel-ffi/ the C ABI over the renderer and the tray icon, linked into both panel apps (WD21)
+shared/rust/tfii-drawn-panel-ffi/ the C ABI over the renderer and the tray icon, linked into both panel apps (WD21); also the lending decision and the displayable text rule, which the Windows panel's C# reaches here rather than copying (section 9; T12)
 shared/rust/tfii-tray-icon/      the tray icon drawn into a pixel buffer from the theme; pure
 shared/rust/tfii-displayable-text/ the one rule for showing provider text: the invisible characters removed, and the blank title test; pure
 shared/theme/                    the theme format and the built in themes, read by every panel

@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use serde_json::Value;
+use tfii_rust_codegen::schema_reading::{Bounds, ListBounds};
 
 use crate::swift_names::{integer_literal, member_name, string_literal};
 
@@ -25,15 +25,8 @@ fn single_value_coding(decode_call: &str, encoded_member: &str) -> String {
 }
 
 /// A string with `minLength` and `maxLength`, counted in Unicode scalars.
-pub fn bounded_string(name: &str, definition: &Value) -> String {
-    let minimum = definition
-        .get("minLength")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let maximum = definition
-        .get("maxLength")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+pub fn bounded_string(name: &str, bounds: Bounds) -> String {
+    let Bounds { minimum, maximum } = bounds;
     let mut written = format!(
         "public struct {name}: {CONFORMANCES} {{\n\
          \x20 public static let minimumLength = {minimum}\n\
@@ -58,7 +51,8 @@ pub fn bounded_string(name: &str, definition: &Value) -> String {
 
 /// An integer with `minimum` and `maximum`. The unchecked initialiser is
 /// internal, for constants the generator has already checked.
-pub fn bounded_integer(name: &str, minimum: i64, maximum: i64) -> String {
+pub fn bounded_integer(name: &str, bounds: Bounds) -> String {
+    let Bounds { minimum, maximum } = bounds;
     let mut written = format!(
         "public struct {name}: {CONFORMANCES} {{\n\
          \x20 public static let minimum = {minimum}\n\
@@ -85,7 +79,11 @@ pub fn bounded_integer(name: &str, minimum: i64, maximum: i64) -> String {
 }
 
 /// An array with `maxItems`, whose elements are another definition.
-pub fn bounded_list(name: &str, element_type: &str, maximum_count: i64) -> String {
+pub fn bounded_list(name: &str, list_bounds: ListBounds) -> String {
+    let ListBounds {
+        element_type,
+        maximum_count,
+    } = list_bounds;
     let mut written = format!(
         "public struct {name}: {CONFORMANCES} {{\n\
          \x20 public static let maximumCount = {maximum_count}\n\n\

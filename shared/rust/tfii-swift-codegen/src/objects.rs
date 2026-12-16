@@ -6,13 +6,15 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use serde_json::Value;
+use tfii_rust_codegen::schema_reading::{
+    PropertyField, PropertyKind, ReadChoice, Selection, SpelledObject, property_kind, read_choice,
+};
 
 use crate::scalars::CONFORMANCES;
 use crate::swift_names::{argument_label, documentation, member_name, string_literal, type_name};
 
 /// One property of an object that holds a value, as opposed to a constant.
 struct Field {
-    wire_name: String,
     swift_name: String,
     label: String,
     swift_type: String,
@@ -30,102 +32,27 @@ impl Field {
     }
 }
 
-/// An object's properties: constants, whose value the schema fixes, and
-/// fields. Required fields come first, in the schema's `required` order, then
-/// optional ones by name, so the order never depends on how the JSON map
-/// iterates.
-struct ObjectShape {
-    constants: Vec<(String, String)>,
-    fields: Vec<Field>,
+/// An object's properties as `tfii-rust-codegen` reads them, with each
+/// field's Swift spelling, in the same order.
+type ObjectShape<'schema> = SpelledObject<'schema, Field>;
+
+/// A field's Swift spelling.
+fn swift_field(property_field: &PropertyField) -> Result<Field, String> {
+    Ok(Field {
+        swift_name: member_name(&property_field.wire_name),
+        label: argument_label(&property_field.wire_name),
+        swift_type: property_type(property_field.property, &property_field.path)?,
+        required: property_field.required,
+        description: property_field.description.clone(),
+    })
 }
 
-impl ObjectShape {
-    fn read(node: &Value, path: &str) -> Result<Self, String> {
-        let properties = node
-            .get("properties")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        let required: Vec<&str> = node
-            .get("required")
-            .and_then(Value::as_array)
-            .map_or_else(Vec::new, |names| {
-                names.iter().filter_map(Value::as_str).collect()
-            });
-        let mut ordered_names: Vec<&str> = required.clone();
-        let mut optional_names: Vec<&str> = properties
-            .keys()
-            .map(String::as_str)
-            .filter(|name| !required.contains(name))
-            .collect();
-        optional_names.sort_unstable();
-        ordered_names.extend(optional_names);
-        let mut shape = Self {
-            constants: Vec::new(),
-            fields: Vec::new(),
-        };
-        for wire_name in ordered_names {
-            let property_path = format!("{path}/properties/{wire_name}");
-            let property = properties
-                .get(wire_name)
-                .ok_or(format!("{property_path}: required but not declared"))?;
-            if let Some(constant) = property.get("const") {
-                let constant = constant.as_str().ok_or(format!(
-                    "{property_path}: only string constants are supported"
-                ))?;
-                shape
-                    .constants
-                    .push((wire_name.to_owned(), constant.to_owned()));
-                continue;
-            }
-            let swift_type = property_type(property, &property_path)?;
-            shape.fields.push(Field {
-                wire_name: wire_name.to_owned(),
-                swift_name: member_name(wire_name),
-                label: argument_label(wire_name),
-                swift_type,
-                required: required.contains(&wire_name),
-                description: property
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-            });
-        }
-        Ok(shape)
-    }
-
-    fn constant(&self, wire_name: &str) -> Option<&str> {
-        self.constants
-            .iter()
-            .find(|(constant_name, _)| constant_name == wire_name)
-            .map(|(_, value)| value.as_str())
-    }
-
-    /// The key enum's cases: every constant and field the object may hold.
-    fn key_names(&self) -> Vec<&str> {
-        self.constants
-            .iter()
-            .map(|(wire_name, _)| wire_name.as_str())
-            .chain(self.fields.iter().map(|field| field.wire_name.as_str()))
-            .collect()
-    }
-}
-
-/// A property's Swift type. Bounded strings, integers and arrays must be
-/// named definitions, so their bounds have one generated type to live in.
+/// A property's Swift type.
 fn property_type(property: &Value, path: &str) -> Result<String, String> {
-    if let Some(reference) = property.get("$ref").and_then(Value::as_str) {
-        return reference
-            .strip_prefix("#/$defs/")
-            .map(str::to_owned)
-            .ok_or(format!("{path}: only references into $defs are supported"));
-    }
-    match property.get("type").and_then(Value::as_str) {
-        Some("boolean") => Ok("Bool".to_owned()),
-        _ => Err(format!(
-            "{path}: a property must be a $ref, a boolean or a constant; make it a definition in $defs"
-        )),
-    }
+    Ok(match property_kind(property, path)? {
+        PropertyKind::Definition(name) => name.to_owned(),
+        PropertyKind::InlineBoolean => "Bool".to_owned(),
+    })
 }
 
 /// The nested coding key enum for `key_names`.
@@ -154,7 +81,7 @@ fn decode_statements(
     indent: &str,
 ) -> String {
     let mut written = String::new();
-    if shape.key_names().is_empty() {
+    if shape.properties.key_names().is_empty() {
         let _ = writeln!(
             written,
             "{indent}try refuseUnknownKeys(in: decoder, allowedNames: [])"
@@ -166,6 +93,7 @@ fn decode_statements(
         "{indent}try refuseUnknownKeys(in: decoder, allowed: {keys_name}.self)"
     );
     let checked_constants: Vec<&(String, String)> = shape
+        .properties
         .constants
         .iter()
         .filter(|(wire_name, _)| Some(wire_name.as_str()) != skipped_constant)
@@ -209,13 +137,13 @@ fn encode_statements(
     value_prefix: &str,
     indent: &str,
 ) -> String {
-    if shape.key_names().is_empty() {
+    if shape.properties.key_names().is_empty() {
         // An empty object is still an object on the wire.
         return format!("{indent}_ = encoder.container(keyedBy: ProtocolCodingKey.self)\n");
     }
     let mut written =
         format!("{indent}var container = encoder.container(keyedBy: {keys_name}.self)\n");
-    for (wire_name, value) in &shape.constants {
+    for (wire_name, value) in &shape.properties.constants {
         let _ = writeln!(
             written,
             "{indent}try container.encode({}, forKey: .{})",
@@ -241,7 +169,7 @@ fn encode_statements(
 /// An object definition as a struct with a memberwise initialiser and strict
 /// coding.
 pub fn object(name: &str, definition: &Value, path: &str) -> Result<String, String> {
-    let shape = ObjectShape::read(definition, path)?;
+    let shape = ObjectShape::read(definition, path, swift_field)?;
     let mut written = format!("public struct {name}: {CONFORMANCES} {{\n");
     for field in &shape.fields {
         written.push_str(&documentation(field.description.as_deref(), "  "));
@@ -265,8 +193,8 @@ pub fn object(name: &str, definition: &Value, path: &str) -> Result<String, Stri
         let _ = writeln!(written, "    self.{0} = {0}", field.swift_name);
     }
     written.push_str("  }\n\n");
-    if !shape.key_names().is_empty() {
-        written.push_str(&key_enum("CodingKeys", &shape.key_names()));
+    if !shape.properties.key_names().is_empty() {
+        written.push_str(&key_enum("CodingKeys", &shape.properties.key_names()));
         written.push('\n');
     }
     written.push_str("  public init(from decoder: any Decoder) throws {\n");
@@ -284,16 +212,16 @@ pub fn object(name: &str, definition: &Value, path: &str) -> Result<String, Stri
 }
 
 /// One alternative of a choice, as an enum case.
-struct Alternative {
+struct Alternative<'schema> {
     case_name: String,
     keys_name: String,
-    shape: ObjectShape,
+    shape: ObjectShape<'schema>,
     /// The discriminator's value, or for a choice without one, the key only
     /// this alternative has.
     selector: String,
 }
 
-impl Alternative {
+impl Alternative<'_> {
     fn declaration(&self) -> String {
         if self.shape.fields.is_empty() {
             return format!("  case {}\n", self.case_name);
@@ -341,93 +269,21 @@ impl Alternative {
     }
 }
 
-/// How a choice tells its alternatives apart.
-enum Selection {
-    /// A constant property every alternative has, with a different value in
-    /// each, such as `method` or `state`.
-    Discriminator(String),
-    /// A required key only one alternative has, such as `result` or `error`
-    /// in a response.
-    PresentKey,
-}
-
-/// The constant properties every alternative has with a distinct value in
-/// each. Exactly one is the discriminator; a constant with the same value in
-/// every alternative, such as `jsonrpc`, is a fixed field instead. With a
-/// single alternative every constant qualifies, so the choice is refused
-/// rather than guessed.
-fn discriminator_of(shapes: &[ObjectShape], path: &str) -> Result<Option<String>, String> {
-    let Some(first) = shapes.first() else {
-        return Ok(None);
-    };
-    let candidates: Vec<&str> = first
-        .constants
-        .iter()
-        .map(|(wire_name, _)| wire_name.as_str())
-        .filter(|wire_name| {
-            let values: Vec<Option<&str>> = shapes
-                .iter()
-                .map(|shape| shape.constant(wire_name))
-                .collect();
-            let distinct: BTreeSet<Option<&str>> = values.iter().copied().collect();
-            values.iter().all(Option::is_some) && distinct.len() == shapes.len()
-        })
-        .collect();
-    match candidates.as_slice() {
-        [] => Ok(None),
-        [only] => Ok(Some((*only).to_owned())),
-        several => Err(format!(
-            "{path}: cannot tell which constant discriminates the alternatives: {}",
-            several.join(", ")
-        )),
-    }
-}
-
 /// A `oneOf` of objects as an enum with associated values.
 pub fn choice(name: &str, alternatives: &[Value], path: &str) -> Result<String, String> {
-    let shapes = alternatives
-        .iter()
-        .enumerate()
-        .map(|(index, alternative)| {
-            ObjectShape::read(alternative, &format!("{path}/oneOf/{index}"))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    let selection =
-        discriminator_of(&shapes, path)?.map_or(Selection::PresentKey, Selection::Discriminator);
-    let mut cases = Vec::new();
-    for (index, (alternative, shape)) in alternatives.iter().zip(shapes).enumerate() {
-        let alternative_path = format!("{path}/oneOf/{index}");
-        let (wire_case_name, selector) = match &selection {
-            Selection::Discriminator(discriminator) => {
-                let value = shape.constant(discriminator).unwrap_or_default().to_owned();
-                (value.clone(), value)
-            }
-            Selection::PresentKey => {
-                let title = alternative.get("title").and_then(Value::as_str).ok_or(format!(
-                    "{alternative_path}: an alternative of a choice without a discriminator needs a title to name it"
-                ))?;
-                (title.to_owned(), String::new())
-            }
-        };
-        cases.push(Alternative {
-            case_name: member_name(&wire_case_name),
-            keys_name: format!("{}Keys", type_name(&wire_case_name)),
+    let ReadChoice {
+        selection,
+        cases: read_cases,
+    } = read_choice(alternatives, path, swift_field)?;
+    let cases: Vec<Alternative> = read_cases
+        .into_iter()
+        .map(|(choice_case, shape)| Alternative {
+            case_name: member_name(&choice_case.wire_case_name),
+            keys_name: format!("{}Keys", type_name(&choice_case.wire_case_name)),
             shape,
-            selector,
-        });
-    }
-    if matches!(selection, Selection::PresentKey) {
-        let shapes: Vec<&ObjectShape> = cases.iter().map(|case| &case.shape).collect();
-        let selectors = (0..cases.len())
-            .map(|index| unique_required_key_of(&shapes, index))
-            .collect::<Option<Vec<_>>>()
-            .ok_or(format!(
-                "{path}: a choice without a discriminator needs, in each alternative, a required key no other alternative has"
-            ))?;
-        for (case, selector) in cases.iter_mut().zip(selectors) {
-            case.selector = selector;
-        }
-    }
+            selector: choice_case.selector,
+        })
+        .collect();
     let case_names: BTreeSet<&str> = cases.iter().map(|case| case.case_name.as_str()).collect();
     if case_names.len() != cases.len() {
         return Err(format!(
@@ -437,21 +293,6 @@ pub fn choice(name: &str, alternatives: &[Value], path: &str) -> Result<String, 
     Ok(choice_source(name, &cases, &selection))
 }
 
-/// A required field that no other alternative declares at all.
-fn unique_required_key_of(shapes: &[&ObjectShape], index: usize) -> Option<String> {
-    let own = shapes.get(index)?;
-    own.fields
-        .iter()
-        .filter(|field| field.required)
-        .map(|field| field.wire_name.as_str())
-        .find(|wire_name| {
-            shapes.iter().enumerate().all(|(other_index, other)| {
-                other_index == index || !other.key_names().contains(wire_name)
-            })
-        })
-        .map(str::to_owned)
-}
-
 fn choice_source(name: &str, cases: &[Alternative], selection: &Selection) -> String {
     let mut written = format!("public enum {name}: {CONFORMANCES} {{\n");
     for case in cases {
@@ -459,7 +300,10 @@ fn choice_source(name: &str, cases: &[Alternative], selection: &Selection) -> St
     }
     written.push('\n');
     for case in cases {
-        written.push_str(&key_enum(&case.keys_name, &case.shape.key_names()));
+        written.push_str(&key_enum(
+            &case.keys_name,
+            &case.shape.properties.key_names(),
+        ));
         written.push('\n');
     }
     written.push_str("  public init(from decoder: any Decoder) throws {\n");

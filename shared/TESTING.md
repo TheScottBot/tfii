@@ -8,10 +8,11 @@ the rest of the workspace, or one crate at a time:
 | `tfii-protocol` | `cargo test --locked -p tfii-protocol` | the codec against every example and every refusal, round trip strictness, bounds |
 | `tfii-client` | `cargo test --locked -p tfii-client` | the clients against a scripted daemon, write timeouts, independent probes |
 | `tfii-provider-contract` | `cargo test --locked -p tfii-provider-contract` | the provider double passes the suite, the suite catches each planted breach, and `SpawnedChild` stops and reaps a child when its test panics |
-| `tfii-rust-codegen`, `tfii-swift-codegen` | `cargo test --locked -p tfii-rust-codegen -p tfii-swift-codegen` | the schema rules, each breach planted, and generation |
+| `tfii-rust-codegen`, `tfii-swift-codegen` | `cargo test --locked -p tfii-rust-codegen -p tfii-swift-codegen` | the schema rules, each breach planted, the schema reading the Swift and C# generators share (names, literals, wrapping, object field order, choice selection), and generation |
+| `tfii-csharp-codegen` | `cargo test --locked -p tfii-csharp-codegen` | the C# names, each shape on the small schema it shares with the Swift generator's tests (`shared/rust/tfii-rust-codegen/testdata/small-schema.json`), extended for C# (closed records, choices by discriminator or present key, bounded strings, integers and lists, enumerations), each name clash refused, and generation from the committed schema |
 | `tfii-repository-checks` | `cargo test --locked -p tfii-repository-checks` | each check against planted violations, and commit messages |
 | `tfii-tray-icon` | `cargo test --locked -p tfii-tray-icon` | golden images per size and theme, legibility and the muted rule; the app icon's iconset names and PNG files decoding to the renderer's exact pixels |
-| `tfii-drawn-panel`, `tfii-drawn-panel-ffi` | `cargo test --locked -p tfii-drawn-panel -p tfii-drawn-panel-ffi` | golden frames for every theme and state at 100% and 200%, time and memory bounds, and the C ABI |
+| `tfii-drawn-panel`, `tfii-drawn-panel-ffi` | `cargo test --locked -p tfii-drawn-panel -p tfii-drawn-panel-ffi` | golden frames for every theme and state at 100% and 200%, time and memory bounds, and the C ABI, including lending and the displayable text rule as the Windows panel calls them (`tests/panel_rules_abi.rs`) |
 | `tfii-foreground-lending` | `cargo test --locked -p tfii-foreground-lending` | which process is lent the foreground before a focus (the live session of the Thing's own provider, never process 0 or `ASFW_ANY`, none when unknown or ambiguous), through a recording lender double; on Windows, that the every process value is `ASFW_ANY` |
 
 `tfii_provider_contract::spawned_child::SpawnedChild` is the one guard every

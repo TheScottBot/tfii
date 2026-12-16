@@ -1,0 +1,21 @@
+[package]
+name = "tfii-csharp-codegen"
+description = "Generates strict C# protocol types from the tfii protocol schema, for the Windows panel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+# The schema rules every generator enforces before generating (datum 0.7).
+tfii-rust-codegen = { path = "../tfii-rust-codegen" }
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "tfii-csharp-codegen"
+path = "src/main.rs"

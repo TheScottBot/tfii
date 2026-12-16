@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Tfii.PanelWin32.Tests</RootNamespace>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/Repository.cs" Link="Repository.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="MSTest.TestAdapter" />
+    <PackageReference Include="MSTest.TestFramework" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Tfii.PanelWin32/Tfii.PanelWin32.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="$(TfiiPanelRulesLibraryDirectory)/tfii_drawn_panel_ffi.dll" CopyToOutputDirectory="PreserveNewest" Link="tfii_drawn_panel_ffi.dll" />
+  </ItemGroup>
+  <Target Name="RequirePanelRulesLibrary" BeforeTargets="Build">
+    <Error Condition="'$(TfiiPanelRulesLibraryDirectory)' == '' Or !Exists('$(TfiiPanelRulesLibraryDirectory)/tfii_drawn_panel_ffi.dll')"
+           Text="Set TfiiPanelRulesLibraryDirectory to the folder holding tfii_drawn_panel_ffi.dll, built by cargo build -p tfii-drawn-panel-ffi." />
+  </Target>
+</Project>

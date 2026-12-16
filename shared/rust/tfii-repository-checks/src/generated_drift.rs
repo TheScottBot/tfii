@@ -23,6 +23,18 @@ pub const GENERATED_FILES: &[GeneratedFile] = &[
         committed_path: "products/tfii-panel/Sources/TfiiProtocol/Generated.swift",
         generator_command: &["cargo", "run", "--quiet", "--package", "tfii-swift-codegen"],
     },
+    // The Windows panel's C#; its generator writes the finished layout and
+    // runs no formatter, so this check needs no .NET and runs everywhere.
+    GeneratedFile {
+        committed_path: "products/tfii-panel-windows/src/Tfii.Protocol/Generated.cs",
+        generator_command: &[
+            "cargo",
+            "run",
+            "--quiet",
+            "--package",
+            "tfii-csharp-codegen",
+        ],
+    },
     // The browser extension's types, validators and bridge values; their
     // generator runs on Node.js with the packages pnpm installs.
     GeneratedFile {

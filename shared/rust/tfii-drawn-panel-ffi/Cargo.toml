@@ -1,6 +1,6 @@
 [package]
 name = "tfii-drawn-panel-ffi"
-description = "The C ABI over the drawn panel and the tray icon, linked into both panel apps"
+description = "The C ABI over the drawn panel, the tray icon, lending the foreground and the displayable text rule, linked into both panel apps"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,13 @@ publish.workspace = true
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
+# The lending decision and the displayable text rule, reached by the Windows
+# panel's C# through this ABI so neither rule is written twice (datum 0.7).
+serde_json.workspace = true
+tfii-displayable-text = { path = "../tfii-displayable-text" }
 tfii-drawn-panel = { path = "../tfii-drawn-panel" }
+tfii-foreground-lending = { path = "../tfii-foreground-lending" }
+tfii-protocol = { path = "../tfii-protocol" }
 tfii-tray-icon = { path = "../tfii-tray-icon" }
 
 [lints]

@@ -1223,6 +1223,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tfii-csharp-codegen"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tfii-rust-codegen",
+]
+
+[[package]]
 name = "tfii-displayable-text"
 version = "0.1.0"
 dependencies = [
@@ -1246,7 +1254,11 @@ dependencies = [
 name = "tfii-drawn-panel-ffi"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
+ "tfii-displayable-text",
  "tfii-drawn-panel",
+ "tfii-foreground-lending",
+ "tfii-protocol",
  "tfii-tray-icon",
 ]
 

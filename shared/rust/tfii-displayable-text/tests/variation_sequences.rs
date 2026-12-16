@@ -18,8 +18,12 @@ fn crate_path(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
 }
 
+/// Reads a file of the crate with its line endings made LF, since a Windows
+/// checkout may turn them into CRLF.
 fn read(relative: &str) -> String {
-    std::fs::read_to_string(crate_path(relative)).expect("a vendored file is readable")
+    std::fs::read_to_string(crate_path(relative))
+        .expect("a vendored file is readable")
+        .replace("\r\n", "\n")
 }
 
 struct Files {

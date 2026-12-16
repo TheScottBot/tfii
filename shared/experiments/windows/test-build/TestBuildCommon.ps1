@@ -220,6 +220,9 @@ function Get-RecordedProcess {
     $liveProcess = Get-Process -Id ([int]$ProcessRecord['processId']) -ErrorAction SilentlyContinue
     if ($null -eq $liveProcess) { return @{ State = 'ended'; Process = $null } }
     try {
+        # A process that has exited can still be listed while another
+        # handle to it is open; it has ended all the same.
+        if ($liveProcess.HasExited) { return @{ State = 'ended'; Process = $null } }
         $liveStartTime = Get-UnixMilliseconds -PointInTime $liveProcess.StartTime
         $sameName = $liveProcess.ProcessName -ieq [string]$ProcessRecord['processName']
         $sameStart = [math]::Abs($liveStartTime - [long]$ProcessRecord['startTimeUnixMilliseconds']) -le $script:StartTimeToleranceMilliseconds

@@ -68,7 +68,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | E2a | Experiment kit CI tests exercise real windows and tasks | E2 | dev-E2a, test-E2a | Complete, 14 December 2026 |
 | C6 | Spec revision 27 from experiments 9 to 13 (results private): WD15 named pipe and WD16 publishing rule proposed; focus on Windows lent by the consumer in front; WD18 default Ctrl+Alt+Space with a Right Shift double tap opt in (author, 15 December 2026); WD19 the daemon supervises its provider under a repeating logon task; search ignores invisible characters | E2 | dev-C6, test-C6 | Complete, 15 December 2026: revision 27, with WD15, WD16, WD19, WD23 and the Appendix A values awaiting the author |
 | E3 | Windows rerun kit for the gaps of experiments 9, 10, 12 and 13 | E2, C6 | dev-E3, test-E3 | Complete, 15 December 2026 |
-| T22 | Shared provider support crate under `shared/rust`: the structured lines and counts, the generic change coalescer and `SessionEnd`, used by both window providers (test-T11 finding M3, datum 0.7) | T11 | | Ready after T11 |
+| T22 | Shared provider support crate under `shared/rust`: the structured lines and counts, the generic change coalescer and `SessionEnd`, used by both window providers (test-T11 finding M3, datum 0.7) | T11 | | Ready |
 | C7 | Spec revision 28: the author's decisions of 15 December 2026 on revision 27's open points: WD15 (pipe name `tfii-<user SID>-<session id>`, `pipe_name_taken`, `server_user_mismatch`, the Windows category meanings), WD16, WD19, WD23 option (a), the Appendix A values, WD20 unchanged | C6 | dev-C7 | Complete, 15 December 2026 |
 | T23 | WD23 (a): an optional provider process id in the `providers` result: schema, generated Rust and Swift, the daemon filling it, the CLI and panel lending the foreground on Windows | C7 | Complete, 15 December 2026 |
 | T24 | WE5's Windows transport (WD15, revision 28): the daemon's per-user named pipe in `crates/ipc`, the client's connection with the server-user check in `tfii-client`, the peer process id from the pipe, the Windows tests WE5 lists | C7 | dev-T24, test-T24 | Complete, 15 December 2026 |
@@ -1009,6 +1009,12 @@ Decided by the author on 16 December 2026: DB2 is not accepted, so the bridge's 
 Files: `shared/rust/tfii-displayable-text/` (the vendored data, its licence, the tables and tests), the copies that read the crate (`products/tfii-panel` `ProviderText` and `SharedDisplayableTextTests`, or the panel calling `tfii_displayable_text` instead), `testdata/displayable-cases.json`, `shared/TESTING.md`, `shared/CHANGELOG.md`; coordinator files named in the signature if needed.
 
 Decided by the author on 16 December 2026: the Unicode data files are downloaded and vendored, so a selector is kept only after a base its registered sequences name.
+
+### T22: Shared provider support crate
+
+Files: a new crate under `shared/rust/` (the structured log lines and counts, the generic change coalescer and `SessionEnd`), `products/provider-macos-windows/` and `products/provider-win32-windows/` (using it in place of their copies), `shared/TESTING.md`, `shared/CHANGELOG.md`, each provider's CHANGELOG; coordinator files (`Cargo.toml`, `Cargo.lock`, `repository_rules.rs`, `.jscpd.json`, `docs/SPECIFICATION.md`) named in the signature.
+
+From test-T11's finding M3 (datum 0.7): the line event names and shapes, the counters and the coalescing rule are written twice, once in each window provider. The session loops differ (an engine thread on macOS, one loop on Windows) and stay in each product. Behaviour does not change: each provider's existing tests pass unchanged, apart from moved imports.
 
 ### F1: Shared invisible character set
 

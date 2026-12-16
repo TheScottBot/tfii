@@ -117,12 +117,14 @@ in_test_home() {
         TFII_FAKE_LAUNCHCTL_STATE="$launchctl_state" "$@")
 }
 
+# Standard input is never a terminal, so the installer never asks whether to
+# link the command line (T26).
 run_install() {
-    in_test_home sh "$packaging_folder/install.sh" --from "$release_folder" "$@"
+    in_test_home sh "$packaging_folder/install.sh" --from "$release_folder" "$@" </dev/null
 }
 
 run_uninstall() {
-    in_test_home sh "$packaging_folder/uninstall.sh" "$@"
+    in_test_home sh "$packaging_folder/uninstall.sh" "$@" </dev/null
 }
 
 loaded_labels() {

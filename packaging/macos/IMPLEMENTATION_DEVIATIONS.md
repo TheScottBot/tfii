@@ -22,6 +22,13 @@ and enables login start".
   menu bar menu (section 13), which registers the app with
   `SMAppService.mainApp`. The installer prints this as a step for the user,
   and the uninstaller says a Login Items entry may remain.
+- The panel asks once, on its first launch, "Start tfii at login?" (T27),
+  when Start at login is plainly off. A yes registers it through that same
+  Start at login; Not now, or closing the question, registers nothing. The
+  setting `login_question_asked` keeps it from asking again, and is set
+  without asking when Start at login is already on. While the state is
+  unknown (awaiting approval, or not an installed app) nothing is asked or
+  set, so a later launch asks once the state is off.
 
 **Reason:**
 
@@ -51,8 +58,15 @@ needs that yes, or Start at login chosen from the panel's menu.
 in `tests/test-packaging.sh` checks both LaunchAgents carry `RunAtLoad` and
 are bootstrapped into `gui/UID`. The panel's Start at login menu item is
 covered by its own tests against a `LoginItemControl` double
-(`PanelCoordinatorTests.swift`); the real `SMAppService` registration is
-checked by hand at the WE10 gate.
+(`PanelCoordinatorTests.swift`), and the first launch question by
+`LoginQuestionTests.swift` in the panel's model tests, against that double,
+a settings double and a question double (asked once, never when already on,
+not while the state is unknown but once it is off, a yes registers, Not
+now and a closed question register nothing, a failure is reported as the
+menu reports it, and the answer is remembered across launches), with `LoginQuestionWindowTests.swift` in its interface tests for
+the window's buttons, keys and labels, never shown on the screen. The real
+`SMAppService` registration, and the question coming to the front at the
+first launch, are checked by hand at the WE10 gate.
 
 ## DM2: an app icon file, and the background executables in app bundles
 

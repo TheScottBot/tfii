@@ -57,3 +57,12 @@ No tag yet.
   removes the folders of absolute paths outside the profile from error
   messages and external names; `Start-RedirectedProgram` can share the
   console and `Get-UnixMilliseconds` can take a time.
+- The macOS installer offers a symbolic link, `~/.local/bin/tfii`, to the
+  installed command line, so it runs by name without administrator rights:
+  `--link-command` makes it, `--no-link-command` does not, and with neither
+  it asks once at a terminal (no by default) and otherwise does not link.
+  Anything else at that place is refused before any change; it says whether
+  `~/.local/bin` is on PATH and never edits a shell file. The uninstaller
+  removes the link only when it points at the installed `tfii`, and never
+  `~/.local/bin`. The installer's closing steps say the panel asks on its
+  first launch whether to start at login (T26).

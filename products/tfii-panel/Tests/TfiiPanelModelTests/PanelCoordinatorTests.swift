@@ -62,12 +62,7 @@ final class PanelCoordinatorTests: XCTestCase {
   /// A coordinator over the test's settings storage with Thyme alone, as
   /// a later start of the app reads them.
   private func restarted(viewModel: PanelViewModel? = nil) throws -> PanelCoordinator {
-    PanelCoordinator(
-      viewModel: viewModel ?? PanelViewModel(client: PanelClientDouble(), log: PanelLog { _ in }),
-      settingsStore: PanelSettingsStore(storage: storage), loginItem: loginItem,
-      themes: ThemeCatalogue(
-        builtIn: [try PanelResources.loadBuiltInTheme(.thyme).get()], user: []),
-      quit: {}, log: PanelLog { _ in })
+    try thymeOnlyCoordinator(storage: storage, loginItem: loginItem, viewModel: viewModel)
   }
 
   func testSearchSummonsThePanelAsTheLinkDoes() async throws {

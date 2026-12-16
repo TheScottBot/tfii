@@ -66,6 +66,19 @@ set_install_paths() {
     launch_agents_folder="$HOME/Library/LaunchAgents"
     logs_folder="$HOME/Library/Logs/tfii"
     launch_domain="gui/$(id -u)"
+    # The optional link that lets the command line run by name, with no
+    # administrator rights: ~/.local/bin/tfii, pointing at the installed tfii
+    # (T26). The installer makes it only when asked; the uninstaller removes
+    # it only when it is that link, and never removes the folder.
+    installed_command_line="$executables_folder/$command_line_executable"
+    command_link_folder="$HOME/.local/bin"
+    command_link_path="$command_link_folder/$command_line_executable"
+}
+
+# Whether ~/.local/bin/tfii is a symbolic link to the installed tfii, the
+# only thing there either script treats as tfii's own.
+command_link_is_ours() {
+    [ -L "$command_link_path" ] && [ "$(readlink "$command_link_path")" = "$installed_command_line" ]
 }
 
 # The bundle a LaunchAgent's executable runs from, in a bin folder, and the

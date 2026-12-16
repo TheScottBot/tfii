@@ -4,7 +4,8 @@
 # native messaging manifests unregistered through the native host's own
 # `unregister`, the panel stopped and removed, the executables and the
 # background bundles removed (and the bare copies an install from before the
-# bundles left), then
+# bundles left), with the command line's link ~/.local/bin/tfii when it is
+# the installer's (T26; its folder is always kept), then
 # the logs and what the daemon leaves in its socket folder, and last every
 # folder the install receipt says the installer created, if it is empty.
 #
@@ -115,6 +116,15 @@ panels_to_remove | while IFS= read -r installed_panel; do
         perform "remove $installed_panel" rm -rf "$installed_panel"
     fi
 done
+
+# The command line's link is removed only when it is a symbolic link to the
+# installed tfii; anything else there is the user's, left and named.
+if command_link_is_ours; then
+    perform "remove the link $command_link_path" rm -f "$command_link_path"
+elif [ -e "$command_link_path" ] || [ -L "$command_link_path" ]; then
+    printf '%s: left %s, which is not a link to %s\n' "$script_name" \
+        "$command_link_path" "$installed_command_line" >&2
+fi
 
 for executable in $bare_executables; do
     # After a failed unregister the host and the receipt are kept, so a

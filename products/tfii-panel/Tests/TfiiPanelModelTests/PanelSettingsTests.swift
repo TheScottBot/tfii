@@ -21,6 +21,7 @@ final class PanelSettingsTests: XCTestCase {
     XCTAssertEqual(loaded.settings.panelStyle, .native)
     XCTAssertTrue(loaded.settings.showInTray)
     XCTAssertNil(loaded.settings.lastWarnedTriggerText)
+    XCTAssertFalse(loaded.settings.loginQuestionAsked)
   }
 
   func testWhatIsSavedIsLoadedBack() {
@@ -33,8 +34,10 @@ final class PanelSettingsTests: XCTestCase {
     settings.panelStyle = .drawn
     settings.showInTray = false
     settings.lastWarnedTriggerText = "option+space"
+    settings.loginQuestionAsked = true
     store.save(settings)
     XCTAssertEqual(store.load().settings, settings)
+    XCTAssertEqual(storage.values["login_question_asked"] as? Bool, true)
     XCTAssertEqual(storage.values["show_in_tray"] as? Bool, false)
     XCTAssertEqual(storage.values["panel_style"] as? String, "drawn")
   }
@@ -55,6 +58,16 @@ final class PanelSettingsTests: XCTestCase {
         "The setting show_in_tray is not true or false, so true is used",
         "The setting double_tap_interval_milliseconds is not a whole number, so 350 is used",
       ])
+  }
+
+  func testALoginQuestionFlagThatIsNotTrueOrFalseIsReportedAndTheQuestionAsked() {
+    let storage = InMemorySettingsStorage()
+    storage.values = ["login_question_asked": 1]
+    let loaded = PanelSettingsStore(storage: storage).load()
+    XCTAssertFalse(loaded.settings.loginQuestionAsked)
+    XCTAssertEqual(
+      loaded.problems,
+      ["The setting login_question_asked is not true or false, so false is used"])
   }
 
   func testAnOverlongTextSettingIsRefusedBeforeItIsRead() {

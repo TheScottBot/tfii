@@ -34,6 +34,7 @@ public final class PanelApplicationDelegate: NSObject, NSApplicationDelegate {
   private var themeRefusalNotices: [String] = []
   private var displayOptionsObserver: NSObjectProtocol?
   private var appearanceObserver: NSObjectProtocol?
+  private var loginQuestion: LoginQuestionWindow?
 
   public override init() {
     linkLedger = SummonLinkLedger(log: log)
@@ -111,6 +112,12 @@ public final class PanelApplicationDelegate: NSObject, NSApplicationDelegate {
     themeRefusalNotices = themes.refusals
     installTrigger(coordinator.setUpTrigger())
     updateInterfaceProblems()
+    // Asked once, on the first launch (DM1, T27), after the trigger is
+    // installed and without waiting for the answer, so the trigger, the
+    // link and the tray work while the question is open.
+    let loginQuestion = LoginQuestionWindow()
+    self.loginQuestion = loginQuestion
+    Task { await coordinator.askAboutStartAtLoginIfNeverAsked(using: loginQuestion) }
     // The app lives as long as its coordinator and view model, so they are
     // held strongly by these callbacks.
     Task {

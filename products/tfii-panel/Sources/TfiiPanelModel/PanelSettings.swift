@@ -31,6 +31,9 @@ public struct PanelSettings: Equatable, Sendable {
   public var showInTray = true
   /// The trigger last warned about, so a clash is warned of once per trigger.
   public var lastWarnedTriggerText: String?
+  /// Whether the first launch question about Start at login was answered,
+  /// or found needless because Start at login was already on (DM1, T27).
+  public var loginQuestionAsked = false
 }
 
 public struct LoadedPanelSettings: Sendable {
@@ -52,6 +55,7 @@ public struct PanelSettingsStore {
     case panelStyle = "panel_style"
     case showInTray = "show_in_tray"
     case lastWarnedTrigger = "last_warned_trigger"
+    case loginQuestionAsked = "login_question_asked"
   }
 
   private let storage: any PanelSettingsStorage
@@ -92,15 +96,15 @@ public struct PanelSettingsStore {
         )
       }
     }
-    if let stored = storage.object(forKey: Key.showInTray.rawValue) {
-      if let shown = stored as? Bool, Self.isBoolean(stored) {
-        settings.showInTray = shown
-      } else {
-        problems.append(
-          "The setting \(Key.showInTray.rawValue) is not true or false, so \(settings.showInTray) is used"
-        )
+    func flag(_ key: Key, default fallback: Bool) -> Bool {
+      guard let stored = storage.object(forKey: key.rawValue) else { return fallback }
+      if let value = stored as? Bool, Self.isBoolean(stored) {
+        return value
       }
+      problems.append("The setting \(key.rawValue) is not true or false, so \(fallback) is used")
+      return fallback
     }
+    settings.showInTray = flag(.showInTray, default: settings.showInTray)
     if let stored = storage.object(forKey: Key.interval.rawValue) {
       if let milliseconds = stored as? Int, !Self.isBoolean(stored) {
         settings.doubleTapIntervalMilliseconds = milliseconds
@@ -113,6 +117,7 @@ public struct PanelSettingsStore {
     if let lastWarned = text(.lastWarnedTrigger, default: "no earlier warning") {
       settings.lastWarnedTriggerText = lastWarned
     }
+    settings.loginQuestionAsked = flag(.loginQuestionAsked, default: settings.loginQuestionAsked)
     return LoadedPanelSettings(settings: settings, problems: problems)
   }
 
@@ -123,6 +128,7 @@ public struct PanelSettingsStore {
     storage.set(settings.panelStyle.rawValue, forKey: Key.panelStyle.rawValue)
     storage.set(settings.showInTray, forKey: Key.showInTray.rawValue)
     storage.set(settings.lastWarnedTriggerText, forKey: Key.lastWarnedTrigger.rawValue)
+    storage.set(settings.loginQuestionAsked, forKey: Key.loginQuestionAsked.rawValue)
   }
 
   /// A user default written as a number reads as a Bool too, and one written

@@ -38,6 +38,15 @@ enum UnseenWindows {
     return controller
   }
 
+  /// The first launch question about Start at login, whose window is made
+  /// unseen before it is ever ordered in, and brought to the front by
+  /// `bringToFront`, which in a test must not activate the test runner.
+  static func loginQuestion(
+    bringToFront: @escaping @MainActor (NSWindow) -> Void
+  ) -> LoginQuestionWindow {
+    LoginQuestionWindow(prepareWindow: makeUnseen, bringToFront: bringToFront)
+  }
+
   private static func makeUnseen(_ window: NSWindow) {
     window.alphaValue = 0
     window.ignoresMouseEvents = true

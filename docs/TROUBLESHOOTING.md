@@ -80,7 +80,13 @@ when the release it installs is signed ad hoc.
 ## What to check
 
 - **Is everything running?** `tfii providers` lists the window provider and
-  its status. If it says the daemon is unavailable, the daemon's LaunchAgent
+  its status. The command line is
+  `~/Library/Application Support/tfii/bin/tfii`; it runs by name as `tfii`
+  when the installer linked it into `~/.local/bin` (`--link-command`) and
+  `~/.local/bin` is on PATH. If the shell says `command not found`, run
+  `ls -l ~/.local/bin/tfii` to see the link, and add
+  `export PATH="$HOME/.local/bin:$PATH"` to `~/.zprofile`; the installer
+  never edits a shell file. If it says the daemon is unavailable, the daemon's LaunchAgent
   is not running: check `launchctl print gui/$(id -u)/io.github.thescottbot.tfiid`.
   The window provider's label is `io.github.thescottbot.tfii-provider-macos-windows`.
 - **Background items.** When the installer loads the LaunchAgents, macOS may

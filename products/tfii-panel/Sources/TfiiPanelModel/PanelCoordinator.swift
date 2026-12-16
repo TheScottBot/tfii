@@ -80,6 +80,8 @@ public final class PanelCoordinator {
   private var screenReaderWasRunning = false
   /// Why the drawn panel could not draw, once it could not.
   private var drawnPanelProblem: String?
+  /// Set while the first launch question about Start at login is open.
+  private var loginQuestionOpen = false
 
   public init(
     viewModel: PanelViewModel, settingsStore: PanelSettingsStore,
@@ -127,6 +129,41 @@ public final class PanelCoordinator {
       return
     }
     publishNotices()
+  }
+
+  /// The first launch question about Start at login (DM1, T27): asked
+  /// only when Start at login is plainly off and the question was not
+  /// answered at an earlier launch. When it is already on, that is
+  /// remembered without asking; when its state is unknown, such as while
+  /// it awaits approval or outside an installed app, nothing is asked or
+  /// remembered, so a later launch asks once the state is known. A yes
+  /// goes through the menu's own Start at login, so a failure is reported as the menu reports
+  /// one. The answer is remembered only once given, so a quit while the
+  /// question is open asks again at the next launch. Nothing waits on this:
+  /// the trigger, the link and the tray work while the question is open.
+  public func askAboutStartAtLoginIfNeverAsked(using presenter: any LoginQuestionPresenter) async {
+    guard !settings.loginQuestionAsked, !loginQuestionOpen else { return }
+    switch loginItem.state() {
+    case .on:
+      rememberLoginQuestionAsked()
+      return
+    case .unknown:
+      return
+    case .off:
+      break
+    }
+    loginQuestionOpen = true
+    let answer = await presenter.ask(.standard)
+    loginQuestionOpen = false
+    rememberLoginQuestionAsked()
+    if answer == .startAtLogin {
+      await perform(.setStartAtLogin(true))
+    }
+  }
+
+  private func rememberLoginQuestionAsked() {
+    settings.loginQuestionAsked = true
+    settingsStore.save(settings)
   }
 
   /// The drawn panel could not draw, such as when its font's file cannot

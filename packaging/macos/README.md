@@ -105,8 +105,16 @@ entitlement is asked for, as the specification names neither.
 
 ```sh
 sh packaging/macos/install.sh --dry-run
-sh packaging/macos/install.sh
+sh packaging/macos/install.sh --link-command
 ```
+
+`--link-command` links `~/.local/bin/tfii` to the installed `tfii`, so the
+command line runs by name with no administrator rights (T26);
+`--no-link-command` does not, and giving both is a usage error. With
+neither, the installer asks once, "Link tfii into ~/.local/bin so you can
+run it by name? [y/N]", when standard input and output are both a terminal,
+and otherwise does not link and says how to (run it again with
+`--link-command`).
 
 From the release folder (`--from` to name another), the installer:
 
@@ -114,14 +122,20 @@ From the release folder (`--from` to name another), the installer:
    and identifier (a release whose daemon or provider is bare, from before
    the bundles, is refused), the resource bundle, that the panel's folder is `/Applications` or
    `~/Applications` (the default; `--applications-folder` chooses), that no
-   other app stands where the panel goes, and that each LaunchAgent's path
-   can be written, all before changing anything, so a refused install leaves
-   a running install running;
+   other app stands where the panel goes, that each LaunchAgent's path
+   can be written, and, when linking, that `~/.local/bin/tfii` is either
+   absent or already a symbolic link to the installed `tfii` (a file, a
+   folder, or a link to anything else there is refused, as is a
+   `~/.local` or `~/.local/bin` that is not a folder), all before changing
+   anything, so a refused install leaves a running install running;
 2. stops the LaunchAgents if they are running;
 3. copies the executables and the background bundles into
    `~/Library/Application Support/tfii/bin`, each beside its final name
    first and then moved into place, and removes the bare `tfiid` and
    `tfii-provider-macos-windows` an install from before the bundles left;
+   when linking, it creates `~/.local/bin` if it is missing and links
+   `~/.local/bin/tfii` to the installed `tfii`, leaving a link already
+   there as it is;
 4. places `tfii.app` in the Applications folder, stopping a copy running
    from there first, and removes one an earlier install put in the other
    Applications folder;
@@ -146,10 +160,14 @@ From the release folder (`--from` to name another), the installer:
 It records every folder it creates, and where it placed the panel, in
 `~/Library/Application Support/tfii/install-receipt`. Running it again
 replaces what it installed and leaves the same result. It prints the steps
-that are the user's: opening the panel, granting Accessibility, choosing
-Start at login in the panel's menu, adding the `bin` folder to PATH for the
-command line, and loading the browser extension. It never changes a privacy
-setting; [docs/TROUBLESHOOTING.md](../../docs/TROUBLESHOOTING.md) explains
+that are the user's: opening the panel, granting Accessibility, answering
+the panel's question on its first launch about starting at login (Start at
+login in its menu bar menu changes it later), running the command line, and
+loading the browser extension. After linking it says whether `~/.local/bin`
+is on PATH and, if not, gives the line to add to `~/.zprofile`; it never
+edits a shell file. Neither the link nor `~/.local/bin` is recorded in the
+receipt. A dry run says what it would do about the link. It never changes a
+privacy setting; [docs/TROUBLESHOOTING.md](../../docs/TROUBLESHOOTING.md) explains
 the grants.
 
 ## Uninstalling
@@ -162,7 +180,9 @@ sh packaging/macos/uninstall.sh
 In reverse: stops and removes both LaunchAgents, runs the installed native
 host's `unregister`, stops and removes the panel (refusing if the bundle in
 its place has another identifier, and leaving a link there, and what it
-points to, alone), removes the executables and the background bundles (and
+points to, alone), removes `~/.local/bin/tfii` only when it is a symbolic
+link to the installed `tfii` (anything else there is left and named, and
+`~/.local/bin` itself is never removed), removes the executables and the background bundles (and
 the bare copies of an install from before the bundles), the two logs and the socket and
 lock the daemon leaves, then the receipt, and then each folder the receipt
 names, innermost first and only when empty. A file of the user's own in
@@ -219,7 +239,16 @@ that the real launchctl was never run; a home folder and the scripts
 reached through a linked folder, as macOS's own temporary folders under
 `/var` are; and refusing to assemble into a folder that is not an earlier
 assembly: a user's folder, an unmarked one shaped like an assembly, or a
-marked one holding a file of another's. The suite ignores SIGPIPE, as git does for the hook that runs it,
+marked one holding a file of another's; and the command line's link: made
+with `--link-command`, not with `--no-link-command`, nor without a terminal
+and either choice (the way to link said instead), asked about once at a
+terminal (through script(1)) with no as the default, both choices a usage
+error, a file, folder, broken link or link elsewhere at
+`~/.local/bin/tfii`, or a `~/.local/bin` that is a file, refused before any
+change, an existing link to the installed `tfii` kept, the PATH line given
+only when `~/.local/bin` is not on PATH, the uninstaller removing its own
+link and keeping `~/.local/bin` and anything else there, and dry runs of
+both changing nothing. The suite ignores SIGPIPE, as git does for the hook that runs it,
 and the stage stops each suite after 600 seconds
 (`TFII_PACKAGING_TIME_LIMIT_SECONDS`), so a hang fails fast. The same stage runs
 `tests/probe-packaging-t10.sh`, the edge cases found in testing: home folder

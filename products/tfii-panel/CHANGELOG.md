@@ -19,3 +19,6 @@ No tag yet.
   and fail a test that leaves a window anyone could see (T21).
 - Speaks protocol 0.2 and decodes the optional provider process id in the
   `providers` result; the macOS panel lends nothing (T23).
+- Asks once, on its first launch, whether to start at login, unless it
+  already does; a yes registers it through Start at login, and the answer
+  is kept in the setting `login_question_asked` (DM1, T27).

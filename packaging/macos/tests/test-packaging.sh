@@ -150,12 +150,45 @@ in_test_home() {
         TFII_FAKE_LAUNCHCTL_STATE="$launchctl_state" "$@")
 }
 
+# Standard input is never the terminal the suite was started from, so the
+# installer never stops to ask whether to link the command line (T26).
 run_install() {
-    in_test_home sh "$packaging_folder/install.sh" --from "$release_folder" "$@"
+    in_test_home sh "$packaging_folder/install.sh" --from "$release_folder" "$@" </dev/null
 }
 
 run_uninstall() {
-    in_test_home sh "$packaging_folder/uninstall.sh" "$@"
+    in_test_home sh "$packaging_folder/uninstall.sh" "$@" </dev/null
+}
+
+# The command line's link (T26) and the installed executable it points to.
+command_link() {
+    printf '%s\n' "$test_home/.local/bin/$command_line_executable"
+}
+
+installed_command_line() {
+    printf '%s\n' "$test_home/Library/Application Support/tfii/bin/$command_line_executable"
+}
+
+# Runs the installer at a terminal of its own, through script(1), and gives
+# ANSWER once the installer has asked or has finished. The answer is only
+# written once the question is there, since the terminal discards what is
+# typed before the installer starts. Its output is in $terminal_transcript.
+run_install_at_a_terminal() {
+    terminal_answer=$1
+    shift
+    terminal_transcript="$scratch_root/transcript-$current_test"
+    : >"$terminal_transcript"
+    {
+        waited_rounds=0
+        while [ "$waited_rounds" -lt 600 ] &&
+            ! grep -q -F -e 'Link tfii into' -e 'Next steps' -e 'nothing was changed' \
+                "$terminal_transcript" 2>/dev/null; do
+            sleep 0.1
+            waited_rounds=$((waited_rounds + 1))
+        done
+        printf '%s\n' "$terminal_answer" 2>/dev/null
+    } | in_test_home script -q "$terminal_transcript" \
+        sh "$packaging_folder/install.sh" --from "$release_folder" "$@" >/dev/null
 }
 
 loaded_labels() {
@@ -927,6 +960,248 @@ test_uninstall_never_removes_another_app_in_the_panels_place() {
         record_failure "uninstall succeeded over another app"
     fi
     check "the other app is kept" test -f "$impostor/Contents/Info.plist"
+}
+
+# The command line's link, ~/.local/bin/tfii (T26).
+
+test_install_links_the_command_line_with_link_command() {
+    new_home
+    install_output=$(run_install --link-command)
+    check "the link is made" test -L "$(command_link)"
+    check_equal "the link points to the installed command line" \
+        "$(readlink "$(command_link)")" "$(installed_command_line)"
+    check "the link runs" test -x "$(command_link)"
+    check_contains "the link is said" "$install_output" "link $(command_link) to $(installed_command_line)"
+    # The suite's PATH does not hold the test home's ~/.local/bin.
+    check_contains "the PATH line is given" "$install_output" \
+        'export PATH="$HOME/.local/bin:$PATH"'
+    check_contains "the file it goes in is named" "$install_output" "~/.zprofile"
+    check "no shell file is written" test ! -e "$test_home/.zprofile"
+    check_equal "nothing else in the home folder's top" \
+        "$(ls -A "$test_home" | LC_ALL=C sort | tr '\n' ' ')" ".local Applications Library "
+}
+
+test_install_says_when_the_link_folder_is_already_on_path() {
+    new_home
+    install_output=$(PATH="$test_home/.local/bin:$PATH" && export PATH && run_install --link-command)
+    check "the link is made" test -L "$(command_link)"
+    check_contains "it says the folder is on PATH" "$install_output" "is on PATH"
+    check_not_contains "no PATH line is given" "$install_output" "export PATH="
+}
+
+test_install_with_no_link_command_makes_no_link() {
+    new_home
+    install_output=$(run_install --no-link-command)
+    check "no link" test ! -e "$(command_link)"
+    check "no ~/.local folder" test ! -e "$test_home/.local"
+    check_contains "how to link later is said" "$install_output" "--link-command"
+}
+
+test_install_without_a_terminal_or_a_choice_makes_no_link_and_says_how() {
+    new_home
+    install_output=$(run_install)
+    check "no link" test ! -e "$(command_link)"
+    check "no ~/.local folder" test ! -e "$test_home/.local"
+    check_not_contains "nothing is asked" "$install_output" "Link tfii into"
+    check_contains "how to link later is said" "$install_output" "--link-command"
+}
+
+test_install_at_a_terminal_asks_once_and_links_on_yes() {
+    new_home
+    run_install_at_a_terminal y || record_failure "the install failed"
+    transcript=$(cat "$terminal_transcript")
+    check_contains "it asks" "$transcript" "Link tfii into ~/.local/bin so you can run it by name? [y/N]"
+    check_equal "it asks once" "$(grep -c -F 'Link tfii into' "$terminal_transcript")" 1
+    check "the link is made" test -L "$(command_link)"
+    check_equal "the link points to the installed command line" \
+        "$(readlink "$(command_link)")" "$(installed_command_line)"
+}
+
+test_install_at_a_terminal_makes_no_link_by_default() {
+    new_home
+    run_install_at_a_terminal '' || record_failure "the install failed"
+    transcript=$(cat "$terminal_transcript")
+    check_contains "it asks" "$transcript" "Link tfii into ~/.local/bin"
+    check "no link" test ! -e "$(command_link)"
+    check_contains "how to link later is said" "$transcript" "--link-command"
+}
+
+# Standard input a terminal but standard output a file, as when the install
+# is logged: nothing is asked. An answer of y is typed once the installer has
+# finished or asked, so an installer that asked would link.
+test_install_with_only_input_at_a_terminal_does_not_ask() {
+    new_home
+    logged_output="$scratch_root/logged-$current_test"
+    terminal_transcript="$scratch_root/transcript-$current_test"
+    : >"$logged_output"
+    {
+        waited_rounds=0
+        while [ "$waited_rounds" -lt 600 ] &&
+            ! grep -q -F -e 'Link tfii into' -e 'Next steps' -e 'nothing was changed' \
+                "$logged_output" 2>/dev/null; do
+            sleep 0.1
+            waited_rounds=$((waited_rounds + 1))
+        done
+        printf 'y\n' 2>/dev/null
+    } | in_test_home script -q "$terminal_transcript" \
+        sh -c 'sh "$1" --from "$2" >"$3" 2>&1' sh \
+        "$packaging_folder/install.sh" "$release_folder" "$logged_output" >/dev/null ||
+        record_failure "the install failed"
+    logged=$(cat "$logged_output")
+    check_not_contains "nothing is asked" "$logged" "Link tfii into"
+    check "no link" test ! -e "$(command_link)"
+}
+
+test_install_at_a_terminal_with_a_choice_does_not_ask() {
+    new_home
+    run_install_at_a_terminal y --no-link-command || record_failure "the install failed"
+    check_not_contains "nothing is asked" "$(cat "$terminal_transcript")" "Link tfii into"
+    check "no link" test ! -e "$(command_link)"
+}
+
+test_both_link_choices_together_are_a_usage_error() {
+    new_home
+    before=$(snapshot "$test_home")
+    for flags in "--link-command --no-link-command" "--no-link-command --link-command"; do
+        # shellcheck disable=SC2086 # the two flags are split on purpose
+        if refused_output=$(run_install $flags 2>&1); then
+            record_failure "install accepted $flags"
+        fi
+        check_contains "usage is given for $flags" "$refused_output" "usage:"
+        check_contains "the usage names the choice for $flags" "$refused_output" \
+            "[--link-command | --no-link-command]"
+    done
+    check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
+    check_equal "nothing loaded" "$(loaded_labels)" ""
+}
+
+# Anything at ~/.local/bin/tfii but tfii's own link is refused before any
+# change: a file, a link elsewhere, a broken link, a folder.
+test_install_refuses_anything_else_where_the_link_goes() {
+    new_home
+    link_place=$(command_link)
+    mkdir -p "$(dirname "$link_place")"
+    for planted in file elsewhere broken folder; do
+        rm -rf "$link_place"
+        case $planted in
+            file) printf 'mine\n' >"$link_place" ;;
+            elsewhere) ln -s /usr/bin/true "$link_place" ;;
+            broken) ln -s "$scratch_root/no-such-file" "$link_place" ;;
+            folder) mkdir "$link_place" ;;
+        esac
+        before=$(snapshot "$test_home")
+        if refused_output=$(run_install --link-command 2>&1); then
+            record_failure "install linked over a $planted"
+        fi
+        check_contains "the $planted is named" "$refused_output" "$link_place"
+        check_equal "nothing changed over a $planted" "$(snapshot "$test_home")" "$before"
+        check_equal "nothing loaded over a $planted" "$(loaded_labels)" ""
+    done
+    check "the last planted folder is kept" test -d "$link_place"
+}
+
+test_install_refuses_a_link_folder_that_is_not_a_folder() {
+    new_home
+    mkdir -p "$test_home/.local"
+    printf 'mine\n' >"$test_home/.local/bin"
+    before=$(snapshot "$test_home")
+    if refused_output=$(run_install --link-command 2>&1); then
+        record_failure "install went on with a file where ~/.local/bin goes"
+    fi
+    check_contains "the file is named" "$refused_output" "$test_home/.local/bin is not a folder"
+    check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
+    check_equal "nothing loaded" "$(loaded_labels)" ""
+}
+
+# A refused link leaves a running install running.
+test_a_refused_link_leaves_a_running_install_running() {
+    new_home
+    run_install >/dev/null
+    mkdir -p "$(dirname "$(command_link)")"
+    ln -s /usr/bin/true "$(command_link)"
+    before=$(snapshot "$test_home")
+    if refused_output=$(run_install --link-command 2>&1); then
+        record_failure "install linked over a link elsewhere"
+    fi
+    check_contains "the link elsewhere is named" "$refused_output" "$(command_link)"
+    check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
+    check_equal "the agents still loaded" "$(loaded_labels)" "$(expected_loaded_labels)"
+    check_not_contains "nothing was stopped" "$(launchctl_calls)" "bootout"
+}
+
+test_install_keeps_an_existing_link_to_the_installed_command_line() {
+    new_home
+    run_install --link-command >/dev/null
+    first_snapshot=$(snapshot "$test_home")
+    second_output=$(run_install --link-command)
+    check_equal "the second install changes nothing" "$(snapshot "$test_home")" "$first_snapshot"
+    check_contains "the link is said to be kept" "$second_output" "left $(command_link)"
+}
+
+test_a_dry_run_install_with_link_command_changes_nothing() {
+    new_home
+    before=$(snapshot "$test_home")
+    dry_output=$(run_install --dry-run --link-command)
+    check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
+    check_contains "the folder it would create" "$dry_output" "would create $test_home/.local/bin"
+    check_contains "the link it would make" "$dry_output" \
+        "would link $(command_link) to $(installed_command_line)"
+}
+
+test_a_dry_run_install_refuses_anything_else_where_the_link_goes() {
+    new_home
+    mkdir -p "$(dirname "$(command_link)")"
+    printf 'mine\n' >"$(command_link)"
+    before=$(snapshot "$test_home")
+    if refused_output=$(run_install --dry-run --link-command 2>&1); then
+        record_failure "a dry run accepted a file where the link goes"
+    fi
+    check_contains "the file is named" "$refused_output" "$(command_link)"
+    check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
+}
+
+test_uninstall_removes_the_command_line_link_and_keeps_its_folder() {
+    new_home
+    run_install --link-command >/dev/null
+    uninstall_output=$(run_uninstall)
+    check "the link is removed" test ! -e "$(command_link)"
+    check "the link is removed, not only broken" test ! -L "$(command_link)"
+    check "~/.local/bin is kept" test -d "$test_home/.local/bin"
+    check_contains "the removal is said" "$uninstall_output" "remove the link $(command_link)"
+}
+
+test_uninstall_leaves_and_names_anything_else_where_the_link_goes() {
+    new_home
+    run_install >/dev/null
+    link_place=$(command_link)
+    mkdir -p "$(dirname "$link_place")"
+    ln -s /usr/bin/true "$link_place"
+    uninstall_output=$(run_uninstall 2>&1)
+    check_equal "the link elsewhere is kept" "$(readlink "$link_place")" /usr/bin/true
+    check_contains "it is named" "$uninstall_output" "left $link_place"
+    rm "$link_place"
+    printf 'mine\n' >"$link_place"
+    uninstall_output=$(run_uninstall 2>&1)
+    check "the file is kept" test -f "$link_place"
+    check_contains "the file is named" "$uninstall_output" "left $link_place"
+}
+
+test_a_dry_run_uninstall_keeps_the_command_line_link() {
+    new_home
+    run_install --link-command >/dev/null
+    before=$(snapshot "$test_home")
+    dry_output=$(run_uninstall --dry-run)
+    check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
+    check "the link is kept" test -L "$(command_link)"
+    check_contains "the removal it would make" "$dry_output" "would remove the link $(command_link)"
+}
+
+test_the_closing_steps_say_the_panel_asks_about_start_at_login() {
+    new_home
+    install_output=$(run_install)
+    check_contains "the panel asks on its first launch" "$install_output" "first launch"
+    check_contains "the menu changes it later" "$install_output" "Start at login"
+    check_not_contains "the old step is gone" "$install_output" "Choose Start at login"
 }
 
 # Privacy settings belong to the user (section 22): no script may reset,

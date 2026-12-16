@@ -171,8 +171,30 @@ Settings are kept in the app's user defaults (domain
 file's format is settled (IMPLEMENTATION_DEVIATIONS.md DP2): `summon_trigger`
 (such as `double right-command` or `option+space`),
 `double_tap_interval_milliseconds` (100 to 1000), `theme`, `panel_style`
-(`native` or `drawn`), `show_in_tray` and `last_warned_trigger`. User themes
-are read from `~/Library/Application Support/tfii/themes/*.json`, at most 64.
+(`native` or `drawn`), `show_in_tray`, `last_warned_trigger` and
+`login_question_asked`. User themes are read from
+`~/Library/Application Support/tfii/themes/*.json`, at most 64.
+
+## Start at login
+
+The installer changes no login setting (packaging/macos
+IMPLEMENTATION_DEVIATIONS.md DM1), so on its first launch, when Start at
+login is plainly off, the panel asks "Start tfii at login?", with Start at
+login as the default button and Not now beside it. A yes registers the
+app exactly as the tray menu's Start at login does: a failure is shown as the menu shows one, and the menu's tick
+follows the result. The setting `login_question_asked` is set once the
+question is answered or closed, and at launch without asking when Start at
+login is already on, so it is never asked again; if the app quits while the
+question is open, it is asked at the next launch. While Start at login's
+state is unknown, such as while it awaits approval in System Settings or
+when the panel is not running as an installed app, nothing is asked and the
+setting is left as it was, so a later launch asks once the state is off.
+The question is a window of its own, asked after the trigger is installed, so the trigger, the link
+and the tray work while it is open. The app is brought to the front for it,
+since an agent app is not active at launch; Return chooses Start at login,
+Escape Not now, and VoiceOver reads the window's title, question and
+buttons. The decision is `PanelCoordinator.askAboutStartAtLoginIfNeverAsked`
+in `TfiiPanelModel`, and the window `LoginQuestionWindow`.
 
 ## Known limitations
 

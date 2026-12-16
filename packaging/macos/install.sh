@@ -14,18 +14,25 @@
 #     both start at every login and launchd restarts them (section 15, WD2);
 #     each writes its structured log lines to ~/Library/Logs/tfii;
 #   - the browsers' native messaging manifests, through the native host's
-#     own `register`.
+#     own `register`;
+#   - when chosen, a symbolic link ~/.local/bin/tfii to the installed
+#     command line, so it runs by name (T26).
 #
 # It never changes a privacy setting: macOS asks the user to grant
 # Accessibility, and docs/TROUBLESHOOTING.md says what to check. Running it
 # again replaces what it installed, so it is safe to repeat. POSIX sh, from
 # anywhere:
 #
-#     sh packaging/macos/install.sh [--from RELEASE] [--applications-folder FOLDER] [--dry-run]
+#     sh packaging/macos/install.sh [--from RELEASE] [--applications-folder FOLDER]
+#         [--link-command | --no-link-command] [--dry-run]
 #
 # RELEASE defaults to the folder build-release.sh writes. FOLDER is
-# /Applications or ~/Applications (the default). `--dry-run` prints every
-# action and changes nothing. Every folder it creates is written to an
+# /Applications or ~/Applications (the default). `--link-command` links
+# ~/.local/bin/tfii to the installed tfii and `--no-link-command` does not;
+# with neither, the installer asks when standard input and output are both a
+# terminal, and otherwise does not link. It never edits a shell file: it says
+# whether ~/.local/bin is on PATH, and the line to add if not. `--dry-run`
+# prints every action and changes nothing. Every folder it creates is written to an
 # install receipt, so uninstall.sh can remove exactly those and no others.
 
 set -eu
@@ -38,15 +45,24 @@ repository_root=$(cd "$packaging_folder/../.." && pwd)
 dry_run=no
 release_folder=${CARGO_TARGET_DIR:-$repository_root/target}/tfii-macos-release
 requested_applications_folder=
+link_choice=
 
 usage() {
-    fail "usage: install.sh [--from RELEASE] [--applications-folder FOLDER] [--dry-run]"
+    fail "usage: install.sh [--from RELEASE] [--applications-folder FOLDER] [--link-command | --no-link-command] [--dry-run]"
+}
+
+# The two link choices exclude each other; one given twice is the same choice.
+choose_link() {
+    [ -z "$link_choice" ] || [ "$link_choice" = "$1" ] || usage
+    link_choice=$1
 }
 
 while [ $# -gt 0 ]; do
     case $1 in
         --from) [ $# -ge 2 ] || usage; release_folder=$2; shift 2 ;;
         --applications-folder) [ $# -ge 2 ] || usage; requested_applications_folder=$2; shift 2 ;;
+        --link-command) choose_link yes; shift ;;
+        --no-link-command) choose_link no; shift ;;
         --dry-run) dry_run=yes; shift ;;
         *) usage ;;
     esac
@@ -108,6 +124,31 @@ for executable in $launch_agent_executables; do
     background_bundle_place_is_ours "$executables_folder" "$executable" ||
         fail "$(background_bundle_in "$executables_folder" "$executable") is not tfii's $executable.app (another app's bundle, or not a bundle), so nothing was changed"
 done
+
+# The command line's link (T26): asked about once, only at a terminal, and
+# its place checked like every other before anything is changed. Only a
+# link already pointing at the installed tfii may stand there.
+if [ -z "$link_choice" ]; then
+    link_choice=no
+    if [ -t 0 ] && [ -t 1 ]; then
+        printf 'Link tfii into ~/.local/bin so you can run it by name? [y/N] '
+        link_answer=
+        read -r link_answer || link_answer=
+        case $link_answer in
+            [yY] | [yY][eE][sS]) link_choice=yes ;;
+        esac
+    fi
+fi
+if [ "$link_choice" = yes ]; then
+    for link_parent in "$HOME/.local" "$command_link_folder"; do
+        if { [ -e "$link_parent" ] || [ -L "$link_parent" ]; } && [ ! -d "$link_parent" ]; then
+            fail "$link_parent is not a folder, so tfii cannot be linked there; nothing was changed"
+        fi
+    done
+    if { [ -e "$command_link_path" ] || [ -L "$command_link_path" ]; } && ! command_link_is_ours; then
+        fail "$command_link_path is already there and is not a link to $installed_command_line, so nothing was changed: move it away, or install with --no-link-command"
+    fi
+fi
 
 # Creates a folder and its missing parents, recording each one it creates in
 # the receipt, outermost first, so the uninstaller removes only those.
@@ -218,6 +259,31 @@ register_native_host() {
     return "$registration_status"
 }
 
+# Checked again immediately before the link is made, so nothing put there
+# in the meantime is linked into or over. By then the LaunchAgents are
+# stopped and the executables replaced, so the link is skipped with a
+# warning and the install finishes, rather than stopping half done.
+make_command_link() {
+    if [ -e "$command_link_path" ] || [ -L "$command_link_path" ]; then
+        printf '%s: warning: %s appeared during the install, so it is left alone and no link is made\n' \
+            "$script_name" "$command_link_path" >&2
+        link_choice=skipped
+        return 0
+    fi
+    ln -s "$installed_command_line" "$command_link_path"
+}
+
+link_command_line() {
+    if command_link_is_ours; then
+        say "left $command_link_path, which already links to $installed_command_line"
+        return 0
+    fi
+    if [ ! -d "$command_link_folder" ]; then
+        perform "create $command_link_folder" mkdir -p "$command_link_folder"
+    fi
+    perform "link $command_link_path to $installed_command_line" make_command_link
+}
+
 remove_earlier_panel() {
     stop_panel_running_from "$1"
     perform "remove the earlier panel at $1" rm -rf "$1"
@@ -248,6 +314,9 @@ for executable in $launch_agent_executables; do
         perform "remove the former bare $executable from $executables_folder" rm -f "$former_bare"
     fi
 done
+if [ "$link_choice" = yes ]; then
+    link_command_line
+fi
 
 # A panel installed earlier in the other Applications folder is removed, so
 # only one copy is ever installed.
@@ -280,6 +349,28 @@ if [ "$dry_run" = yes ]; then
     exit 0
 fi
 
+# Step 4 of the closing steps: how the command line is run. No shell file is
+# ever edited; the line for ~/.zprofile is given instead.
+if [ "$link_choice" = yes ]; then
+    case ":$PATH:" in
+        *":$command_link_folder:"* | *":$command_link_folder/:"*)
+            path_advice="     $command_link_folder is on PATH, so tfii runs by name."
+            ;;
+        *)
+            path_advice="     ~/.local/bin is not on PATH yet: add this line to ~/.zprofile, then open a new terminal:
+         export PATH=\"\$HOME/.local/bin:\$PATH\""
+            ;;
+    esac
+    command_line_step="  4. The command line: $command_link_path links to $installed_command_line.
+$path_advice"
+elif [ "$link_choice" = skipped ]; then
+    command_line_step="  4. For the command line, run $installed_command_line: $command_link_path
+     appeared during the install, so no link was made there."
+else
+    command_line_step="  4. For the command line, run $installed_command_line, or run install.sh again
+     with --link-command to link it into ~/.local/bin and run it by name."
+fi
+
 cat <<NEXT_STEPS
 $script_name: installed. The daemon and the window provider are running and start at every login.
 
@@ -291,8 +382,9 @@ Next steps, which are yours to take (tfii never changes a privacy setting):
      file dialog, Shift-Command-G takes the path. Nothing else needs a permission. A grant made
      to the bare $executables_folder/$provider_executable of an earlier install does not
      carry over: remove that entry with the minus button.
-  3. Choose Start at login from the panel's menu bar icon, so the panel starts at login too.
-  4. For the command line, add $executables_folder to PATH.
+  3. The panel asks on its first launch whether to start at login; Start at login in its menu
+     bar menu changes that later.
+$command_line_step
   5. Load the browser extension in each browser (products/browser-bridge); its manifests are registered.
 
 If a permission seems granted but tfii says it is missing, see docs/TROUBLESHOOTING.md.

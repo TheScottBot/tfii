@@ -90,7 +90,7 @@ Each is signed with `codesign --force --sign IDENTITY --identifier IDENTIFIER`:
 | `tfii-provider-macos-windows.app` | `io.github.thescottbot.tfii-provider-macos-windows` (WD12) |
 | `tfii-browser-native-host` | `io.github.thescottbot.tfii-browser-native-host` (WD12) |
 | `tfii.app` | `io.github.thescottbot.tfii-panel` (WD12), from its Info.plist |
-| `tfii` | `io.github.thescottbot.tfii`, following WD12's pattern; awaiting the author |
+| `tfii` | `io.github.thescottbot.tfii` (WD12) |
 
 The identity defaults to WD12's self signed certificate,
 `The Front Buttons Signing`, which must be in the login keychain; the first
@@ -234,8 +234,6 @@ real release ad hoc in continuous integration.
 
 Taken for T10 and awaiting the author:
 
-- The command line client's identifier, `io.github.thescottbot.tfii`: WD12
-  lists four executables and gives each its own identifier, but not `tfii`.
 - The app bundle's name. The file is `tfii.app`; its `CFBundleName`, set in
   `products/tfii-panel/AppBundle/Info.plist`, is `The fuck is it?`. System
   Settings lists the panel by its file name, `tfii`, beside

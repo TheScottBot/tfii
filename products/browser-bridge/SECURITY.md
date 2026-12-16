@@ -8,7 +8,14 @@
   generated protocol types before it reaches the daemon.
 - **What the extension may touch.** Only the `tabs` and `nativeMessaging`
   permissions: no page content, no host permissions, no scripts in pages.
-  Private windows are left out.
+  Private windows are left out unless the configuration file enables them.
+- **The configuration file.** A trust boundary (section 22): the host reads
+  it strictly, refuses rather than repairs, bounds its size, its rule count
+  and each rule's length, opens it without waiting and reads only a regular
+  file, and keeps the last good settings when it is refused, across hosts
+  through `configuration.last-good.json`, written whole with its user's
+  permissions alone. The extension reads the host's settings message as
+  strictly, and a rule it cannot read as a host matches nothing.
 - **Its lifecycle.** The browser starts and stops the host; tfii never does,
   and its session ending is not counted as a failure (section 15).
 

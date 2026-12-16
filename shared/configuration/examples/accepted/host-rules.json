@@ -1,0 +1,13 @@
+{
+  "format_version": 1,
+  "browser": {
+    "index_private_windows": false,
+    "excluded_url_hosts": [
+      "bank.example",
+      "b\u00e4nk.example",
+      "xn\u002d\u002dbnk-qla.example",
+      "Online-Bank_2.Example",
+      "localhost"
+    ]
+  }
+}

@@ -5,7 +5,10 @@
 //! codec, lets through only what a provider may send, and writes it to the
 //! daemon as a line. From the daemon it lets through only the answer to the
 //! hello and then focus requests, each as a native message, and it waits for
-//! that answer only until the welcome deadline.
+//! that answer only until the welcome deadline. Beside them, the host sends
+//! the extension one message of its own: the settings from the
+//! configuration file, first and again whenever they change
+//! (`bridge_settings`).
 //!
 //! The extension's messages cross a trust boundary (section 22): a page can
 //! set any title, and the extension cannot know which process it runs in. So
@@ -29,7 +32,9 @@ use tfii_protocol::generated::{
     Response, ResultBody,
 };
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::sync::{Mutex, watch};
 
+use crate::bridge_settings::{BridgeSettings, SettingsChannel};
 use crate::native_messaging::{FrameRead, read_frame, write_frame};
 
 /// What the relay needs to know beyond its streams.
@@ -122,14 +127,126 @@ where
     ExtensionOutput: AsyncWrite + Unpin,
     DaemonStream: AsyncRead + AsyncWrite + Unpin,
 {
+    relay_beside(
+        extension_input,
+        extension_output,
+        daemon_stream,
+        settings,
+        None,
+    )
+    .await
+}
+
+/// The settings the host gives the extension, and how their message is
+/// named and versioned.
+pub struct SettingsFeed {
+    pub channel: SettingsChannel,
+    pub settings: watch::Receiver<BridgeSettings>,
+}
+
+/// Relays as [`relay`] does, and also sends the extension the settings in
+/// force at once, before anything from the daemon can arrive, and again
+/// whenever they change.
+pub async fn relay_with_settings<ExtensionInput, ExtensionOutput, DaemonStream>(
+    extension_input: ExtensionInput,
+    extension_output: ExtensionOutput,
+    daemon_stream: DaemonStream,
+    settings: &RelaySettings,
+    feed: SettingsFeed,
+) -> RelayEnd
+where
+    ExtensionInput: AsyncRead + Unpin,
+    ExtensionOutput: AsyncWrite + Unpin,
+    DaemonStream: AsyncRead + AsyncWrite + Unpin,
+{
+    relay_beside(
+        extension_input,
+        extension_output,
+        daemon_stream,
+        settings,
+        Some(feed),
+    )
+    .await
+}
+
+async fn relay_beside<ExtensionInput, ExtensionOutput, DaemonStream>(
+    extension_input: ExtensionInput,
+    extension_output: ExtensionOutput,
+    daemon_stream: DaemonStream,
+    settings: &RelaySettings,
+    feed: Option<SettingsFeed>,
+) -> RelayEnd
+where
+    ExtensionInput: AsyncRead + Unpin,
+    ExtensionOutput: AsyncWrite + Unpin,
+    DaemonStream: AsyncRead + AsyncWrite + Unpin,
+{
     let (daemon_input, daemon_output) = tokio::io::split(daemon_stream);
+    // The daemon's answers and the host's settings both go to the
+    // extension, each frame whole, one writer at a time.
+    let extension_output = Mutex::new(extension_output);
     let towards_daemon = relay_extension_to_daemon(extension_input, daemon_output, settings);
-    let towards_extension = relay_daemon_to_extension(daemon_input, extension_output, settings);
-    // Whichever direction ends first ends the relay; the other is dropped
-    // part way, which is safe because nothing of either survives it.
+    let towards_extension = relay_daemon_to_extension(daemon_input, &extension_output, settings);
+    let settings_to_extension = async {
+        match feed {
+            Some(feed) => send_settings(feed, &extension_output, settings).await,
+            None => std::future::pending().await,
+        }
+    };
+    // Whichever direction ends first ends the relay; the others are dropped
+    // part way, which is safe because nothing of them survives it. The
+    // settings are polled first, so the extension has them before anything
+    // the daemon sends.
     tokio::select! {
+        biased;
+        relay_end = settings_to_extension => relay_end,
         relay_end = towards_daemon => relay_end,
         relay_end = towards_extension => relay_end,
+    }
+}
+
+/// Sends the settings in force, then again each time they change. Ends
+/// only when writing to the extension fails; when the settings can no
+/// longer change, it waits for the relay to end otherwise.
+async fn send_settings<ExtensionOutput: AsyncWrite + Unpin>(
+    mut feed: SettingsFeed,
+    extension_output: &Mutex<ExtensionOutput>,
+    settings: &RelaySettings,
+) -> RelayEnd {
+    loop {
+        let payload = feed.settings.borrow_and_update().message(&feed.channel);
+        if write_to_extension(extension_output, &payload, settings)
+            .await
+            .is_err()
+        {
+            return RelayEnd::ExtensionWriteFailed;
+        }
+        if feed.settings.changed().await.is_err() {
+            return std::future::pending().await;
+        }
+    }
+}
+
+/// Writes one native message to the extension, within the write timeout.
+async fn write_to_extension<ExtensionOutput: AsyncWrite + Unpin>(
+    extension_output: &Mutex<ExtensionOutput>,
+    payload: &[u8],
+    settings: &RelaySettings,
+) -> Result<(), ()> {
+    let mut extension_output = extension_output.lock().await;
+    let written = tokio::time::timeout(
+        WRITE_TIMEOUT,
+        write_frame(
+            &mut *extension_output,
+            payload,
+            settings.maximum_native_message_bytes,
+        ),
+    )
+    .await;
+    if matches!(written, Ok(Ok(()))) {
+        Ok(())
+    } else {
+        Err(())
     }
 }
 
@@ -343,7 +460,7 @@ fn anchored_thing(
 
 async fn relay_daemon_to_extension<DaemonInput, ExtensionOutput>(
     daemon_input: DaemonInput,
-    mut extension_output: ExtensionOutput,
+    extension_output: &Mutex<ExtensionOutput>,
     settings: &RelaySettings,
 ) -> RelayEnd
 where
@@ -390,16 +507,10 @@ where
         if payload.len() > settings.maximum_native_message_bytes {
             return RelayEnd::DaemonMessageRefused("daemon_message_past_native_bound");
         }
-        let written = tokio::time::timeout(
-            WRITE_TIMEOUT,
-            write_frame(
-                &mut extension_output,
-                payload,
-                settings.maximum_native_message_bytes,
-            ),
-        )
-        .await;
-        if !matches!(written, Ok(Ok(()))) {
+        if write_to_extension(extension_output, payload, settings)
+            .await
+            .is_err()
+        {
             return RelayEnd::ExtensionWriteFailed;
         }
         if refused_hello {

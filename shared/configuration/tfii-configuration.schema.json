@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/TheScottBot/tfii/shared/configuration/tfii-configuration.schema.json",
+  "title": "tfii configuration",
+  "description": "The one definition of the configuration file's names and bounds; shared/configuration/README.md says what each means and what an invalid file does. The file is UTF-8 with no byte order mark, and no name appears twice in one object. x-tfii-max-file-bytes is the largest file read, checked before parsing, since a schema cannot state a file size. format_version is read before anything else, so a file of another version is refused as such whatever else it holds. Every name but format_version may be left out, taking its default.",
+  "x-tfii-max-file-bytes": 65536,
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format_version"
+  ],
+  "properties": {
+    "format_version": {
+      "const": 1
+    },
+    "browser": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The browser bridge (specification section 10).",
+      "properties": {
+        "index_private_windows": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether private and incognito windows and their tabs are indexed."
+        },
+        "excluded_url_hosts": {
+          "type": "array",
+          "default": [],
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/host_rule"
+          },
+          "description": "Hosts whose tabs are never indexed. Each matches itself and every subdomain, whatever its case, written in Unicode or punycode."
+        }
+      }
+    }
+  },
+  "$defs": {
+    "host_rule": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "pattern": "^(?!(?:.*\\.)?(?:[0-9]+|0[xX][0-9A-Fa-f]*)$)(?![\\u0300-\\u036F\\u0483-\\u0489\\u1AB0-\\u1AFF\\u1DC0-\\u1DFF\\u20D0-\\u20FF\\uFE20-\\uFE2F])[^\\x00-\\x2C\\x2E\\x2F\\x3A-\\x40\\x5B-\\x5E\\x60\\x7B-\\xA0\\xAD\\u034F\\u061C\\u115F-\\u1160\\u1680\\u17B4-\\u17B5\\u180B-\\u180F\\u2000-\\u200F\\u2024-\\u2026\\u2028-\\u202F\\u205F-\\u206F\\u2100-\\u214F\\u2460-\\u24FF\\u3000\\u3164\\u3200-\\u33FF\\uFE00-\\uFE0F\\uFE50-\\uFE6F\\uFEFF\\uFF00-\\uFFEF\\uFFF0-\\uFFFF\\u{1F100}-\\u{1F1FF}\\u{E0000}-\\u{E0FFF}]+(?:\\.(?![\\u0300-\\u036F\\u0483-\\u0489\\u1AB0-\\u1AFF\\u1DC0-\\u1DFF\\u20D0-\\u20FF\\uFE20-\\uFE2F])[^\\x00-\\x2C\\x2E\\x2F\\x3A-\\x40\\x5B-\\x5E\\x60\\x7B-\\xA0\\xAD\\u034F\\u061C\\u115F-\\u1160\\u1680\\u17B4-\\u17B5\\u180B-\\u180F\\u2000-\\u200F\\u2024-\\u2026\\u2028-\\u202F\\u205F-\\u206F\\u2100-\\u214F\\u2460-\\u24FF\\u3000\\u3164\\u3200-\\u33FF\\uFE00-\\uFE0F\\uFE50-\\uFE6F\\uFEFF\\uFF00-\\uFFEF\\uFFF0-\\uFFFF\\u{1F100}-\\u{1F1FF}\\u{E0000}-\\u{E0FFF}]+)*$",
+      "description": "A host name: labels joined by single dots, none empty, none starting with a combining mark, and the last not a number (decimal digits, or 0x and hexadecimal digits), which the URL parser would read as an address. A label holds ASCII letters, digits, hyphens and underscores, and any character outside ASCII but spaces, controls, the invisible characters and the compatibility forms mapped to punctuation that the pattern names. The pattern writes scalars beyond the basic plane as \\u{...}, so a validator reads it in Unicode mode. Lengths count Unicode scalars."
+    }
+  }
+}

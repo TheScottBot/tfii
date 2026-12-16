@@ -23,6 +23,7 @@ path = "src/main.rs"
 serde.workspace = true
 serde_json.workspace = true
 tfii-client = { path = "../../../shared/rust/tfii-client" }
+tfii-configuration = { path = "../../../shared/rust/tfii-configuration" }
 tfii-protocol = { path = "../../../shared/rust/tfii-protocol" }
 # Standard input and output carry the browser's native messages.
 tokio = { workspace = true, features = ["io-std"] }

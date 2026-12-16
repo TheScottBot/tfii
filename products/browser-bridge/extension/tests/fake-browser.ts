@@ -15,7 +15,6 @@ import type {
   TabRemoveInfo,
 } from "../src/browser-api.js";
 import type { BridgeEnvironment, Scheduler } from "../src/browser-bridge.js";
-import { defaultBridgeSettings, type BridgeSettings } from "../src/bridge-settings.js";
 
 class FakeEvent<Arguments extends unknown[]> implements BrowserEvent<(...values: Arguments) => void> {
   private readonly listeners: ((...values: Arguments) => void)[] = [];
@@ -378,7 +377,6 @@ export function environmentFor(
   browser: FakeBrowser,
   scheduler: ManualScheduler,
   log: RecordingLog,
-  settings: BridgeSettings = defaultBridgeSettings,
 ): BridgeEnvironment {
-  return { api: browser, scheduler, log, settings, userAgentBrands: browser.userAgentBrands() };
+  return { api: browser, scheduler, log, userAgentBrands: browser.userAgentBrands() };
 }

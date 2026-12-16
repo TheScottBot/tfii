@@ -9,6 +9,7 @@ import { listMaximumItems } from "../src/generated/protocol.js";
 import {
   bridgeValues,
   currentPort,
+  hostWelcomes,
   postedMessages,
   refusal,
   sentChanges,
@@ -16,7 +17,6 @@ import {
   startBridge,
   startWelcomedBridge,
   type RunningBridge,
-  welcomeFor,
 } from "./bridge-harness.js";
 import { FakeBrowser, settled } from "./fake-browser.js";
 
@@ -133,8 +133,7 @@ test("after the host goes the bridge reconnects after a growing wait, with a fre
   assert.equal(browser.ports.length, 2);
   await running.scheduler.advance(bridgeTimings.firstReconnectWaitMilliseconds);
   assert.equal(browser.ports.length, 3);
-  currentPort(running).hostSends(welcomeFor(8));
-  await settled();
+  await hostWelcomes(running, 8);
   assert.equal(snapshotThings(currentPort(running)).length, 3);
 });
 
@@ -146,8 +145,7 @@ test("events while the host is away are reflected in the next session's snapshot
   browser.closeTab(secondTab);
   browser.openTab(windowId, "Third", "https://example.org/third");
   await running.scheduler.advance(bridgeTimings.firstReconnectWaitMilliseconds);
-  currentPort(running).hostSends(welcomeFor(9));
-  await settled();
+  await hostWelcomes(running, 9);
   const titles = snapshotThings(currentPort(running)).map((thing) => thing.details.title);
   assert.deepEqual(titles.slice(1), ["First", "Third"]);
 });
@@ -224,8 +222,7 @@ test("a hello the daemon never answers is given up at the welcome deadline, then
 
 /** Welcomes the current session, then has the host close it after `openFor` milliseconds. */
 async function sessionThatEndsAfter(running: RunningBridge, epoch: number, openFor: number): Promise<void> {
-  currentPort(running).hostSends(welcomeFor(epoch));
-  await settled();
+  await hostWelcomes(running, epoch);
   await running.scheduler.advance(openFor);
   currentPort(running).hostCloses();
   await settled();
@@ -272,8 +269,7 @@ test("after sessions keep ending once their snapshot is sent, the bridge reports
     await sessionThatEndsAfter(running, 7 + failed, 100);
     await nextReconnectWait(running);
   }
-  currentPort(running).hostSends(welcomeFor(20));
-  await settled();
+  await hostWelcomes(running, 20);
   const messages = postedMessages(currentPort(running));
   assert.deepEqual(
     messages.map((message) => message["method"]),

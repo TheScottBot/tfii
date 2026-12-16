@@ -36,25 +36,59 @@ reason in the specification, which is the author's to give.
 
 ## DB2: configuration at its defaults until the configuration file exists
 
-Recorded 13 December 2026.
+Recorded 13 December 2026. Resolved 16 December 2026 by T28: the bridge's
+two settings now come from the section 15 configuration file, so nothing
+departs from section 10's configuration rules; the history is kept below.
 
 **Rule departed from:** section 10: private windows are indexed when
 configuration enables it, and URL hosts are excluded by configuration.
 
-**What is done instead:** the extension applies both rules
-(`src/bridge-settings.ts`), but runs with the defaults: private windows
-excluded, and no host excluded. Nothing yet reads a setting from the section
-15 configuration file into the extension.
+**What was done instead, until 16 December 2026:** the extension applied
+both rules (`src/bridge-settings.ts`), but ran with the defaults: private
+windows excluded, and no host excluded. Nothing read a setting from the
+section 15 configuration file into the extension.
 
-**Reason:** the configuration file's format is not yet specified, and the
-path from it to the extension (through the native host) is not designed.
+**Reason:** the configuration file's format was not yet specified, and the
+path from it to the extension (through the native host) was not designed.
 
 **Author's decision:** not accepted, 16 December 2026: the configuration
 file is to be built and read (T28).
 
-**Covering test:** `a private window and its tabs are never reported by
-default`, `a private window is reported when the configuration enables it`, and
-the three URL exclusion tests in `extension/tests/`.
+**What is done now:** `configuration.json` in the `tfii` folder, JSON read
+strictly by `shared/rust/tfii-configuration` (`shared/configuration/README.md`),
+holds `browser.index_private_windows` and `browser.excluded_url_hosts`. The
+native host reads it as it starts and again once a second, applying it when
+its bytes differ from the last read, and sends the settings to the
+extension in a `bridge.settings` message of its own, version 1.0, first and
+on each change. A file found gone is taken as gone only at the second look
+in a row. Each accepted file is copied to `configuration.last-good.json`
+beside it. A refused file leaves the last good settings in force, at a new
+host's start those of the copy, logged once per change by category, field
+and a rule's position; the extension never replaces the rules it holds
+because a message carries the reason, and reports itself degraded with it,
+so `tfii providers` shows it. A rule the browser cannot read matches nothing
+while the others apply, and is reported by position. The extension reports nothing until a
+session's settings arrive; a host that sends none within 2 seconds of the
+port opening leaves the last settings the extension knows, the defaults if
+none. A change re-judges every window and tab and sends the changes at
+once.
+
+**Covering test:** `the_schema_and_the_reader_accept_and_refuse_the_same_sample_files`
+and `each_broken_rule_is_refused_with_its_reason` in
+`shared/rust/tfii-configuration/tests/`;
+`a_refused_change_keeps_the_last_good_settings_and_is_logged_once` and
+`the_extension_gets_the_settings_first_and_again_on_each_change` in
+`native-host/tests/configuration_settings.rs`; and
+`nothing is reported after the welcome until the native host's settings
+arrive, and then by them`, `private windows enabled by a change are added,
+and removed again when disabled`, `a host excluded by a change is removed
+at once, and added again when allowed`, `a refused file's reason never
+replaces the rules the bridge holds, with settings or without` and `a rule
+the browser cannot read matches nothing, the rest apply, and only its
+position is shown and logged` in
+`extension/tests/configuration-settings.test.ts`; and
+`the_last_good_file_outlives_the_host_that_read_it` in
+`native-host/tests/configuration_settings.rs`.
 
 ## DB3: the provider id written in two places
 

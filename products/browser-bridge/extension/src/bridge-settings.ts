@@ -1,8 +1,13 @@
 // What the configuration decides for the bridge (section 15): whether
 // private windows are indexed, and which URL hosts are never indexed
-// (section 10). The configuration file of section 15 is not built yet, so
-// the bridge runs with the defaults: private windows excluded, and no host
-// excluded (IMPLEMENTATION_DEVIATIONS.md, DB2).
+// (section 10). The native host reads the configuration file
+// (`shared/configuration/README.md`) and sends these settings in a message
+// of its own, first and again on each change; the bridge reports nothing
+// until it has them. Until then, and when the file is missing, the
+// defaults hold: private windows excluded, and no host excluded.
+
+import { codePointCount } from "./bounded-text.js";
+import { bridgeValues } from "./generated/bridge-values.js";
 
 export interface BridgeSettings {
   /** Off unless configuration enables it (section 10). */
@@ -48,15 +53,22 @@ function withoutDots(host: string): string {
   return host.replace(/^\.+/, "").replace(/\.+$/, "");
 }
 
-/** A rule as a host in the form URLs give it: lower case, punycode, no outer dots. */
+/**
+ * A rule as a host in the form URLs give it: lower case, punycode, no outer
+ * dots. A rule the URL parser reads as anything but a host alone, such as
+ * one it maps to a host and a path or a port, is not a host name and
+ * matches nothing, rather than matching the host before the cut.
+ */
 function ruleHost(rule: string): string | undefined {
   const trimmed = withoutDots(rule.trim());
   if (trimmed === "") {
     return undefined;
   }
   try {
-    const host = withoutDots(new URL(`http://${trimmed}/`).hostname);
-    return host === "" ? undefined : host;
+    const url = new URL(`http://${trimmed}/`);
+    const host = withoutDots(url.hostname);
+    const hostAlone = url.href === `http://${url.hostname}/` && !/[:/?#@\\%]/u.test(trimmed);
+    return host === "" || !hostAlone ? undefined : host;
   } catch {
     // A rule that is not a host name matches nothing.
     return undefined;
@@ -165,4 +177,125 @@ export function judgeUrl(url: string, settings: BridgeSettings): UrlVerdict {
 /** Whether a tab at this URL is excluded by an exclusion rule. */
 export function isUrlExcluded(url: string, settings: BridgeSettings): boolean {
   return judgeUrl(url, settings).verdict === "excluded";
+}
+
+/**
+ * The bounds a settings message is read by: the configuration format's own
+ * (`shared/configuration/tfii-configuration.schema.json`, which a test
+ * holds these to), and room for the host's short reason that the file was
+ * refused inside the protocol's 512 character status detail.
+ */
+export const settingsBounds = {
+  maximumExcludedUrlHosts: 256,
+  maximumHostRuleScalars: 253,
+  maximumConfigurationProblemLength: 400,
+} as const;
+
+/** What the bridge makes of a settings message from the native host. */
+export type SettingsMessageReading =
+  | {
+      readonly kind: "settings";
+      /** Absent when the file is refused and the host has no good settings. */
+      readonly settings: BridgeSettings | undefined;
+      /** Why the configuration file was refused, while it is; any settings are then the last good ones. */
+      readonly configurationProblem: string | undefined;
+      /** Rules, counting from 1, the browser cannot read as a host: each matches nothing. */
+      readonly unreadableRulePositions: readonly number[];
+    }
+  | { readonly kind: "unsupported-version" }
+  /** The reason names a field and a rule's position, never a rule. */
+  | { readonly kind: "refused"; readonly reason: string };
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasOnly(record: Readonly<Record<string, unknown>>, names: readonly string[]): boolean {
+  return Object.keys(record).every((name) => names.includes(name));
+}
+
+function isWholeNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+/** Whether a message from the native host is its settings message, rather than the daemon's. */
+export function isSettingsMessage(message: unknown): boolean {
+  return isRecord(message) && message["method"] === bridgeValues.settingsMessageMethod;
+}
+
+function refusedSettings(reason: string): SettingsMessageReading {
+  return { kind: "refused", reason };
+}
+
+/**
+ * Reads the native host's settings message strictly, as the host reads the
+ * configuration file: every object closed, every value of its type and
+ * within its bound. A host rule the browser's URL parser cannot read as a
+ * host, which the format, having no Unicode tables, may still accept, is
+ * kept to match nothing and its position given, so the rules around it
+ * still apply. The settings are absent only beside the reason the file is
+ * refused, when the host has no good settings to send. A major version
+ * other than this bridge's is reported as such, whatever else it holds.
+ */
+export function readSettingsMessage(message: unknown): SettingsMessageReading {
+  if (!isRecord(message) || !hasOnly(message, ["jsonrpc", "method", "params"]) || message["jsonrpc"] !== "2.0") {
+    return refusedSettings("the message is not a settings message");
+  }
+  const params = message["params"];
+  if (!isRecord(params)) {
+    return refusedSettings("params is not an object");
+  }
+  const version = params["version"];
+  if (!isRecord(version) || !hasOnly(version, ["major", "minor"]) || !isWholeNumber(version["major"]) || !isWholeNumber(version["minor"])) {
+    return refusedSettings("version is not a major and minor version");
+  }
+  if (version["major"] !== bridgeValues.settingsMessageMajorVersion) {
+    return { kind: "unsupported-version" };
+  }
+  if (!hasOnly(params, ["version", "index_private_windows", "excluded_url_hosts", "configuration_problem"])) {
+    return refusedSettings("params holds a name the message does not have");
+  }
+  const problem = params["configuration_problem"];
+  if (problem !== undefined && (typeof problem !== "string" || codePointCount(problem) > settingsBounds.maximumConfigurationProblemLength)) {
+    return refusedSettings("configuration_problem is not text within its bound");
+  }
+  const indexPrivateWindows = params["index_private_windows"];
+  const rules = params["excluded_url_hosts"];
+  if (problem !== undefined && indexPrivateWindows === undefined && rules === undefined) {
+    return { kind: "settings", settings: undefined, configurationProblem: problem, unreadableRulePositions: [] };
+  }
+  if (typeof indexPrivateWindows !== "boolean") {
+    return refusedSettings("index_private_windows is not true or false");
+  }
+  if (!Array.isArray(rules) || rules.length > settingsBounds.maximumExcludedUrlHosts) {
+    return refusedSettings("excluded_url_hosts is not a list within its bound");
+  }
+  const excludedUrlHosts: string[] = [];
+  const unreadableRulePositions: number[] = [];
+  for (const [index, rule] of (rules as unknown[]).entries()) {
+    if (typeof rule !== "string" || codePointCount(rule) > settingsBounds.maximumHostRuleScalars) {
+      return refusedSettings(`excluded_url_hosts: rule ${String(index + 1)} is not text within its bound`);
+    }
+    if (ruleHost(rule) === undefined) {
+      unreadableRulePositions.push(index + 1);
+    }
+    excludedUrlHosts.push(rule);
+  }
+  return {
+    kind: "settings",
+    settings: { indexPrivateWindows, excludedUrlHosts },
+    configurationProblem: problem,
+    unreadableRulePositions,
+  };
+}
+
+/** Rule positions named in a status detail; past this many, only how many more. */
+const maximumPositionsNamed = 20;
+
+/** Names rule positions, counting from 1, by number alone, never by the rule. */
+export function rulePositionsText(positions: readonly number[]): string {
+  const named = positions.slice(0, maximumPositionsNamed).map(String).join(", ");
+  const more = positions.length - maximumPositionsNamed;
+  const word = positions.length === 1 ? "rule" : "rules";
+  return more > 0 ? `${word} ${named} and ${String(more)} more` : `${word} ${named}`;
 }

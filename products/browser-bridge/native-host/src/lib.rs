@@ -13,13 +13,17 @@
 //! the bounded codec before relaying it, and adds the one fact the extension
 //! cannot know: the browser's process id, as an anchor on each browser
 //! window, so the associator can link tabs to the window provider's windows.
+//! It also reads the configuration file (section 15) at its start and on
+//! each change, and gives the extension the bridge's settings from it.
 //!
 //! The browser owns the host's lifecycle (section 15): tfii never starts,
 //! keeps or restarts it.
 #![forbid(unsafe_code)]
 
+pub mod bridge_settings;
 pub mod bridge_values;
 pub mod caller;
+pub mod configuration_watch;
 pub mod manifests;
 pub mod native_messaging;
 pub mod observability;

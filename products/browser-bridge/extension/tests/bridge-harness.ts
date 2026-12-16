@@ -42,16 +42,41 @@ export function refusal(): unknown {
   };
 }
 
+/**
+ * The settings message the native host sends from the configuration file,
+ * with the reason the file was refused while it is.
+ */
+export function settingsMessageFor(settings: BridgeSettings, configurationProblem?: string): unknown {
+  return {
+    jsonrpc: "2.0",
+    method: bridgeValues.settingsMessageMethod,
+    params: {
+      version: { major: bridgeValues.settingsMessageMajorVersion, minor: bridgeValues.settingsMessageMinorVersion },
+      index_private_windows: settings.indexPrivateWindows,
+      excluded_url_hosts: settings.excludedUrlHosts,
+      ...(configurationProblem === undefined ? {} : { configuration_problem: configurationProblem }),
+    },
+  };
+}
+
 /** Starts the bridge; the browser's windows and tabs are whatever the test opened quietly first. */
-export async function startBridge(
-  browser: FakeBrowser,
-  settings: BridgeSettings = defaultBridgeSettings,
-): Promise<RunningBridge> {
+export async function startBridge(browser: FakeBrowser): Promise<RunningBridge> {
   const scheduler = new ManualScheduler();
   const log = new RecordingLog();
-  startBrowserBridge(environmentFor(browser, scheduler, log, settings));
+  startBrowserBridge(environmentFor(browser, scheduler, log));
   await settled();
   return { browser, scheduler, log };
+}
+
+/** The host sends the current session its settings, then the daemon's welcome. */
+export async function hostWelcomes(
+  running: RunningBridge,
+  epoch: number,
+  settings: BridgeSettings = defaultBridgeSettings,
+): Promise<void> {
+  currentPort(running).hostSends(settingsMessageFor(settings));
+  currentPort(running).hostSends(welcomeFor(epoch));
+  await settled();
 }
 
 /** The latest port the bridge opened. */
@@ -66,9 +91,8 @@ export async function startWelcomedBridge(
   browser: FakeBrowser,
   settings: BridgeSettings = defaultBridgeSettings,
 ): Promise<RunningBridge> {
-  const running = await startBridge(browser, settings);
-  currentPort(running).hostSends(welcomeFor(7));
-  await settled();
+  const running = await startBridge(browser);
+  await hostWelcomes(running, 7, settings);
   return running;
 }
 

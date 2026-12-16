@@ -2,6 +2,11 @@
 // Unicode code points, as the Rust codec and the generated validators do, so
 // text is cut by code points, never inside a surrogate pair.
 
+/** How many code points the text holds, as the schema counts its length. */
+export function codePointCount(text: string): number {
+  return Array.from(text).length;
+}
+
 /** The text, cut to at most `maximumCodePoints` code points. */
 export function truncateToCodePoints(text: string, maximumCodePoints: number): string {
   let kept = 0;

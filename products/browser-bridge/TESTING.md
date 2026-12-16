@@ -14,6 +14,7 @@ sh .githooks/checks.sh typescript
 | `extension/tests/focus-and-session.test.ts`, `extension/tests/extension-session.test.ts` | focus answers and the session the host decodes |
 | `extension/tests/extension-manifests.test.ts` | each family's manifest: the ids the host allows, and only the `tabs` and `nativeMessaging` permissions |
 | `extension/tests/generated-protocol.test.ts` | the generated protocol types and validators |
+| `extension/tests/configuration-settings.test.ts` | the settings from the configuration file: nothing reported before they arrive, the defaults after the wait for a host that sends none, a change re-judging every window and tab, a refused file shown as degraded and never replacing the rules held, a rule the browser cannot read matching nothing while the rest apply, the defaults never indexing private windows, the settings message read strictly, and the format's host rule pattern judged in a JavaScript engine against `shared/configuration/examples/host-rules.json` |
 
 The host, from inside `native-host`:
 
@@ -27,6 +28,7 @@ cargo test --locked
 | `tests/caller_refusal.rs` | the host refuses to start for any other extension id; each host it starts is held in a `SpawnedChild`, so a failing assertion stops it too (T21) |
 | `tests/relay_behaviour.rs` | the relay and its bounds |
 | `tests/extension_output.rs` | every message the extension posts decodes with the Rust codec |
+| `tests/configuration_settings.rs` | the configuration file read at the start and on each change, a refused change keeping the last good settings and logged once without a rule's text, an edit keeping the length and times still read, the last good copy applied by a new host, a gone file dropped only at the second look and a link to nothing counted as gone, and the settings sent to the extension first, before a welcome already waiting, and on each change; every file in a temporary folder |
 | unit tests in `src/registration.rs` | each manifest's place, and register and unregister, in a scratch home |
 
 The macOS packaging tests also register and unregister the real host in a

@@ -35,6 +35,86 @@ pub fn daemon_unreachable_line(category: &str) -> String {
     json!({"event": "native_host_daemon_unreachable", "category": category}).to_string()
 }
 
+/// What became of the last good copy when a file was applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastGoodCopy {
+    /// The file was accepted and copied.
+    Written,
+    /// The file was accepted, but the copy could not be written.
+    NotWritten,
+    /// The file is missing, and the copy was removed.
+    Removed,
+    /// The file is missing, but the copy could not be removed.
+    NotRemoved,
+}
+
+/// Where the settings in force came from when a file was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastGood {
+    /// This host's own last good settings stay.
+    Kept,
+    /// This host had none, and applied the last good copy.
+    Applied,
+    /// There are no good settings: the extension keeps what it has.
+    None,
+}
+
+/// The configuration file was read, or found missing, and its settings
+/// are in force: how many host rules it holds, never which.
+#[must_use]
+pub fn configuration_applied_line(
+    browser: &tfii_configuration::BrowserConfiguration,
+    copy: LastGoodCopy,
+) -> String {
+    let copy_name = match copy {
+        LastGoodCopy::Written => "written",
+        LastGoodCopy::NotWritten => "not_written",
+        LastGoodCopy::Removed => "removed",
+        LastGoodCopy::NotRemoved => "not_removed",
+    };
+    json!({
+        "event": "native_host_configuration_applied",
+        "index_private_windows": browser.index_private_windows,
+        "excluded_url_hosts": browser.excluded_url_hosts.len(),
+        "last_good_copy": copy_name,
+    })
+    .to_string()
+}
+
+/// The configuration file was refused, and the last good settings stay in
+/// force: the reason's category, its field and a host rule's position,
+/// never a rule's text, which may say which bank the user uses.
+#[must_use]
+pub fn configuration_refused_line(
+    problem: tfii_configuration::ConfigurationProblem,
+    last_good: LastGood,
+) -> String {
+    let last_good_name = match last_good {
+        LastGood::Kept => "kept",
+        LastGood::Applied => "applied",
+        LastGood::None => "none",
+    };
+    let mut line = json!({
+        "event": "native_host_configuration_refused",
+        "category": problem.category(),
+        "last_good": last_good_name,
+    });
+    if let Some(field) = problem.field() {
+        line["field"] = json!(field);
+    }
+    if let Some(position) = problem.position() {
+        line["position"] = json!(position);
+    }
+    line.to_string()
+}
+
+/// The configuration file's place is not known, so the defaults stay in
+/// force.
+#[must_use]
+pub fn configuration_unavailable_line(category: &str) -> String {
+    json!({"event": "native_host_configuration_unavailable", "category": category}).to_string()
+}
+
 /// The relay ended.
 #[must_use]
 pub fn ended_line(category: &str, orderly: bool) -> String {

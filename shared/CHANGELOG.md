@@ -76,3 +76,12 @@ No tag yet.
   example `generate_variation_sequences` and checked against them by a
   test. The macOS panel now calls the rule through `tfii_displayable_text`
   and keeps no copy (T29).
+- The configuration file of section 15 (T28): `configuration.json` in the
+  `tfii` folder, JSON, format version 1, with its schema, README and sample
+  files in `shared/configuration`, and the `tfii-configuration` crate that
+  gives its place on macOS and Windows, reads it strictly and names the
+  reason for a refusal by field and position, never by value. It holds the
+  browser bridge's `index_private_windows` and `excluded_url_hosts`. A host
+  rule that a URL parser reads as an address or cuts short is refused, and
+  the crate writes and removes the last good copy,
+  `configuration.last-good.json`.

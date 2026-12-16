@@ -1,0 +1,8 @@
+{
+  "format_version": 1,
+  "browser": {
+    "excluded_url_hosts": [
+      "bank.\u0301example"
+    ]
+  }
+}

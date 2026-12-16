@@ -5,7 +5,6 @@
 
 import type { BrowserApi } from "./browser-api.js";
 import { startBrowserBridge, type Scheduler } from "./browser-bridge.js";
-import { defaultBridgeSettings } from "./bridge-settings.js";
 
 const extensionGlobals = globalThis as { readonly browser?: BrowserApi; readonly chrome?: BrowserApi };
 const api = extensionGlobals.browser ?? extensionGlobals.chrome;
@@ -24,7 +23,6 @@ if (api === undefined) {
     api,
     scheduler: timerScheduler,
     log: console,
-    settings: defaultBridgeSettings,
     userAgentBrands: navigator.userAgentData?.brands.map((entry) => entry.brand) ?? [],
   });
 }

@@ -1,0 +1,21 @@
+[package]
+name = "tfii-configuration"
+description = "The configuration file of section 15: its place on each platform, read and checked strictly, giving the settings or the reason it was refused"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# serde_json reads the file, as the theme files are read, so no new parser
+# is needed in Rust, Swift or TypeScript; serde builds the checked value.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

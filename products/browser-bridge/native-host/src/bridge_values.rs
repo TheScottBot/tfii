@@ -34,6 +34,14 @@ pub struct BridgeValues {
     /// How long the extension and the host wait for the daemon to answer
     /// the hello before they give up on the session.
     pub welcome_deadline_milliseconds: u64,
+    /// The method of the one message the host itself sends the extension:
+    /// the settings from the configuration file (section 15). The daemon
+    /// never sees it.
+    pub settings_message_method: String,
+    /// The settings message's version, as the protocol's: the extension
+    /// refuses a major version it does not know.
+    pub settings_message_major_version: u32,
+    pub settings_message_minor_version: u32,
     pub extension_version: String,
     /// The name the browsers look the host up by.
     pub native_host_name: String,
@@ -61,6 +69,7 @@ pub enum BridgeValuesError {
     ProviderValueEmpty,
     FocusDeadlineInvalid,
     WelcomeDeadlineInvalid,
+    SettingsMessageInvalid,
 }
 
 impl BridgeValuesError {
@@ -76,6 +85,7 @@ impl BridgeValuesError {
             Self::ProviderValueEmpty => "provider_value_empty",
             Self::FocusDeadlineInvalid => "focus_deadline_invalid",
             Self::WelcomeDeadlineInvalid => "welcome_deadline_invalid",
+            Self::SettingsMessageInvalid => "settings_message_invalid",
         }
     }
 }
@@ -162,6 +172,9 @@ impl BridgeValues {
         {
             return Err(BridgeValuesError::WelcomeDeadlineInvalid);
         }
+        if self.settings_message_method.is_empty() || self.settings_message_major_version == 0 {
+            return Err(BridgeValuesError::SettingsMessageInvalid);
+        }
         Ok(())
     }
 
@@ -243,6 +256,20 @@ mod tests {
                 BridgeValues::parse(&text),
                 Err(BridgeValuesError::WelcomeDeadlineInvalid),
                 "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_settings_method_or_a_major_version_of_zero_is_refused() {
+        for (field, refused) in [
+            ("settings_message_method", serde_json::json!("")),
+            ("settings_message_major_version", serde_json::json!(0)),
+        ] {
+            assert_eq!(
+                BridgeValues::parse(&built_in_text_with(field, &refused)),
+                Err(BridgeValuesError::SettingsMessageInvalid),
+                "{field}"
             );
         }
     }

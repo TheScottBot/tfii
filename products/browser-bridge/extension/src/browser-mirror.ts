@@ -80,7 +80,12 @@ export class BrowserMirror {
   private readonly tabs = new Map<number, MirroredTab>();
   private unknowableTabs = 0;
 
-  constructor(private readonly settings: BridgeSettings) {}
+  constructor(private settings: BridgeSettings) {}
+
+  /** The settings every window and tab is judged by from now on; the copy itself is unchanged. */
+  applySettings(settings: BridgeSettings): void {
+    this.settings = settings;
+  }
 
   /** Replaces the whole copy with what the browser reports now. */
   replaceAll(windows: readonly BrowserWindow[]): void {

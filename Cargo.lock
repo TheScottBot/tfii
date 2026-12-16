@@ -1191,6 +1191,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tfii-client",
+ "tfii-configuration",
  "tfii-protocol",
  "tfii-provider-contract",
  "tokio",
@@ -1220,6 +1221,15 @@ dependencies = [
  "tfii-protocol",
  "tokio",
  "windows-sys",
+]
+
+[[package]]
+name = "tfii-configuration"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

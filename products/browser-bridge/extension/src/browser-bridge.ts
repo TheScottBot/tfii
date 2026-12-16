@@ -1,8 +1,10 @@
 // The browser bridge: a tfii provider session (section 5) carried over the
 // native messaging port, which the native host relays to the daemon
 // (section 10, WD14). It says hello, sends a snapshot of every window and
-// tab once welcomed, then the changes as the browser reports them, gathered
+// tab once welcomed and given the native host's settings from the
+// configuration file, then the changes as the browser reports them, gathered
 // over a short interval, and focuses a window or tab when the daemon asks.
+// A change of settings re-judges every window and tab at once.
 // It corrects its copy of the browser by a periodic resync, reconnects after
 // a growing wait when the host goes, and checks every message it sends or
 // receives against the schema. Every failure is logged (datum 0.15).
@@ -10,7 +12,7 @@
 import type { BrowserApi, NativePort } from "./browser-api.js";
 import { identifyBrowser, type BrowserIdentity } from "./browser-identity.js";
 import { BrowserMirror, parseLocalId } from "./browser-mirror.js";
-import type { BridgeSettings } from "./bridge-settings.js";
+import { defaultBridgeSettings, isSettingsMessage, readSettingsMessage, rulePositionsText } from "./bridge-settings.js";
 import { bridgeValues } from "./generated/bridge-values.js";
 import type {
   FocusOutcome,
@@ -42,7 +44,6 @@ export interface BridgeEnvironment {
   readonly api: BrowserApi;
   readonly scheduler: Scheduler;
   readonly log: BridgeLog;
-  readonly settings: BridgeSettings;
   /** The brands of a Chromium browser's user agent data; empty in Firefox. */
   readonly userAgentBrands: readonly string[];
 }
@@ -57,6 +58,13 @@ export const bridgeTimings = {
   resyncIntervalMilliseconds: 60_000,
   /** How long the bridge waits for the daemon's answer to its hello. */
   welcomeDeadlineMilliseconds: bridgeValues.welcomeDeadlineMilliseconds,
+  /**
+   * How long a session waits for the native host's settings before it
+   * reports with the last settings it knows, the defaults if none: a host
+   * from before the configuration file sends none. The host sends them as
+   * it starts, so a current host is never this slow.
+   */
+  settingsDeadlineMilliseconds: 2_000,
   /** A session still open this long after its snapshot was accepted by the daemon. */
   sessionAcceptedAfterMilliseconds: 5_000,
   /** Sessions in a row ending before acceptance, after which the bridge reports itself degraded. */
@@ -78,6 +86,12 @@ interface Session {
   accepted: boolean;
   /** Reporting itself degraded, with no Things, after sessions kept failing. */
   degraded: boolean;
+  /** The native host's settings arrived, or the wait for them ended. */
+  settingsSettled: boolean;
+  /** The snapshot, or the degraded session's empty one, has been sent. */
+  snapshotSent: boolean;
+  /** The status last sent in this session, as JSON. */
+  sentStatus: string | undefined;
   /** The Things the daemon has, as last sent in this session. */
   sentThings: Map<LocalId, ProvidedThing>;
   /** The welcome deadline, the acceptance wait and the degraded retry. */
@@ -100,9 +114,20 @@ class BrowserBridge {
   private unknowableTabsLogged = 0;
   private flushTimer: unknown;
   private reconnectTimer: unknown;
+  /** Why the configuration file is refused, as the native host last said. */
+  private configurationProblem: string | undefined;
+  /** Why the native host's last settings message was refused, if it was. */
+  private settingsProblem: string | undefined;
+  /**
+   * Whether the bridge holds settings a native host sent as good. A later
+   * message beside the reason the file is refused never replaces them.
+   */
+  private hasGoodSettings = false;
+  /** Rules held that the browser cannot read, each matching nothing. */
+  private unreadableRulePositions: readonly number[] = [];
 
   constructor(private readonly environment: BridgeEnvironment) {
-    this.mirror = new BrowserMirror(environment.settings);
+    this.mirror = new BrowserMirror(defaultBridgeSettings);
   }
 
   /** Adds every listener at once, before any wait, as a service worker must. */
@@ -228,6 +253,9 @@ class BrowserBridge {
       ended: false,
       accepted: false,
       degraded: false,
+      settingsSettled: false,
+      snapshotSent: false,
+      sentStatus: undefined,
       sentThings: new Map(),
       timers: [],
     };
@@ -254,6 +282,13 @@ class BrowserBridge {
       can_focus: true,
     };
     this.send(session, { jsonrpc: "2.0", id: helloRequestId, method: "hello", params: hello });
+    this.scheduleFor(session, bridgeTimings.settingsDeadlineMilliseconds, () => {
+      if (!session.settingsSettled) {
+        this.log.warn(`${logPrefix} the native host sent no settings in time; reporting by the last settings known`);
+        session.settingsSettled = true;
+        this.reportWhenReady(session);
+      }
+    });
     this.scheduleFor(session, bridgeTimings.welcomeDeadlineMilliseconds, () => {
       if (session.stage === "awaiting-welcome") {
         this.log.warn(`${logPrefix} no welcome came within the welcome deadline`);
@@ -339,7 +374,9 @@ class BrowserBridge {
     if (session.ended) {
       return;
     }
-    if (session.stage === "awaiting-welcome") {
+    if (isSettingsMessage(message)) {
+      this.receivedSettings(session, message);
+    } else if (session.stage === "awaiting-welcome") {
       this.receivedHelloAnswer(session, message);
     } else if (validateRequest(message) && message.method === "provider.focus") {
       void this.focus(session, message.id, message.params.local_id);
@@ -368,11 +405,7 @@ class BrowserBridge {
     }
     session.stage = "welcomed";
     this.log.info(`${logPrefix} session open, epoch`, result.session.epoch);
-    if (this.failedSessionsInARow >= bridgeTimings.failedSessionsBeforeDegraded) {
-      this.sendDegradedSession(session);
-    } else {
-      this.sendSnapshot(session);
-    }
+    this.reportWhenReady(session);
     // The welcome alone does not show the daemon took the snapshot: a
     // snapshot it cannot read ends the session at once. A session still
     // open a while after its snapshot is counted a success.
@@ -383,6 +416,91 @@ class BrowserBridge {
         this.failedSessionsInARow = 0;
       }
     });
+  }
+
+  /**
+   * The settings from the configuration file, which the native host sends
+   * as it starts and again on each change. They are applied to every
+   * window and tab at once: a session already reporting sends the changes
+   * straight away, so a newly excluded tab goes and a newly allowed one
+   * comes, and one not yet reporting may now send its snapshot. Settings
+   * the bridge cannot read leave the last ones in force, and so does the
+   * reason a file is refused: the last good settings it comes with are
+   * taken only by a bridge holding none, so a new native host whose file
+   * is broken never undoes the rules an earlier one sent.
+   */
+  private receivedSettings(session: Session, message: unknown): void {
+    const reading = readSettingsMessage(message);
+    if (reading.kind === "settings") {
+      const takesSettings = reading.configurationProblem === undefined || !this.hasGoodSettings;
+      if (reading.settings !== undefined && takesSettings) {
+        this.mirror.applySettings(reading.settings);
+        this.hasGoodSettings = true;
+        this.unreadableRulePositions = reading.unreadableRulePositions;
+        if (reading.unreadableRulePositions.length > 0) {
+          this.log.warn(
+            `${logPrefix} excluded_url_hosts: ${rulePositionsText(reading.unreadableRulePositions)} not a host name the browser reads, so matching nothing`,
+          );
+        }
+      }
+      this.settingsProblem = undefined;
+      this.configurationProblem = reading.configurationProblem;
+      if (reading.configurationProblem !== undefined) {
+        this.log.warn(`${logPrefix} the configuration file is refused; the last good settings stay`, reading.configurationProblem);
+      }
+    } else if (reading.kind === "unsupported-version") {
+      this.settingsProblem = "The native host's settings are of a version this extension does not read, so the last settings stay";
+      this.log.warn(`${logPrefix} the native host's settings are of a version this extension does not read`);
+    } else {
+      this.settingsProblem = `The native host's settings were refused, so the last settings stay: ${reading.reason}`;
+      this.log.error(`${logPrefix} the native host's settings were refused`, reading.reason);
+    }
+    session.settingsSettled = true;
+    if (session.snapshotSent) {
+      this.flush();
+      this.sendStatusIfChanged(session);
+    } else {
+      this.reportWhenReady(session);
+    }
+  }
+
+  /** Sends the first report once the session is welcomed and the settings are known, and never before. */
+  private reportWhenReady(session: Session): void {
+    if (session.ended || session.stage !== "welcomed" || !session.settingsSettled || session.snapshotSent) {
+      return;
+    }
+    session.snapshotSent = true;
+    if (this.failedSessionsInARow >= bridgeTimings.failedSessionsBeforeDegraded) {
+      this.sendDegradedSession(session);
+    } else {
+      this.sendSnapshot(session);
+    }
+  }
+
+  /** Healthy, or degraded while the configuration file or the host's settings are refused. */
+  private currentStatus(): ProviderStatus {
+    const configurationProblem =
+      this.configurationProblem === undefined
+        ? undefined
+        : `The configuration file is refused, so the last good settings stay: ${this.configurationProblem}`;
+    const unreadableRules =
+      this.unreadableRulePositions.length === 0
+        ? undefined
+        : `The configuration's excluded_url_hosts: ${rulePositionsText(this.unreadableRulePositions)} not a host name the browser reads, so matching nothing`;
+    const detail = this.settingsProblem ?? configurationProblem ?? unreadableRules;
+    return detail === undefined ? { state: "healthy" } : { state: "degraded", reason: "other", detail };
+  }
+
+  /** Sends the status when it differs from the last this session sent. */
+  private sendStatusIfChanged(session: Session): void {
+    if (session.degraded) {
+      return;
+    }
+    const status = this.currentStatus();
+    const key = JSON.stringify(status);
+    if (key !== session.sentStatus && this.send(session, { jsonrpc: "2.0", method: "provider.status", params: { status } })) {
+      session.sentStatus = key;
+    }
   }
 
   /**
@@ -430,8 +548,7 @@ class BrowserBridge {
       }
     }
     session.sentThings = things;
-    const healthy: ProviderStatus = { state: "healthy" };
-    this.send(session, { jsonrpc: "2.0", method: "provider.status", params: { status: healthy } });
+    this.sendStatusIfChanged(session);
   }
 
   /**
@@ -464,7 +581,7 @@ class BrowserBridge {
   /** Sends the changes since the last message, if a welcomed session is open. */
   private flush(): void {
     const session = this.session;
-    if (session?.stage !== "welcomed" || session.degraded || this.identity === undefined) {
+    if (session?.stage !== "welcomed" || !session.snapshotSent || session.degraded || this.identity === undefined) {
       return;
     }
     const things = this.reportedThings(this.identity);

@@ -12,15 +12,20 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
+use tfii_browser_native_host::bridge_settings::{BridgeSettings, SettingsChannel};
 use tfii_browser_native_host::bridge_values::BridgeValues;
 use tfii_browser_native_host::caller::identify_caller;
+use tfii_browser_native_host::configuration_watch::{
+    CONFIGURATION_CHECK_INTERVAL, ConfigurationWatch, keep_watching,
+};
 use tfii_browser_native_host::observability::{
-    daemon_unreachable_line, ended_line, start_refused_line, started_line,
+    configuration_unavailable_line, daemon_unreachable_line, ended_line, start_refused_line,
+    started_line,
 };
 use tfii_browser_native_host::registration::{
     ManifestPlacement, RegistrationError, register, unregister,
 };
-use tfii_browser_native_host::relay::{RelaySettings, relay};
+use tfii_browser_native_host::relay::{RelaySettings, SettingsFeed, relay_with_settings};
 use tfii_client::DaemonEndpoint;
 
 const REGISTER_COMMAND: &str = "register";
@@ -73,9 +78,62 @@ fn serve_browser(arguments: &[OsString], values: &BridgeValues) -> ExitCode {
         eprintln!("{}", start_refused_line("runtime_unavailable"));
         return ExitCode::FAILURE;
     };
+    // The configuration file is read before anything is relayed, so the
+    // extension has its settings before it can report a tab (section 15).
+    let configuration = match tfii_configuration::configuration_path_for_current_user() {
+        Ok(path) => {
+            let mut configuration = ConfigurationWatch::new(path);
+            if let Some(line) = configuration.look() {
+                eprintln!("{line}");
+            }
+            Some(configuration)
+        }
+        Err(path_unknown) => {
+            eprintln!(
+                "{}",
+                configuration_unavailable_line(path_unknown.category())
+            );
+            None
+        }
+    };
+    let initial_settings = configuration
+        .as_ref()
+        .map_or_else(BridgeSettings::defaults, |configuration| {
+            configuration.settings().clone()
+        });
+    let (settings_sender, settings_receiver) = tokio::sync::watch::channel(initial_settings);
+    let feed = SettingsFeed {
+        channel: SettingsChannel::from_values(values),
+        settings: settings_receiver,
+    };
     let outcome = runtime.block_on(async {
         let daemon = tfii_client::transport::connect(&endpoint).await.ok()?;
-        Some(relay(tokio::io::stdin(), tokio::io::stdout(), daemon, &settings).await)
+        let relaying = relay_with_settings(
+            tokio::io::stdin(),
+            tokio::io::stdout(),
+            daemon,
+            &settings,
+            feed,
+        );
+        let watching = async {
+            match configuration {
+                Some(configuration) => {
+                    keep_watching(
+                        configuration,
+                        settings_sender,
+                        CONFIGURATION_CHECK_INTERVAL,
+                        |line| eprintln!("{line}"),
+                    )
+                    .await;
+                }
+                None => drop(settings_sender),
+            }
+            std::future::pending::<()>().await;
+        };
+        tokio::select! {
+            relay_end = relaying => Some(relay_end),
+            () = watching => None,
+        }
     });
     // Reading standard input blocks a thread that cannot be cancelled, so the
     // runtime is left to end with the process rather than waited for.

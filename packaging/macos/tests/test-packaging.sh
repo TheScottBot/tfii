@@ -169,26 +169,52 @@ installed_command_line() {
     printf '%s\n' "$test_home/Library/Application Support/tfii/bin/$command_line_executable"
 }
 
-# Runs the installer at a terminal of its own, through script(1), and gives
-# ANSWER once the installer has asked or has finished. The answer is only
-# written once the question is there, since the terminal discards what is
-# typed before the installer starts. Its output is in $terminal_transcript.
+# Runs COMMAND at a terminal of its own, through expect(1), which ships with
+# macOS, and types ANSWER and Return once: when a [y/N] question appears, or
+# when the command has written nothing for ten seconds (so a question whose
+# output goes elsewhere is answered too). Everything the terminal shows is
+# in TRANSCRIPT. Gives the command's exit status.
+answer_at_a_terminal_program='
+set timeout 10
+spawn -noecho {*}$argv
+set answered 0
+set quiet_rounds 0
+expect {
+    -re {\[y/N\] $} {
+        if {!$answered} { send -- "$env(TFII_TEST_ANSWER)\r"; set answered 1 }
+        exp_continue
+    }
+    timeout {
+        incr quiet_rounds
+        if {$quiet_rounds > 30} { exit 124 }
+        if {!$answered} { send -- "$env(TFII_TEST_ANSWER)\r"; set answered 1 }
+        exp_continue
+    }
+    eof
+}
+exit [lindex [wait] 3]
+'
+
+run_at_a_terminal() {
+    (
+        TFII_TEST_ANSWER=$1
+        TFII_TEST_TRANSCRIPT=$2
+        export TFII_TEST_ANSWER TFII_TEST_TRANSCRIPT
+        shift 2
+        printf '%s' "$answer_at_a_terminal_program" >"$scratch_root/answer-at-a-terminal.exp"
+        in_test_home expect -f "$scratch_root/answer-at-a-terminal.exp" "$@" \
+            </dev/null >"$TFII_TEST_TRANSCRIPT"
+    )
+}
+
+# Runs the installer at a terminal and gives ANSWER to its question. Its
+# output is in $terminal_transcript.
 run_install_at_a_terminal() {
     terminal_answer=$1
     shift
     terminal_transcript="$scratch_root/transcript-$current_test"
-    : >"$terminal_transcript"
-    {
-        waited_rounds=0
-        while [ "$waited_rounds" -lt 600 ] &&
-            ! grep -q -F -e 'Link tfii into' -e 'Next steps' -e 'nothing was changed' \
-                "$terminal_transcript" 2>/dev/null; do
-            sleep 0.1
-            waited_rounds=$((waited_rounds + 1))
-        done
-        printf '%s\n' "$terminal_answer" 2>/dev/null
-    } | in_test_home script -q "$terminal_transcript" \
-        sh "$packaging_folder/install.sh" --from "$release_folder" "$@" >/dev/null
+    run_at_a_terminal "$terminal_answer" "$terminal_transcript" \
+        sh "$packaging_folder/install.sh" --from "$release_folder" "$@"
 }
 
 loaded_labels() {
@@ -1028,24 +1054,14 @@ test_install_at_a_terminal_makes_no_link_by_default() {
 
 # Standard input a terminal but standard output a file, as when the install
 # is logged: nothing is asked. An answer of y is typed once the installer has
-# finished or asked, so an installer that asked would link.
+# been quiet for ten seconds, so an installer that asked would link.
 test_install_with_only_input_at_a_terminal_does_not_ask() {
     new_home
     logged_output="$scratch_root/logged-$current_test"
     terminal_transcript="$scratch_root/transcript-$current_test"
-    : >"$logged_output"
-    {
-        waited_rounds=0
-        while [ "$waited_rounds" -lt 600 ] &&
-            ! grep -q -F -e 'Link tfii into' -e 'Next steps' -e 'nothing was changed' \
-                "$logged_output" 2>/dev/null; do
-            sleep 0.1
-            waited_rounds=$((waited_rounds + 1))
-        done
-        printf 'y\n' 2>/dev/null
-    } | in_test_home script -q "$terminal_transcript" \
+    run_at_a_terminal y "$terminal_transcript" \
         sh -c 'sh "$1" --from "$2" >"$3" 2>&1' sh \
-        "$packaging_folder/install.sh" "$release_folder" "$logged_output" >/dev/null ||
+        "$packaging_folder/install.sh" "$release_folder" "$logged_output" ||
         record_failure "the install failed"
     logged=$(cat "$logged_output")
     check_not_contains "nothing is asked" "$logged" "Link tfii into"

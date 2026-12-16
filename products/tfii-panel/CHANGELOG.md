@@ -22,3 +22,7 @@ No tag yet.
 - Asks once, on its first launch, whether to start at login, unless it
   already does; a yes registers it through Start at login, and the answer
   is kept in the setting `login_question_asked` (DM1, T27).
+- Provider text is shown by the shared rule through the Rust library's
+  `tfii_displayable_text`, as the Windows panel does, rather than by a Swift
+  copy of it, so a variation selector stays only where Unicode registers
+  the sequence (T29).

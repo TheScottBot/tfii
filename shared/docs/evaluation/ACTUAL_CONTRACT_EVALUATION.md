@@ -1194,10 +1194,9 @@ three removed the joiners and so split joined emoji.
   digits ride hidden behind a black flag; removing all tags would show those
   three flags as black flags.
 
-The panel's Swift `ProviderText` holds a copy of the tables, since linking
-the crate for one function would need a C ABI of its own; its tests read the
-tables from the crate's source and run the crate's
-`testdata/displayable-cases.json`, as the crate and the provider do. The
+The panel's Swift `ProviderText` calls the crate's rule through
+`tfii_displayable_text` in `tfii-drawn-panel-ffi` (T29), and its tests run the
+crate's `testdata/displayable-cases.json`, as the crate and the provider do. The
 theme format's visible text stays its own list: it refuses rather than
 strips, belongs to the theme format and its schema pattern, and refuses
 every character this rule may remove, which a panel test checks.

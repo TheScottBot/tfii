@@ -1,10 +1,13 @@
 // The C ABI of shared/rust/tfii-drawn-panel-ffi, read from its headers in
-// place, so no copy of a declaration is kept here: the tray icon's and the
-// drawn panel's. It links nothing: the debug or release library is linked by
-// CTfiiDrawnPanelFFIDebugLink or CTfiiDrawnPanelFFIReleaseLink, whichever
-// TrayIconRenderer.swift and DrawnPanelRenderer.swift import.
+// place, so no copy of a declaration is kept here: the tray icon's, the
+// drawn panel's, and the panel rules', of which ProviderText.swift calls the
+// displayable text rule. It links nothing: the debug or release library is
+// linked by CTfiiDrawnPanelFFIDebugLink or CTfiiDrawnPanelFFIReleaseLink,
+// whichever TrayIconRenderer.swift, DrawnPanelRenderer.swift and
+// ProviderText.swift import.
 module CTfiiDrawnPanelFFI [system] {
   header "../../../../shared/rust/tfii-drawn-panel-ffi/include/tfii_drawn_panel_ffi.h"
   header "../../../../shared/rust/tfii-drawn-panel-ffi/include/tfii_drawn_panel.h"
+  header "../../../../shared/rust/tfii-drawn-panel-ffi/include/tfii_panel_rules.h"
   export *
 }

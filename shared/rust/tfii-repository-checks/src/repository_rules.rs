@@ -44,6 +44,11 @@ pub const VENDORED_PATHS: &[&str] = &[
     // JetBrains Mono, vendored verbatim for the Thyme theme (T9).
     "third_party/jetbrainsmono/JetBrainsMono-Regular.ttf",
     "third_party/jetbrainsmono/OFL.txt",
+    // Unicode's variation sequence data, vendored unchanged (T29).
+    "shared/rust/tfii-displayable-text/data/emoji-variation-sequences.txt",
+    "shared/rust/tfii-displayable-text/data/StandardizedVariants.txt",
+    "shared/rust/tfii-displayable-text/data/IVD_Sequences.txt",
+    "shared/rust/tfii-displayable-text/data/license.txt",
 ];
 
 /// File names that may repeat with identical content (datum Module B). None

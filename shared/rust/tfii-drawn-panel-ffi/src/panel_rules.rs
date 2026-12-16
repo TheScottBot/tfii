@@ -1,5 +1,5 @@
 //! The C ABI over two rules the panels share with the rest of tfii, so the
-//! Windows panel's C# reaches each one where it already lives instead of
+//! panels' C# and Swift reach each one where it already lives instead of
 //! holding a copy (datum 0.7): lending the foreground before a focus
 //! (section 9, WD23), decided in `tfii-foreground-lending`, whose one
 //! `AllowSetForegroundWindow` call is the one a consumer makes; and the

@@ -2,7 +2,7 @@
 //! WD21), linked into both panel apps: the macOS panel's Swift and the
 //! Windows panel's C#. The tray icon is here; the drawn panel is in
 //! `drawn_panel`; lending the foreground and the displayable text rule,
-//! which the Windows panel reaches here rather than copying, are in
+//! which both panels reach here rather than copying, are in
 //! `panel_rules`. `include/tfii_drawn_panel_ffi.h` declares the tray icon's
 //! functions and values for the apps, `include/tfii_drawn_panel.h` the drawn
 //! panel's, and tests keep each equal to its source.

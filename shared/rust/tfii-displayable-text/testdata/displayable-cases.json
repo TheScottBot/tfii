@@ -73,8 +73,8 @@
   },
   {
     "why": "a joiner before a selector joins nothing, and the selector then follows the emoji it modifies",
-    "text": "👩\u200d\ufe0f",
-    "displayable": "👩\ufe0f",
+    "text": "❤\u200d\ufe0f",
+    "displayable": "❤\ufe0f",
     "shows_anything": true
   },
   {
@@ -163,8 +163,8 @@
   },
   {
     "why": "only one selector that applies to a character stays, so a run of selectors cannot carry hidden bytes behind it",
-    "text": "😀\ufe0f\ufe0e\udb40\udd00\udb40\udd01\ufe01",
-    "displayable": "😀\ufe0f",
+    "text": "❤\ufe0f\ufe0e\udb40\udd00\udb40\udd01\ufe01",
+    "displayable": "❤\ufe0f",
     "shows_anything": true
   },
   {
@@ -276,9 +276,9 @@
     "shows_anything": true
   },
   {
-    "why": "an ideograph takes an ideographic or standardized variation selector, not a presentation selector",
-    "text": "葛\ufe0f葛\ufe00葛\udb40\udd01",
-    "displayable": "葛葛\ufe00葛\udb40\udd01",
+    "why": "an ideograph takes a registered ideographic or standardized variation sequence's selector, not a presentation selector",
+    "text": "葛\ufe0f㒞\ufe00葛\udb40\udd01",
+    "displayable": "葛㒞\ufe00葛\udb40\udd01",
     "shows_anything": true
   },
   {
@@ -321,6 +321,48 @@
     "why": "the Khitan filler draws nothing and is removed like the Hangul fillers, with any selector after it",
     "text": "Plan\ud81b\udfe4\udb40\udd66\ud81b\udfe4\udb40\udd6f",
     "displayable": "Plan",
+    "shows_anything": true
+  },
+  {
+    "why": "an emoji keeps the selector of a variation sequence Unicode registers for it",
+    "text": "☺\ufe0f ✌\ufe0e ☔\ufe0f",
+    "displayable": "☺\ufe0f ✌\ufe0e ☔\ufe0f",
+    "shows_anything": true
+  },
+  {
+    "why": "an emoji with no registered variation sequence loses its selector, so it cannot carry a hidden bit",
+    "text": "😀\ufe0f 👩\ufe0e 🔥\ufe0f",
+    "displayable": "😀 👩 🔥",
+    "shows_anything": true
+  },
+  {
+    "why": "a registered standardized variation sequence keeps its selector: a Myanmar letter's dotted form, an empty set's long stroke and a compatibility ideograph",
+    "text": "\u1000\ufe00 ∅\ufe00 㒞\ufe00",
+    "displayable": "\u1000\ufe00 ∅\ufe00 㒞\ufe00",
+    "shows_anything": true
+  },
+  {
+    "why": "a standardized variation selector Unicode registers for no sequence with that character goes, a block or an ideograph being no longer enough",
+    "text": "≩\ufe01 ∀\ufe00 葛\ufe00 \u1000\ufe01 0\ufe00",
+    "displayable": "≩ ∀ 葛 \u1000 0",
+    "shows_anything": true
+  },
+  {
+    "why": "a Mongolian letter keeps a free variation selector registered for it and loses one that is not",
+    "text": "\u1820\u180c \u1820\u180d \u1820\u180f",
+    "displayable": "\u1820\u180c \u1820 \u1820",
+    "shows_anything": true
+  },
+  {
+    "why": "an ideograph keeps an ideographic variation selector the Ideographic Variation Database registers for it",
+    "text": "葛\udb40\udd06",
+    "displayable": "葛\udb40\udd06",
+    "shows_anything": true
+  },
+  {
+    "why": "an ideographic variation selector the Ideographic Variation Database does not register for the ideograph goes",
+    "text": "一\udb40\udd01 葛\udb40\uddef",
+    "displayable": "一 葛",
     "shows_anything": true
   },
   {

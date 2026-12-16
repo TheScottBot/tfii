@@ -66,3 +66,13 @@ No tag yet.
   removes the link only when it points at the installed `tfii`, and never
   `~/.local/bin`. The installer's closing steps say the panel asks on its
   first launch whether to start at login (T26).
+- `tfii-displayable-text` keeps a variation selector only when Unicode
+  registers it with the character before as a variation sequence, from
+  `emoji-variation-sequences.txt` and `StandardizedVariants.txt` of Unicode
+  17.0 and the Ideographic Variation Database of 3 August 2026, vendored
+  unchanged in `data/` with the Unicode License v3; a whole class of bases
+  (any emoji, any ideograph, a block) is no longer enough. The tables in
+  `src/variation_sequences.rs` are generated from those files by the
+  example `generate_variation_sequences` and checked against them by a
+  test. The macOS panel now calls the rule through `tfii_displayable_text`
+  and keeps no copy (T29).

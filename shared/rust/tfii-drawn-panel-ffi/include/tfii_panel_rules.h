@@ -1,7 +1,7 @@
 /*
  * The C ABI of tfii-drawn-panel-ffi over two rules the panels share with
- * the rest of tfii, so the Windows panel's C# reaches each one where it
- * lives rather than holding a copy: lending the foreground before a focus
+ * the rest of tfii, so the Windows panel's C# and the macOS panel's Swift
+ * reach each one where it lives rather than holding a copy: lending the foreground before a focus
  * (specification section 9, WD23) and the displayable text rule for
  * provider text (section 13, F1). The tray icon's ABI is in
  * tfii_drawn_panel_ffi.h and the drawn panel's in tfii_drawn_panel.h.

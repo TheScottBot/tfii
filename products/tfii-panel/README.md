@@ -7,8 +7,9 @@ tap of Right Command (or the configured trigger), by the link
 
 ## Building
 
-The tray icon is drawn by the Rust crate `shared/rust/tfii-tray-icon`, and
-the drawn panel's frames by `shared/rust/tfii-drawn-panel`, both through the
+The tray icon is drawn by the Rust crate `shared/rust/tfii-tray-icon`, the
+drawn panel's frames by `shared/rust/tfii-drawn-panel`, and provider text is
+made safe to show by `shared/rust/tfii-displayable-text`, all through the
 C ABI of `shared/rust/tfii-drawn-panel-ffi`, linked as a static library. SwiftPM cannot run cargo, so the library is built first, by a script,
 before any `swift build` or `swift test`:
 
@@ -26,9 +27,10 @@ library into `.build/tfii-drawn-panel-ffi/` here, named for its profile:
 `Package.swift` searches that one folder. SwiftPM's default build system
 ignores a configuration condition on linker settings (both search paths and
 linked libraries reach every link), so the profile is chosen by import:
-`TrayIconRenderer.swift` imports `CTfiiDrawnPanelFFIDebugLink` in a debug
-build and `CTfiiDrawnPanelFFIReleaseLink` otherwise, and each of those module
-maps links only its own library.
+`TrayIconRenderer.swift`, and `ProviderText.swift` in the model, import
+`CTfiiDrawnPanelFFIDebugLink` in a debug build and
+`CTfiiDrawnPanelFFIReleaseLink` otherwise, and each of those module maps
+links only its own library.
 
 For T10, and any release build: build both libraries, then run
 
@@ -40,8 +42,9 @@ which links the release build with the debug library hidden (it must link)
 and with the release library hidden (it must not), so a release app that
 would carry the debug library fails the check.
 
-The C headers, `tfii_drawn_panel_ffi.h` for the tray icon and
-`tfii_drawn_panel.h` for the drawn panel, are read in place from
+The C headers, `tfii_drawn_panel_ffi.h` for the tray icon,
+`tfii_drawn_panel.h` for the drawn panel and `tfii_panel_rules.h` for the
+displayable text rule, are read in place from
 `shared/rust/tfii-drawn-panel-ffi/include` through the module map in
 `Sources/CTfiiDrawnPanelFFI`, so there is no second copy of them.
 
@@ -69,7 +72,8 @@ panel cannot load its built in themes or JetBrains Mono.
   theme format, with no AppKit.
 - `Sources/TfiiPanelModel`: everything the panel decides, with no AppKit: the
   daemon client over the Unix socket (Network.framework, no Rust), the view
-  model, the summon link, the tray menu as data, the settings and the bundled
+  model, the summon link, the tray menu as data, provider text made safe to
+  show through the Rust library's displayable text rule, the settings and the bundled
   resources (`Themes` and `Fonts` are links to `shared/theme` and
   `third_party/jetbrainsmono`, IMPLEMENTATION_DEVIATIONS.md DP1).
 - `Sources/TfiiPanelInterface`: AppKit only: the panel window, the tray icon,

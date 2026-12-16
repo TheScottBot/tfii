@@ -1,5 +1,5 @@
 //! The shared rule for provider supplied text, checked against the cases
-//! the panel's Swift copy also runs (`testdata/displayable-cases.json`), and
+//! the macOS provider and panel also run (`testdata/displayable-cases.json`), and
 //! against Unicode's own list of default ignorable code points.
 
 use std::path::PathBuf;
@@ -7,10 +7,8 @@ use std::path::PathBuf;
 use proptest::prelude::*;
 use serde::Deserialize;
 use tfii_displayable_text::{
-    BLACK_FLAG, BLANK_CHARACTERS, CANCEL_TAG, DISGUISING_CHARACTERS, EMOJI_VARIATION_BASES,
-    IDEOGRAPHIC_VARIATION_BASES, JOINERS, KEYCAP_BASES, MONGOLIAN_VARIATION_BASES,
-    STANDARDIZED_VARIATION_BASES, SUBDIVISION_FLAGS, VARIATION_SELECTORS, displayable,
-    is_always_removed, may_be_removed, shows_anything,
+    BLACK_FLAG, CANCEL_TAG, DISGUISING_CHARACTERS, JOINERS, SUBDIVISION_FLAGS, VARIATION_SELECTORS,
+    displayable, is_always_removed, may_be_removed, shows_anything,
 };
 
 /// One case of the shared file, read strictly so a misspelt field fails.
@@ -309,65 +307,18 @@ proptest! {
     }
 }
 
-/// Every base table is in order without overlaps, and holds no white space,
-/// joiner, selector or always removed character, so at most one selector
-/// can follow a base; only the keycap bases are ASCII.
+/// A character may be removed exactly when it goes after an ASCII letter,
+/// which nothing joins and no selector modifies, over the whole of Unicode.
+/// The panels, which reach the rule only through `displayable`, find what
+/// it may remove this way.
 #[test]
-fn every_base_table_is_ordered_and_holds_only_visible_bases() {
-    let tables = [
-        ("EMOJI_VARIATION_BASES", EMOJI_VARIATION_BASES),
-        ("KEYCAP_BASES", KEYCAP_BASES),
-        ("STANDARDIZED_VARIATION_BASES", STANDARDIZED_VARIATION_BASES),
-        ("IDEOGRAPHIC_VARIATION_BASES", IDEOGRAPHIC_VARIATION_BASES),
-        ("MONGOLIAN_VARIATION_BASES", MONGOLIAN_VARIATION_BASES),
-        ("BLANK_CHARACTERS", BLANK_CHARACTERS),
-    ];
-    for (name, table) in tables {
-        for pair in table.windows(2) {
-            assert!(pair[0].end() < pair[1].start(), "{name}: {pair:?}");
-        }
-        for character in table.iter().flat_map(Clone::clone) {
-            let refused = character.is_whitespace()
-                || may_be_removed(character)
-                || (character.is_ascii() && name != "KEYCAP_BASES");
-            assert!(!refused, "{name}: U+{:04X}", u32::from(character));
+fn whatever_may_be_removed_is_exactly_what_goes_after_an_ascii_letter() {
+    let mut differing = Vec::new();
+    for character in (0..=0x10_FFFF).filter_map(char::from_u32) {
+        let goes = displayable(&format!("a{character}")) == "a";
+        if goes != may_be_removed(character) {
+            differing.push(format!("U+{:04X}", u32::from(character)));
         }
     }
-}
-
-/// No base a selector applies to, and no character a joiner joins, is one
-/// that draws nothing, so neither can carry hidden values behind nothing.
-#[test]
-fn no_base_and_no_joined_character_draws_nothing() {
-    let bases = [
-        EMOJI_VARIATION_BASES,
-        KEYCAP_BASES,
-        STANDARDIZED_VARIATION_BASES,
-        IDEOGRAPHIC_VARIATION_BASES,
-        MONGOLIAN_VARIATION_BASES,
-    ];
-    for blank in BLANK_CHARACTERS.iter().flat_map(Clone::clone) {
-        for table in bases {
-            assert!(
-                !table.iter().any(|range| range.contains(&blank)),
-                "U+{:04X}",
-                u32::from(blank)
-            );
-        }
-        let joined = format!("\u{845b}\u{200d}{blank}\u{200d}\u{845b}");
-        assert!(
-            !displayable(&joined).contains('\u{200d}'),
-            "U+{:04X}",
-            u32::from(blank)
-        );
-    }
-    for table in bases {
-        for character in table.iter().flat_map(Clone::clone) {
-            assert!(
-                !is_always_removed(character),
-                "U+{:04X}",
-                u32::from(character)
-            );
-        }
-    }
+    assert_eq!(differing, Vec::<String>::new());
 }

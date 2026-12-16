@@ -14,6 +14,19 @@ pub struct GeneratedFile {
 
 /// The generated files in the repository.
 pub const GENERATED_FILES: &[GeneratedFile] = &[
+    // The registered variation sequences, from Unicode's vendored data (T29).
+    GeneratedFile {
+        committed_path: "shared/rust/tfii-displayable-text/src/variation_sequences.rs",
+        generator_command: &[
+            "cargo",
+            "run",
+            "--quiet",
+            "--package",
+            "tfii-displayable-text",
+            "--example",
+            "generate_variation_sequences",
+        ],
+    },
     GeneratedFile {
         committed_path: "shared/rust/tfii-protocol/src/generated.rs",
         generator_command: &["cargo", "run", "--quiet", "--package", "tfii-rust-codegen"],

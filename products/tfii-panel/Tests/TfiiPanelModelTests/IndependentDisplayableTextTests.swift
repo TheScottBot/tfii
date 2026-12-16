@@ -114,33 +114,113 @@ final class IndependentDisplayableTextTests: XCTestCase {
     }
   }
 
-  /// The same bases the crate's independent
-  /// `a_selector_stays_only_after_a_base_it_applies_to` holds, written from
-  /// Unicode 17 rather than read from ProviderText.
-  func testASelectorStaysOnlyAfterABaseItAppliesTo() {
-    let cases: [(String, Bool)] = [
-      ("\u{2764}\u{FE0F}", true), ("\u{2615}\u{FE0E}", true), ("\u{A9}\u{FE0F}", true),
-      ("\u{1F600}\u{FE0F}", true), ("1\u{FE0F}\u{20E3}", true), ("#\u{FE0F}\u{20E3}", true),
-      ("*\u{FE0F}\u{20E3}", true), ("\u{1F44D}\u{1F3FD}\u{FE0F}", false),
-      ("\u{1F1E6}\u{FE0F}", false), ("\u{2764}\u{FE00}", false), ("\u{2764}\u{E0100}", false),
-      ("\u{845B}\u{E0100}", true), ("\u{8279}\u{FE00}", true), ("\u{20000}\u{E0101}", true),
-      ("\u{845B}\u{FE0F}", false), ("\u{845B}\u{180B}", false), ("\u{2229}\u{FE00}", true),
-      ("\u{1000}\u{FE00}", true), ("\u{2229}\u{E0100}", false), ("\u{1820}\u{180B}", true),
-      ("\u{1820}\u{180F}", true), ("\u{1820}\u{FE00}", false), ("\u{180A}\u{180B}", false),
-      ("a\u{FE00}", false), ("a\u{E0100}", false), ("\u{A0}\u{FE0F}", false),
-      ("\u{2800}\u{E0100}", false), ("\u{AC00}\u{FE00}", false),
+  /// Every (base, selector) pair Unicode registers, by the tester's own
+  /// parse of the crate's vendored `emoji-variation-sequences.txt`,
+  /// `StandardizedVariants.txt` and `IVD_Sequences.txt`: the first field of
+  /// each data line, two hexadecimal code points.
+  private static func registeredPairs() throws -> Set<[UInt32]> {
+    var dataDirectory = URL(fileURLWithPath: #filePath)
+    for _ in 0..<5 {
+      dataDirectory.deleteLastPathComponent()
+    }
+    dataDirectory.appendPathComponent("shared/rust/tfii-displayable-text/data")
+    var pairs = Set<[UInt32]>()
+    for name in ["emoji-variation-sequences.txt", "StandardizedVariants.txt", "IVD_Sequences.txt"] {
+      let text = try String(contentsOf: dataDirectory.appendingPathComponent(name), encoding: .utf8)
+      for line in text.split(separator: "\n") {
+        let content = line.split(separator: "#", omittingEmptySubsequences: false)[0]
+        guard let sequence = content.split(separator: ";").first,
+          !sequence.allSatisfy(\.isWhitespace)
+        else { continue }
+        let codePoints = sequence.split(separator: " ").compactMap { UInt32($0, radix: 16) }
+        XCTAssertEqual(codePoints.count, 2, "\(name): \(line)")
+        pairs.insert(codePoints)
+      }
+    }
+    return pairs
+  }
+
+  /// Re-aimed by test-T29 (16 December 2026), as the crate's independent
+  /// `a_selector_stays_only_after_a_base_it_applies_to` is: a selector stays
+  /// only in a pair Unicode registers, one at most, and on ASCII only U+FE0F
+  /// on a keycap base before U+20E3. Each hand-picked pair is checked against
+  /// the tester's own parse of the vendored files, then every registered
+  /// pair, and after each registered base one unregistered selector of each
+  /// kind, through the panel's path.
+  func testASelectorStaysOnlyAfterABaseItAppliesTo() throws {
+    let registered = try Self.registeredPairs()
+    XCTAssertGreaterThan(registered.count, 30_000)
+    // (text, whether Unicode registers the pair, whether it stays).
+    let cases: [(String, Bool, Bool)] = [
+      ("\u{2764}\u{FE0F}", true, true), ("\u{2615}\u{FE0E}", true, true),
+      ("\u{A9}\u{FE0F}", true, true), ("\u{1F170}\u{FE0E}", true, true),
+      ("\u{1F600}\u{FE0F}", false, false), ("\u{1F3F4}\u{FE0F}", false, false),
+      ("\u{1F44D}\u{1F3FD}\u{FE0F}", false, false), ("\u{1F1E6}\u{FE0F}", false, false),
+      ("1\u{FE0F}\u{20E3}", true, true), ("#\u{FE0F}\u{20E3}", true, true),
+      ("*\u{FE0F}\u{20E3}", true, true), ("1\u{FE0F}", true, false),
+      ("1\u{FE0E}\u{20E3}", true, false), ("1\u{FE0E}", true, false), ("0\u{FE00}", true, false),
+      ("\u{2764}\u{FE00}", false, false), ("\u{2764}\u{E0100}", false, false),
+      ("\u{845B}\u{E0100}", true, true), ("\u{845B}\u{E0109}", true, true),
+      ("\u{845B}\u{E010A}", false, false), ("\u{20000}\u{E0102}", true, true),
+      ("\u{20000}\u{E0103}", false, false), ("\u{3402}\u{E0100}", true, true),
+      ("\u{3401}\u{E0100}", false, false), ("\u{3403}\u{E0100}", false, false),
+      ("\u{4E00}\u{E01EF}", false, false), ("\u{8279}\u{FE00}", true, true),
+      ("\u{349E}\u{FE00}", true, true), ("\u{845B}\u{FE00}", false, false),
+      ("\u{845B}\u{FE0F}", false, false), ("\u{845B}\u{180B}", false, false),
+      ("\u{2229}\u{FE00}", true, true), ("\u{2229}\u{FE01}", false, false),
+      ("\u{1000}\u{FE00}", true, true), ("\u{2229}\u{E0100}", false, false),
+      ("\u{1820}\u{180B}", true, true), ("\u{1820}\u{180C}", true, true),
+      ("\u{1820}\u{180F}", false, false), ("\u{1820}\u{FE00}", false, false),
+      ("\u{180A}\u{180B}", false, false), ("a\u{FE00}", false, false),
+      ("a\u{E0100}", false, false), ("\u{A0}\u{FE0F}", false, false),
+      ("\u{2800}\u{E0100}", false, false), ("\u{AC00}\u{FE00}", false, false),
+      // One selector at most: the first stays, a second registered one goes.
+      ("\u{845B}\u{E0100}\u{E0101}", true, true), ("\u{2764}\u{FE0F}\u{FE0E}", true, true),
     ]
-    for (text, stays) in cases {
-      let expected =
-        stays
-        ? text
-        : String(
-          String.UnicodeScalarView(
-            text.unicodeScalars.filter { scalar in !Self.within(Self.selectors, scalar.value) }))
+    for (text, isRegistered, stays) in cases {
+      let values = text.unicodeScalars.map(\.value)
+      let selectorAt = try XCTUnwrap(values.firstIndex { Self.within(Self.selectors, $0) })
       XCTAssertEqual(
-        Self.scalars(ProviderText.displayable(text)), Self.scalars(expected),
+        registered.contains([values[selectorAt - 1], values[selectorAt]]), isRegistered,
+        "the files and the hand-picked list disagree on \(Self.scalars(text))")
+      let expected = values.enumerated().filter { index, value in
+        (stays && index <= selectorAt) || !Self.within(Self.selectors, value)
+      }.map(\.element)
+      XCTAssertEqual(
+        ProviderText.displayable(text).unicodeScalars.map(\.value), expected,
         Self.scalars(text).joined(separator: " "))
     }
+
+    // Over the whole of the files, bases that are not ASCII.
+    let kinds: [ClosedRange<UInt32>] = [
+      0x180B...0x180F, 0xFE00...0xFE0D, 0xFE0E...0xFE0F, 0xE_0100...0xE_01EF,
+    ]
+    var byBase: [UInt32: Set<UInt32>] = [:]
+    for pair in registered where pair[0] >= 0x80 {
+      byBase[pair[0], default: []].insert(pair[1])
+    }
+    var mismatched: [String] = []
+    for (base, selectors) in byBase {
+      var probes = Array(selectors)
+      for kind in kinds {
+        if let unregistered = kind.first(where: { value in
+          value != 0x180E && !selectors.contains(value)
+        }) {
+          probes.append(unregistered)
+        }
+      }
+      for selector in probes {
+        guard let baseScalar = Unicode.Scalar(base), let selectorScalar = Unicode.Scalar(selector)
+        else { continue }
+        let text = String(String.UnicodeScalarView([baseScalar, selectorScalar]))
+        let stays = ProviderText.displayable(text).unicodeScalars.contains(selectorScalar)
+        if stays != selectors.contains(selector) {
+          mismatched.append(Self.scalars(text).joined(separator: " "))
+        }
+      }
+    }
+    XCTAssertGreaterThan(byBase.count, 15_000)
+    XCTAssertEqual(Array(mismatched.sorted().prefix(20)), [])
   }
 
   /// The Khitan small script filler draws nothing yet is Ideographic, so an
@@ -170,7 +250,9 @@ final class IndependentDisplayableTextTests: XCTestCase {
       ("\u{1F3F4}" + Self.england, "\u{1F3F4}" + Self.england),
       (Self.england + "\u{E007F}", Self.england),
       (Self.england + String(Self.scotland.unicodeScalars.dropFirst()), Self.england),
-      ("\u{1F3F4}\u{FE0F}" + englandTags, "\u{1F3F4}\u{FE0F}"),
+      // Re-aimed by test-T29 (16 December 2026): no variation sequence is
+      // registered on the black flag, so its selector goes too.
+      ("\u{1F3F4}\u{FE0F}" + englandTags, "\u{1F3F4}"),
       ("\u{1F3F4}\u{200B}" + englandTags, "\u{1F3F4}"),
       ("\u{1F3F4}\u{E0001}" + englandTags, "\u{1F3F4}"),
       (Self.england + "\u{200D}\u{1F600}\u{E0068}\u{E007F}", Self.england + "\u{200D}\u{1F600}"),

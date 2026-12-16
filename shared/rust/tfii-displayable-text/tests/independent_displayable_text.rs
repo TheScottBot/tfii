@@ -213,56 +213,137 @@ fn joiners_and_selectors_in_every_combination_keep_one_of_each_where_it_modifies
     }
 }
 
-/// Which selector stays after which base, by Unicode 17's
-/// `emoji-variation-sequences.txt`, `StandardizedVariants.txt`, the
-/// `Ideographic` property and the Mongolian free variation sequences, as
-/// recalled here rather than read from the crate's tables.
+/// Every (base, selector) pair Unicode registers, read here by the tester's
+/// own parse of the vendored `emoji-variation-sequences.txt`,
+/// `StandardizedVariants.txt` and `IVD_Sequences.txt` (the first field of
+/// each data line, two hexadecimal code points), not from the crate's
+/// tables or generator.
+fn registered_pairs() -> std::collections::BTreeSet<(char, char)> {
+    let data_directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+    let mut pairs = std::collections::BTreeSet::new();
+    for name in [
+        "emoji-variation-sequences.txt",
+        "StandardizedVariants.txt",
+        "IVD_Sequences.txt",
+    ] {
+        let text = std::fs::read_to_string(data_directory.join(name)).expect("a vendored file");
+        for line in text.lines() {
+            let line = line.split('#').next().unwrap_or_default().trim();
+            if line.is_empty() {
+                continue;
+            }
+            let sequence = line.split(';').next().unwrap_or_default();
+            let code_points: Vec<char> = sequence
+                .split_whitespace()
+                .map(|field| {
+                    u32::from_str_radix(field, 16)
+                        .ok()
+                        .and_then(char::from_u32)
+                        .expect("a code point")
+                })
+                .collect();
+            assert_eq!(code_points.len(), 2, "{name}: {line}");
+            pairs.insert((code_points[0], code_points[1]));
+        }
+    }
+    pairs
+}
+
+/// Re-aimed by test-T29 (16 December 2026): a selector now stays only when
+/// Unicode registers its pair with the base before it, in
+/// `emoji-variation-sequences.txt`, `StandardizedVariants.txt` or the
+/// Ideographic Variation Database, one at most; on ASCII only U+FE0F on a
+/// keycap base before U+20E3 (the author's decision), though Unicode also
+/// registers the keycap bases' U+FE0E and U+0030 U+FE00. The hand-picked
+/// pairs are each checked against the tester's own parse of the vendored
+/// files; the next test covers every registered base.
 #[test]
 fn a_selector_stays_only_after_a_base_it_applies_to() {
-    let kept: &[(&str, bool)] = &[
-        // Emoji presentation and text presentation after emoji.
-        ("\u{2764}\u{fe0f}", true),
-        ("\u{2615}\u{fe0e}", true),
-        ("\u{a9}\u{fe0f}", true),
-        ("\u{1f600}\u{fe0f}", true),
-        // Keycap bases take only the emoji presentation selector.
-        ("1\u{fe0f}\u{20e3}", true),
-        ("#\u{fe0f}\u{20e3}", true),
-        ("*\u{fe0f}\u{20e3}", true),
-        // Skin tones and regional indicators have no presentation sequences.
-        ("\u{1f44d}\u{1f3fd}\u{fe0f}", false),
-        ("\u{1f1e6}\u{fe0f}", false),
+    let registered = registered_pairs();
+    // (text, whether Unicode registers the pair, whether it stays).
+    let kept: &[(&str, bool, bool)] = &[
+        // Emoji presentation and text presentation after registered emoji.
+        ("\u{2764}\u{fe0f}", true, true),
+        ("\u{2615}\u{fe0e}", true, true),
+        ("\u{a9}\u{fe0f}", true, true),
+        ("\u{1f170}\u{fe0e}", true, true),
+        // Emoji with no registered presentation sequence.
+        ("\u{1f600}\u{fe0f}", false, false),
+        ("\u{1f3f4}\u{fe0f}", false, false),
+        ("\u{1f44d}\u{1f3fd}\u{fe0f}", false, false),
+        ("\u{1f1e6}\u{fe0f}", false, false),
+        // Keycap bases keep only U+FE0F, and only in a keycap.
+        ("1\u{fe0f}\u{20e3}", true, true),
+        ("#\u{fe0f}\u{20e3}", true, true),
+        ("*\u{fe0f}\u{20e3}", true, true),
+        ("1\u{fe0f}", true, false),
+        ("1\u{fe0e}\u{20e3}", true, false),
+        ("1\u{fe0e}", true, false),
+        // The slashed zero is registered, but a digit carries no choice.
+        ("0\u{fe00}", true, false),
         // An emoji takes neither the standardized nor ideographic selectors.
-        ("\u{2764}\u{fe00}", false),
-        ("\u{2764}\u{e0100}", false),
-        // Ideographs take the standardized and ideographic selectors, not the
-        // presentation ones.
-        ("\u{845b}\u{e0100}", true),
-        ("\u{8279}\u{fe00}", true),
-        ("\u{20000}\u{e0101}", true),
-        ("\u{845b}\u{fe0f}", false),
-        ("\u{845b}\u{180b}", false),
+        ("\u{2764}\u{fe00}", false, false),
+        ("\u{2764}\u{e0100}", false, false),
+        // Ideographs keep exactly their registered IVD selectors.
+        ("\u{845b}\u{e0100}", true, true),
+        ("\u{845b}\u{e0109}", true, true),
+        ("\u{845b}\u{e010a}", false, false),
+        ("\u{20000}\u{e0102}", true, true),
+        ("\u{20000}\u{e0103}", false, false),
+        ("\u{3402}\u{e0100}", true, true),
+        ("\u{3401}\u{e0100}", false, false),
+        ("\u{3403}\u{e0100}", false, false),
+        ("\u{4e00}\u{e01ef}", false, false),
+        // And their registered standardized variants (compatibility forms).
+        ("\u{8279}\u{fe00}", true, true),
+        ("\u{349e}\u{fe00}", true, true),
+        ("\u{845b}\u{fe00}", false, false),
+        ("\u{845b}\u{fe0f}", false, false),
+        ("\u{845b}\u{180b}", false, false),
         // Standardized variants: a mathematical operator and a Myanmar letter.
-        ("\u{2229}\u{fe00}", true),
-        ("\u{1000}\u{fe00}", true),
-        ("\u{2229}\u{e0100}", false),
-        // Mongolian letters take the free variation selectors only.
-        ("\u{1820}\u{180b}", true),
-        ("\u{1820}\u{180f}", true),
-        ("\u{1820}\u{fe00}", false),
-        ("\u{180a}\u{180b}", false),
+        ("\u{2229}\u{fe00}", true, true),
+        ("\u{2229}\u{fe01}", false, false),
+        ("\u{1000}\u{fe00}", true, true),
+        ("\u{2229}\u{e0100}", false, false),
+        // Mongolian: registered free variation sequences only.
+        ("\u{1820}\u{180b}", true, true),
+        ("\u{1820}\u{180c}", true, true),
+        ("\u{1820}\u{180f}", false, false),
+        ("\u{1820}\u{fe00}", false, false),
+        ("\u{180a}\u{180b}", false, false),
         // Nothing after ASCII letters, white space, Braille or Hangul.
-        ("a\u{fe00}", false),
-        ("a\u{e0100}", false),
-        ("\u{a0}\u{fe0f}", false),
-        ("\u{2800}\u{e0100}", false),
-        ("\u{ac00}\u{fe00}", false),
+        ("a\u{fe00}", false, false),
+        ("a\u{e0100}", false, false),
+        ("\u{a0}\u{fe0f}", false, false),
+        ("\u{2800}\u{e0100}", false, false),
+        ("\u{ac00}\u{fe00}", false, false),
+        // One selector at most: the first stays, a second registered one goes.
+        ("\u{845b}\u{e0100}\u{e0101}", true, true),
+        ("\u{2764}\u{fe0f}\u{fe0e}", true, true),
     ];
     let mut wrong = Vec::new();
-    for (text, stays) in kept {
+    for (text, is_registered, stays) in kept {
+        let characters: Vec<char> = text.chars().collect();
+        let selector_at = characters
+            .iter()
+            .position(|character| is_selector(*character))
+            .expect("a selector");
+        let pair = (characters[selector_at - 1], characters[selector_at]);
+        assert_eq!(
+            registered.contains(&pair),
+            *is_registered,
+            "the files and the hand-picked list disagree on {:?}",
+            hex(text)
+        );
         let shown = displayable(text);
-        let expected = if *stays {
-            (*text).to_owned()
+        let expected: String = if *stays {
+            // The first selector stays, any further one goes.
+            characters
+                .iter()
+                .enumerate()
+                .filter(|(index, character)| *index <= selector_at || !is_selector(**character))
+                .map(|(_, character)| *character)
+                .collect()
         } else {
             text.chars()
                 .filter(|character| !is_selector(*character))
@@ -273,6 +354,40 @@ fn a_selector_stays_only_after_a_base_it_applies_to() {
         }
     }
     assert_eq!(wrong, Vec::<Vec<String>>::new());
+}
+
+/// Added by test-T29 (16 December 2026): over the whole of the vendored
+/// files, by the tester's own parse, after each registered base that is not
+/// ASCII every selector stays exactly when its pair is registered.
+#[test]
+fn after_every_registered_base_a_selector_stays_exactly_when_the_files_register_the_pair() {
+    let registered = registered_pairs();
+    let selectors: Vec<char> = SELECTORS
+        .iter()
+        .flat_map(|range| range.clone().filter_map(char::from_u32))
+        .collect();
+    let bases: std::collections::BTreeSet<char> = registered
+        .iter()
+        .map(|(base, _)| *base)
+        .filter(|base| !base.is_ascii())
+        .collect();
+    let mut checked = 0_usize;
+    let mut mismatched = Vec::new();
+    for base in &bases {
+        for selector in &selectors {
+            let text: String = [*base, *selector].iter().collect();
+            let stays = displayable(&text).contains(*selector);
+            if stays != registered.contains(&(*base, *selector)) {
+                mismatched.push(hex(&text));
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked > 4_000_000, "{checked}");
+    assert_eq!(
+        mismatched.iter().take(20).collect::<Vec<_>>(),
+        Vec::<&Vec<String>>::new()
+    );
 }
 
 /// A selector still hides a byte where no visible character stands: the
@@ -336,9 +451,11 @@ fn a_flag_with_any_extra_or_interrupted_tag_shows_only_the_black_flag() {
             england.clone(),
         ),
         // A selector or a removed hazard between the black flag and its tags.
+        // Re-aimed by test-T29 (16 December 2026): Unicode registers no
+        // variation sequence on the black flag, so the selector goes too.
         (
             format!("{black_flag}\u{fe0f}{}", &england[black_flag.len()..]),
-            format!("{black_flag}\u{fe0f}"),
+            black_flag.to_owned(),
         ),
         (
             format!("{black_flag}\u{200b}{}", &england[black_flag.len()..]),

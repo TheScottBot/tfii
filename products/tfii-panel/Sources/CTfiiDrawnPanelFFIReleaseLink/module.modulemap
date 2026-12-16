@@ -1,10 +1,10 @@
 // Links the release build of the Rust tray icon renderer and declares nothing:
-// the declarations are CTfiiDrawnPanelFFI's. TrayIconRenderer.swift imports
-// this module only in a release build, so its link line is the only one that
-// reaches the linker then. SwiftPM's default build system ignores a
-// configuration condition on linker settings, so the choice is made by
-// import (scripts/check-release-link.sh). The two link modules differ only
-// in the profile, which is why there are two.
+// the declarations are CTfiiDrawnPanelFFI's. TrayIconRenderer.swift and
+// ProviderText.swift import this module only in a release build, so its link
+// line is the only one that reaches the linker then. SwiftPM's default
+// build system ignores a configuration condition on linker settings, so
+// the choice is made by import (scripts/check-release-link.sh). The two
+// link modules differ only in the profile, which is why there are two.
 module CTfiiDrawnPanelFFIReleaseLink [system] {
   link "tfii_drawn_panel_ffi_release"
 }

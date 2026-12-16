@@ -24,10 +24,16 @@ let package = Package(
     .systemLibrary(name: "CTfiiDrawnPanelFFIReleaseLink"),
     // What the panel does, with no AppKit: the daemon client, the view model,
     // the summon link, the tray menu, the settings, and the bundled resources.
+    // It links the Rust library too, for the displayable text rule
+    // ProviderText.swift calls, chosen by profile as the interface's is.
     .target(
       name: "TfiiPanelModel",
-      dependencies: ["TfiiProtocol", "TfiiPanelCore"],
-      resources: [.copy("Themes"), .copy("Fonts")]
+      dependencies: [
+        "TfiiProtocol", "TfiiPanelCore", "CTfiiDrawnPanelFFI", "CTfiiDrawnPanelFFIDebugLink",
+        "CTfiiDrawnPanelFFIReleaseLink",
+      ],
+      resources: [.copy("Themes"), .copy("Fonts")],
+      linkerSettings: [.unsafeFlags(["-L", rustLibraryDirectory])]
     ),
     // The AppKit side: the panel window, the tray icon, and the summon monitors.
     .target(

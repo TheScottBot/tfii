@@ -13,6 +13,7 @@
     "**/bin/**",
     "**/obj/**",
     "shared/rust/tfii-protocol/src/generated.rs",
+    "shared/rust/tfii-displayable-text/src/variation_sequences.rs",
     "products/tfii-panel/Sources/TfiiProtocol/Generated.swift",
     "products/tfii-panel-windows/src/Tfii.Protocol/Generated.cs",
     "products/browser-bridge/extension/src/generated/protocol.ts",

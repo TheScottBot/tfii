@@ -59,7 +59,8 @@ author's gate.
   element equality, gives new windows local ids that are never reused within
   a session, and counts each window held back, once per reason. It tells a
   window that closed from one that stopped being publishable while open.
-- `src/change_coalescer.rs`: a window's first change after a quiet interval
+- The change coalescer, shared with the Windows provider since T22
+  (`shared/rust/tfii-provider-support/src/change_coalescer.rs`): a window's first change after a quiet interval
   is published at once; later ones within the interval are held, and only the
   latest is published when it ends. A window that opens is added at once and
   one that closes is removed at once, dropping anything held. A window that

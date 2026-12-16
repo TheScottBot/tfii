@@ -85,3 +85,8 @@ No tag yet.
   rule that a URL parser reads as an address or cuts short is refused, and
   the crate writes and removes the last good copy,
   `configuration.last-good.json`.
+- `tfii-provider-support`, what both window providers share, moved from
+  them unchanged: the structured lines' event names and shapes, the counts
+  by category, the change coalescer and `SessionEnd` (T22, T11's finding
+  M3). Portable, depending on `tfii-client`, `tfii-protocol` and
+  `serde_json` only.

@@ -3,28 +3,29 @@
 //! categories and counts; never a title, an executable name or anything else
 //! a window says about the user's work (WR8).
 //!
-//! Parallel by intent to the macOS provider's lines and counters
-//! (`products/provider-macos-windows/src/observability.rs`): the same event
-//! names and shapes, so one reader serves both logs, kept per product until
-//! the follow up item of T11's finding M3 moves both into a shared crate.
-//! Change one, change the other.
+//! The lines' event names and shapes, and the counts, are those every
+//! provider shares (`tfii_provider_support::observability`), so one reader
+//! serves every provider's log, bound here to this provider's identifier;
+//! the categories below and the rule for when the counts are worth a line
+//! are this provider's.
 
-use std::collections::BTreeMap;
+use std::ops::{Deref, DerefMut};
 use std::time::Duration;
 
-use serde_json::{Map, Value, json};
+use serde_json::json;
 use tfii_client::WaitEvent;
 use tfii_protocol::generated::{FocusOutcome, ProviderStatus};
+use tfii_provider_support::observability::{CategoryCounts, ProviderLines};
 
 use crate::provider_values::PROVIDER_ID;
 
 /// Counter categories besides the publishing rule's
 /// ([`crate::publishing_rule::Unpublishable::category`]).
 pub mod category {
-    pub const RESYNCS: &str = "resyncs";
-    pub const CHANGES_PUBLISHED: &str = "changes_published";
-    /// A window's update held back by coalescing.
-    pub const UPDATES_COALESCED: &str = "updates_coalesced";
+    // Resyncs, changes published, updates coalesced and focuses timed out,
+    // and which of them are routine: the categories every provider counts.
+    pub use tfii_provider_support::observability::category::*;
+
     /// Top level windows past the tracked bound in one enumeration.
     pub const WINDOWS_PAST_TRACKED_BOUND: &str = "windows_past_tracked_bound";
     /// Publishable windows left out because the published bound was reached.
@@ -41,114 +42,76 @@ pub mod category {
     /// `SetForegroundWindow` returned false; the focus is still confirmed by
     /// observing, never by this alone.
     pub const FOREGROUND_REQUEST_REFUSED: &str = "foreground_request_refused";
-    /// A focus answered `timed_out`.
-    pub const FOCUS_TIMED_OUT: &str = "focus_timed_out";
 
     /// Categories worth a line the moment they change.
     pub const URGENT: [&str; 2] = [SIGNALS_LOST, FOCUS_TIMED_OUT];
-    /// Categories that count ordinary work, never worth a line alone.
-    pub const ROUTINE: [&str; 3] = [RESYNCS, CHANGES_PUBLISHED, UPDATES_COALESCED];
 }
 
-/// Counts by category, listed in one order.
+/// Counts by category, listed in one order: the shared counts, with this
+/// provider's names and its rule for when they are worth a line.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Counts {
-    by_category: BTreeMap<&'static str, u64>,
-}
+pub struct Counts(CategoryCounts);
 
 impl Counts {
     /// Adds `amount` to `category`.
     pub fn add(&mut self, category: &'static str, amount: u64) {
-        if amount == 0 {
-            return;
-        }
-        let total = self.by_category.entry(category).or_default();
-        *total = total.saturating_add(amount);
-    }
-
-    /// Adds one to `category`.
-    pub fn bump(&mut self, category: &'static str) {
-        self.add(category, 1);
+        self.0.add_many(category, amount);
     }
 
     #[must_use]
     pub fn get(&self, category: &str) -> u64 {
-        self.by_category.get(category).copied().unwrap_or_default()
+        self.0.count(category)
     }
 
     /// Whether these counts are worth a line, compared with those last
     /// written: an urgent category changed, or anything that is not routine.
     #[must_use]
     pub fn worth_a_line_since(&self, written: &Self) -> bool {
-        let differs = |name: &&'static str| self.get(name) != written.get(name);
-        if category::URGENT.iter().any(differs) {
-            return true;
-        }
-        self.by_category
-            .keys()
-            .chain(written.by_category.keys())
-            .filter(|name| !category::ROUTINE.contains(name))
-            .any(differs)
+        self.0.changed_in(&written.0, &category::URGENT)
+            || self.0.changed_apart_from(&written.0, &category::ROUTINE)
     }
 
     /// The counts as one line.
     #[must_use]
     pub fn line(&self) -> String {
-        let counts: Map<String, Value> = self
-            .by_category
-            .iter()
-            .map(|(name, total)| ((*name).to_owned(), Value::from(*total)))
-            .collect();
-        provider_line("provider_counts", vec![("counts", Value::Object(counts))])
+        LINES.counts(&self.0)
     }
 }
 
-/// One line: the event, the provider, then `fields` in order.
-fn provider_line(event: &str, fields: Vec<(&str, Value)>) -> String {
-    let mut line = Map::new();
-    line.insert("event".to_owned(), Value::from(event));
-    line.insert("provider".to_owned(), Value::from(PROVIDER_ID));
-    for (name, value) in fields {
-        line.insert(name.to_owned(), value);
+impl Deref for Counts {
+    type Target = CategoryCounts;
+
+    fn deref(&self) -> &CategoryCounts {
+        &self.0
     }
-    Value::Object(line).to_string()
 }
+
+impl DerefMut for Counts {
+    fn deref_mut(&mut self) -> &mut CategoryCounts {
+        &mut self.0
+    }
+}
+
+/// This provider's lines.
+pub const LINES: ProviderLines = ProviderLines::new(PROVIDER_ID);
 
 /// Written when the provider starts, with which platform limitations it
 /// starts under, by category.
 #[must_use]
 pub fn started_line(limitations: &[&'static str]) -> String {
-    provider_line(
-        "provider_started",
-        vec![("limitations", json!(limitations))],
-    )
+    LINES.started(vec![("limitations", json!(limitations))])
 }
 
 /// Written whenever the provider's status changes.
 #[must_use]
 pub fn status_line(status: &ProviderStatus) -> String {
-    let (state, reason) = match status {
-        ProviderStatus::Healthy => ("healthy", Value::Null),
-        ProviderStatus::Degraded { reason, .. } => ("degraded", Value::from(reason.to_string())),
-    };
-    provider_line(
-        "provider_status",
-        vec![("state", Value::from(state)), ("reason", reason)],
-    )
+    LINES.status(status)
 }
 
 /// Written for each focus answered, by result and reason category.
 #[must_use]
 pub fn focus_line(outcome: &FocusOutcome) -> String {
-    let (result, reason) = match outcome {
-        FocusOutcome::Focused => ("focused", Value::Null),
-        FocusOutcome::NotFound => ("not_found", Value::Null),
-        FocusOutcome::Failed { reason, .. } => ("failed", Value::from(reason.to_string())),
-    };
-    provider_line(
-        "provider_focus",
-        vec![("result", Value::from(result)), ("reason", reason)],
-    )
+    LINES.focus(outcome)
 }
 
 /// The line for a step of the wait for the daemon: once when it is not
@@ -157,43 +120,17 @@ pub fn focus_line(outcome: &FocusOutcome) -> String {
 /// how long.
 #[must_use]
 pub fn daemon_wait_line(event: &WaitEvent, give_up_after: Duration) -> String {
-    match event {
-        WaitEvent::Started(reason) => provider_line(
-            "provider_waiting_for_daemon",
-            vec![
-                ("reason", Value::from(reason.category())),
-                ("give_up_after_ms", Value::from(milliseconds(give_up_after))),
-            ],
-        ),
-        WaitEvent::Ended(ended) => provider_line(
-            "provider_daemon_wait_ended",
-            vec![
-                ("outcome", Value::from(ended.outcome.category())),
-                ("attempts", Value::from(ended.attempts)),
-                ("waited_ms", Value::from(milliseconds(ended.waited))),
-            ],
-        ),
-    }
+    LINES.daemon_wait(event, give_up_after)
 }
 
 /// Written when the session ends, with its category.
 #[must_use]
 pub fn session_ended_line(category: &str) -> String {
-    provider_line(
-        "provider_session_ended",
-        vec![("reason", Value::from(category))],
-    )
+    LINES.session_ended(category)
 }
 
 /// Written when the provider cannot start, with its category.
 #[must_use]
 pub fn start_failed_line(category: &str) -> String {
-    provider_line(
-        "provider_start_failed",
-        vec![("reason", Value::from(category))],
-    )
-}
-
-fn milliseconds(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+    LINES.start_failed(category)
 }

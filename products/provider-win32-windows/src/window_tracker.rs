@@ -1,7 +1,7 @@
 //! Every top level window the provider has seen, keyed by its handle, with
 //! what the daemon was last told about it (sections 4 and 9).
 //!
-//! Coalescing lives here, per window: a window that appears is added at once
+//! Coalescing is per window: a window that appears is added at once
 //! and one that is destroyed is removed at once; a published window whose
 //! facts change is updated at once after a quiet interval, and otherwise its
 //! latest facts wait for the interval to end, so a window retitled many
@@ -15,38 +15,24 @@
 //! again under another process is a new window with a new local id, since
 //! Windows may give a destroyed window's handle to a later one.
 //!
-//! Parallel by intent to the macOS provider's coalescing
-//! (`products/provider-macos-windows/src/change_coalescer.rs` and its
-//! `window_tracker.rs`): the same rule, kept per product until a follow up
-//! item moves both into a shared crate under `shared/rust`, which touches
-//! the macOS provider and so is not this item's (T11, finding M3). Change
-//! one, change the other.
+//! The coalescing rule is the one every provider shares
+//! (`tfii_provider_support::change_coalescer`), keyed here by window handle,
+//! so a batch of due publications lists windows in handle order. What is
+//! this provider's stays here: local ids, the processes a window is credited
+//! to, the published bound, and counting each withheld reason once.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use tfii_protocol::generated::LocalId;
+use tfii_provider_support::change_coalescer::{self, ChangeCoalescer};
 
 use crate::observability::{Counts, category};
 use crate::publishing_rule::{Unpublishable, WindowFacts, fixed_text};
 use crate::window_system::{ProcessIdentifier, WindowHandle, WindowReading};
 
-/// A change to send the daemon.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Publication {
-    Add(LocalId, WindowFacts),
-    Change(LocalId, WindowFacts),
-    Remove(LocalId),
-}
-
-/// What the daemon holds for one window.
-#[derive(Debug, Clone)]
-struct Told {
-    facts: WindowFacts,
-    at: Instant,
-    /// When the window stopped being publishable while still existing.
-    withdrawn_since: Option<Instant>,
-}
+/// A change to send the daemon, by local id.
+pub type Publication = change_coalescer::Publication<LocalId, WindowFacts>;
 
 #[derive(Debug, Clone)]
 struct Seen {
@@ -55,12 +41,9 @@ struct Seen {
     owner: ProcessIdentifier,
     /// For a Store application's frame, the hosted process last found in it.
     hosted: Option<ProcessIdentifier>,
-    /// The verdict of the latest reading.
-    latest: Result<WindowFacts, Unpublishable>,
     /// The reason last counted, so a window is counted once per reason it
     /// takes rather than once per reading.
     counted: Option<Unpublishable>,
-    told: Option<Told>,
     /// Withheld only because the published bound was reached.
     past_published_bound: bool,
 }
@@ -77,12 +60,10 @@ pub struct PublishedWindow {
 /// Every window seen, and the coalescing state of the published ones.
 #[derive(Debug, Clone)]
 pub struct WindowTracker {
-    interval: Duration,
     maximum_published: usize,
     seen: BTreeMap<WindowHandle, Seen>,
-    /// How many windows the daemon holds, kept as they are told and
-    /// removed, so a full read checks the bound without a scan.
-    published: usize,
+    /// What the daemon holds, by handle, with what waits to be published.
+    coalescer: ChangeCoalescer<WindowHandle, WindowFacts>,
     serial: u64,
 }
 
@@ -90,10 +71,9 @@ impl WindowTracker {
     #[must_use]
     pub fn new(interval: Duration, maximum_published: usize) -> Self {
         Self {
-            interval,
             maximum_published,
             seen: BTreeMap::new(),
-            published: 0,
+            coalescer: ChangeCoalescer::new(interval),
             serial: 0,
         }
     }
@@ -137,7 +117,7 @@ impl WindowTracker {
             counts.bump(category::WINDOW_HANDLE_REUSED);
             publications.extend(self.vanished(reading.window));
         }
-        let room = self.published < self.maximum_published;
+        let room = self.coalescer.len() < self.maximum_published;
         if !self.seen.contains_key(&reading.window) {
             let local_id = self.fresh_local_id();
             self.seen.insert(
@@ -146,15 +126,11 @@ impl WindowTracker {
                     local_id,
                     owner: reading.process_id,
                     hosted: None,
-                    // Replaced below, before anything reads it.
-                    latest: Err(Unpublishable::Hidden),
                     counted: None,
-                    told: None,
                     past_published_bound: false,
                 },
             );
         }
-        let interval = self.interval;
         let Some(entry) = self.seen.get_mut(&reading.window) else {
             return publications;
         };
@@ -168,44 +144,34 @@ impl WindowTracker {
             counts.bump(reason.category());
         }
         entry.counted = reason;
-        entry.latest = verdict;
-        let Ok(facts) = &entry.latest else {
-            if let Some(told) = &mut entry.told {
-                told.withdrawn_since.get_or_insert(now);
-            }
+        let Ok(facts) = verdict else {
+            self.coalescer.withdrawn(&reading.window, now);
             entry.past_published_bound = false;
             return publications;
         };
-        match &mut entry.told {
+        let publication = match self.coalescer.published_facts(&reading.window) {
             None if room => {
                 entry.past_published_bound = false;
-                entry.told = Some(Told {
-                    facts: facts.clone(),
-                    at: now,
-                    withdrawn_since: None,
-                });
-                self.published += 1;
-                publications.push(Publication::Add(entry.local_id.clone(), facts.clone()));
+                self.coalescer.appeared(reading.window, facts, now)
             }
             None => {
                 if !entry.past_published_bound {
                     counts.bump(category::WINDOWS_PAST_PUBLISHED_BOUND);
                 }
                 entry.past_published_bound = true;
+                None
             }
-            Some(told) => {
-                told.withdrawn_since = None;
-                if told.facts == *facts {
-                    // Back to what the daemon holds: nothing waits.
-                } else if now >= told.at + interval {
-                    told.facts = facts.clone();
-                    told.at = now;
-                    publications.push(Publication::Change(entry.local_id.clone(), facts.clone()));
-                } else {
+            Some(published) => {
+                let back_to_published = *published == facts;
+                let publication = self.coalescer.updated(reading.window, facts, now);
+                if publication.is_none() && !back_to_published {
                     counts.bump(category::UPDATES_COALESCED);
                 }
+                publication
             }
-        }
+        };
+        publications
+            .extend(publication.map(|publication| publication.with_key(entry.local_id.clone())));
         publications
     }
 
@@ -213,55 +179,26 @@ impl WindowTracker {
     /// it, and forgotten.
     pub fn vanished(&mut self, window: WindowHandle) -> Option<Publication> {
         let gone = self.seen.remove(&window)?;
-        gone.told?;
-        self.published -= 1;
-        Some(Publication::Remove(gone.local_id))
+        let publication = self.coalescer.vanished(window)?;
+        Some(publication.with_key(gone.local_id))
     }
 
-    /// What waited for its interval and is due by `now`.
+    /// What waited for its interval and is due by `now`, in handle order.
     pub fn due(&mut self, now: Instant) -> Vec<Publication> {
-        let interval = self.interval;
-        let mut publications = Vec::new();
-        for seen in self.seen.values_mut() {
-            let Some(told) = &mut seen.told else {
-                continue;
-            };
-            match &seen.latest {
-                Err(_) => {
-                    if told
-                        .withdrawn_since
-                        .is_some_and(|since| now >= since + interval)
-                    {
-                        seen.told = None;
-                        self.published -= 1;
-                        publications.push(Publication::Remove(seen.local_id.clone()));
-                    }
-                }
-                Ok(facts) if *facts != told.facts && now >= told.at + interval => {
-                    told.facts = facts.clone();
-                    told.at = now;
-                    publications.push(Publication::Change(seen.local_id.clone(), facts.clone()));
-                }
-                Ok(_) => {}
-            }
-        }
-        publications
+        let mut due = self.coalescer.due(now);
+        due.sort_by_key(|publication| *publication.key());
+        due.into_iter()
+            .filter_map(|publication| {
+                let seen = self.seen.get(publication.key())?;
+                Some(publication.with_key(seen.local_id.clone()))
+            })
+            .collect()
     }
 
     /// When the next waiting publication falls due, if one waits.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.seen
-            .values()
-            .filter_map(|seen| {
-                let told = seen.told.as_ref()?;
-                match &seen.latest {
-                    Err(_) => told.withdrawn_since.map(|since| since + self.interval),
-                    Ok(facts) if *facts != told.facts => Some(told.at + self.interval),
-                    Ok(_) => None,
-                }
-            })
-            .min()
+        self.coalescer.next_deadline()
     }
 
     /// Whether the window is tracked.
@@ -289,11 +226,11 @@ impl WindowTracker {
     /// What the daemon holds, in handle order, for a snapshot.
     #[must_use]
     pub fn told(&self) -> Vec<(LocalId, WindowFacts)> {
-        self.seen
-            .values()
-            .filter_map(|seen| {
-                let told = seen.told.as_ref()?;
-                Some((seen.local_id.clone(), told.facts.clone()))
+        self.coalescer
+            .published()
+            .filter_map(|(window, facts)| {
+                let seen = self.seen.get(window)?;
+                Some((seen.local_id.clone(), facts.clone()))
             })
             .collect()
     }
@@ -302,10 +239,11 @@ impl WindowTracker {
     #[must_use]
     pub fn published(&self, local_id: &LocalId) -> Option<PublishedWindow> {
         self.seen.iter().find_map(|(window, seen)| {
-            (seen.told.is_some() && seen.local_id == *local_id).then_some(PublishedWindow {
-                window: *window,
-                owner: seen.owner,
-            })
+            (self.coalescer.published_facts(window).is_some() && seen.local_id == *local_id)
+                .then_some(PublishedWindow {
+                    window: *window,
+                    owner: seen.owner,
+                })
         })
     }
 

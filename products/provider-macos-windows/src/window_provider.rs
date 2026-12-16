@@ -13,8 +13,8 @@ use tfii_protocol::generated::{
     DegradedReason, FocusFailure, FocusOutcome, LocalId, ProvidedThing, ProviderChange,
     ProviderStatus,
 };
+use tfii_provider_support::change_coalescer::{ChangeCoalescer, Publication};
 
-use crate::change_coalescer::{ChangeCoalescer, Publication};
 use crate::observability::{ProviderCounters, category};
 use crate::provider_values::{
     FOCUS_ANSWER_BUDGET, MESSAGES_TO_RAISE, ProviderBounds, ProviderTimings,

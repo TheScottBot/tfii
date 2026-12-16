@@ -1,0 +1,18 @@
+[package]
+name = "tfii-provider-support"
+description = "What every window provider shares: its structured lines and counts, the change coalescer and why a session ended"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Portable: no platform code, so it builds and is tested on every platform.
+[dependencies]
+serde_json.workspace = true
+tfii-client = { path = "../tfii-client" }
+tfii-protocol = { path = "../tfii-protocol" }
+
+[lints]
+workspace = true

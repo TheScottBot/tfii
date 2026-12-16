@@ -17,7 +17,6 @@
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 pub mod accessibility;
-pub mod change_coalescer;
 pub mod observability;
 pub mod provider_session;
 pub mod provider_values;

@@ -27,8 +27,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_cha
 use std::time::Instant;
 
 use tfii_client::{
-    ClientError, DaemonEndpoint, DaemonWait, FocusRequest, ProviderClient, ProviderHello,
-    SendError, WaitEvent,
+    DaemonEndpoint, DaemonWait, FocusRequest, ProviderClient, ProviderHello, SendError, WaitEvent,
 };
 use tfii_protocol::generated::{FocusFailure, FocusOutcome};
 use tokio::sync::{mpsc, oneshot};
@@ -44,6 +43,10 @@ use crate::provider_values::{
 use crate::publishing_rule::{constant_text, window_kind_declaration};
 use crate::window_provider::{Outgoing, WindowProvider, focus_timed_out};
 use crate::window_system::{ProviderWaker, WindowSystem};
+
+/// Why the session ended: the ends every provider shares. This provider
+/// ends in all but `ServerUserMismatch`, which only a Windows pipe gives.
+pub use tfii_provider_support::session_end::SessionEnd;
 
 /// A message from the provider's logic to the session.
 #[derive(Debug, Clone)]
@@ -248,40 +251,6 @@ pub fn provider_hello() -> ProviderHello {
     }
 }
 
-/// Why the session ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SessionEnd {
-    /// The daemon could not be reached: it was still not listening when the
-    /// wait for it gave up, or the connect failed in a way waiting cannot
-    /// mend.
-    DaemonUnreachable,
-    /// The daemon refused the hello.
-    HelloRefused,
-    /// The daemon closed the connection.
-    ConnectionEnded,
-    /// A message could not be written.
-    SendFailed,
-    /// The provider's logic stopped.
-    EngineStopped,
-    /// The process was asked to stop, and said goodbye.
-    Terminated,
-}
-
-impl SessionEnd {
-    /// The category for the session ended line.
-    #[must_use]
-    pub const fn category(self) -> &'static str {
-        match self {
-            Self::DaemonUnreachable => "daemon_unreachable",
-            Self::HelloRefused => "hello_refused",
-            Self::ConnectionEnded => "connection_ended",
-            Self::SendFailed => "send_failed",
-            Self::EngineStopped => "engine_stopped",
-            Self::Terminated => "terminated",
-        }
-    }
-}
-
 /// Runs one session: hello, then whatever the logic publishes and the
 /// daemon's focus requests, until either side ends. A refused hello ends it
 /// at once, sending nothing more (section 5).
@@ -332,8 +301,7 @@ pub async fn serve_session_waiting(
     };
     let mut client = match connected {
         Ok(client) => client,
-        Err(ClientError::Connect(_)) => return SessionEnd::DaemonUnreachable,
-        Err(ClientError::Hello(_) | ClientError::WrongGrant) => return SessionEnd::HelloRefused,
+        Err(failure) => return SessionEnd::not_connected(&failure),
     };
     loop {
         link.note_dropped(client.counters().dropped_requests());

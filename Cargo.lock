@@ -1315,7 +1315,17 @@ dependencies = [
  "tfii-displayable-text",
  "tfii-protocol",
  "tfii-provider-contract",
+ "tfii-provider-support",
  "tokio",
+]
+
+[[package]]
+name = "tfii-provider-support"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tfii-client",
+ "tfii-protocol",
 ]
 
 [[package]]
@@ -1327,6 +1337,7 @@ dependencies = [
  "tfii-displayable-text",
  "tfii-protocol",
  "tfii-provider-contract",
+ "tfii-provider-support",
  "tokio",
  "windows-sys",
 ]

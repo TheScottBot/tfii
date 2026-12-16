@@ -18,3 +18,7 @@ No tag yet.
   publication, and the `elevated_target` and `foreground_refused`
   failures. No change to shared
   code; `Cargo.lock` gains this crate's dependencies.
+- The structured lines, the counts, the coalescing rule and `SessionEnd`
+  come from the new shared crate `tfii-provider-support`, shared with the
+  macOS provider, in place of this provider's own copies; the same lines,
+  counts and coalescing, a due batch still in handle order (T22).

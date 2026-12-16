@@ -25,6 +25,7 @@ serde_json.workspace = true
 tfii-client = { path = "../../shared/rust/tfii-client" }
 tfii-displayable-text = { path = "../../shared/rust/tfii-displayable-text" }
 tfii-protocol = { path = "../../shared/rust/tfii-protocol" }
+tfii-provider-support = { path = "../../shared/rust/tfii-provider-support" }
 tokio = { workspace = true, features = ["signal"] }
 
 # The Win32 bindings, the version already in the lock file, with only the

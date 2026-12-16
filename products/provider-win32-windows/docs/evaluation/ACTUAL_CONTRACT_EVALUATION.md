@@ -79,7 +79,6 @@ Mac.
 ### Follow up
 
 The coalescing rule, the observability lines and counts, and `SessionEnd`
-are parallel by intent to the macOS provider's, and each says so where it
-is written (T11's finding M3). Moving both into a shared crate under
-`shared/rust` touches the macOS provider, so it is its own item. The
-session loops differ and stay per product.
+were parallel by intent to the macOS provider's (T11's finding M3). T22
+moved them into `shared/rust/tfii-provider-support`, which both providers
+use; the session loops differ and stay per product.

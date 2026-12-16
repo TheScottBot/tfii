@@ -19,4 +19,7 @@ No tag yet.
 - Run from its own app bundle, `tfii-provider-macos-windows.app`, with the
   interrobang icon; a grant made to the bare executable must be made again
   once (T10b).
-
+- The structured lines, the counts, the change coalescer and `SessionEnd`
+  come from the new shared crate `tfii-provider-support`, shared with the
+  Windows provider, in place of this provider's own copies; the same lines,
+  counts and coalescing (T22).

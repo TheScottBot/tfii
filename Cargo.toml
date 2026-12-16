@@ -8,6 +8,7 @@ members = [
     "shared/rust/tfii-protocol",
     "shared/rust/tfii-client",
     "shared/rust/tfii-provider-contract",
+    "shared/rust/tfii-provider-support",
     "shared/rust/tfii-swift-codegen",
     "shared/rust/tfii-csharp-codegen",
     "shared/rust/tfii-rust-codegen",

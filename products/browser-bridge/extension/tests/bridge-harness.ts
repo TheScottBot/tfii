@@ -5,7 +5,7 @@ import * as assert from "node:assert/strict";
 import { bridgeTimings, startBrowserBridge } from "../src/browser-bridge.js";
 import { defaultBridgeSettings, type BridgeSettings } from "../src/bridge-settings.js";
 import { bridgeValues } from "../src/generated/bridge-values.js";
-import type { ProvidedThing, ProviderChange } from "../src/generated/protocol.js";
+import type { LocalId, ProtocolVersion, ProvidedThing, ProviderChange } from "../src/generated/protocol.js";
 import { protocolVersion } from "../src/generated/protocol.js";
 import { validateNotification, validateRequest, validateResponse } from "../src/generated/protocol-validators.js";
 import { FakeBrowser, type FakePort, ManualScheduler, RecordingLog, environmentFor, settled } from "./fake-browser.js";
@@ -19,13 +19,14 @@ export interface RunningBridge {
   readonly log: RecordingLog;
 }
 
-export function welcomeFor(epoch: number): unknown {
+/** The daemon's welcome, at this build's protocol version unless another is given. */
+export function welcomeFor(epoch: number, protocol: ProtocolVersion = protocolVersion): unknown {
   return {
     jsonrpc: "2.0",
     id: 1,
     result: {
       method: "hello",
-      protocol: protocolVersion,
+      protocol,
       session: { role: "provider", epoch },
       operations: ["provider.snapshot", "provider.changes", "provider.status", "goodbye"],
       filter_fields: ["kind", "app", "provider"],
@@ -73,9 +74,10 @@ export async function hostWelcomes(
   running: RunningBridge,
   epoch: number,
   settings: BridgeSettings = defaultBridgeSettings,
+  protocol: ProtocolVersion = protocolVersion,
 ): Promise<void> {
   currentPort(running).hostSends(settingsMessageFor(settings));
-  currentPort(running).hostSends(welcomeFor(epoch));
+  currentPort(running).hostSends(welcomeFor(epoch, protocol));
   await settled();
 }
 
@@ -132,6 +134,19 @@ export function changeMessageCount(port: FakePort): number {
 export async function afterCoalescing(running: RunningBridge): Promise<void> {
   await settled();
   await running.scheduler.advance(bridgeTimings.changeCoalescingMilliseconds);
+}
+
+/** The Things the daemon holds from this port: the snapshot with every change since applied. */
+export function reportedThings(port: FakePort): Map<LocalId, ProvidedThing> {
+  const held = new Map(snapshotThings(port).map((thing) => [thing.local_id, thing]));
+  for (const change of sentChanges(port)) {
+    if (change.change === "removed") {
+      held.delete(change.local_id);
+    } else {
+      held.set(change.thing.local_id, change.thing);
+    }
+  }
+  return held;
 }
 
 export function thingByLocalId(things: readonly ProvidedThing[], localId: string): ProvidedThing | undefined {

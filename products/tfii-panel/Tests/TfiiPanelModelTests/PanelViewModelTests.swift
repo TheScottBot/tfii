@@ -104,9 +104,11 @@ final class PanelViewModelTests: XCTestCase {
   }
 
   private let three = [
-    SampleThings.result("one", title: "README.md", context: "tfii, Zed"),
-    SampleThings.result("two", title: "Inbox", context: "Mail", kind: "tab", application: "Safari"),
-    SampleThings.result("three", title: "zsh", context: "Terminal"),
+    SampleThings.result("one", title: "README.md", context: "Terminal · Window · tfii"),
+    SampleThings.result(
+      "two", title: "Inbox", context: "Safari · tab · left: Drafts · right: Sent", kind: "tab",
+      application: "Safari"),
+    SampleThings.result("three", title: "zsh", context: "Terminal · Window"),
   ]
 
   // MARK: Summoning
@@ -433,7 +435,18 @@ final class PanelViewModelTests: XCTestCase {
     XCTAssertEqual(viewModel.rows[0].kindLabel, "Window")
     XCTAssertEqual(inbox.kindLabel, "tab")
     XCTAssertEqual(inbox.applicationName, "Safari")
-    XCTAssertEqual(inbox.accessibilityLabel, "Inbox, tab, Safari, Mail")
+    // The daemon's line names the application and the kind; the row shows
+    // it as given and reads its separators as pauses.
+    XCTAssertEqual(inbox.detail, "Safari · tab · left: Drafts · right: Sent")
+    XCTAssertEqual(inbox.accessibilityLabel, "Inbox, Safari, tab, left: Drafts, right: Sent")
+  }
+
+  func testAnEmptyContextLineStillNamesTheApplicationAndKind() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: [SampleThings.result("x", title: "Bare", context: "")])
+    await viewModel.summon(by: .trigger)
+    XCTAssertEqual(viewModel.rows[0].detail, "Terminal · Window")
+    XCTAssertEqual(viewModel.rows[0].accessibilityLabel, "Bare, Terminal, Window")
   }
 
   func testAThingThatCannotBeFocusedSaysSoInText() async {
@@ -441,14 +454,16 @@ final class PanelViewModelTests: XCTestCase {
     let blocked = SearchResult(
       thing: SampleThings.thing(
         "x", title: "Secret", focusable: .notFocusable(reason: .permissionMissing)),
-      context: try! ContextLine(""))
+      context: try! ContextLine("Terminal · Window"))
     client.answer("", with: [blocked])
     await viewModel.summon(by: .trigger)
     XCTAssertEqual(
       viewModel.rows[0].unavailableReason, "cannot be focused: a permission is missing")
     XCTAssertEqual(
+      viewModel.rows[0].detail, "Terminal · Window · cannot be focused: a permission is missing")
+    XCTAssertEqual(
       viewModel.rows[0].accessibilityLabel,
-      "Secret, Window, Terminal, cannot be focused: a permission is missing")
+      "Secret, Terminal, Window, cannot be focused: a permission is missing")
   }
 
   func testEveryChangeIsReportedToTheView() async {

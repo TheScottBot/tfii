@@ -44,11 +44,37 @@ public struct PanelResultRow: Equatable, Sendable {
   /// Why the Thing cannot be focused, when its provider says it cannot.
   public let unavailableReason: String?
 
-  /// What VoiceOver reads for the row.
+  /// Shown between the parts of the line under the title, as the daemon
+  /// separates the parts of its context line (section 7).
+  public static let detailSeparator = " · "
+
+  /// The daemon's context line, which already names the application and
+  /// the kind (section 7), so the row never puts them in front of it again.
+  /// Only when the daemon gave an empty line are the application and kind
+  /// named here instead, so the row is still told apart by text.
+  public var shownContext: String {
+    guard context.isEmpty else { return context }
+    return [applicationName, kindLabel].filter { part in !part.isEmpty }
+      .joined(separator: Self.detailSeparator)
+  }
+
+  /// The line under the title: the context, then why the Thing cannot be
+  /// focused, if it cannot.
+  public var detail: String {
+    [shownContext, unavailableReason ?? ""].filter { part in !part.isEmpty }
+      .joined(separator: Self.detailSeparator)
+  }
+
+  /// What VoiceOver reads for the row: the title, the context with its
+  /// separators read as pauses rather than as middle dots, and why it cannot
+  /// be focused.
   public var accessibilityLabel: String {
-    ([title, kindLabel, applicationName, context, unavailableReason ?? ""])
-      .filter { part in !part.isEmpty }
-      .joined(separator: ", ")
+    [
+      title, shownContext.replacingOccurrences(of: Self.detailSeparator, with: ", "),
+      unavailableReason ?? "",
+    ]
+    .filter { part in !part.isEmpty }
+    .joined(separator: ", ")
   }
 }
 

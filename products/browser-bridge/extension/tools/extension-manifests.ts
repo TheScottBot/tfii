@@ -39,14 +39,22 @@ export function chromiumManifest(): ExtensionManifest {
 }
 
 /**
- * For Firefox: the add-on id is the one the host allows. Version 128 is the
- * extended support release that first carries every Manifest V3 feature the
- * bridge uses, module background scripts included.
+ * For Firefox: the add-on id is the one the host allows. It declares the
+ * browsing activity it collects, open tabs' titles and URLs sent to another
+ * program on the computer, so Firefox asks for consent at install; that
+ * built-in consent needs Firefox 140 or later, which also carries every
+ * Manifest V3 feature the bridge uses, module background scripts included.
  */
 export function firefoxManifest(): ExtensionManifest {
   return {
     ...sharedManifest(),
-    browser_specific_settings: { gecko: { id: bridgeValues.firefoxExtensionId, strict_min_version: "128.0" } },
+    browser_specific_settings: {
+      gecko: {
+        id: bridgeValues.firefoxExtensionId,
+        strict_min_version: "140.0",
+        data_collection_permissions: { required: ["browsingActivity"] },
+      },
+    },
     background: { scripts: [backgroundModule], type: "module" },
   };
 }

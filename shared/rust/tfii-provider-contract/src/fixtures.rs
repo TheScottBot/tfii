@@ -76,6 +76,7 @@ pub fn provided_thing_of_kind(local: &str, title: &str, kind: &str) -> ProvidedT
             icon: None,
             kind: fixture_value::<Kind>(kind),
             metadata: None,
+            position: None,
             title: fixture_value::<Title>(title),
         },
         local_id: local_id(local),

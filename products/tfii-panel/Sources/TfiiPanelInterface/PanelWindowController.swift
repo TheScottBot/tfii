@@ -525,8 +525,9 @@ final class SelectionRowView: NSTableRowView {
   }
 }
 
-/// One result: its icon, its title, and a line of kind, application and
-/// context. VoiceOver reads the row as one element with the view model's
+/// One result: its icon, its title, and the daemon's context line, which
+/// names the application and the kind, with why it cannot be focused when
+/// it cannot. VoiceOver reads the row as one element with the view model's
 /// label; the parts inside are not read again.
 final class ResultRowView: NSTableCellView {
   static let identifier = NSUserInterfaceItemIdentifier("result-row")
@@ -559,11 +560,7 @@ final class ResultRowView: NSTableCellView {
     titleLabel.stringValue = row.title
     titleLabel.font = styleSheet.titleFont
     titleLabel.textColor = selected ? styleSheet.selectionText : styleSheet.primaryText
-    let detailParts = [
-      row.kindLabel, row.applicationName, row.context, row.unavailableReason ?? "",
-    ]
-    .filter { part in !part.isEmpty }
-    detailLabel.stringValue = detailParts.joined(separator: ", ")
+    detailLabel.stringValue = row.detail
     detailLabel.font = styleSheet.detailFont
     detailLabel.textColor =
       selected

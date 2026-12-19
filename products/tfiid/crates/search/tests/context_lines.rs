@@ -4,12 +4,13 @@
 mod common;
 
 use common::{FIREFOX, GOLAND, fixture_kind_labels, search, thing};
-use tfii_protocol::generated::{DisplayName, Kind};
+use tfii_protocol::generated::{DisplayName, Kind, ThingId};
 use tfiid_search::context::{
     MAX_CONTEXT_PARENT_CHARACTERS, MAX_CONTEXT_PARENTS, SHORTENED_TITLE_MARK,
 };
 use tfiid_search::{
-    IndexInput, KindLabels, RecencyMode, SearchIndex, context_text, label_for_kind,
+    CollapsedAssociation, IndexInput, KindLabels, RecencyMode, SearchIndex, context_text,
+    label_for_kind,
 };
 
 fn kind(text: &str) -> Kind {
@@ -137,6 +138,15 @@ fn nested_things_carry_their_parents_in_context() {
     );
 }
 
+fn assert_fits_the_protocol_bound(line: String) {
+    assert!(
+        line.chars().count() <= 512,
+        "{} characters",
+        line.chars().count()
+    );
+    assert!(tfii_protocol::generated::ContextLine::try_from(line).is_ok());
+}
+
 #[test]
 fn a_context_line_built_from_parts_at_their_bounds_fits_the_protocol_bound() {
     let longest_display_name = "D".repeat(128);
@@ -149,10 +159,322 @@ fn a_context_line_built_from_parts_at_their_bounds_fits_the_protocol_bound() {
     let label = label_for_kind(&kind("example.longest"), &kind_labels);
     let parents = vec![longest_title.as_str(); MAX_CONTEXT_PARENTS + 2];
     let line = context_text(&longest_display_name, &parents, &label);
-    assert!(
-        line.chars().count() <= 512,
-        "{} characters",
-        line.chars().count()
+    assert_fits_the_protocol_bound(line);
+}
+
+/// Three Firefox tabs in one window, at browser indexes 0 to 2, as the
+/// browser bridge reports them from protocol 0.3.
+fn three_tabs_in_a_window() -> Vec<tfiid_search::IndexedThing> {
+    vec![
+        thing("bb:window-1", "Add-ons Manager", "browser.window", FIREFOX).build(),
+        thing(
+            "bb:tab-10",
+            "TheScottBot/the-front-buttons",
+            "browser.tab",
+            FIREFOX,
+        )
+        .parent("bb:window-1")
+        .position(0)
+        .build(),
+        thing("bb:tab-11", "Add-ons Manager", "browser.tab", FIREFOX)
+            .parent("bb:window-1")
+            .position(1)
+            .build(),
+        thing("bb:tab-12", "app.roll20.net", "browser.tab", FIREFOX)
+            .parent("bb:window-1")
+            .position(2)
+            .build(),
+    ]
+}
+
+fn context_by_id(things: Vec<tfiid_search::IndexedThing>) -> Vec<(String, String)> {
+    let index = SearchIndex::build(IndexInput {
+        things,
+        kind_labels: fixture_kind_labels(),
+        ..IndexInput::default()
+    })
+    .expect("well formed");
+    every_context_line(&index)
+}
+
+/// Every result's id and context line, sorted by id.
+fn every_context_line(index: &SearchIndex) -> Vec<(String, String)> {
+    let mut lines: Vec<(String, String)> = search(index, "", 200, RecencyMode::Off)
+        .into_iter()
+        .map(|result| (result.thing.id.to_string(), result.context.to_string()))
+        .collect();
+    lines.sort();
+    lines
+}
+
+fn context_of_id(lines: &[(String, String)], id: &str) -> String {
+    lines
+        .iter()
+        .find(|(line_id, _)| line_id == id)
+        .map(|(_, line)| line.clone())
+        .expect("a result for the id")
+}
+
+#[test]
+fn a_positioned_thing_names_its_neighbours_instead_of_its_parent() {
+    let lines = context_by_id(three_tabs_in_a_window());
+    assert_eq!(
+        context_of_id(&lines, "bb:tab-11"),
+        "Firefox · Browser tab · left: TheScottBot/the-front-buttons · right: app.roll20.net"
     );
-    assert!(tfii_protocol::generated::ContextLine::try_from(line).is_ok());
+    assert_eq!(
+        context_of_id(&lines, "bb:tab-10"),
+        "Firefox · Browser tab · right: Add-ons Manager",
+        "the first has no left neighbour, so that side is left out"
+    );
+    assert_eq!(
+        context_of_id(&lines, "bb:tab-12"),
+        "Firefox · Browser tab · left: Add-ons Manager",
+        "the last has no right neighbour"
+    );
+    assert_eq!(
+        context_of_id(&lines, "bb:window-1"),
+        "Firefox · Browser window",
+        "a Thing without a position keeps the line it had"
+    );
+}
+
+#[test]
+fn tabs_with_one_title_are_told_apart_by_their_neighbours() {
+    let mut things = three_tabs_in_a_window();
+    for (id, place) in [("bb:tab-20", 5), ("bb:tab-21", 9)] {
+        things.push(
+            thing(id, "Add-ons Manager", "browser.tab", FIREFOX)
+                .parent("bb:window-1")
+                .position(place)
+                .build(),
+        );
+    }
+    let lines = context_by_id(things);
+    let same_titled = ["bb:tab-11", "bb:tab-20", "bb:tab-21"]
+        .map(|id| context_of_id(&lines, id))
+        .to_vec();
+    let mut distinct = same_titled.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 3, "{same_titled:?}");
+}
+
+#[test]
+fn a_collapsed_generic_thing_is_never_named_as_a_neighbour() {
+    // A generic Thing of the same provider and parent, placed after the last
+    // tab, collapsed into a richer Thing: it is never a result, so it is
+    // never a neighbour either.
+    let mut things = three_tabs_in_a_window();
+    things.push(
+        thing("bb:tab-13", "Collapsed twin", "browser.tab", FIREFOX)
+            .parent("bb:window-1")
+            .position(3)
+            .build(),
+    );
+    things.push(thing("jb:richer", "Richer", "jetbrains.project", GOLAND).build());
+    let index = SearchIndex::build(IndexInput {
+        things,
+        collapsed: vec![CollapsedAssociation {
+            generic: ThingId::try_from("bb:tab-13").expect("fits"),
+            richer: ThingId::try_from("jb:richer").expect("fits"),
+        }],
+        kind_labels: fixture_kind_labels(),
+    })
+    .expect("well formed");
+    let lines = every_context_line(&index);
+    assert_eq!(
+        context_of_id(&lines, "bb:tab-12"),
+        "Firefox · Browser tab · left: Add-ons Manager",
+        "the collapsed Thing after it is passed over"
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|(_, line)| !line.contains("Collapsed twin")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_tab_the_daemon_never_holds_is_passed_over_for_the_nearest_shown_one() {
+    // Index 1 is a private or excluded tab: the bridge never sends it, so the
+    // daemon cannot name it, and the tab at index 2 names the one at 0.
+    let things = vec![
+        thing("bb:window-1", "", "browser.window", FIREFOX).build(),
+        thing("bb:tab-1", "Shown first", "browser.tab", FIREFOX)
+            .parent("bb:window-1")
+            .position(0)
+            .build(),
+        thing("bb:tab-3", "Shown second", "browser.tab", FIREFOX)
+            .parent("bb:window-1")
+            .position(2)
+            .build(),
+    ];
+    let lines = context_by_id(things);
+    assert_eq!(
+        context_of_id(&lines, "bb:tab-3"),
+        "Firefox · Browser tab · left: Shown first"
+    );
+    assert_eq!(
+        context_of_id(&lines, "bb:tab-1"),
+        "Firefox · Browser tab · right: Shown second"
+    );
+}
+
+#[test]
+fn only_positioned_siblings_of_one_parent_and_provider_are_neighbours() {
+    let mut things = three_tabs_in_a_window();
+    things.extend([
+        // Another window's tab, between them by position.
+        thing("bb:window-2", "", "browser.window", FIREFOX).build(),
+        thing("bb:tab-30", "Other window", "browser.tab", FIREFOX)
+            .parent("bb:window-2")
+            .position(1)
+            .build(),
+        // The same parent id from another provider.
+        thing("bb:tab-31", "Other provider", "browser.tab", FIREFOX)
+            .provider("other-provider")
+            .parent("bb:window-1")
+            .position(1)
+            .build(),
+        // A sibling with no position.
+        thing("bb:tab-32", "Unplaced", "browser.tab", FIREFOX)
+            .parent("bb:window-1")
+            .build(),
+        // A position but no parent.
+        thing("bb:tab-33", "Parentless", "browser.tab", FIREFOX)
+            .position(1)
+            .build(),
+    ]);
+    let lines = context_by_id(things);
+    assert_eq!(
+        context_of_id(&lines, "bb:tab-11"),
+        "Firefox · Browser tab · left: TheScottBot/the-front-buttons · right: app.roll20.net"
+    );
+    assert_eq!(context_of_id(&lines, "bb:tab-30"), "Firefox · Browser tab");
+    assert_eq!(context_of_id(&lines, "bb:tab-31"), "Firefox · Browser tab");
+    assert_eq!(
+        context_of_id(&lines, "bb:tab-32"),
+        "Firefox · Add-ons Manager · Browser tab",
+        "without a position, the parent is named as before"
+    );
+    assert_eq!(context_of_id(&lines, "bb:tab-33"), "Firefox · Browser tab");
+}
+
+#[test]
+fn equal_positions_are_ordered_by_id_and_gaps_are_allowed() {
+    let things = vec![
+        thing("bb:window-1", "", "browser.window", FIREFOX).build(),
+        thing("bb:tab-b", "Bee", "browser.tab", FIREFOX)
+            .parent("bb:window-1")
+            .position(4)
+            .build(),
+        thing("bb:tab-a", "Ant", "browser.tab", FIREFOX)
+            .parent("bb:window-1")
+            .position(4)
+            .build(),
+        thing("bb:tab-c", "Cat", "browser.tab", FIREFOX)
+            .parent("bb:window-1")
+            .position(40)
+            .build(),
+    ];
+    let lines = context_by_id(things);
+    assert_eq!(
+        context_of_id(&lines, "bb:tab-a"),
+        "Firefox · Browser tab · right: Bee"
+    );
+    assert_eq!(
+        context_of_id(&lines, "bb:tab-b"),
+        "Firefox · Browser tab · left: Ant · right: Cat"
+    );
+}
+
+#[test]
+fn neighbour_titles_are_shortened_and_a_blank_one_is_left_out() {
+    let long_title = "y".repeat(200);
+    let things = vec![
+        thing("bb:window-1", "", "browser.window", FIREFOX).build(),
+        thing("bb:tab-1", &long_title, "browser.tab", FIREFOX)
+            .parent("bb:window-1")
+            .position(0)
+            .build(),
+        thing("bb:tab-2", "Middle", "browser.tab", FIREFOX)
+            .parent("bb:window-1")
+            .position(1)
+            .build(),
+        thing("bb:tab-3", "  ", "browser.tab", FIREFOX)
+            .parent("bb:window-1")
+            .position(2)
+            .build(),
+    ];
+    let lines = context_by_id(things);
+    let shortened: String =
+        "y".repeat(MAX_CONTEXT_PARENT_CHARACTERS - 1) + &SHORTENED_TITLE_MARK.to_string();
+    assert_eq!(
+        context_of_id(&lines, "bb:tab-2"),
+        format!("Firefox · Browser tab · left: {shortened}")
+    );
+}
+
+#[test]
+fn a_neighbours_rename_move_or_removal_shows_in_the_next_index() {
+    // The daemon rebuilds the index from the registry after every change, so
+    // the line is always built from the Things as they are now.
+    let before = context_by_id(three_tabs_in_a_window());
+    assert_eq!(
+        context_of_id(&before, "bb:tab-11"),
+        "Firefox · Browser tab · left: TheScottBot/the-front-buttons · right: app.roll20.net"
+    );
+    let mut renamed = three_tabs_in_a_window();
+    renamed[3].thing.details.title =
+        tfii_protocol::generated::Title::try_from("Renamed").expect("fits");
+    assert_eq!(
+        context_of_id(&context_by_id(renamed), "bb:tab-11"),
+        "Firefox · Browser tab · left: TheScottBot/the-front-buttons · right: Renamed"
+    );
+    let mut moved = three_tabs_in_a_window();
+    moved[1].thing.details.position =
+        Some(tfii_protocol::bounded::BoundedInteger::new(3).expect("fits"));
+    assert_eq!(
+        context_of_id(&context_by_id(moved), "bb:tab-11"),
+        "Firefox · Browser tab · right: app.roll20.net"
+    );
+    let mut removed = three_tabs_in_a_window();
+    removed.remove(1);
+    assert_eq!(
+        context_of_id(&context_by_id(removed), "bb:tab-11"),
+        "Firefox · Browser tab · right: app.roll20.net"
+    );
+    let mut added = three_tabs_in_a_window();
+    added.push(
+        thing("bb:tab-13", "Newcomer", "browser.tab", FIREFOX)
+            .parent("bb:window-1")
+            .position(1)
+            .build(),
+    );
+    added[2].thing.details.position =
+        Some(tfii_protocol::bounded::BoundedInteger::new(2).expect("fits"));
+    added[3].thing.details.position =
+        Some(tfii_protocol::bounded::BoundedInteger::new(3).expect("fits"));
+    assert_eq!(
+        context_of_id(&context_by_id(added), "bb:tab-11"),
+        "Firefox · Browser tab · left: Newcomer · right: app.roll20.net"
+    );
+}
+
+#[test]
+fn a_positioned_context_line_built_from_parts_at_their_bounds_fits_the_protocol_bound() {
+    let longest_display_name = "D".repeat(128);
+    let longest_title = "T".repeat(1024);
+    let longest_label = "L".repeat(128);
+    let line = tfiid_search::context::positioned_context_text(
+        &longest_display_name,
+        &longest_label,
+        tfiid_search::context::Neighbours {
+            left: Some(&longest_title),
+            right: Some(&longest_title),
+        },
+    );
+    assert_fits_the_protocol_bound(line);
 }

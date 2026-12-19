@@ -213,6 +213,13 @@ export type SnapshotPart = number;
  */
 export type Sequence = number;
 /**
+ * A Thing's place among the Things with the same parent from the same provider session, lower first, such as a browser tab's index in its window. Gaps are allowed (protocol 0.3).
+ *
+ * This interface was referenced by `TfiiProtocolDefinitions`'s JSON-Schema
+ * via the `definition` "Position".
+ */
+export type Position = number;
+/**
  * A JSON-RPC error code.
  *
  * This interface was referenced by `TfiiProtocolDefinitions`'s JSON-Schema
@@ -707,6 +714,7 @@ export interface TfiiProtocolDefinitions {
   ListLimit?: ListLimit;
   SnapshotPart?: SnapshotPart;
   Sequence?: Sequence;
+  Position?: Position;
   ErrorCode?: ErrorCode;
   ProtocolVersion?: ProtocolVersion;
   Role?: Role;
@@ -842,6 +850,7 @@ export interface ThingDetails {
   metadata?: MetadataList;
   icon?: Icon;
   anchors?: Anchors;
+  position?: Position;
 }
 /**
  * A Thing as its provider reports it.
@@ -1010,7 +1019,7 @@ export interface Failure {
 /** The protocol version this build speaks. */
 export const protocolVersion = {
   "major": 0,
-  "minor": 2
+  "minor": 3
 } as const;
 
 /** The longest message in bytes, not counting its line feed. */
@@ -1143,6 +1152,10 @@ export const integerBounds = {
     "maximum": 9999
   },
   "Sequence": {
+    "minimum": 0,
+    "maximum": 9007199254740991
+  },
+  "Position": {
     "minimum": 0,
     "maximum": 9007199254740991
   },

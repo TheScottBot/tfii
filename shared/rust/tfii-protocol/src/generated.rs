@@ -1934,6 +1934,8 @@ pub struct ThingDetails {
     pub kind: Kind,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub metadata: ::std::option::Option<crate::bounded::BoundedVec<MetadataEntry, 32>>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub position: ::std::option::Option<crate::bounded::BoundedInteger<0, 9_007_199_254_740_991>>,
     pub title: Title,
 }
 #[doc = "An opaque Thing id: the provider id, the session epoch for session kinds, and the local id. Consumers never take it apart."]
@@ -2110,6 +2112,8 @@ pub type ListLimit = crate::bounded::BoundedInteger<1, 1_000>;
 pub type MetadataList = crate::bounded::BoundedVec<MetadataEntry, 32>;
 /// Methods a role may call.
 pub type MethodNameList = crate::bounded::BoundedVec<MethodName, 32>;
+/// A Thing's place among the Things with the same parent from the same provider session, lower first, such as a browser tab's index in its window. Gaps are allowed (protocol 0.3).
+pub type Position = crate::bounded::BoundedInteger<0, 9_007_199_254_740_991>;
 /// An operating system process id.
 pub type ProcessId = crate::bounded::BoundedInteger<0, 4_294_967_295>;
 /// A provider's Things in one message.
@@ -2139,7 +2143,7 @@ pub type WindowNumber = crate::bounded::BoundedInteger<0, 9_007_199_254_740_991>
 /// The protocol version this build speaks.
 pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion {
     major: crate::bounded::BoundedInteger::new_const(0),
-    minor: crate::bounded::BoundedInteger::new_const(2),
+    minor: crate::bounded::BoundedInteger::new_const(3),
 };
 /// The largest message in bytes, checked before parsing.
 pub const MAX_MESSAGE_BYTES: usize = 4_194_304;

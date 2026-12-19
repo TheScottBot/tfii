@@ -2266,6 +2266,35 @@ public sealed record NullableRequestId(RequestId? Value)
 }
 
 /// <summary>
+/// A Thing's place among the Things with the same parent from the same provider session,
+/// lower first, such as a browser tab's index in its window. Gaps are allowed (protocol 0.3).
+/// </summary>
+public sealed record Position
+{
+    public const long Minimum = 0;
+    public const long Maximum = 9_007_199_254_740_991;
+
+    public Position(long value)
+    {
+        ProtocolJson.CheckRange(value, Minimum, Maximum, "Position");
+        Value = value;
+    }
+
+    public long Value { get; }
+
+    public static Position FromJson(JsonElement element)
+    {
+        return new Position(ProtocolJson.ReadInteger(element, "Position"));
+    }
+
+    public void WriteJson(Utf8JsonWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.WriteNumberValue(Value);
+    }
+}
+
+/// <summary>
 /// An operating system process id.
 /// </summary>
 public sealed record ProcessId
@@ -3955,9 +3984,10 @@ public sealed record ThingDetails(
     Focusability Focusable,
     Anchors? Anchors = null,
     Icon? Icon = null,
-    MetadataList? Metadata = null)
+    MetadataList? Metadata = null,
+    Position? Position = null)
 {
-    private static readonly string[] FieldNames = ["title", "kind", "application", "focusable", "anchors", "icon", "metadata"];
+    private static readonly string[] FieldNames = ["title", "kind", "application", "focusable", "anchors", "icon", "metadata", "position"];
 
     public static ThingDetails FromJson(JsonElement element)
     {
@@ -3975,7 +4005,10 @@ public sealed record ThingDetails(
         MetadataList? metadataValue = ProtocolJson.Optional(members, "metadata") is JsonElement metadataValueElement
             ? MetadataList.FromJson(metadataValueElement)
             : null;
-        return new ThingDetails(titleValue, kindValue, applicationValue, focusableValue, anchorsValue, iconValue, metadataValue);
+        Position? positionValue = ProtocolJson.Optional(members, "position") is JsonElement positionValueElement
+            ? Position.FromJson(positionValueElement)
+            : null;
+        return new ThingDetails(titleValue, kindValue, applicationValue, focusableValue, anchorsValue, iconValue, metadataValue, positionValue);
     }
 
     public void WriteJson(Utf8JsonWriter writer)
@@ -4006,6 +4039,12 @@ public sealed record ThingDetails(
         {
             writer.WritePropertyName("metadata");
             metadataValuePresent.WriteJson(writer);
+        }
+
+        if (this.Position is { } positionValuePresent)
+        {
+            writer.WritePropertyName("position");
+            positionValuePresent.WriteJson(writer);
         }
 
         writer.WriteEndObject();
@@ -4279,7 +4318,7 @@ public sealed record WindowNumber
 public static class ProtocolConstants
 {
     /// <summary>The protocol version this build speaks.</summary>
-    public static readonly ProtocolVersion ProtocolVersion = new(new VersionNumber(0), new VersionNumber(2));
+    public static readonly ProtocolVersion ProtocolVersion = new(new VersionNumber(0), new VersionNumber(3));
 
     /// <summary>The largest message in bytes, checked before parsing.</summary>
     public const int MaximumMessageBytes = 4_194_304;

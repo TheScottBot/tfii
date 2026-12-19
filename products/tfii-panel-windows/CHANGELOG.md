@@ -21,3 +21,11 @@ No tag yet.
   `tfii_lend_foreground` and `tfii_displayable_text`; `tfii-rust-codegen`
   gains the schema reading and test support the Swift and C# generators
   share, which `tfii-swift-codegen` now uses with its output unchanged.
+- Protocol 0.3 (T30, specification revision 29): the generated types carry
+  a Thing's optional `position`, and the panel says hello at 0.3. A row's
+  line under its title is the daemon's context line, which already names
+  the application and the kind, followed by why the Thing cannot be
+  focused; the kind and application are no longer put in front of it, and
+  are named only when the daemon's line is empty. The spoken label reads
+  the title, then the line with its separators read as pauses. Not built
+  or run here: no .NET SDK on the machine the change was made on.

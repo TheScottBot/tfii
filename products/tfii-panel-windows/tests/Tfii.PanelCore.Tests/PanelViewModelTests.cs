@@ -37,7 +37,34 @@ public sealed class PanelViewModelTests
         Assert.AreEqual("[Outlook context]", row.Context);
         Assert.AreEqual("[Window]", row.KindLabel);
         Assert.AreEqual("[Outlook]", row.ApplicationName);
-        Assert.AreEqual("[Inbox], [Window], [Outlook], [Outlook context]", row.AccessibilityLabel);
+        // The daemon's line names the application and kind, so they are not put in front of it again.
+        Assert.AreEqual("[Outlook context]", row.Detail);
+        Assert.AreEqual("[Inbox], [Outlook context]", row.AccessibilityLabel);
+    }
+
+    [TestMethod]
+    public void ARowShowsTheDaemonsLineAndReadsItsSeparatorsAsPauses()
+    {
+        PanelResultRow row = new(
+            new ThingId("t1"), new ProviderId("browser-bridge"), "Inbox",
+            "Firefox · Browser tab · left: Drafts · right: Sent", "Browser tab", "Firefox",
+            "firefox.exe", null, "cannot be focused: a permission is missing");
+        Assert.AreEqual(
+            "Firefox · Browser tab · left: Drafts · right: Sent · cannot be focused: a permission is missing",
+            row.Detail);
+        Assert.AreEqual(
+            "Inbox, Firefox, Browser tab, left: Drafts, right: Sent, cannot be focused: a permission is missing",
+            row.AccessibilityLabel);
+    }
+
+    [TestMethod]
+    public void AnEmptyContextLineStillNamesTheApplicationAndKind()
+    {
+        PanelResultRow row = new(
+            new ThingId("t1"), new ProviderId("p"), "Bare", string.Empty, "Window", "Outlook",
+            "outlook.exe", null, null);
+        Assert.AreEqual("Outlook · Window", row.Detail);
+        Assert.AreEqual("Bare, Outlook, Window", row.AccessibilityLabel);
     }
 
     [TestMethod]

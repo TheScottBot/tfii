@@ -39,7 +39,11 @@ supported browser present on the machine, naming the installed host;
 `uninstall.sh` runs `unregister`. The extension is installed by hand
 (WD14): in a Chromium browser, load `extension/build/chromium` as an
 unpacked extension; regular Firefox keeps only a signed extension (WF4), so
-it needs a signed build of `extension/build/firefox`.
+it needs a signed build of `extension/build/firefox`, and Firefox 140 or
+later, which asks at install for consent to the browsing activity the
+extension declares (PRIVACY.md). Update the native host and the daemon
+together, before extension 0.3.0: a host from before it refuses the first
+snapshot that carries tab positions.
 
 ## Configuration
 

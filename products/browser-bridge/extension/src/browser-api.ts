@@ -16,6 +16,8 @@ export interface BrowserEvent<Listener> {
 export interface BrowserTab {
   readonly id?: number;
   readonly windowId: number;
+  /** Its place in its window's tab strip, from 0. */
+  readonly index: number;
   readonly title?: string;
   readonly url?: string;
   readonly active: boolean;
@@ -44,6 +46,11 @@ export interface TabAttachInfo {
   readonly newPosition: number;
 }
 
+export interface TabDetachInfo {
+  readonly oldWindowId: number;
+  readonly oldPosition: number;
+}
+
 export interface TabActiveInfo {
   readonly tabId: number;
   readonly windowId: number;
@@ -68,6 +75,7 @@ export interface BrowserApi {
     readonly onUpdated: BrowserEvent<(tabId: number, changeInfo: object, tab: BrowserTab) => void>;
     readonly onMoved: BrowserEvent<(tabId: number, moveInfo: TabMoveInfo) => void>;
     readonly onAttached: BrowserEvent<(tabId: number, attachInfo: TabAttachInfo) => void>;
+    readonly onDetached: BrowserEvent<(tabId: number, detachInfo: TabDetachInfo) => void>;
     readonly onActivated: BrowserEvent<(activeInfo: TabActiveInfo) => void>;
     readonly onRemoved: BrowserEvent<(tabId: number, removeInfo: TabRemoveInfo) => void>;
     readonly onReplaced: BrowserEvent<(addedTabId: number, removedTabId: number) => void>;

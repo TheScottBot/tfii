@@ -62,7 +62,7 @@ public sealed class DaemonConnectorTests
     private const string OwnUser = "S-1-5-21-1-2-3-1001";
 
     [TestMethod]
-    public async Task ThePanelSaysHelloAsAConsumerAtProtocolZeroTwo()
+    public async Task ThePanelSaysHelloAsAConsumerAtProtocolZeroThree()
     {
         ScriptedDaemonPipe pipe = new(DaemonLines.Healthy);
         RecordingOpener opener = new(() => new PipeOpening(PipeOpenStatus.Opened, pipe, 0));
@@ -73,7 +73,7 @@ public sealed class DaemonConnectorTests
         Assert.AreEqual("consumer", hello.GetProperty("params").GetProperty("role").GetString());
         Assert.AreEqual("tfii-panel", hello.GetProperty("params").GetProperty("client_name").GetString());
         Assert.AreEqual(0, hello.GetProperty("params").GetProperty("protocol").GetProperty("major").GetInt32());
-        Assert.AreEqual(2, hello.GetProperty("params").GetProperty("protocol").GetProperty("minor").GetInt32());
+        Assert.AreEqual(3, hello.GetProperty("params").GetProperty("protocol").GetProperty("minor").GetInt32());
         Assert.AreEqual("Window", answer.Value!.Welcome.Kinds.Single().DisplayName!.Value);
     }
 

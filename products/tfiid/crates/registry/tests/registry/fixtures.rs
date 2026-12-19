@@ -92,6 +92,7 @@ pub fn provided(local_id: &str, kind: &str, title: &str) -> ProvidedThing {
             icon: None,
             kind: kind.try_into().expect("fixture kind fits"),
             metadata: None,
+            position: None,
             title: title.try_into().expect("fixture title fits"),
         },
         local_id: local(local_id),

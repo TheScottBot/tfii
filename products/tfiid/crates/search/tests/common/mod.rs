@@ -84,6 +84,7 @@ pub fn thing(id: &str, title: &str, kind: &str, application: FixtureApplication)
                     icon: None,
                     kind: Kind::try_from(kind).expect("fixture kinds fit"),
                     metadata: None,
+                    position: None,
                     title: Title::try_from(title).expect("fixture titles fit"),
                 },
                 id: ThingId::try_from(id).expect("fixture ids fit"),
@@ -106,6 +107,12 @@ impl ThingBuilder {
 
     pub fn parent(mut self, parent_id: &str) -> Self {
         self.indexed.thing.parent = Some(ThingId::try_from(parent_id).expect("fixture ids fit"));
+        self
+    }
+
+    pub fn position(mut self, position: i64) -> Self {
+        self.indexed.thing.details.position =
+            Some(BoundedInteger::new(position).expect("fixture positions fit"));
         self
     }
 
@@ -180,11 +187,17 @@ pub mod fixture_ids {
     pub const ZSH_SESSION: &str = "terminal:3:session-2";
     pub const NOTES_WINDOW: &str = "macos-windows:5:window-12";
     pub const DOWNLOADS_WINDOW: &str = "macos-windows:5:window-13";
+    pub const SECOND_FIREFOX_WINDOW: &str = "browser-bridge:2:window-2";
+    pub const RELEASES_TAB: &str = "browser-bridge:2:tab-6";
+    pub const ISSUES_TAB: &str = "browser-bridge:2:tab-7";
+    pub const CHANGELOG_TAB: &str = "browser-bridge:2:tab-8";
 }
 
-/// The fixture registry: section 7's five `StopBath` rows, things near them in
+/// The fixture registry: section 7's six `StopBath` rows, things near them in
 /// spelling, a browser window collapsed with its window provider twin (WD7),
-/// and Things that match only by alias, metadata or application.
+/// a window whose tabs carry positions with a gap where a tab is never
+/// reported (revision 29), and Things that match only by alias, metadata or
+/// application.
 pub fn fixture_registry() -> IndexInput {
     use fixture_ids as ids;
     let things = vec![
@@ -269,6 +282,8 @@ pub fn fixture_registry() -> IndexInput {
         thing(ids::NOTES_WINDOW, "Shopping list", "macos.window", NOTES).build(),
         thing(ids::DOWNLOADS_WINDOW, "Downloads", "macos.window", FINDER).build(),
     ];
+    let mut things = things;
+    things.extend(positioned_tabs());
     IndexInput {
         things,
         collapsed: vec![CollapsedAssociation {
@@ -277,6 +292,33 @@ pub fn fixture_registry() -> IndexInput {
         }],
         kind_labels: fixture_kind_labels(),
     }
+}
+
+/// A Firefox window whose tabs carry positions (revision 29), with a gap at
+/// 2 where a tab is never reported, so section 7's positioned row names its
+/// nearest shown neighbours.
+fn positioned_tabs() -> Vec<IndexedThing> {
+    use fixture_ids as ids;
+    vec![
+        thing(ids::SECOND_FIREFOX_WINDOW, "", "browser.window", FIREFOX).build(),
+        thing(ids::RELEASES_TAB, "Releases", "browser.tab", FIREFOX)
+            .parent(ids::SECOND_FIREFOX_WINDOW)
+            .position(0)
+            .build(),
+        thing(
+            ids::ISSUES_TAB,
+            "StopBath / Milestones",
+            "browser.tab",
+            FIREFOX,
+        )
+        .parent(ids::SECOND_FIREFOX_WINDOW)
+        .position(1)
+        .build(),
+        thing(ids::CHANGELOG_TAB, "Changelog", "browser.tab", FIREFOX)
+            .parent(ids::SECOND_FIREFOX_WINDOW)
+            .position(3)
+            .build(),
+    ]
 }
 
 pub fn fixture_index() -> SearchIndex {

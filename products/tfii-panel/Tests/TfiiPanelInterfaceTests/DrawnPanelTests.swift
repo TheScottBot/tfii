@@ -1,6 +1,6 @@
 import AppKit
 import TfiiPanelCore
-import TfiiPanelInterface
+@testable import TfiiPanelInterface
 import TfiiPanelModel
 import TfiiProtocol
 import XCTest
@@ -14,8 +14,8 @@ import XCTest
 final class DrawnPanelTests: UnseenWindowsTestCase {
   private var announcements: [String] = []
 
-  /// A Finder window result; the application's name varies so a row's
-  /// detail can be told apart.
+  /// A Finder window result; the application's name, which the daemon's
+  /// context line names, varies so a row's detail can be told apart.
   private static func result(
     _ identifier: String, title: String, application: String = "Finder"
   ) throws -> SearchResult {
@@ -27,7 +27,9 @@ final class DrawnPanelTests: UnseenWindowsTestCase {
       focusable: .focusable)
     let thing = Thing(
       id: try ThingId(identifier), provider: try ProviderId("macos-windows"), details: details)
-    return SearchResult(thing: thing, context: try ContextLine("Documents"))
+    // As the daemon writes it: the application and the kind lead the line.
+    return SearchResult(
+      thing: thing, context: try ContextLine("\(application) · Window · Documents"))
   }
 
   /// Titles in every script the panel must draw without empty boxes.
@@ -206,6 +208,19 @@ final class DrawnPanelTests: UnseenWindowsTestCase {
       })
     XCTAssertEqual(notice.accessibilityLabel(), "Problem: Accessibility is not granted")
     XCTAssertTrue(view.isAccessibilityElement() == false, "the view only holds its elements")
+  }
+
+  func testEachDrawnRowShowsTheDaemonsContextLineAsItsDetail() async throws {
+    let (controller, viewModel) = try makeController(results: [
+      try Self.result("first", title: "Report", application: "Finder"),
+      try Self.result("second", title: "Notes", application: "Preview"),
+    ])
+    await viewModel.summon(by: .link)
+    await viewModel.queryChanged(to: "r")
+    let drawn = controller.content(scale: 1).rows.map(\.detail)
+    // The daemon's line as it came, with nothing put in front of it.
+    XCTAssertEqual(drawn, ["Finder · Window · Documents", "Preview · Window · Documents"])
+    XCTAssertEqual(drawn, viewModel.rows.map(\.detail))
   }
 
   func testTheCountAndTheSelectedRowAreAnnounced() async throws {

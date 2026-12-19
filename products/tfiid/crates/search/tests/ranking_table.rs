@@ -1,5 +1,5 @@
 //! WE4 tests first: a ranking table of queries against the fixture registry,
-//! including section 7's `StopBath` table (all five rows in the first ten
+//! including section 7's `StopBath` table (all six rows in the first ten
 //! results), and the D2 constraint that every Thing whose own title matches
 //! ranks above every Thing that matches only through a parent's title.
 
@@ -18,7 +18,7 @@ fn position_of(results: &[String], id: &str) -> Option<usize> {
 }
 
 /// Section 7's table: each row's title and the context line it must carry.
-const STOPBATH_TABLE: [(&str, &str, &str); 5] = [
+const STOPBATH_TABLE: [(&str, &str, &str); 6] = [
     (ids::STOPBATH_PROJECT, "StopBath", "GoLand · Project"),
     (
         ids::ACTIONS_TAB,
@@ -32,10 +32,15 @@ const STOPBATH_TABLE: [(&str, &str, &str); 5] = [
         "StopBath documentation",
         "Edge · Browser tab",
     ),
+    (
+        ids::ISSUES_TAB,
+        "StopBath / Milestones",
+        "Firefox · Browser tab · left: Releases · right: Changelog",
+    ),
 ];
 
 #[test]
-fn all_five_rows_of_the_stopbath_table_are_in_the_first_ten_results_with_their_context() {
+fn all_six_rows_of_the_stopbath_table_are_in_the_first_ten_results_with_their_context() {
     let results = search(&fixture_index(), "stopbath", 10, RecencyMode::Off);
     for (id, title, context) in STOPBATH_TABLE {
         let found = results

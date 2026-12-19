@@ -2,10 +2,12 @@
 // the browser's events and replaced whole by each resync, and the Things it
 // stands for (section 10). Building the Things from the whole copy each time,
 // rather than from each event, means a lost or reordered event is put right
-// by the next resync, and a tab moved within its window, whose order is not
-// part of any Thing, changes nothing.
+// by the next resync. Each tab's place in its window's tab strip is kept as
+// the browser numbers it, and sent as the Thing's position (protocol 0.3):
+// opening, closing, moving, attaching or detaching a tab shifts the places
+// of the tabs after it, so each of those tabs is reported changed too.
 
-import type { BrowserTab, BrowserWindow } from "./browser-api.js";
+import type { BrowserTab, BrowserWindow, TabDetachInfo, TabMoveInfo } from "./browser-api.js";
 import type { BrowserIdentity } from "./browser-identity.js";
 import { judgeUrl, type BridgeSettings } from "./bridge-settings.js";
 import { protocolText } from "./bounded-text.js";
@@ -20,11 +22,15 @@ interface MirroredWindow {
 
 interface MirroredTab {
   readonly windowId: number;
+  readonly index: number;
   readonly title: string;
   readonly url: string;
   readonly active: boolean;
   readonly incognito: boolean;
 }
+
+/** The place of a tab detached from its window and not yet attached to another. */
+const detachedIndex = -1;
 
 const windowPrefix = "window-";
 const tabPrefix = "tab-";
@@ -115,6 +121,21 @@ export class BrowserMirror {
     }
   }
 
+  /**
+   * A tab opened: the tabs at and after its place in its window move along
+   * one. A tab the copy already holds, read by a resync after it opened, is
+   * only updated, since the resync read the other places already shifted.
+   */
+  tabCreated(tab: BrowserTab): void {
+    if (tab.id === undefined) {
+      return;
+    }
+    if (!this.tabs.has(tab.id)) {
+      this.shiftTabsOf(tab.windowId, (index) => index >= tab.index, 1);
+    }
+    this.tabChanged(tab);
+  }
+
   /** A tab opened, or changed in any way the browser reports with the whole tab. */
   tabChanged(tab: BrowserTab): void {
     if (tab.id === undefined) {
@@ -125,6 +146,7 @@ export class BrowserMirror {
     }
     this.tabs.set(tab.id, {
       windowId: tab.windowId,
+      index: tab.index,
       title: tab.title ?? "",
       url: tab.url ?? "",
       active: tab.active,
@@ -141,15 +163,83 @@ export class BrowserMirror {
     this.tabs.set(tabId, { ...tab, windowId, active: true });
   }
 
-  tabAttached(tabId: number, newWindowId: number): void {
+  /**
+   * A tab moved within its window: the tabs it passed move one place
+   * towards where it was. A tab the copy already holds at its new place,
+   * read by a resync after it moved, moves no other tab, since the resync
+   * read their places already shifted.
+   */
+  tabMoved(tabId: number, moveInfo: TabMoveInfo): void {
     const tab = this.tabs.get(tabId);
-    if (tab !== undefined) {
-      this.tabs.set(tabId, { ...tab, windowId: newWindowId, active: false });
+    if (tab === undefined) {
+      return;
+    }
+    const { windowId, fromIndex, toIndex } = moveInfo;
+    if (tab.windowId === windowId && tab.index === toIndex) {
+      return;
+    }
+    if (fromIndex < toIndex) {
+      this.shiftTabsOf(windowId, (index) => index > fromIndex && index <= toIndex, -1);
+    } else {
+      this.shiftTabsOf(windowId, (index) => index >= toIndex && index < fromIndex, 1);
+    }
+    this.tabs.set(tabId, { ...tab, windowId, index: toIndex });
+  }
+
+  /**
+   * A tab left its window, on its way to another: the tabs after it move
+   * back one. A tab the copy no longer holds at its old place, read by a
+   * resync after it left, moves no other tab.
+   */
+  tabDetached(tabId: number, detachInfo: TabDetachInfo): void {
+    const tab = this.tabs.get(tabId);
+    if (tab?.windowId !== detachInfo.oldWindowId || tab.index !== detachInfo.oldPosition) {
+      return;
+    }
+    this.shiftTabsOf(detachInfo.oldWindowId, (index) => index > detachInfo.oldPosition, -1, tabId);
+    // Between windows the tab has no place, so an attach back to the same
+    // window and place still moves the tabs after it along.
+    this.tabs.set(tabId, { ...tab, index: detachedIndex });
+  }
+
+  /**
+   * A tab joined a window at `newPosition`: the tabs at and after it move
+   * along one. A tab the copy already holds there, read by a resync after
+   * it joined, moves no other tab.
+   */
+  tabAttached(tabId: number, newWindowId: number, newPosition: number): void {
+    const tab = this.tabs.get(tabId);
+    if (tab !== undefined && (tab.windowId !== newWindowId || tab.index !== newPosition)) {
+      this.shiftTabsOf(newWindowId, (index) => index >= newPosition, 1, tabId);
+      this.tabs.set(tabId, { ...tab, windowId: newWindowId, index: newPosition, active: false });
     }
   }
 
+  /** A tab closed: the tabs after it in its window move back one. */
   tabClosed(tabId: number): void {
+    const tab = this.tabs.get(tabId);
+    if (tab === undefined) {
+      return;
+    }
     this.tabs.delete(tabId);
+    this.shiftTabsOf(tab.windowId, (index) => index > tab.index, -1);
+  }
+
+  /**
+   * A tab replaced by another in its place, as a prerendered page is: the
+   * new tab, read next, takes the same place, so no other tab moves.
+   */
+  tabReplaced(removedTabId: number): void {
+    this.tabs.delete(removedTabId);
+  }
+
+  /** Moves by `step` the place of every tab of a window whose place `moves` holds, but `except`. */
+  private shiftTabsOf(windowId: number, moves: (index: number) => boolean, step: 1 | -1, except?: number): void {
+    for (const [tabId, tab] of this.tabs) {
+      if (tab.windowId === windowId && tabId !== except && moves(tab.index)) {
+        this.tabs.set(tabId, { ...tab, index: tab.index + step });
+      }
+    }
   }
 
   /** The window a tab is in, if the copy knows the tab. */
@@ -188,8 +278,15 @@ export class BrowserMirror {
     return this.unknowableTabs;
   }
 
-  /** The Things the copy stands for: windows first, then tabs, each in id order. */
-  things(identity: BrowserIdentity): Map<LocalId, ProvidedThing> {
+  /**
+   * The Things the copy stands for: windows first, then tabs, each in id
+   * order. Each tab carries its place as its position when `sendsPositions`,
+   * which a session sets only once the daemon answered at protocol 0.3 or
+   * later, and when the place is within the schema's bound. A tab left out,
+   * private or excluded, leaves a gap in the positions, so the daemon never
+   * learns of it and never names it.
+   */
+  things(identity: BrowserIdentity, sendsPositions: boolean): Map<LocalId, ProvidedThing> {
     const things = new Map<LocalId, ProvidedThing>();
     this.unknowableTabs = 0;
     const includedTabs = [...this.tabs]
@@ -228,6 +325,7 @@ export class BrowserMirror {
           application: identity.application,
           focusable,
           ...(url === "" ? {} : { metadata: [{ name: "url", value: url, searchable: true }] }),
+          ...(sendsPositions && isWithin(tab.index, integerBounds.Position) ? { position: tab.index } : {}),
         },
       });
     }

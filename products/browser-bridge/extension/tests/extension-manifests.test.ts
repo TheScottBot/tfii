@@ -21,10 +21,14 @@ test("the Chromium manifest's key gives exactly the id the native host allows", 
   assert.equal(chromiumIdOf(bridgeValues.chromiumPublicKey), bridgeValues.chromiumExtensionId);
 });
 
-test("the Firefox manifest's add-on id is exactly the one the native host allows", () => {
+test("the Firefox manifest's add-on id is the one the native host allows, and it declares browsing activity", () => {
   const manifest = firefoxManifest();
   assert.deepEqual(manifest["browser_specific_settings"], {
-    gecko: { id: bridgeValues.firefoxExtensionId, strict_min_version: "128.0" },
+    gecko: {
+      id: bridgeValues.firefoxExtensionId,
+      strict_min_version: "140.0",
+      data_collection_permissions: { required: ["browsingActivity"] },
+    },
   });
   assert.equal(manifest["key"], undefined);
 });

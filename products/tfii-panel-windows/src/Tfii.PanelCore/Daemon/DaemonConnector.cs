@@ -5,7 +5,7 @@
 // close it otherwise, never retrying that as if the daemon were missing;
 // and, as a consumer, wait out a busy pipe for at most 500 milliseconds, the
 // pause doubling from 5 to at most 50, but not wait for a daemon that is not
-// there. Then hello, at protocol 0.2.
+// there. Then hello, at this build's protocol version, 0.3.
 
 using System;
 using System.Threading;

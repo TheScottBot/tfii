@@ -9,7 +9,9 @@ use tfii_protocol::generated::{
     AliasNameList, ContextLine, SearchResult, Thing, ThingId, ThingsSearchParams,
 };
 
-use crate::context::{KindLabels, context_text, label_for_kind};
+use crate::context::{
+    KindLabels, Neighbours, context_text, label_for_kind, positioned_context_text,
+};
 use crate::grammar::{Filter, FilterFieldName, ParsedQuery, QueryRefusal, parse_query};
 use crate::ranking::{MatchedField, RankingKey, compare, recency_adjusted};
 
@@ -250,6 +252,7 @@ impl SearchIndex {
         }
         let collapsed_into = resolve_associations(&collapsed, &positions_by_id, things.len())?;
         let (collapsed_title_haystacks, display_titles) = shown_titles(&things, &collapsed_into);
+        let neighbours = neighbours_of(&things, &collapsed_into, &display_titles);
         let mut entries = Vec::with_capacity(things.len());
         let mut thing_problems = Vec::new();
         let mut alias_haystacks = OwnedHaystacks::default();
@@ -267,17 +270,28 @@ impl SearchIndex {
             // Thing, at the same weights, so collapsing loses nothing a search
             // could find it by (WD7).
             let field_owner = collapsed_into[position].unwrap_or(position);
-            let parent_titles: Vec<&str> = ancestors
-                .iter()
-                .map(|ancestor| display_titles[*ancestor])
-                .collect();
-            let context = ContextLine::try_from(context_text(
-                details.application.display_name.as_str(),
-                &parent_titles,
-                &label_for_kind(&details.kind, &kind_labels),
-            ))
-            .map_err(|_| IndexRefusal::ContextLineTooLong {
-                thing: indexed.thing.id.clone(),
+            let kind_label = label_for_kind(&details.kind, &kind_labels);
+            let context_line = if let Some(neighbours) = neighbours[position] {
+                positioned_context_text(
+                    details.application.display_name.as_str(),
+                    &kind_label,
+                    neighbours,
+                )
+            } else {
+                let parent_titles: Vec<&str> = ancestors
+                    .iter()
+                    .map(|ancestor| display_titles[*ancestor])
+                    .collect();
+                context_text(
+                    details.application.display_name.as_str(),
+                    &parent_titles,
+                    &kind_label,
+                )
+            };
+            let context = ContextLine::try_from(context_line).map_err(|_| {
+                IndexRefusal::ContextLineTooLong {
+                    thing: indexed.thing.id.clone(),
+                }
             })?;
             for alias_name in indexed.alias_names.iter() {
                 alias_haystacks.push(alias_name, field_owner);
@@ -597,6 +611,59 @@ fn shown_titles<'things>(
         })
         .collect();
     (collapsed_title_haystacks, display_titles)
+}
+
+/// The provider id and parent id that siblings share.
+type SiblingGroup<'things> = (&'things str, &'things str);
+
+/// A sibling's position, its id, and its entry.
+type PlacedSibling<'things> = (i64, &'things str, usize);
+
+/// For each Thing with a position and a parent, the shown titles of its
+/// nearest siblings; `None` for every other Thing, whose context line names
+/// its parents instead (section 7). Siblings are the Things with the same
+/// provider and the same parent that have a position. The registry links a
+/// parent only from within the child's own session, so siblings always share
+/// a provider session. They are ordered by position, then by id, so equal
+/// positions still give one order; gaps are allowed, so a sibling the
+/// provider never reported, such as an excluded or private tab, is passed
+/// over and the nearest reported one named. A collapsed generic Thing is
+/// never a result, so it is never named as a neighbour.
+fn neighbours_of<'things>(
+    things: &[IndexedThing],
+    collapsed_into: &[Option<usize>],
+    display_titles: &[&'things str],
+) -> Vec<Option<Neighbours<'things>>> {
+    let mut siblings: HashMap<SiblingGroup<'_>, Vec<PlacedSibling<'_>>> = HashMap::new();
+    for (entry, indexed) in things.iter().enumerate() {
+        let thing = &indexed.thing;
+        if collapsed_into[entry].is_some() {
+            continue;
+        }
+        if let (Some(parent), Some(place)) = (&thing.parent, thing.details.position) {
+            siblings
+                .entry((thing.provider.as_str(), parent.as_str()))
+                .or_default()
+                .push((place.get(), thing.id.as_str(), entry));
+        }
+    }
+    let mut neighbours = vec![None; things.len()];
+    for group in siblings.values_mut() {
+        // Ids are unique, so the order is total.
+        group.sort_unstable();
+        let title_at = |index: Option<usize>| {
+            index
+                .and_then(|index| group.get(index))
+                .map(|&(_, _, entry)| display_titles[entry])
+        };
+        for (index, &(_, _, entry)) in group.iter().enumerate() {
+            neighbours[entry] = Some(Neighbours {
+                left: title_at(index.checked_sub(1)),
+                right: title_at(index.checked_add(1)),
+            });
+        }
+    }
+    neighbours
 }
 
 /// The pair is one object, so the richer Thing was focused as recently as

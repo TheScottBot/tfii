@@ -142,7 +142,7 @@ fn the_start_line_is_one_json_object_naming_the_version_and_configuration_seam()
     assert!(written.get("socket_path").is_none());
     assert_eq!(
         written["protocol"],
-        serde_json::json!({"major":0,"minor":2})
+        serde_json::json!({"major":0,"minor":3})
     );
     assert_eq!(
         written["configuration"],

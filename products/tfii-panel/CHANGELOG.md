@@ -19,6 +19,12 @@ No tag yet.
   and fail a test that leaves a window anyone could see (T21).
 - Speaks protocol 0.2 and decodes the optional provider process id in the
   `providers` result; the macOS panel lends nothing (T23).
+- Speaks protocol 0.3 (T30, revision 29). In both the native and the drawn
+  panel, a row's line under its title is the daemon's context line, which
+  names the application and the kind, followed by why the Thing cannot be
+  focused; the kind and application are no longer put in front of it, and
+  are named only when the daemon's line is empty. VoiceOver reads the
+  title, then the line with its separators read as pauses.
 - Asks once, on its first launch, whether to start at login, unless it
   already does; a yes registers it through Start at login, and the answer
   is kept in the setting `login_question_asked` (DM1, T27).

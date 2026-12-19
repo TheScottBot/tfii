@@ -35,7 +35,7 @@ Unicode scalars as JSON Schema counts them.
 ## What the panel speaks itself, and what it calls
 
 The panel speaks the protocol itself, with the generated types (section 3,
-WD17): the pipe, hello at protocol 0.2, and the consumer operations follow
+WD17): the pipe, hello at protocol 0.3, and the consumer operations follow
 `shared/protocol/TRANSPORT.md`, as the macOS panel does in Swift. The values
 it shares with `tfii-client` (the busy pipe wait, the call, write and focus
 timeouts, the pipe name) are a deliberate copy in `DaemonContract`, and

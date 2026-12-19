@@ -4,13 +4,16 @@
 
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
+import { bridgeTimings } from "../src/browser-bridge.js";
 import { protocolVersion, stringLengthBounds } from "../src/generated/protocol.js";
 import {
   afterCoalescing,
   bridgeValues,
   changeMessageCount,
   currentPort,
+  hostWelcomes,
   postedMessages,
+  reportedThings,
   sentChanges,
   snapshotThings,
   startBridge,
@@ -18,7 +21,7 @@ import {
   thingByLocalId,
   urlOf,
 } from "./bridge-harness.js";
-import { FakeBrowser } from "./fake-browser.js";
+import { FakeBrowser, settled } from "./fake-browser.js";
 
 function browserWithOneWindow(): { browser: FakeBrowser; windowId: number; tabId: number } {
   const browser = new FakeBrowser("firefox", "mac");
@@ -91,6 +94,7 @@ test("after the welcome the snapshot holds each window and its tabs, then the st
         application,
         focusable: { state: "focusable" },
         metadata: [{ name: "url", value: "https://example.org/stopbath/actions", searchable: true }],
+        position: 0,
       },
     },
   ]);
@@ -113,6 +117,7 @@ test("a tab added is reported as one Thing added under its window", async () => 
           application: { bundle_identifier: "org.mozilla.firefox", display_name: "Firefox" },
           focusable: { state: "focusable" },
           metadata: [{ name: "url", value: "https://example.org/new", searchable: true }],
+          position: 1,
         },
       },
     },
@@ -142,13 +147,23 @@ test("a tab retitled many times within one interval is reported changed once, wi
   }
 });
 
-test("a tab moved within its window changes nothing", async () => {
-  const { browser, windowId } = browserWithOneWindow();
+test("a tab moved within its window is reported at its new position, with each tab it passed", async () => {
+  const { browser, windowId, tabId } = browserWithOneWindow();
   const second = browser.openTab(windowId, "Second", "https://example.org/second", { quietly: true });
+  const third = browser.openTab(windowId, "Third", "https://example.org/third", { quietly: true });
   const running = await startWelcomedBridge(browser);
-  browser.moveTabWithinItsWindow(second);
+  browser.moveTabWithinItsWindow(third, 0);
   await afterCoalescing(running);
-  assert.equal(changeMessageCount(currentPort(running)), 0);
+  assert.deepEqual(
+    sentChanges(currentPort(running)).map((change) =>
+      change.change === "removed" ? [change.local_id] : [change.thing.local_id, change.thing.details.position],
+    ),
+    [
+      [`tab-${String(tabId)}`, 1],
+      [`tab-${String(second)}`, 2],
+      [`tab-${String(third)}`, 0],
+    ],
+  );
 });
 
 test("a tab moved to another window is reported changed with its new parent", async () => {
@@ -165,6 +180,7 @@ test("a tab moved to another window is reported changed with its new parent", as
   assert.ok(moved?.change === "changed");
   assert.equal(moved.thing.local_id, `tab-${String(second)}`);
   assert.equal(moved.thing.parent_local_id, `window-${String(otherWindow)}`);
+  assert.equal(moved.thing.details.position, 1, "at the end of its new window");
 });
 
 test("a tab closed is reported removed, and a closed window's tabs are removed before it", async () => {
@@ -335,4 +351,132 @@ test("a tab whose URL is wrapped too deep to judge is not reported, and is count
     running.log.lines.some((line) => line[0] === "warn" && String(line[1]).includes("too deeply wrapped") && line[2] === 1),
     JSON.stringify(running.log.lines),
   );
+});
+
+/** Each reported tab's position, by local id, beside the browser's own index for it. */
+function positionsBesideIndexes(
+  running: Awaited<ReturnType<typeof startWelcomedBridge>>,
+  tabIds: readonly number[],
+): { readonly reported: Record<string, number | undefined>; readonly browser: Record<string, number> } {
+  const held = reportedThings(currentPort(running));
+  const reported: Record<string, number | undefined> = {};
+  const browser: Record<string, number> = {};
+  for (const tabId of tabIds) {
+    const localId = `tab-${String(tabId)}`;
+    reported[localId] = held.get(localId)?.details.position;
+    browser[localId] = running.browser.indexOfTab(tabId);
+  }
+  return { reported, browser };
+}
+
+/** A window of four tabs, A to D, and another of two, X and Y, all opened quietly. */
+function twoWindowsOfTabs(): {
+  browser: FakeBrowser;
+  windowId: number;
+  tabs: number[];
+  otherWindow: number;
+  otherTabs: number[];
+} {
+  const { browser, windowId, tabId } = browserWithOneWindow();
+  const tabs = [tabId];
+  for (const title of ["B", "C", "D"]) {
+    tabs.push(browser.openTab(windowId, title, `https://example.org/${title}`, { quietly: true }));
+  }
+  const otherWindow = browser.openWindow({ quietly: true });
+  const otherTabs = ["X", "Y"].map((title) =>
+    browser.openTab(otherWindow, title, `https://example.org/${title}`, { quietly: true }),
+  );
+  return { browser, windowId, tabs, otherWindow, otherTabs };
+}
+
+test("each tab's position stays its browser index through opening, closing, moving, detaching and attaching", async () => {
+  const { browser, windowId, tabs, otherWindow, otherTabs } = twoWindowsOfTabs();
+  const running = await startWelcomedBridge(browser);
+  const [first, second, third, fourth] = tabs as [number, number, number, number];
+  const steps: [string, () => void][] = [
+    ["a tab opened in the middle", () => tabs.push(browser.openTab(windowId, "E", "https://example.org/E", { index: 1 }))],
+    ["a tab closed in the middle", () => { browser.closeTab(second); tabs.splice(tabs.indexOf(second), 1); }],
+    ["a tab moved forwards", () => { browser.moveTabWithinItsWindow(first, 3); }],
+    ["a tab moved backwards", () => { browser.moveTabWithinItsWindow(fourth, 0); }],
+    ["a tab moved to the middle of another window", () => { browser.moveTabToWindow(third, otherWindow, 1); }],
+    // The window holds D, E, A by now: D goes back where it was, with two
+    // tabs after it.
+    ["a tab detached and attached back at its own place", () => { browser.moveTabToWindow(fourth, windowId, 0); }],
+  ];
+  for (const [step, act] of steps) {
+    act();
+    await afterCoalescing(running);
+    const { reported, browser: indexes } = positionsBesideIndexes(running, [...tabs, ...otherTabs]);
+    assert.deepEqual(reported, indexes, step);
+  }
+});
+
+test("a tab event that arrives after a resync read its result moves no other tab again", async () => {
+  const { browser, windowId, tabs, otherWindow, otherTabs } = twoWindowsOfTabs();
+  const running = await startWelcomedBridge(browser);
+  const [first, second, , fourth] = tabs as [number, number, number, number];
+  // The tab moved to another window leaves two tabs after it, so a second
+  // shift of its old window shows.
+  const steps: [string, () => void][] = [
+    ["a tab opened in the middle", () => tabs.push(browser.openTab(windowId, "E", "https://example.org/E", { index: 1 }))],
+    ["a tab moved forwards", () => { browser.moveTabWithinItsWindow(first, 3); }],
+    ["a tab moved backwards", () => { browser.moveTabWithinItsWindow(fourth, 0); }],
+    ["a tab moved to the middle of another window", () => { browser.moveTabToWindow(second, otherWindow, 1); }],
+  ];
+  for (const [step, act] of steps) {
+    browser.holdTabEvents();
+    act();
+    await running.scheduler.advance(bridgeTimings.resyncIntervalMilliseconds);
+    await settled();
+    browser.releaseTabEvents();
+    await afterCoalescing(running);
+    const { reported, browser: indexes } = positionsBesideIndexes(running, [...tabs, ...otherTabs]);
+    assert.deepEqual(reported, indexes, step);
+  }
+});
+
+test("a tab never reported leaves a gap, so its neighbours keep their browser indexes", async () => {
+  const { browser, windowId, tabId } = browserWithOneWindow();
+  browser.openTab(windowId, "Bank", "https://bank.example/account", { quietly: true });
+  const third = browser.openTab(windowId, "Third", "https://example.org/third", { quietly: true });
+  const running = await startWelcomedBridge(browser, { indexPrivateWindows: false, excludedUrlHosts: ["bank.example"] });
+  const tabs = snapshotThings(currentPort(running)).filter((thing) => thing.local_id.startsWith("tab-"));
+  assert.deepEqual(
+    tabs.map((thing) => [thing.local_id, thing.details.position]),
+    [
+      [`tab-${String(tabId)}`, 0],
+      [`tab-${String(third)}`, 2],
+    ],
+  );
+});
+
+test("a daemon that answered at protocol 0.2 is sent no positions, and a move sends nothing", async () => {
+  const { browser, windowId } = browserWithOneWindow();
+  const second = browser.openTab(windowId, "Second", "https://example.org/second", { quietly: true });
+  const running = await startBridge(browser);
+  await hostWelcomes(running, 7, undefined, { major: 0, minor: 2 });
+  for (const thing of snapshotThings(currentPort(running))) {
+    assert.equal(thing.details.position, undefined, thing.local_id);
+  }
+  browser.moveTabWithinItsWindow(second, 0);
+  await afterCoalescing(running);
+  assert.equal(changeMessageCount(currentPort(running)), 0);
+});
+
+test("a tab replaced by another moves no other tab", async () => {
+  const { browser, windowId, tabId } = browserWithOneWindow();
+  const second = browser.openTab(windowId, "Second", "https://example.org/second", { quietly: true });
+  const running = await startWelcomedBridge(browser);
+  // The browser swaps a prerendered tab into the first tab's place.
+  browser.closeTabSilently(tabId);
+  const replacement = browser.openTab(windowId, "Replacement", "https://example.org/replacement", {
+    index: 0,
+    quietly: true,
+  });
+  browser.tabs.onReplaced.fire(replacement, tabId);
+  await afterCoalescing(running);
+  const held = reportedThings(currentPort(running));
+  assert.equal(held.get(`tab-${String(second)}`)?.details.position, 1);
+  assert.equal(held.get(`tab-${String(replacement)}`)?.details.position, 0);
+  assert.equal(held.has(`tab-${String(tabId)}`), false);
 });

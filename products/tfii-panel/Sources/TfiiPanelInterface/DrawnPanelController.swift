@@ -485,13 +485,13 @@ public final class DrawnPanelController: NSObject, NSWindowDelegate, PanelPresen
     return .success(())
   }
 
-  private func content(scale: Double) -> DrawnPanelContent {
+  /// What one frame shows; internal so a test can read the rows' text.
+  func content(scale: Double) -> DrawnPanelContent {
     let iconSide = Int((styleSheet.layout.iconSize * scale).rounded())
     let rows = viewModel.rows.map { row in
       DrawnPanelRowContent(
         title: row.title,
-        detail: [row.kindLabel, row.applicationName, row.context, row.unavailableReason ?? ""]
-          .filter { part in !part.isEmpty }.joined(separator: ", "),
+        detail: row.detail,
         unavailable: row.unavailableReason != nil, iconPixels: icon(for: row, side: iconSide))
     }
     var notices = viewModel.standingNotices

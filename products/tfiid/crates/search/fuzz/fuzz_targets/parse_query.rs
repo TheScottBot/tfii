@@ -40,6 +40,7 @@ fn fuzz_index() -> &'static SearchIndex {
                         icon: None,
                         kind: Kind::try_from(kind).expect("fits"),
                         metadata: None,
+                        position: None,
                         title: Title::try_from(title).expect("fits"),
                     },
                     id: ThingId::try_from(id).expect("fits"),

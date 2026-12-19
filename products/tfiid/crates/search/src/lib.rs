@@ -97,6 +97,19 @@
 //! spaces and its first letter in upper case: `jetbrains.editor_tab` reads
 //! `Editor tab`, and `browser.tab` reads `Tab` unless a label is supplied.
 //!
+//! A Thing with a position (protocol 0.3) and a parent is told apart by its
+//! neighbours instead of its parents: the application, the kind's label,
+//! then `left: ` and the title of the sibling with the nearest lower
+//! position and `right: ` and that of the nearest higher, each shortened as
+//! a parent's title is: `Firefox · Browser tab · left: Inbox · right: Docs`.
+//! Siblings are the Things of the same provider with the same parent that
+//! have a position; equal positions are ordered by Thing id. A side with no
+//! sibling, or whose sibling's title is blank, is left out. Only Things the
+//! index holds can be named, so a tab a provider never reports, such as a
+//! private one, is passed over for the nearest reported one. The index is
+//! rebuilt after every change, so a neighbour renamed, added, moved or
+//! removed shows in the next search.
+//!
 //! # Collapsed associations (WD7)
 //!
 //! A [`CollapsedAssociation`] names a generic Thing, such as a browser window

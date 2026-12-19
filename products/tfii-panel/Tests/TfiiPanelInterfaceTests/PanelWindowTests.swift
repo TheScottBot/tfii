@@ -41,7 +41,7 @@ final class PanelWindowTests: UnseenWindowsTestCase {
             bundleIdentifier: try BundleIdentifier("com.apple.finder"),
             displayName: try DisplayName("Finder")),
           focusable: .focusable)),
-      context: try ContextLine("Documents"))
+      context: try ContextLine("Finder · Window · Documents"))
   }
 
   private func makeController(results: [SearchResult]) throws -> (
@@ -168,6 +168,19 @@ final class PanelWindowTests: UnseenWindowsTestCase {
     XCTAssertEqual(controller.resultsTable.selectedRow, 0)
     viewModel.moveSelection(.down)
     XCTAssertEqual(controller.resultsTable.selectedRow, 1)
+  }
+
+  func testEachResultRowShowsTheDaemonsContextLineAsItsDetail() async throws {
+    let (controller, viewModel) = try await shownWithTwoResults()
+    for index in 0..<2 {
+      let rowView = try XCTUnwrap(
+        controller.resultsTable.view(atColumn: 0, row: index, makeIfNecessary: true))
+      let shown = views(of: NSTextField.self, in: rowView).map(\.stringValue)
+      // The daemon's line as it came, with nothing put in front of it.
+      XCTAssertEqual(viewModel.rows[index].detail, "Finder · Window · Documents")
+      XCTAssertTrue(
+        shown.contains(viewModel.rows[index].detail), "row \(index) shows \(shown)")
+    }
   }
 
   func testTheResultCountIsAnnouncedAsItChanges() async throws {

@@ -28,6 +28,11 @@ No tag yet.
   names kept by the redaction (E3).
 - Protocol 0.2: an optional `process_id` on each session of the `providers`
   result, with the Rust, Swift and TypeScript types regenerated (T23, WD23).
+- Protocol 0.3: an optional `position` in a Thing's details, its place
+  among the Things with the same parent from the same provider session
+  (the new `Position`, 0 to 2^53 - 1), with the Rust, Swift, C# and
+  TypeScript types regenerated and an example in `valid-messages.ndjson`
+  (T30, revision 29).
 - `tfii-csharp-codegen`, the generator of strict C# types from the schema
   for the Windows panel, its output checked for drift by the repository
   check (T12a, WD17).

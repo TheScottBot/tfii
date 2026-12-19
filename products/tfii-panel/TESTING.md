@@ -15,7 +15,7 @@ swift test
 |---|---|
 | `TfiiProtocolTests` | the generated Swift types decode and re-encode every example message, and refuse what the schema forbids |
 | `TfiiPanelCoreTests` | trigger parsing, the double tap detector, the theme format and contrast, and the System theme's strengthening (DP3) |
-| `TfiiPanelModelTests` | the daemon client over a real Unix socket and against doubles, the view model, the summon link, the tray menu, settings and the bundled resources |
+| `TfiiPanelModelTests` | the daemon client over a real Unix socket and against doubles, the view model (a row's line as the daemon's context line, never with the kind and application put in front again, and its spoken label), the summon link, the tray menu, settings and the bundled resources |
 | `TfiiPanelInterfaceTests` | accessibility of every element, the tray menu and icon against the Rust golden images, contrast at run time, focus decisions with a window double, the drawn panel's presenter, and the information property list, with no window seen on the screen |
 
 `sh products/tfii-panel/scripts/check-release-link.sh`, after both library

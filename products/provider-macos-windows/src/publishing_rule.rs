@@ -233,6 +233,7 @@ pub fn provided_thing(local_id: &LocalId, facts: &WindowFacts) -> ProvidedThing 
         }),
         kind: constant_text(WINDOW_KIND),
         metadata,
+        position: None,
         title: facts.title.clone(),
     };
     ProvidedThing {

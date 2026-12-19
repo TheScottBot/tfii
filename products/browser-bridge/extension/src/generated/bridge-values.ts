@@ -16,7 +16,7 @@ export const bridgeValues = {
   "settingsMessageMethod": "bridge.settings",
   "settingsMessageMajorVersion": 1,
   "settingsMessageMinorVersion": 0,
-  "extensionVersion": "0.2.0",
+  "extensionVersion": "0.3.0",
   "nativeHostName": "io.github.thescottbot.tfii_browser_bridge",
   "nativeHostDescription": "The tfii browser bridge: tabs and windows to the tfii daemon",
   "firefoxExtensionId": "tfii-browser-bridge@thescottbot.github.io",

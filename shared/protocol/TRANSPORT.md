@@ -52,6 +52,18 @@ panel to use. The daemon fills the field from the process id its transport
 reads, which only the Windows pipe does, so it waits for the pipe (item
 T24) to read one.
 
+A second additive change, this time to the frozen Thing, was approved by the
+author on 19 December 2026 (specification revision 29): an optional
+`position` in a Thing's details, the schema's `Position`, an integer from 0
+to 9,007,199,254,740,991, giving the Thing's place among the Things with the
+same parent from the same provider session, lower first, with gaps allowed.
+Item T30 built it as protocol version 0.3. The browser bridge sends each
+tab's index in its window, and the daemon names a positioned Thing's nearest
+siblings in its search context line (specification section 7). The daemon
+sends a Thing's position only to a consumer that negotiated minor version 3
+or later, and a provider sends one only once its hello was answered at minor
+version 3 or later.
+
 Where a behaviour is specified and not yet built, it says so and names the
 item that builds it.
 

@@ -234,6 +234,21 @@ impl TestDaemon {
         peer
     }
 
+    /// A raw peer that has said hello as a consumer at minor version `minor`
+    /// of major 0 and been welcomed at that version.
+    pub async fn consumer_raw_at_minor(&self, minor: u32) -> RawPeer {
+        let mut peer = self.raw_peer().await;
+        peer.send_json(&raw_consumer_hello(0, minor))
+            .await
+            .expect("sent");
+        let welcome = peer.expect_message().await;
+        assert_eq!(
+            welcome["result"]["protocol"],
+            serde_json::json!({"major": 0, "minor": minor})
+        );
+        peer
+    }
+
     /// A Firefox session of the browser like provider holding `count` tabs,
     /// `tab-0` onwards, each titled by `title_of` its index.
     pub async fn provider_of_tabs(

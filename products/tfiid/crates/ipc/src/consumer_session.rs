@@ -15,10 +15,10 @@ use tfii_client::wire_budget::{leading_items_within_budget, list_byte_budget};
 use tfii_protocol::bounded::BoundedVec;
 use tfii_protocol::codec::ProtocolMessage;
 use tfii_protocol::generated::{
-    Cursor, DisplayName, FocusFailure, FocusOutcome, KindDeclaration, MethodName, Notification,
-    ProtocolVersion, ProviderSummary, ProviderSummaryList, Query, RefusalReason, Request,
-    RequestId, ResultBody, SearchResultList, SessionGrant, SessionSummary, Thing, ThingId,
-    ThingList, ThingsListParams, ThingsSearchParams,
+    ChangesEventParams, Cursor, DisplayName, FeedChange, FocusFailure, FocusOutcome,
+    KindDeclaration, MethodName, Notification, ProtocolVersion, ProviderSummary,
+    ProviderSummaryList, Query, RefusalReason, Request, RequestId, ResultBody, SearchResultList,
+    SessionGrant, SessionSummary, Thing, ThingId, ThingList, ThingsListParams, ThingsSearchParams,
 };
 use tfiid_registry::FocusRoute;
 
@@ -114,7 +114,7 @@ pub(crate) async fn serve_consumer<Stream: TransportStream>(
             }
             () = subscriber_ready(subscription.as_deref()) => {
                 match subscription.clone() {
-                    Some(queue) => deliver_queued(&mut link, &queue).await,
+                    Some(queue) => deliver_queued(&mut link, &queue, negotiated_minor).await,
                     None => true,
                 }
             }
@@ -176,15 +176,16 @@ async fn handle_consumer_message<Stream: TransportStream>(
 ) -> bool {
     match message {
         ProtocolMessage::Request(Request::ThingsList { id, params, .. }) => {
-            list_things(link, id, &params).await
+            list_things(link, id, &params, negotiated_minor).await
         }
         ProtocolMessage::Request(Request::ThingsSearch { id, params, .. }) => {
-            search_things(link, id, &params).await
+            search_things(link, id, &params, negotiated_minor).await
         }
         ProtocolMessage::Request(Request::ThingsGet { id, params, .. }) => {
             let found = link.shared.lock().registry.thing(&params.id).cloned();
             match found {
                 Some(thing) => {
+                    let thing = thing_for_minor(thing, negotiated_minor);
                     link.send(&success_response(id, ResultBody::ThingsGet { thing }))
                         .await
                 }
@@ -208,7 +209,14 @@ async fn handle_consumer_message<Stream: TransportStream>(
             list_providers(link, id, negotiated_minor).await
         }
         ProtocolMessage::Request(Request::ChangesSubscribe { id, params, .. }) => {
-            subscribe(link, subscription, id, params.query.as_ref()).await
+            subscribe(
+                link,
+                subscription,
+                id,
+                params.query.as_ref(),
+                negotiated_minor,
+            )
+            .await
         }
         ProtocolMessage::Request(Request::Hello { id, .. }) => {
             refuse_repeated_hello(link, id).await
@@ -245,6 +253,7 @@ async fn list_things<Stream: TransportStream>(
     link: &mut PeerLink<Stream>,
     request_id: RequestId,
     params: &ThingsListParams,
+    negotiated_minor: i64,
 ) -> bool {
     let (generation, mut things) = {
         let state = link.shared.lock();
@@ -281,6 +290,10 @@ async fn list_things<Stream: TransportStream>(
     } else {
         None
     };
+    let page = page
+        .into_iter()
+        .map(|thing| thing_for_minor(thing, negotiated_minor))
+        .collect();
     let things = BoundedVec::new(page).unwrap_or_default();
     link.send(&success_response(
         request_id,
@@ -310,6 +323,7 @@ async fn search_things<Stream: TransportStream>(
     link: &mut PeerLink<Stream>,
     request_id: RequestId,
     params: &ThingsSearchParams,
+    negotiated_minor: i64,
 ) -> bool {
     let started = Instant::now();
     let shared = Arc::clone(&link.shared);
@@ -334,6 +348,13 @@ async fn search_things<Stream: TransportStream>(
                     .unwrap_or(u64::MAX),
                 results: results.len(),
             });
+            let results = results
+                .into_iter()
+                .map(|mut result| {
+                    result.thing = thing_for_minor(result.thing, negotiated_minor);
+                    result
+                })
+                .collect();
             let results = BoundedVec::new(results).unwrap_or_default();
             link.send(&success_response(
                 request_id,
@@ -427,6 +448,48 @@ const fn provider_unavailable() -> FocusOutcome {
         detail: None,
         reason: FocusFailure::ProviderUnavailable,
     }
+}
+
+/// The minor version of protocol major 0 that added a Thing's position
+/// among its siblings (specification revision 29).
+const POSITION_SINCE_MINOR: i64 = 3;
+
+/// A Thing as a consumer that negotiated `negotiated_minor` may be sent it:
+/// without its position before the minor version that added the field, as
+/// a peer is never sent anything newer. Nothing else in the Thing is newer
+/// than 0.1.
+fn thing_for_minor(mut thing: Thing, negotiated_minor: i64) -> Thing {
+    if negotiated_minor < POSITION_SINCE_MINOR {
+        thing.details.position = None;
+    }
+    thing
+}
+
+/// A change event with each Thing it carries as [`thing_for_minor`] gives it.
+fn event_for_minor(mut event: ChangesEventParams, negotiated_minor: i64) -> ChangesEventParams {
+    event.change = match event.change {
+        FeedChange::Snapshot { last, part, things } => FeedChange::Snapshot {
+            last,
+            part,
+            // As many Things as before, so always within the bound.
+            things: BoundedVec::new(
+                things
+                    .into_vec()
+                    .into_iter()
+                    .map(|thing| thing_for_minor(thing, negotiated_minor))
+                    .collect(),
+            )
+            .unwrap_or_default(),
+        },
+        FeedChange::Added { thing } => FeedChange::Added {
+            thing: thing_for_minor(thing, negotiated_minor),
+        },
+        FeedChange::Changed { thing } => FeedChange::Changed {
+            thing: thing_for_minor(thing, negotiated_minor),
+        },
+        removed @ FeedChange::Removed { .. } => removed,
+    };
+    event
 }
 
 /// The minor version of protocol major 0 that added the provider process id
@@ -523,6 +586,7 @@ async fn subscribe<Stream: TransportStream>(
     subscription: &mut Option<Arc<SubscriberQueue>>,
     request_id: RequestId,
     filter_query: Option<&Query>,
+    negotiated_minor: i64,
 ) -> bool {
     *subscription = None;
     let shared = Arc::clone(&link.shared);
@@ -563,7 +627,7 @@ async fn subscribe<Stream: TransportStream>(
                 return false;
             }
             let filter = subscription.as_deref().and_then(SubscriberQueue::filter);
-            send_events(link, snapshot, filter).await
+            send_events(link, snapshot, filter, negotiated_minor).await
         }
         Err(category) => {
             link.refuse_request(
@@ -582,9 +646,12 @@ async fn subscribe<Stream: TransportStream>(
 async fn deliver_queued<Stream: TransportStream>(
     link: &mut PeerLink<Stream>,
     queue: &SubscriberQueue,
+    negotiated_minor: i64,
 ) -> bool {
     match queue.take() {
-        QueueTake::Events(events) => send_events(link, events, queue.filter()).await,
+        QueueTake::Events(events) => {
+            send_events(link, events, queue.filter(), negotiated_minor).await
+        }
         QueueTake::Empty => true,
         QueueTake::Lagging => {
             let shared = Arc::clone(&link.shared);
@@ -597,7 +664,7 @@ async fn deliver_queued<Stream: TransportStream>(
                 snapshot
             };
             match snapshot {
-                Ok(events) => send_events(link, events, queue.filter()).await,
+                Ok(events) => send_events(link, events, queue.filter(), negotiated_minor).await,
                 Err(category) => {
                     // Without a snapshot the subscriber cannot be brought up
                     // to date, and a feed with a gap would mislead it.
@@ -615,10 +682,12 @@ async fn deliver_queued<Stream: TransportStream>(
 /// feed too large to number.
 async fn send_events<Stream: TransportStream>(
     link: &mut PeerLink<Stream>,
-    events: Vec<tfii_protocol::generated::ChangesEventParams>,
+    events: Vec<ChangesEventParams>,
     filter: Option<&SubscriptionFilter>,
+    negotiated_minor: i64,
 ) -> bool {
     for event in events {
+        let event = event_for_minor(event, negotiated_minor);
         let numbered = match filter {
             Some(filter) => filter.number(event),
             None => Ok(event),

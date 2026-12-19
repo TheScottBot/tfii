@@ -74,6 +74,14 @@ export const bridgeTimings = {
 } as const;
 
 const helloRequestId = 1;
+
+/**
+ * The minor version of protocol major 0 that added a Thing's position
+ * (specification revision 29). A session sends positions only once the
+ * daemon answered its hello at this minor version or later, since a peer
+ * never sends anything newer than the version both speak.
+ */
+const positionSinceProtocolMinor = 3;
 const logPrefix = "tfii browser bridge:";
 
 type SessionStage = "awaiting-welcome" | "welcomed";
@@ -94,6 +102,8 @@ interface Session {
   sentStatus: string | undefined;
   /** The Things the daemon has, as last sent in this session. */
   sentThings: Map<LocalId, ProvidedThing>;
+  /** The daemon answered at a protocol version with positions, so tabs carry them. */
+  sendsPositions: boolean;
   /** The welcome deadline, the acceptance wait and the degraded retry. */
   readonly timers: unknown[];
 }
@@ -148,16 +158,24 @@ class BrowserBridge {
   private addBrowserListeners(): void {
     const { tabs, windows } = this.api;
     tabs.onCreated.addListener((tab) => {
-      this.mirror.tabChanged(tab);
+      this.mirror.tabCreated(tab);
       this.changed();
     });
     tabs.onUpdated.addListener((_tabId, _changeInfo, tab) => {
       this.mirror.tabChanged(tab);
       this.changed();
     });
-    // A move within a window changes no Thing; the event is not needed.
+    // A move shifts the places, and so the positions, of the tabs between.
+    tabs.onMoved.addListener((tabId, moveInfo) => {
+      this.mirror.tabMoved(tabId, moveInfo);
+      this.changed();
+    });
+    tabs.onDetached.addListener((tabId, detachInfo) => {
+      this.mirror.tabDetached(tabId, detachInfo);
+      this.changed();
+    });
     tabs.onAttached.addListener((tabId, attachInfo) => {
-      this.mirror.tabAttached(tabId, attachInfo.newWindowId);
+      this.mirror.tabAttached(tabId, attachInfo.newWindowId, attachInfo.newPosition);
       this.changed();
       this.refreshTab(tabId);
     });
@@ -170,7 +188,7 @@ class BrowserBridge {
       this.changed();
     });
     tabs.onReplaced.addListener((addedTabId, removedTabId) => {
-      this.mirror.tabClosed(removedTabId);
+      this.mirror.tabReplaced(removedTabId);
       this.changed();
       this.refreshTab(addedTabId);
     });
@@ -257,6 +275,7 @@ class BrowserBridge {
       snapshotSent: false,
       sentStatus: undefined,
       sentThings: new Map(),
+      sendsPositions: false,
       timers: [],
     };
     this.session = session;
@@ -404,6 +423,7 @@ class BrowserBridge {
       return;
     }
     session.stage = "welcomed";
+    session.sendsPositions = result.protocol.major === 0 && result.protocol.minor >= positionSinceProtocolMinor;
     this.log.info(`${logPrefix} session open, epoch`, result.session.epoch);
     this.reportWhenReady(session);
     // The welcome alone does not show the daemon took the snapshot: a
@@ -535,7 +555,7 @@ class BrowserBridge {
     if (this.identity === undefined) {
       return;
     }
-    const things = this.reportedThings(this.identity);
+    const things = this.reportedThings(this.identity, session);
     const parts = divideForMessages([...things.values()], snapshotPartMaximumThings);
     for (const [part, partThings] of parts.entries()) {
       const sent = this.send(session, {
@@ -555,8 +575,8 @@ class BrowserBridge {
    * The Things to report, counting in the log any tab left out because its
    * URL is wrapped too deep to tell which site it shows.
    */
-  private reportedThings(identity: BrowserIdentity): Map<LocalId, ProvidedThing> {
-    const things = this.mirror.things(identity);
+  private reportedThings(identity: BrowserIdentity, session: Session): Map<LocalId, ProvidedThing> {
+    const things = this.mirror.things(identity, session.sendsPositions);
     const unknowable = this.mirror.unknowableTabCount();
     if (unknowable !== this.unknowableTabsLogged) {
       this.unknowableTabsLogged = unknowable;
@@ -584,7 +604,7 @@ class BrowserBridge {
     if (session?.stage !== "welcomed" || !session.snapshotSent || session.degraded || this.identity === undefined) {
       return;
     }
-    const things = this.reportedThings(this.identity);
+    const things = this.reportedThings(this.identity, session);
     const changes = thingChanges(session.sentThings, things);
     if (changes.length === 0) {
       return;

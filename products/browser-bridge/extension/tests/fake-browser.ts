@@ -1,6 +1,7 @@
 // A fake browser for the extension's tests (WE8: extension logic is tested
 // against a fake browser API). It keeps windows and tabs, fires the events a
-// real browser fires when a test opens, retitles, moves or closes them, and
+// real browser fires when a test opens, retitles, moves or closes them,
+// numbering each window's tabs from 0 in tab strip order as a browser does, and
 // hands out fake native ports a test speaks to as the native host would.
 
 import type {
@@ -11,19 +12,33 @@ import type {
   NativePort,
   TabActiveInfo,
   TabAttachInfo,
+  TabDetachInfo,
   TabMoveInfo,
   TabRemoveInfo,
 } from "../src/browser-api.js";
 import type { BridgeEnvironment, Scheduler } from "../src/browser-bridge.js";
 
+/** Where events wait while a test holds them back, as a real browser's queued events wait behind a resync. */
+interface EventGate {
+  held: (() => void)[] | undefined;
+}
+
 class FakeEvent<Arguments extends unknown[]> implements BrowserEvent<(...values: Arguments) => void> {
   private readonly listeners: ((...values: Arguments) => void)[] = [];
+
+  constructor(private readonly gate: EventGate = { held: undefined }) {}
 
   addListener(listener: (...values: Arguments) => void): void {
     this.listeners.push(listener);
   }
 
   fire(...values: Arguments): void {
+    if (this.gate.held !== undefined) {
+      this.gate.held.push(() => {
+        this.fire(...values);
+      });
+      return;
+    }
     for (const listener of this.listeners) {
       listener(...values);
     }
@@ -84,16 +99,20 @@ export class FakeBrowser implements BrowserApi {
   focusCallBehaviour: FocusCallBehaviour = "succeeds";
   private readonly windowStates = new Map<number, FakeWindowState>();
   private readonly tabStates = new Map<number, FakeTabState>();
+  /** Each window's tab ids in tab strip order, so a tab's index is its place here. */
+  private readonly tabOrders = new Map<number, number[]>();
   private nextId = 1;
+  private readonly tabEventGate: EventGate = { held: undefined };
 
   readonly tabs = {
-    onCreated: new FakeEvent<[BrowserTab]>(),
-    onUpdated: new FakeEvent<[number, object, BrowserTab]>(),
-    onMoved: new FakeEvent<[number, TabMoveInfo]>(),
-    onAttached: new FakeEvent<[number, TabAttachInfo]>(),
-    onActivated: new FakeEvent<[TabActiveInfo]>(),
-    onRemoved: new FakeEvent<[number, TabRemoveInfo]>(),
-    onReplaced: new FakeEvent<[number, number]>(),
+    onCreated: new FakeEvent<[BrowserTab]>(this.tabEventGate),
+    onUpdated: new FakeEvent<[number, object, BrowserTab]>(this.tabEventGate),
+    onMoved: new FakeEvent<[number, TabMoveInfo]>(this.tabEventGate),
+    onAttached: new FakeEvent<[number, TabAttachInfo]>(this.tabEventGate),
+    onDetached: new FakeEvent<[number, TabDetachInfo]>(this.tabEventGate),
+    onActivated: new FakeEvent<[TabActiveInfo]>(this.tabEventGate),
+    onRemoved: new FakeEvent<[number, TabRemoveInfo]>(this.tabEventGate),
+    onReplaced: new FakeEvent<[number, number]>(this.tabEventGate),
     get: (tabId: number): Promise<BrowserTab> => {
       const tab = this.tabStates.get(tabId);
       return tab === undefined ? Promise.reject(new Error("no such tab")) : Promise.resolve(this.describeTab(tab));
@@ -177,14 +196,49 @@ export class FakeBrowser implements BrowserApi {
     }
   }
 
+  /** Tab events from now on wait until `releaseTabEvents`, while the windows and tabs change at once. */
+  holdTabEvents(): void {
+    this.tabEventGate.held ??= [];
+  }
+
+  /** Fires, in order, the tab events held since `holdTabEvents`. */
+  releaseTabEvents(): void {
+    const held = this.tabEventGate.held ?? [];
+    this.tabEventGate.held = undefined;
+    for (const fire of held) {
+      fire();
+    }
+  }
+
   private takeId(): number {
     const id = this.nextId;
     this.nextId += 1;
     return id;
   }
 
+  /** A window's tabs in tab strip order. */
   private tabsOf(windowId: number): FakeTabState[] {
-    return [...this.tabStates.values()].filter((tab) => tab.windowId === windowId);
+    return this.orderOf(windowId).map((tabId) => this.existingTab(tabId));
+  }
+
+  private orderOf(windowId: number): number[] {
+    const order = this.tabOrders.get(windowId);
+    if (order === undefined) {
+      throw new Error(`no window ${String(windowId)}`);
+    }
+    return order;
+  }
+
+  /** A tab's place in its window's tab strip. */
+  indexOfTab(tabId: number): number {
+    return this.orderOf(this.existingTab(tabId).windowId).indexOf(tabId);
+  }
+
+  private takeOutOfOrder(tab: FakeTabState): number {
+    const order = this.orderOf(tab.windowId);
+    const index = order.indexOf(tab.id);
+    order.splice(index, 1);
+    return index;
   }
 
   private describeWindow(window: FakeWindowState): BrowserWindow {
@@ -192,7 +246,7 @@ export class FakeBrowser implements BrowserApi {
   }
 
   private describeTab(tab: FakeTabState): BrowserTab {
-    return { ...tab };
+    return { ...tab, index: this.orderOf(tab.windowId).indexOf(tab.id) };
   }
 
   /** Opens a window, firing the event unless the browser has not started the extension yet. */
@@ -203,6 +257,7 @@ export class FakeBrowser implements BrowserApi {
       bounds: { left: 40, top: 30, width: 1200, height: 800 },
     };
     this.windowStates.set(window.id, window);
+    this.tabOrders.set(window.id, []);
     if (options.quietly !== true) {
       this.windows.onCreated.fire(this.describeWindow(window));
     }
@@ -213,7 +268,13 @@ export class FakeBrowser implements BrowserApi {
     windowId: number,
     title: string,
     url: string,
-    options: { readonly active?: boolean; readonly quietly?: boolean; readonly incognito?: boolean } = {},
+    options: {
+      readonly active?: boolean;
+      readonly quietly?: boolean;
+      readonly incognito?: boolean;
+      /** Where in the tab strip it opens; the end by default. */
+      readonly index?: number;
+    } = {},
   ): number {
     const window = this.windowStates.get(windowId);
     if (window === undefined) {
@@ -233,6 +294,8 @@ export class FakeBrowser implements BrowserApi {
       }
     }
     this.tabStates.set(tab.id, tab);
+    const order = this.orderOf(windowId);
+    order.splice(options.index ?? order.length, 0, tab.id);
     if (options.quietly !== true) {
       this.tabs.onCreated.fire(this.describeTab(tab));
     }
@@ -268,36 +331,48 @@ export class FakeBrowser implements BrowserApi {
     this.tabs.onActivated.fire({ tabId, windowId: tab.windowId });
   }
 
-  moveTabWithinItsWindow(tabId: number): void {
+  moveTabWithinItsWindow(tabId: number, toIndex: number): void {
     const tab = this.existingTab(tabId);
-    this.tabs.onMoved.fire(tabId, { windowId: tab.windowId, fromIndex: 0, toIndex: 1 });
+    const fromIndex = this.takeOutOfOrder(tab);
+    this.orderOf(tab.windowId).splice(toIndex, 0, tabId);
+    this.tabs.onMoved.fire(tabId, { windowId: tab.windowId, fromIndex, toIndex });
   }
 
-  moveTabToWindow(tabId: number, newWindowId: number): void {
+  /** Moves a tab to another window, at its end by default, firing detached then attached as a browser does. */
+  moveTabToWindow(tabId: number, newWindowId: number, newPosition?: number): void {
     const tab = this.existingTab(tabId);
+    const oldWindowId = tab.windowId;
+    const oldPosition = this.takeOutOfOrder(tab);
+    this.tabs.onDetached.fire(tabId, { oldWindowId, oldPosition });
+    const order = this.orderOf(newWindowId);
+    const position = newPosition ?? order.length;
+    order.splice(position, 0, tabId);
     tab.windowId = newWindowId;
     tab.active = false;
-    this.tabs.onAttached.fire(tabId, { newWindowId, newPosition: 0 });
+    this.tabs.onAttached.fire(tabId, { newWindowId, newPosition: position });
   }
 
   closeTab(tabId: number): void {
     const tab = this.existingTab(tabId);
+    this.takeOutOfOrder(tab);
     this.tabStates.delete(tabId);
     this.tabs.onRemoved.fire(tabId, { windowId: tab.windowId, isWindowClosing: false });
   }
 
   /** Closes a tab without its event, as when an event is lost. */
   closeTabSilently(tabId: number): void {
-    this.existingTab(tabId);
+    this.takeOutOfOrder(this.existingTab(tabId));
     this.tabStates.delete(tabId);
   }
 
   closeWindow(windowId: number): void {
     for (const tab of this.tabsOf(windowId)) {
+      this.takeOutOfOrder(tab);
       this.tabStates.delete(tab.id);
       this.tabs.onRemoved.fire(tab.id, { windowId, isWindowClosing: true });
     }
     this.windowStates.delete(windowId);
+    this.tabOrders.delete(windowId);
     this.windows.onRemoved.fire(windowId);
   }
 }

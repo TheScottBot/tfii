@@ -49,10 +49,35 @@ public sealed record PanelResultRow(
     Icon? Icon,
     string? UnavailableReason)
 {
-    /// <summary>What a screen reader reads for the row.</summary>
+    /// <summary>
+    /// Shown between the parts of the line under the title, as the daemon
+    /// separates the parts of its context line (section 7).
+    /// </summary>
+    public const string DetailSeparator = " · ";
+
+    /// <summary>
+    /// The daemon's context line, which already names the application and
+    /// the kind (section 7), so the row never puts them in front of it
+    /// again. Only when the daemon gave an empty line are the application
+    /// and kind named here instead, so the row is still told apart by text.
+    /// </summary>
+    public string ShownContext => Context.Length > 0
+        ? Context
+        : string.Join(DetailSeparator, new[] { ApplicationName, KindLabel }.Where(part => part.Length > 0));
+
+    /// <summary>The line under the title: the context, then why the Thing cannot be focused, if it cannot.</summary>
+    public string Detail => string.Join(
+        DetailSeparator,
+        new[] { ShownContext, UnavailableReason ?? string.Empty }.Where(part => part.Length > 0));
+
+    /// <summary>
+    /// What a screen reader reads for the row: the title, the context with
+    /// its separators read as pauses rather than as middle dots, and why it
+    /// cannot be focused.
+    /// </summary>
     public string AccessibilityLabel => string.Join(
         ", ",
-        new[] { Title, KindLabel, ApplicationName, Context, UnavailableReason ?? string.Empty }
+        new[] { Title, ShownContext.Replace(DetailSeparator, ", ", StringComparison.Ordinal), UnavailableReason ?? string.Empty }
             .Where(part => part.Length > 0));
 }
 

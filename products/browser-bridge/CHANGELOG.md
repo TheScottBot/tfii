@@ -12,6 +12,22 @@ No tag yet.
 - The extension's version is 0.2.0: it waits for the host's settings
   message (T28), which an extension of 0.1.0 does not understand, so a
   host of this version needs it.
+- The extension's version is 0.3.0: each tab carries its index in its
+  window as its `position` (protocol 0.3, T30, revision 29), kept current
+  as tabs open, close, move, and are detached and attached, the tabs whose
+  index shifts reported changed too; a tab left out leaves a gap. Positions
+  are sent only once the daemon answered at 0.3 or later. The native host
+  passes the field through after its codec checks it against the schema.
+  A tab event that arrives after a resync has already read its result
+  moves no other tab again. Update the native host with the daemon before
+  installing extension 0.3.0: a native host from before T30 refuses the
+  first snapshot that carries positions. The installer replaces both.
+- The Firefox manifest declares `data_collection_permissions` with
+  `browsingActivity` required, since open tabs' titles and URLs go to
+  another program on the computer, so Firefox asks for consent at install
+  (author decision of 19 December 2026, T30). That built-in consent needs
+  Firefox 140, so `strict_min_version` is now 140.0, from 128.0. Chromium's
+  manifest is unchanged.
 - The extension and the native host on macOS, with manifests for Edge,
   Chrome and Firefox (WE8); Firefox found by its own folder on macOS (T8a).
 - The host signed as `io.github.thescottbot.tfii-browser-native-host`, and

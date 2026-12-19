@@ -22,3 +22,8 @@ No tag yet.
 - Protocol 0.2: each session in the `providers` result carries the process
   id its transport read, Windows only, and only for a consumer that
   negotiated 0.2 (T23, WD23).
+- Protocol 0.3: a Thing may carry a `position` among its siblings. A
+  positioned Thing with a parent gets the context line application, kind,
+  `left:` and `right:` with its nearest held siblings' titles, in place of
+  its parents'; Things without a position keep their line. The position is
+  sent only to a consumer that negotiated 0.3 (T30, revision 29).

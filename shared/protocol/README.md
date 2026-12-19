@@ -5,6 +5,9 @@ that crosses a process boundary (specification section 3). Every language's
 types are generated from it, and CI fails when a generated file differs from
 its generator's output. The schema was frozen at WE5 on 13 December 2026; a change needs a
 specification revision and, where it breaks a peer, a new protocol version.
+Two additive changes have been approved since, each in a new minor version:
+a session's `process_id` in the `providers.list` result (0.2, revision 28)
+and a Thing's `position` among its siblings (0.3, revision 29).
 
 Where the socket lives, who may connect, the session lifecycles of both roles
 and every bound are in [TRANSPORT.md](TRANSPORT.md).

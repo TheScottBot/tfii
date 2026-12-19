@@ -199,6 +199,7 @@ final class IndependentProbeTests: XCTestCase {
       "ErrorCode": (ErrorCode.minimum, ErrorCode.maximum),
       "Extent": (Extent.minimum, Extent.maximum),
       "ListLimit": (ListLimit.minimum, ListLimit.maximum),
+      "Position": (Position.minimum, Position.maximum),
       "ProcessId": (ProcessId.minimum, ProcessId.maximum),
       "RequestId": (RequestId.minimum, RequestId.maximum),
       "SearchLimit": (SearchLimit.minimum, SearchLimit.maximum),

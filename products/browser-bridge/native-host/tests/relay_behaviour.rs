@@ -330,6 +330,41 @@ async fn browser_windows_carry_the_browsers_process_id_and_tabs_do_not() {
     assert_eq!(things[1], tab_thing());
 }
 
+/// A tab carrying a position (protocol 0.3), as the extension sends each
+/// tab's index in its window.
+fn positioned_tab(position: Value) -> Value {
+    let mut tab = tab_thing();
+    tab["details"]["position"] = position;
+    tab
+}
+
+#[tokio::test]
+async fn a_tabs_position_reaches_the_daemon_unchanged() {
+    let mut under_test = RelayUnderTest::start(standard_settings());
+    let tab = positioned_tab(json!(3));
+    let things = under_test
+        .relayed_snapshot_things(&[window_thing(None), tab.clone()])
+        .await;
+    assert_eq!(things[1], tab);
+}
+
+#[tokio::test]
+async fn a_position_the_schema_refuses_ends_the_relay_unsent() {
+    for position in [
+        json!(-1),
+        json!(1.5),
+        json!("3"),
+        json!(9_007_199_254_740_992_u64),
+    ] {
+        RelayUnderTest::start(standard_settings())
+            .after_hello_is_refused_unsent(
+                &snapshot(&[positioned_tab(position)]),
+                "undecodable_message",
+            )
+            .await;
+    }
+}
+
 #[tokio::test]
 async fn a_window_without_anchors_gains_the_process_id_alone() {
     let mut under_test = RelayUnderTest::start(standard_settings());

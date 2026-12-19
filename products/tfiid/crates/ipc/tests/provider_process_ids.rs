@@ -9,7 +9,7 @@
 mod common;
 
 use common::{
-    BROWSER_LIKE, OWNED_MULTIPLE, OWNED_SINGLE, TestDaemon, raw_consumer_hello, start_daemon,
+    BROWSER_LIKE, OWNED_MULTIPLE, OWNED_SINGLE, TestDaemon, start_daemon,
     start_daemon_reading_process_ids,
 };
 use serde_json::{Value, json};
@@ -113,15 +113,7 @@ async fn raw_window_session_at_minor(minor: u32) -> Value {
         .await
         .expect("session");
     test.wait_for_session_count(1).await;
-    let mut peer = test.raw_peer().await;
-    peer.send_json(&raw_consumer_hello(0, minor))
-        .await
-        .expect("sent");
-    let welcome = peer.expect_message().await;
-    assert_eq!(
-        welcome["result"]["protocol"],
-        json!({"major": 0, "minor": minor})
-    );
+    let mut peer = test.consumer_raw_at_minor(minor).await;
     peer.send_json(&json!({"jsonrpc":"2.0","id":2,"method":"providers.list","params":{}}))
         .await
         .expect("sent");
@@ -138,9 +130,14 @@ async fn a_consumer_at_protocol_0_1_is_never_sent_the_process_id() {
 }
 
 #[tokio::test]
-async fn a_consumer_at_protocol_0_2_is_sent_the_process_id() {
+async fn a_consumer_at_protocol_0_2_or_later_is_sent_the_process_id() {
     let current_minor = u32::try_from(PROTOCOL_VERSION.minor.get()).expect("small");
-    assert_eq!(current_minor, 2, "the process id arrived with protocol 0.2");
-    let session = raw_window_session_at_minor(current_minor).await;
-    assert_eq!(session["process_id"], 4_100, "{session}");
+    assert!(
+        current_minor >= 2,
+        "the process id arrived with protocol 0.2"
+    );
+    for minor in 2..=current_minor {
+        let session = raw_window_session_at_minor(minor).await;
+        assert_eq!(session["process_id"], 4_100, "minor {minor}: {session}");
+    }
 }

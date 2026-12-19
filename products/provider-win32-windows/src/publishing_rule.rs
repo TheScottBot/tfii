@@ -334,6 +334,7 @@ pub fn provided_thing(local_id: &LocalId, facts: &WindowFacts) -> ProvidedThing 
                 name: fixed_text(MINIMISED_ENTRY),
                 value: minimised_value,
             }]),
+            position: None,
         },
     }
 }

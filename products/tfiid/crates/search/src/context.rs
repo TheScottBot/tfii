@@ -1,5 +1,8 @@
 //! Context lines (section 7): the application, the nearest parents' titles
-//! and a label for the kind, enough to tell similar Things apart.
+//! and a label for the kind, enough to tell similar Things apart. A Thing
+//! with a position among its siblings, such as a browser tab, is told apart
+//! by its neighbours instead: the application, the kind's label, and the
+//! titles of the siblings either side of it.
 
 use std::collections::BTreeMap;
 
@@ -19,6 +22,21 @@ pub const MAX_CONTEXT_PARENT_CHARACTERS: usize = 64;
 
 /// Marks a parent title shortened to fit [`MAX_CONTEXT_PARENT_CHARACTERS`].
 pub const SHORTENED_TITLE_MARK: char = '\u{2026}';
+
+/// Names the neighbour with the nearest lower position in a context line.
+pub const LEFT_NEIGHBOUR_LABEL: &str = "left: ";
+
+/// Names the neighbour with the nearest higher position in a context line.
+pub const RIGHT_NEIGHBOUR_LABEL: &str = "right: ";
+
+/// The shown titles of a positioned Thing's nearest siblings: `left` has the
+/// nearest lower position and `right` the nearest higher. A side with no
+/// sibling is `None`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Neighbours<'titles> {
+    pub left: Option<&'titles str>,
+    pub right: Option<&'titles str>,
+}
 
 /// Labels for kinds, supplied by the caller, that replace the label
 /// [`label_for_kind`] would otherwise derive. Kinds are never interpreted by
@@ -75,6 +93,36 @@ pub fn context_text(
         .chain(std::iter::once(kind_label.to_owned()))
         .collect::<Vec<_>>()
         .join(CONTEXT_SEPARATOR)
+}
+
+/// Builds the context line of a Thing with a position among its siblings:
+/// the application's display name, the kind's label, then `left: ` and the
+/// left neighbour's title and `right: ` and the right neighbour's. A side
+/// with no neighbour, or whose neighbour's title is blank, is left out; each
+/// title is shortened as a parent's is. The parents' titles are left out:
+/// the neighbours tell such Things apart where the parent, such as a window
+/// titled by its active tab, does not.
+#[must_use]
+pub fn positioned_context_text(
+    application_display_name: &str,
+    kind_label: &str,
+    neighbours: Neighbours<'_>,
+) -> String {
+    let named = |label: &str, title: Option<&str>| {
+        title
+            .filter(|title| !title.trim().is_empty())
+            .map(|title| format!("{label}{}", shortened_title(title)))
+    };
+    [
+        Some(application_display_name.to_owned()),
+        Some(kind_label.to_owned()),
+        named(LEFT_NEIGHBOUR_LABEL, neighbours.left),
+        named(RIGHT_NEIGHBOUR_LABEL, neighbours.right),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(CONTEXT_SEPARATOR)
 }
 
 /// A title cut to [`MAX_CONTEXT_PARENT_CHARACTERS`], ending in

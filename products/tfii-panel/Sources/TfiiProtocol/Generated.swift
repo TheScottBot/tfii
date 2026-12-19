@@ -1499,6 +1499,32 @@ public struct NullableRequestId: Sendable, Hashable, Codable {
   }
 }
 
+/// A Thing's place among the Things with the same parent from the same provider session,
+/// lower first, such as a browser tab's index in its window. Gaps are allowed (protocol 0.3).
+public struct Position: Sendable, Hashable, Codable {
+  public static let minimum = 0
+  public static let maximum = 9_007_199_254_740_991
+
+  public let value: Int
+
+  public init(_ value: Int) throws(ProtocolBoundError) {
+    try checkRange(of: value, minimum: Self.minimum, maximum: Self.maximum, in: "Position")
+    self.value = value
+  }
+
+  init(uncheckedValue: Int) {
+    self.value = uncheckedValue
+  }
+
+  public init(from decoder: any Decoder) throws {
+    self = try decodeBounded(from: decoder, as: Int.self, validate: Position.init(_:))
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    try encodeSingleValue(value, to: encoder)
+  }
+}
+
 /// An operating system process id.
 public struct ProcessId: Sendable, Hashable, Codable {
   public static let minimum = 0
@@ -2666,10 +2692,12 @@ public struct ThingDetails: Sendable, Hashable, Codable {
   public let anchors: Anchors?
   public let icon: Icon?
   public let metadata: MetadataList?
+  public let position: Position?
 
   public init(
     title: Title, kind: Kind, application: Application, focusable: Focusability,
-    anchors: Anchors? = nil, icon: Icon? = nil, metadata: MetadataList? = nil
+    anchors: Anchors? = nil, icon: Icon? = nil, metadata: MetadataList? = nil,
+    position: Position? = nil
   ) {
     self.title = title
     self.kind = kind
@@ -2678,6 +2706,7 @@ public struct ThingDetails: Sendable, Hashable, Codable {
     self.anchors = anchors
     self.icon = icon
     self.metadata = metadata
+    self.position = position
   }
 
   private enum CodingKeys: String, CodingKey, CaseIterable {
@@ -2688,6 +2717,7 @@ public struct ThingDetails: Sendable, Hashable, Codable {
     case anchors = "anchors"
     case icon = "icon"
     case metadata = "metadata"
+    case position = "position"
   }
 
   public init(from decoder: any Decoder) throws {
@@ -2700,6 +2730,7 @@ public struct ThingDetails: Sendable, Hashable, Codable {
     self.anchors = try container.decodeIfPresent(Anchors.self, forKey: .anchors)
     self.icon = try container.decodeIfPresent(Icon.self, forKey: .icon)
     self.metadata = try container.decodeIfPresent(MetadataList.self, forKey: .metadata)
+    self.position = try container.decodeIfPresent(Position.self, forKey: .position)
   }
 
   public func encode(to encoder: any Encoder) throws {
@@ -2711,6 +2742,7 @@ public struct ThingDetails: Sendable, Hashable, Codable {
     try container.encodeIfPresent(anchors, forKey: .anchors)
     try container.encodeIfPresent(icon, forKey: .icon)
     try container.encodeIfPresent(metadata, forKey: .metadata)
+    try container.encodeIfPresent(position, forKey: .position)
   }
 }
 
@@ -2934,7 +2966,7 @@ public struct WindowNumber: Sendable, Hashable, Codable {
 
 /// The protocol version this build speaks.
 public let protocolVersion = ProtocolVersion(
-  major: VersionNumber(uncheckedValue: 0), minor: VersionNumber(uncheckedValue: 2))
+  major: VersionNumber(uncheckedValue: 0), minor: VersionNumber(uncheckedValue: 3))
 
 /// The largest message in bytes, checked before parsing.
 public let maximumMessageBytes = 4_194_304

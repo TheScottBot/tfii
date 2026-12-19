@@ -1,9 +1,10 @@
 // One consumer connection to the daemon (TRANSPORT.md, sections 3 and 4):
-// hello first, at protocol 0.2, then one call at a time. The daemon answers
-// a connection's requests in order, so a call writes its line and reads
-// lines until its own answer, setting aside change events, which the panel
-// does not subscribe to here. A call that times out, a line that cannot be
-// written in time, and an oversized line end the session: the stream is no
+// hello first, at this build's protocol version (0.3), then one call at a
+// time. The daemon answers a connection's requests in order, so a call
+// writes its line and reads lines until its own answer, setting aside
+// change events, which the panel does not subscribe to here. A call that
+// times out, a line that cannot be written in time, and an oversized line
+// end the session: the stream is no
 // longer known to be at a line boundary, and a late answer would be read as
 // the next call's.
 

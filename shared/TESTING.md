@@ -5,7 +5,7 @@ the rest of the workspace, or one crate at a time:
 
 | Crate | Command | What it covers |
 |---|---|---|
-| `tfii-protocol` | `cargo test --locked -p tfii-protocol` | the codec against every example and every refusal, round trip strictness, bounds |
+| `tfii-protocol` | `cargo test --locked -p tfii-protocol` | the codec against every example (a Thing's `position` among them, protocol 0.3) and every refusal, round trip strictness, bounds |
 | `tfii-client` | `cargo test --locked -p tfii-client` | the clients against a scripted daemon, write timeouts, independent probes |
 | `tfii-provider-support` | `cargo test --locked -p tfii-provider-support` | what both window providers share: the coalescing rule (held updates, held removals and their deadlines, the order of a due batch), every line's event name and shape byte for byte, the counts and when they change, and each `SessionEnd` category; the providers' own suites test them in use |
 | `tfii-provider-contract` | `cargo test --locked -p tfii-provider-contract` | the provider double passes the suite, the suite catches each planted breach, and `SpawnedChild` stops and reaps a child when its test panics |

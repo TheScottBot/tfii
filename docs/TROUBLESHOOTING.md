@@ -48,6 +48,25 @@ grant it once more, as in step 2 above, and remove the old entry, which
 still names the bare path, with the minus button. The installer removes the
 bare files and says so. This is needed once, not after every upgrade.
 
+## What macOS 27 shows about the grant
+
+From macOS 27, System Settings calls Accessibility "Control your entire Mac
+and all apps" and marks every app that has it with a red exclamation mark.
+That includes the panel and the window provider, along with any other app
+granted it. The mark warns that the permission is wide; it is not an error.
+Removing access from either tfii entry stops tfii finding or raising
+windows, as above.
+
+macOS 27 also lists in the menu bar, all the time, each app that is using
+Accessibility. `tfii-provider-macos-windows` appears there as accessing
+several apps, for example "Accessing Discord and 11 more". That is
+expected: the provider watches every app that has windows so that the
+panel's list is already current when it opens. Watching only while the
+panel is open would make it slower to open and could miss changes, so the
+entry stays. The Live Activity switch in the provider's entry in System
+Settings only decides whether macOS also shows a Live Activity; switching
+it off is harmless, and the menu bar entry stays either way.
+
 ## A grant that is switched on but refused
 
 macOS records each grant against the code signature it saw first. The window

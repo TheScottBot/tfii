@@ -157,6 +157,86 @@ fn without_fallback_fonts_cjk_emoji_and_arabic_titles_are_counted_as_missing() {
     }
 }
 
+/// The line the panels show for a browser tab (section 7), each arrow after
+/// the panels' left-to-right mark, or after nothing.
+fn browser_tab_line(mark: &str, left: &str, right: &str) -> String {
+    format!("Firefox · Browser tab 2/3 · {mark}← {left} · {mark}→ {right}")
+}
+
+const LEFT_TO_RIGHT_MARK: &str = "\u{200e}";
+const HEBREW_LEFT: &str = "\u{5d0}\u{5d1}\u{5d2}";
+const HEBREW_RIGHT: &str = "\u{5e9}\u{5ea}";
+
+/// Draws a browser tab's line with the marks and without them: nothing is
+/// missing, and the two frames are the same to the pixel.
+fn check_marks_are_not_seen(fonts: &PanelFonts, left: &str, right: &str) {
+    let [marked, unmarked] = [LEFT_TO_RIGHT_MARK, ""].map(|mark| {
+        let mut fixture = one_row_frame("Inbox");
+        let line = browser_tab_line(mark, left, right);
+        fixture.rows = vec![row("Inbox", &[&line], None)];
+        fixture
+            .draw(&mut PanelRenderer::new(), &thyme_theme(), fonts, 1.0)
+            .expect("a one row frame draws")
+    });
+    assert_eq!(marked.report.missing_glyphs, 0);
+    assert_eq!(marked.report.undrawable_glyphs, 0);
+    assert!(marked.pixels == unmarked.pixels, "a mark was drawn");
+}
+
+#[test]
+fn a_browser_tabs_line_draws_from_the_theme_font_alone_and_its_marks_are_not_seen() {
+    check_marks_are_not_seen(&vendored_fonts(), "Dra…", "Sent");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_marks_are_not_seen_when_a_system_fallback_font_could_draw_them() {
+    let fallback_bytes = macos_fallback_font_bytes();
+    let fonts = PanelFonts {
+        primary: vendored_fonts().primary,
+        fallbacks: &macos_fallback_sources(&fallback_bytes),
+    };
+    check_marks_are_not_seen(&fonts, "Dra…", "会议 Sent");
+}
+
+/// Whether the left arrow, its title, the right arrow and its title are
+/// drawn from left to right, whichever way each title's letters run.
+fn neighbours_stand_in_order(mark: &str, left: &str, right: &str) -> bool {
+    let line = browser_tab_line(mark, left, right);
+    let order = visual_cluster_order(&vendored_fonts(), &line).expect("the vendored font reads");
+    let places_of = |part: &str| {
+        let start = line.rfind(part).expect("the line holds the part");
+        let places = order
+            .iter()
+            .enumerate()
+            .filter(|(_, cluster)| (start..start + part.len()).contains(*cluster))
+            .map(|(place, _)| place);
+        (places.clone().min(), places.max())
+    };
+    ["←", left, "→", right]
+        .map(places_of)
+        .is_sorted_by(|earlier, later| earlier.1 < later.0)
+}
+
+#[test]
+fn neighbours_stand_left_and_right_whichever_way_their_titles_run() {
+    for (left, right) in [
+        (HEBREW_LEFT, HEBREW_RIGHT),
+        (HEBREW_LEFT, "Sent"),
+        ("Drafts", HEBREW_RIGHT),
+        ("Drafts", "Sent"),
+    ] {
+        assert!(
+            neighbours_stand_in_order(LEFT_TO_RIGHT_MARK, left, right),
+            "{left:?} then {right:?}"
+        );
+    }
+    assert!(
+        !neighbours_stand_in_order("", HEBREW_LEFT, HEBREW_RIGHT),
+        "without the marks two right to left titles change places"
+    );
+}
+
 #[test]
 fn a_fallback_font_that_is_not_a_font_is_skipped_and_counted() {
     let not_a_font = b"not a font at all".to_vec();

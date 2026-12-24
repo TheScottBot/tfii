@@ -43,17 +43,38 @@ public sealed class PanelViewModelTests
     }
 
     [TestMethod]
-    public void ARowShowsTheDaemonsLineAndReadsItsSeparatorsAsPauses()
+    public void ARowShowsTheDaemonsLineAndReadsItsSeparatorsAsPausesAndItsArrowsAsWords()
     {
         PanelResultRow row = new(
             new ThingId("t1"), new ProviderId("browser-bridge"), "Inbox",
-            "Firefox · Browser tab · left: Drafts · right: Sent", "Browser tab", "Firefox",
+            "Firefox · Browser tab 2/3 · ← Drafts · → Sent", "Browser tab", "Firefox",
             "firefox.exe", null, "cannot be focused: a permission is missing");
         Assert.AreEqual(
-            "Firefox · Browser tab · left: Drafts · right: Sent · cannot be focused: a permission is missing",
+            "Firefox · Browser tab 2/3 · \u200E← Drafts · \u200E→ Sent · cannot be focused: a permission is missing",
             row.Detail);
         Assert.AreEqual(
-            "Inbox, Firefox, Browser tab, left: Drafts, right: Sent, cannot be focused: a permission is missing",
+            "Inbox, Firefox, Browser tab 2/3, left: Drafts, right: Sent, cannot be focused: a permission is missing",
+            row.AccessibilityLabel);
+    }
+
+    /// <summary>
+    /// Two right to left titles, and one beside a Latin title that begins
+    /// with a combining mark: each arrow, and nothing else, is marked in the
+    /// shown line and read as a word in the spoken label.
+    /// </summary>
+    [TestMethod]
+    [DataRow("\u05D0\u05D1 · \u05D2", "\u05E9\u05EA")]
+    [DataRow("\u05D0\u05D1", "\u0301x")]
+    public void EachArrowIsMarkedInTheShownLineAndReadAsAWord(string left, string right)
+    {
+        PanelResultRow row = new(
+            new ThingId("t1"), new ProviderId("browser-bridge"), "Inbox",
+            $"Firefox · Browser tab 2/3 · ← {left} · → {right}", "Browser tab", "Firefox",
+            "firefox.exe", null, null);
+        Assert.AreEqual($"Firefox · Browser tab 2/3 · \u200E← {left} · \u200E→ {right}", row.Detail);
+        string spokenLeft = left.Replace(" · ", ", ", StringComparison.Ordinal);
+        Assert.AreEqual(
+            $"Inbox, Firefox, Browser tab 2/3, left: {spokenLeft}, right: {right}",
             row.AccessibilityLabel);
     }
 

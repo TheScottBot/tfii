@@ -183,6 +183,54 @@ final class PanelWindowTests: UnseenWindowsTestCase {
     }
   }
 
+  /// The native label lays its line out with CoreText, asked here where each
+  /// part of it stands.
+  func testNeighboursStandLeftAndRightWhicheverWayTheirTitlesRun() async throws {
+    let hebrewLeft = "\u{5D0}\u{5D1}\u{5D2}"
+    let hebrewRight = "\u{5E9}\u{5EA}"
+    for (left, right) in [
+      (hebrewLeft, hebrewRight), (hebrewLeft, "Sent"), ("Drafts", hebrewRight),
+      ("Drafts", "Sent"),
+    ] {
+      let plain = try Self.result("thing-1", title: "Inbox")
+      let (controller, viewModel) = try makeController(results: [
+        SearchResult(
+          thing: plain.thing,
+          context: try ContextLine("Firefox · Browser tab 2/3 · ← \(left) · → \(right)"))
+      ])
+      await viewModel.summon(by: .link)
+      let rowView = try XCTUnwrap(
+        controller.resultsTable.view(atColumn: 0, row: 0, makeIfNecessary: true))
+      let label = try XCTUnwrap(
+        views(of: NSTextField.self, in: rowView).first { field in
+          field.stringValue == viewModel.rows[0].detail
+        })
+      let line = CTLineCreateWithAttributedString(label.attributedStringValue)
+      let shown = label.stringValue as NSString
+      let places = try ["←", left, "→", right].map { part in
+        try XCTUnwrap(Self.middle(of: shown.range(of: part), in: line))
+      }
+      XCTAssertEqual(places, places.sorted(), "\(left) then \(right)")
+      viewModel.dismiss(.escape)
+    }
+  }
+
+  /// The middle of the ink of the line's glyphs for a range of its text.
+  private static func middle(of range: NSRange, in line: CTLine) -> CGFloat? {
+    let ends = [range.location, range.location + range.length - 1].flatMap { index in
+      (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).flatMap { run -> [CGFloat] in
+        let count = CTRunGetGlyphCount(run)
+        var indices = [CFIndex](repeating: 0, count: count)
+        var positions = [CGPoint](repeating: .zero, count: count)
+        CTRunGetStringIndices(run, CFRange(), &indices)
+        CTRunGetPositions(run, CFRange(), &positions)
+        return zip(indices, positions).filter { pair in pair.0 == index }.map(\.1.x)
+      }
+    }
+    guard let first = ends.min(), let last = ends.max() else { return nil }
+    return (first + last) / 2
+  }
+
   func testTheResultCountIsAnnouncedAsItChanges() async throws {
     let (controller, viewModel) = try makeController(
       results: [try Self.result("thing-1", title: "Report")])

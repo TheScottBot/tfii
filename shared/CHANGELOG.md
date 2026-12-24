@@ -95,3 +95,7 @@ No tag yet.
   by category, the change coalescer and `SessionEnd` (T22, T11's finding
   M3). Portable, depending on `tfii-client`, `tfii-protocol` and
   `serde_json` only.
+- The example search response shows a browser tab's shorter context line,
+  and `tfii-drawn-panel` tests that its arrows draw from the theme's font
+  and that right to left titles keep their sides (T32, specification
+  revision 31).

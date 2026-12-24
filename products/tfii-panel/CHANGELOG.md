@@ -25,6 +25,10 @@ No tag yet.
   focused; the kind and application are no longer put in front of it, and
   are named only when the daemon's line is empty. VoiceOver reads the
   title, then the line with its separators read as pauses.
+- VoiceOver reads the arrows that mark a browser tab's neighbours in the
+  daemon's line as `left:` and `right:`; the shown line keeps them, each
+  after an unseen left-to-right mark, so titles written from right to left
+  stay on their own sides (T32, revision 31).
 - Asks once, on its first launch, whether to start at login, unless it
   already does; a yes registers it through Start at login, and the answer
   is kept in the setting `login_question_asked` (DM1, T27).

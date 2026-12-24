@@ -31,3 +31,7 @@ No tag yet.
   `Browser tab 25 of 63`: its rank among the siblings the daemon holds, out
   of how many it holds, never the raw position. A Thing with no siblings
   shows none (T31, revision 30).
+- A positioned Thing's context line is shorter: the place is written
+  `25/63`, the neighbours are marked `←` and `→` in place of `left:` and
+  `right:`, and the line aims at 64 characters, the neighbours' titles
+  sharing what the rest leaves, at least 8 each (T32, revision 31).

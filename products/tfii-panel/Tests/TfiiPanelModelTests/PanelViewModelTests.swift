@@ -106,7 +106,7 @@ final class PanelViewModelTests: XCTestCase {
   private let three = [
     SampleThings.result("one", title: "README.md", context: "Terminal · Window · tfii"),
     SampleThings.result(
-      "two", title: "Inbox", context: "Safari · tab · left: Drafts · right: Sent", kind: "tab",
+      "two", title: "Inbox", context: "Safari · tab 2/3 · ← Drafts · → Sent", kind: "tab",
       application: "Safari"),
     SampleThings.result("three", title: "zsh", context: "Terminal · Window"),
   ]
@@ -436,9 +436,29 @@ final class PanelViewModelTests: XCTestCase {
     XCTAssertEqual(inbox.kindLabel, "tab")
     XCTAssertEqual(inbox.applicationName, "Safari")
     // The daemon's line names the application and the kind; the row shows
-    // it as given and reads its separators as pauses.
-    XCTAssertEqual(inbox.detail, "Safari · tab · left: Drafts · right: Sent")
-    XCTAssertEqual(inbox.accessibilityLabel, "Inbox, Safari, tab, left: Drafts, right: Sent")
+    // it as given but for the unseen marks before its arrows, and reads its
+    // separators as pauses and its arrows as words, without the marks.
+    XCTAssertEqual(
+      inbox.detail, "Safari · tab 2/3 · \u{200E}← Drafts · \u{200E}→ Sent")
+    XCTAssertEqual(inbox.accessibilityLabel, "Inbox, Safari, tab 2/3, left: Drafts, right: Sent")
+  }
+
+  func testATitleBeginningWithACombiningMarkHidesNoArrow() async {
+    let viewModel = makeViewModel()
+    client.answer(
+      "",
+      with: [
+        SampleThings.result(
+          "x", title: "Inbox", context: "Safari · tab 2/3 · ← \u{301}x · → \u{301}y · z")
+      ])
+    await viewModel.summon(by: .trigger)
+    XCTAssertEqual(
+      Array(viewModel.rows[0].detail.unicodeScalars),
+      Array("Safari · tab 2/3 · \u{200E}← \u{301}x · \u{200E}→ \u{301}y · z".unicodeScalars),
+      "only the arrows are marked, not every separator")
+    XCTAssertEqual(
+      Array(viewModel.rows[0].accessibilityLabel.unicodeScalars),
+      Array("Inbox, Safari, tab 2/3, left: \u{301}x, right: \u{301}y, z".unicodeScalars))
   }
 
   func testAnEmptyContextLineStillNamesTheApplicationAndKind() async {

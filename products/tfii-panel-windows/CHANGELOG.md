@@ -29,3 +29,8 @@ No tag yet.
   are named only when the daemon's line is empty. The spoken label reads
   the title, then the line with its separators read as pauses. Not built
   or run here: no .NET SDK on the machine the change was made on.
+- The spoken label reads the arrows that mark a browser tab's neighbours in
+  the daemon's line as `left:` and `right:`; the shown line keeps them, each
+  after an unseen left-to-right mark, so titles written from right to left
+  stay on their own sides (T32, revision 31). Not built or run here, for the
+  same reason.

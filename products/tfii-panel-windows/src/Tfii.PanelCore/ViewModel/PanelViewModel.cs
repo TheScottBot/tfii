@@ -56,6 +56,27 @@ public sealed record PanelResultRow(
     public const string DetailSeparator = " · ";
 
     /// <summary>
+    /// How the daemon's line begins the part naming the neighbour to the
+    /// left of a Thing such as a browser tab (section 7).
+    /// </summary>
+    private const string LeftNeighbourPart = DetailSeparator + "← ";
+
+    /// <summary>The same for the neighbour to the right.</summary>
+    private const string RightNeighbourPart = DetailSeparator + "→ ";
+
+    /// <summary>
+    /// The left part as shown, its arrow after a left-to-right mark. The
+    /// arrows and separators have no direction of their own, so without the
+    /// mark two right to left titles would be drawn in each other's place.
+    /// It is added here because the displayable text rule removes any that
+    /// comes with the daemon's line.
+    /// </summary>
+    private const string ShownLeftNeighbourPart = DetailSeparator + "\u200E← ";
+
+    /// <summary>The same for the neighbour to the right.</summary>
+    private const string ShownRightNeighbourPart = DetailSeparator + "\u200E→ ";
+
+    /// <summary>
     /// The daemon's context line, which already names the application and
     /// the kind (section 7), so the row never puts them in front of it
     /// again. Only when the daemon gave an empty line are the application
@@ -65,20 +86,33 @@ public sealed record PanelResultRow(
         ? Context
         : string.Join(DetailSeparator, new[] { ApplicationName, KindLabel }.Where(part => part.Length > 0));
 
-    /// <summary>The line under the title: the context, then why the Thing cannot be focused, if it cannot.</summary>
+    /// <summary>
+    /// The line under the title: the context, its neighbours kept in their
+    /// places by a mark that is not seen, then why the Thing cannot be
+    /// focused, if it cannot.
+    /// </summary>
     public string Detail => string.Join(
         DetailSeparator,
-        new[] { ShownContext, UnavailableReason ?? string.Empty }.Where(part => part.Length > 0));
+        new[] { PlacedContext, UnavailableReason ?? string.Empty }.Where(part => part.Length > 0));
 
     /// <summary>
     /// What a screen reader reads for the row: the title, the context with
-    /// its separators read as pauses rather than as middle dots, and why it
+    /// its separators read as pauses rather than as middle dots and the
+    /// neighbours' arrows as <c>left:</c> and <c>right:</c>, and why it
     /// cannot be focused.
     /// </summary>
     public string AccessibilityLabel => string.Join(
         ", ",
-        new[] { Title, ShownContext.Replace(DetailSeparator, ", ", StringComparison.Ordinal), UnavailableReason ?? string.Empty }
-            .Where(part => part.Length > 0));
+        new[] { Title, SpokenContext, UnavailableReason ?? string.Empty }.Where(part => part.Length > 0));
+
+    private string PlacedContext => ShownContext
+        .Replace(LeftNeighbourPart, ShownLeftNeighbourPart, StringComparison.Ordinal)
+        .Replace(RightNeighbourPart, ShownRightNeighbourPart, StringComparison.Ordinal);
+
+    private string SpokenContext => ShownContext
+        .Replace(LeftNeighbourPart, ", left: ", StringComparison.Ordinal)
+        .Replace(RightNeighbourPart, ", right: ", StringComparison.Ordinal)
+        .Replace(DetailSeparator, ", ", StringComparison.Ordinal);
 }
 
 public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText displayableText, IPanelLog log)

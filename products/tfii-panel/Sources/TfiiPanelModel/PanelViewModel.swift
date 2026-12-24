@@ -48,6 +48,19 @@ public struct PanelResultRow: Equatable, Sendable {
   /// separates the parts of its context line (section 7).
   public static let detailSeparator = " · "
 
+  /// How the daemon's line begins the part naming the neighbour to the left
+  /// and to the right of a Thing such as a browser tab (section 7).
+  private static let leftNeighbourPart = detailSeparator + "← "
+  private static let rightNeighbourPart = detailSeparator + "→ "
+
+  /// The same parts as shown, each arrow after a left-to-right mark. The
+  /// arrows and separators have no direction of their own, so without the
+  /// mark two right to left titles would be drawn in each other's place. It
+  /// is added here because the displayable text rule removes any that comes
+  /// with the daemon's line.
+  private static let shownLeftNeighbourPart = detailSeparator + "\u{200E}← "
+  private static let shownRightNeighbourPart = detailSeparator + "\u{200E}→ "
+
   /// The daemon's context line, which already names the application and
   /// the kind (section 7), so the row never puts them in front of it again.
   /// Only when the daemon gave an empty line are the application and kind
@@ -58,23 +71,36 @@ public struct PanelResultRow: Equatable, Sendable {
       .joined(separator: Self.detailSeparator)
   }
 
-  /// The line under the title: the context, then why the Thing cannot be
-  /// focused, if it cannot.
+  /// The line under the title: the context, its neighbours kept in their
+  /// places by a mark that is not seen, then why the Thing cannot be focused,
+  /// if it cannot.
   public var detail: String {
-    [shownContext, unavailableReason ?? ""].filter { part in !part.isEmpty }
+    let placedContext =
+      shownContext
+      .replacingOccurrences(
+        of: Self.leftNeighbourPart, with: Self.shownLeftNeighbourPart, options: .literal
+      )
+      .replacingOccurrences(
+        of: Self.rightNeighbourPart, with: Self.shownRightNeighbourPart, options: .literal)
+    return [placedContext, unavailableReason ?? ""]
+      .filter { part in !part.isEmpty }
       .joined(separator: Self.detailSeparator)
   }
 
   /// What VoiceOver reads for the row: the title, the context with its
-  /// separators read as pauses rather than as middle dots, and why it cannot
-  /// be focused.
+  /// separators read as pauses rather than as middle dots and the
+  /// neighbours' arrows as `left:` and `right:`, and why it cannot be
+  /// focused. The replacements are literal, so a title that begins with a
+  /// combining mark, which joins the space before it, hides no arrow.
   public var accessibilityLabel: String {
-    [
-      title, shownContext.replacingOccurrences(of: Self.detailSeparator, with: ", "),
-      unavailableReason ?? "",
-    ]
-    .filter { part in !part.isEmpty }
-    .joined(separator: ", ")
+    let spokenContext =
+      shownContext
+      .replacingOccurrences(of: Self.leftNeighbourPart, with: ", left: ", options: .literal)
+      .replacingOccurrences(of: Self.rightNeighbourPart, with: ", right: ", options: .literal)
+      .replacingOccurrences(of: Self.detailSeparator, with: ", ", options: .literal)
+    return [title, spokenContext, unavailableReason ?? ""]
+      .filter { part in !part.isEmpty }
+      .joined(separator: ", ")
   }
 }
 

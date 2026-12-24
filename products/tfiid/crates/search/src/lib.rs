@@ -99,10 +99,11 @@
 //!
 //! A Thing with a position (protocol 0.3) and a parent is told apart by its
 //! place and neighbours instead of its parents: the application, the kind's
-//! label and the Thing's place among its siblings, then `left: ` and the
-//! title of the sibling with the nearest lower position and `right: ` and
-//! that of the nearest higher, each shortened as a parent's title is:
-//! `Firefox · Browser tab 25 of 63 · left: Inbox · right: Docs`.
+//! label and the Thing's place among its siblings, then `← ` and the
+//! title of the sibling with the nearest lower position and `→ ` and
+//! that of the nearest higher: `Firefox · Browser tab 25/63 · ← Inbox · → Docs`.
+//! The line aims at 64 characters: the two titles share what the rest leaves,
+//! each keeping at least 8, and one over its share is cut with an ellipsis.
 //! Siblings are the Things of the same provider with the same parent that
 //! have a position; equal positions are ordered by Thing id. A side with no
 //! sibling, or whose sibling's title is blank, is left out. Only Things the

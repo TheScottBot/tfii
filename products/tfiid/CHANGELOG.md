@@ -27,3 +27,7 @@ No tag yet.
   `left:` and `right:` with its nearest held siblings' titles, in place of
   its parents'; Things without a position keep their line. The position is
   sent only to a consumer that negotiated 0.3 (T30, revision 29).
+- A positioned Thing's context line also gives its place after the kind,
+  `Browser tab 25 of 63`: its rank among the siblings the daemon holds, out
+  of how many it holds, never the raw position. A Thing with no siblings
+  shows none (T31, revision 30).

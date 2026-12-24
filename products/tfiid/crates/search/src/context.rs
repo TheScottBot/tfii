@@ -1,8 +1,8 @@
 //! Context lines (section 7): the application, the nearest parents' titles
 //! and a label for the kind, enough to tell similar Things apart. A Thing
 //! with a position among its siblings, such as a browser tab, is told apart
-//! by its neighbours instead: the application, the kind's label, and the
-//! titles of the siblings either side of it.
+//! by its place and neighbours instead: the application, the kind's label, its
+//! place among its siblings, and the titles of those either side of it.
 
 use std::collections::BTreeMap;
 
@@ -29,11 +29,28 @@ pub const LEFT_NEIGHBOUR_LABEL: &str = "left: ";
 /// Names the neighbour with the nearest higher position in a context line.
 pub const RIGHT_NEIGHBOUR_LABEL: &str = "right: ";
 
-/// The shown titles of a positioned Thing's nearest siblings: `left` has the
-/// nearest lower position and `right` the nearest higher. A side with no
-/// sibling is `None`.
+/// Joins a Thing's rank and the size of its group in a context line.
+pub const PLACE_OF_TOTAL: &str = " of ";
+
+/// A positioned Thing's place among the siblings the index holds: `rank`
+/// counts from 1 in their order and `total` is how many there are. It is
+/// never the position the provider sent. Those have gaps where a private or
+/// excluded sibling was withheld, so showing one, or a total that counted
+/// the withheld, would reveal that a hidden sibling exists. The numbers may
+/// therefore be lower than the ones the application itself would show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SiblingPlace {
+    pub rank: usize,
+    pub total: usize,
+}
+
+/// A positioned Thing's place among its siblings and the shown titles of the
+/// nearest: `left` has the nearest lower position and `right` the nearest
+/// higher. A side with no sibling is `None`, and so is the place of a Thing
+/// with no siblings at all.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Neighbours<'titles> {
+    pub place: Option<SiblingPlace>,
     pub left: Option<&'titles str>,
     pub right: Option<&'titles str>,
 }
@@ -96,8 +113,10 @@ pub fn context_text(
 }
 
 /// Builds the context line of a Thing with a position among its siblings:
-/// the application's display name, the kind's label, then `left: ` and the
-/// left neighbour's title and `right: ` and the right neighbour's. A side
+/// the application's display name, the kind's label followed by its place,
+/// such as `25 of 63`, then `left: ` and the left neighbour's title and
+/// `right: ` and the right neighbour's. The place comes before the
+/// neighbours so a panel that cuts a long line keeps it. A side
 /// with no neighbour, or whose neighbour's title is blank, is left out; each
 /// title is shortened as a parent's is. The parents' titles are left out:
 /// the neighbours tell such Things apart where the parent, such as a window
@@ -113,9 +132,13 @@ pub fn positioned_context_text(
             .filter(|title| !title.trim().is_empty())
             .map(|title| format!("{label}{}", shortened_title(title)))
     };
+    let placed_label = neighbours.place.map_or_else(
+        || kind_label.to_owned(),
+        |SiblingPlace { rank, total }| format!("{kind_label} {rank}{PLACE_OF_TOTAL}{total}"),
+    );
     [
         Some(application_display_name.to_owned()),
-        Some(kind_label.to_owned()),
+        Some(placed_label),
         named(LEFT_NEIGHBOUR_LABEL, neighbours.left),
         named(RIGHT_NEIGHBOUR_LABEL, neighbours.right),
     ]

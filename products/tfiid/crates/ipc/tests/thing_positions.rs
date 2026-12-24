@@ -1,7 +1,8 @@
 //! A Thing's position among its siblings (specification revision 29,
-//! protocol 0.3). The daemon names a positioned Thing's nearest siblings in
-//! its context line, built from the registry at search time, so a neighbour
-//! renamed, added, moved or removed shows in the next search. A consumer that
+//! protocol 0.3). The daemon gives a positioned Thing's place among its held
+//! siblings (revision 30) and names the nearest in its context line, built
+//! from the registry at search time, so a neighbour renamed, added, moved or
+//! removed shows in the next search. A consumer that
 //! negotiated an earlier minor version is never sent the position, since a
 //! peer never sends anything newer than the negotiated minor version.
 #![cfg(unix)]
@@ -87,8 +88,8 @@ async fn a_positioned_things_line_names_its_nearest_held_siblings() {
     let mut consumer = test.consumer().await;
     assert_eq!(
         context_of(&mut consumer, "Middle").await.as_deref(),
-        Some("Double · Double thing · left: Inbox · right: Docs"),
-        "the tab never reported, at 2, is passed over"
+        Some("Double · Double thing 2 of 3 · left: Inbox · right: Docs"),
+        "the tab never reported, at 2, is passed over and not counted"
     );
     assert_eq!(
         context_of(&mut consumer, "Window").await.as_deref(),
@@ -113,7 +114,7 @@ async fn the_line_follows_a_neighbour_renamed_added_moved_or_removed() {
     wait_for_context(
         &mut consumer,
         "Middle",
-        "Double · Double thing · left: Inbox · right: Renamed",
+        "Double · Double thing 2 of 3 · left: Inbox · right: Renamed",
     )
     .await;
     send(ProviderChange::Added {
@@ -123,7 +124,7 @@ async fn the_line_follows_a_neighbour_renamed_added_moved_or_removed() {
     wait_for_context(
         &mut consumer,
         "Middle",
-        "Double · Double thing · left: Inbox · right: Newcomer",
+        "Double · Double thing 2 of 4 · left: Inbox · right: Newcomer",
     )
     .await;
     send(ProviderChange::Changed {
@@ -133,7 +134,7 @@ async fn the_line_follows_a_neighbour_renamed_added_moved_or_removed() {
     wait_for_context(
         &mut consumer,
         "Middle",
-        "Double · Double thing · right: Newcomer",
+        "Double · Double thing 1 of 4 · right: Newcomer",
     )
     .await;
     send(ProviderChange::Removed {
@@ -143,7 +144,7 @@ async fn the_line_follows_a_neighbour_renamed_added_moved_or_removed() {
     wait_for_context(
         &mut consumer,
         "Middle",
-        "Double · Double thing · right: Renamed",
+        "Double · Double thing 1 of 3 · right: Renamed",
     )
     .await;
 }

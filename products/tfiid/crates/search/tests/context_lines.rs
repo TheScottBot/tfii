@@ -216,20 +216,20 @@ fn context_of_id(lines: &[(String, String)], id: &str) -> String {
 }
 
 #[test]
-fn a_positioned_thing_names_its_neighbours_instead_of_its_parent() {
+fn a_positioned_thing_names_its_place_and_neighbours_instead_of_its_parent() {
     let lines = context_by_id(three_tabs_in_a_window());
     assert_eq!(
         context_of_id(&lines, "bb:tab-11"),
-        "Firefox · Browser tab · left: TheScottBot/the-front-buttons · right: app.roll20.net"
+        "Firefox · Browser tab 2 of 3 · left: TheScottBot/the-front-buttons · right: app.roll20.net"
     );
     assert_eq!(
         context_of_id(&lines, "bb:tab-10"),
-        "Firefox · Browser tab · right: Add-ons Manager",
+        "Firefox · Browser tab 1 of 3 · right: Add-ons Manager",
         "the first has no left neighbour, so that side is left out"
     );
     assert_eq!(
         context_of_id(&lines, "bb:tab-12"),
-        "Firefox · Browser tab · left: Add-ons Manager",
+        "Firefox · Browser tab 3 of 3 · left: Add-ons Manager",
         "the last has no right neighbour"
     );
     assert_eq!(
@@ -261,10 +261,10 @@ fn tabs_with_one_title_are_told_apart_by_their_neighbours() {
 }
 
 #[test]
-fn a_collapsed_generic_thing_is_never_named_as_a_neighbour() {
+fn a_collapsed_generic_thing_is_never_named_as_a_neighbour_nor_counted() {
     // A generic Thing of the same provider and parent, placed after the last
     // tab, collapsed into a richer Thing: it is never a result, so it is
-    // never a neighbour either.
+    // never a neighbour either, and the tabs are 3, not 4.
     let mut things = three_tabs_in_a_window();
     things.push(
         thing("bb:tab-13", "Collapsed twin", "browser.tab", FIREFOX)
@@ -285,7 +285,7 @@ fn a_collapsed_generic_thing_is_never_named_as_a_neighbour() {
     let lines = every_context_line(&index);
     assert_eq!(
         context_of_id(&lines, "bb:tab-12"),
-        "Firefox · Browser tab · left: Add-ons Manager",
+        "Firefox · Browser tab 3 of 3 · left: Add-ons Manager",
         "the collapsed Thing after it is passed over"
     );
     assert!(
@@ -314,11 +314,11 @@ fn a_tab_the_daemon_never_holds_is_passed_over_for_the_nearest_shown_one() {
     let lines = context_by_id(things);
     assert_eq!(
         context_of_id(&lines, "bb:tab-3"),
-        "Firefox · Browser tab · left: Shown first"
+        "Firefox · Browser tab 2 of 2 · left: Shown first"
     );
     assert_eq!(
         context_of_id(&lines, "bb:tab-1"),
-        "Firefox · Browser tab · right: Shown second"
+        "Firefox · Browser tab 1 of 2 · right: Shown second"
     );
 }
 
@@ -350,7 +350,7 @@ fn only_positioned_siblings_of_one_parent_and_provider_are_neighbours() {
     let lines = context_by_id(things);
     assert_eq!(
         context_of_id(&lines, "bb:tab-11"),
-        "Firefox · Browser tab · left: TheScottBot/the-front-buttons · right: app.roll20.net"
+        "Firefox · Browser tab 2 of 3 · left: TheScottBot/the-front-buttons · right: app.roll20.net"
     );
     assert_eq!(context_of_id(&lines, "bb:tab-30"), "Firefox · Browser tab");
     assert_eq!(context_of_id(&lines, "bb:tab-31"), "Firefox · Browser tab");
@@ -382,11 +382,11 @@ fn equal_positions_are_ordered_by_id_and_gaps_are_allowed() {
     let lines = context_by_id(things);
     assert_eq!(
         context_of_id(&lines, "bb:tab-a"),
-        "Firefox · Browser tab · right: Bee"
+        "Firefox · Browser tab 1 of 3 · right: Bee"
     );
     assert_eq!(
         context_of_id(&lines, "bb:tab-b"),
-        "Firefox · Browser tab · left: Ant · right: Cat"
+        "Firefox · Browser tab 2 of 3 · left: Ant · right: Cat"
     );
 }
 
@@ -413,7 +413,7 @@ fn neighbour_titles_are_shortened_and_a_blank_one_is_left_out() {
         "y".repeat(MAX_CONTEXT_PARENT_CHARACTERS - 1) + &SHORTENED_TITLE_MARK.to_string();
     assert_eq!(
         context_of_id(&lines, "bb:tab-2"),
-        format!("Firefox · Browser tab · left: {shortened}")
+        format!("Firefox · Browser tab 2 of 3 · left: {shortened}")
     );
 }
 
@@ -424,27 +424,27 @@ fn a_neighbours_rename_move_or_removal_shows_in_the_next_index() {
     let before = context_by_id(three_tabs_in_a_window());
     assert_eq!(
         context_of_id(&before, "bb:tab-11"),
-        "Firefox · Browser tab · left: TheScottBot/the-front-buttons · right: app.roll20.net"
+        "Firefox · Browser tab 2 of 3 · left: TheScottBot/the-front-buttons · right: app.roll20.net"
     );
     let mut renamed = three_tabs_in_a_window();
     renamed[3].thing.details.title =
         tfii_protocol::generated::Title::try_from("Renamed").expect("fits");
     assert_eq!(
         context_of_id(&context_by_id(renamed), "bb:tab-11"),
-        "Firefox · Browser tab · left: TheScottBot/the-front-buttons · right: Renamed"
+        "Firefox · Browser tab 2 of 3 · left: TheScottBot/the-front-buttons · right: Renamed"
     );
     let mut moved = three_tabs_in_a_window();
     moved[1].thing.details.position =
         Some(tfii_protocol::bounded::BoundedInteger::new(3).expect("fits"));
     assert_eq!(
         context_of_id(&context_by_id(moved), "bb:tab-11"),
-        "Firefox · Browser tab · right: app.roll20.net"
+        "Firefox · Browser tab 1 of 3 · right: app.roll20.net"
     );
     let mut removed = three_tabs_in_a_window();
     removed.remove(1);
     assert_eq!(
         context_of_id(&context_by_id(removed), "bb:tab-11"),
-        "Firefox · Browser tab · right: app.roll20.net"
+        "Firefox · Browser tab 1 of 2 · right: app.roll20.net"
     );
     let mut added = three_tabs_in_a_window();
     added.push(
@@ -459,7 +459,87 @@ fn a_neighbours_rename_move_or_removal_shows_in_the_next_index() {
         Some(tfii_protocol::bounded::BoundedInteger::new(3).expect("fits"));
     assert_eq!(
         context_of_id(&context_by_id(added), "bb:tab-11"),
-        "Firefox · Browser tab · left: Newcomer · right: app.roll20.net"
+        "Firefox · Browser tab 3 of 4 · left: Newcomer · right: app.roll20.net"
+    );
+}
+
+/// Tabs of one window, each a title and a raw position, with ids
+/// `bb:tab-0`, `bb:tab-1` and so on in the order given.
+fn tabs_in_a_window(tabs: &[(&str, i64)]) -> Vec<tfiid_search::IndexedThing> {
+    let window = thing("bb:window-1", "", "browser.window", FIREFOX).build();
+    std::iter::once(window)
+        .chain(tabs.iter().enumerate().map(|(number, (title, place))| {
+            thing(&format!("bb:tab-{number}"), title, "browser.tab", FIREFOX)
+                .parent("bb:window-1")
+                .position(*place)
+                .build()
+        }))
+        .collect()
+}
+
+#[test]
+fn a_place_is_the_rank_among_held_siblings_so_a_withheld_tab_does_not_show() {
+    // The raw positions 0 to 2, 4 to 6 and 8 to 61 were withheld. Neither
+    // the places nor the total may differ from those of a window without
+    // them.
+    let titles = ["One", "Two", "Three"];
+    let with_gaps = context_by_id(tabs_in_a_window(&[
+        (titles[0], 3),
+        (titles[1], 7),
+        (titles[2], 62),
+    ]));
+    assert_eq!(
+        context_of_id(&with_gaps, "bb:tab-0"),
+        "Firefox · Browser tab 1 of 3 · right: Two"
+    );
+    assert_eq!(
+        context_of_id(&with_gaps, "bb:tab-1"),
+        "Firefox · Browser tab 2 of 3 · left: One · right: Three"
+    );
+    assert_eq!(
+        context_of_id(&with_gaps, "bb:tab-2"),
+        "Firefox · Browser tab 3 of 3 · left: Two"
+    );
+    let without_gaps = context_by_id(tabs_in_a_window(&[
+        (titles[0], 0),
+        (titles[1], 1),
+        (titles[2], 2),
+    ]));
+    assert_eq!(with_gaps, without_gaps);
+}
+
+#[test]
+fn a_thing_alone_in_its_group_shows_no_place() {
+    let lines = context_by_id(tabs_in_a_window(&[("Only", 4)]));
+    assert_eq!(context_of_id(&lines, "bb:tab-0"), "Firefox · Browser tab");
+}
+
+#[test]
+fn a_sibling_with_a_blank_title_is_counted_though_not_named() {
+    let lines = context_by_id(tabs_in_a_window(&[("", 0), ("Shown", 1), ("  ", 2)]));
+    assert_eq!(
+        context_of_id(&lines, "bb:tab-1"),
+        "Firefox · Browser tab 2 of 3"
+    );
+}
+
+#[test]
+fn tabs_with_one_title_and_the_same_neighbours_are_told_apart_by_their_place() {
+    let lines = context_by_id(tabs_in_a_window(&[
+        ("Inbox", 0),
+        ("Same", 1),
+        ("Docs", 2),
+        ("Inbox", 3),
+        ("Same", 4),
+        ("Docs", 5),
+    ]));
+    assert_eq!(
+        context_of_id(&lines, "bb:tab-1"),
+        "Firefox · Browser tab 2 of 6 · left: Inbox · right: Docs"
+    );
+    assert_eq!(
+        context_of_id(&lines, "bb:tab-4"),
+        "Firefox · Browser tab 5 of 6 · left: Inbox · right: Docs"
     );
 }
 
@@ -468,13 +548,23 @@ fn a_positioned_context_line_built_from_parts_at_their_bounds_fits_the_protocol_
     let longest_display_name = "D".repeat(128);
     let longest_title = "T".repeat(1024);
     let longest_label = "L".repeat(128);
+    // An index refuses more Things than a `u32` counts, so no rank or total
+    // has more digits than its greatest value.
+    let greatest_count = usize::try_from(u32::MAX).expect("a 64 bit platform");
     let line = tfiid_search::context::positioned_context_text(
         &longest_display_name,
         &longest_label,
         tfiid_search::context::Neighbours {
+            place: Some(tfiid_search::context::SiblingPlace {
+                rank: greatest_count,
+                total: greatest_count,
+            }),
             left: Some(&longest_title),
             right: Some(&longest_title),
         },
     );
+    // Name 128, label 128, place 25, titles 64 each with labels 6 and 7, and
+    // three separators of 3.
+    assert_eq!(line.chars().count(), 431);
     assert_fits_the_protocol_bound(line);
 }

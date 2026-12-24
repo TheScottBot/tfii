@@ -10,7 +10,7 @@ use tfii_protocol::generated::{
 };
 
 use crate::context::{
-    KindLabels, Neighbours, context_text, label_for_kind, positioned_context_text,
+    KindLabels, Neighbours, SiblingPlace, context_text, label_for_kind, positioned_context_text,
 };
 use crate::grammar::{Filter, FilterFieldName, ParsedQuery, QueryRefusal, parse_query};
 use crate::ranking::{MatchedField, RankingKey, compare, recency_adjusted};
@@ -619,16 +619,23 @@ type SiblingGroup<'things> = (&'things str, &'things str);
 /// A sibling's position, its id, and its entry.
 type PlacedSibling<'things> = (i64, &'things str, usize);
 
-/// For each Thing with a position and a parent, the shown titles of its
-/// nearest siblings; `None` for every other Thing, whose context line names
-/// its parents instead (section 7). Siblings are the Things with the same
-/// provider and the same parent that have a position. The registry links a
-/// parent only from within the child's own session, so siblings always share
-/// a provider session. They are ordered by position, then by id, so equal
-/// positions still give one order; gaps are allowed, so a sibling the
-/// provider never reported, such as an excluded or private tab, is passed
-/// over and the nearest reported one named. A collapsed generic Thing is
-/// never a result, so it is never named as a neighbour.
+/// For each Thing with a position and a parent, its place among its siblings
+/// and the shown titles of the nearest; `None` for every other Thing, whose
+/// context line names its parents instead (section 7). Siblings are the
+/// Things with the same provider and the same parent that have a position.
+/// The registry links a parent only from within the child's own session, so
+/// siblings always share a provider session. They are ordered by position,
+/// then by id, so equal positions still give one order; gaps are allowed, so
+/// a sibling the provider never reported, such as an excluded or private tab,
+/// is passed over and the nearest reported one named. A collapsed generic
+/// Thing is never a result, so it is never named as a neighbour nor counted.
+///
+/// The place is the Thing's rank from 1 in that order, and the total the
+/// number of siblings held, itself included; a sibling with a blank title
+/// counts though it is not named. Neither is taken from the raw positions,
+/// whose gaps would reveal that a private or excluded tab was withheld, so
+/// both may differ from the application's own count. A Thing alone in its
+/// group has no place.
 fn neighbours_of<'things>(
     things: &[IndexedThing],
     collapsed_into: &[Option<usize>],
@@ -656,8 +663,13 @@ fn neighbours_of<'things>(
                 .and_then(|index| group.get(index))
                 .map(|&(_, _, entry)| display_titles[entry])
         };
+        let total = group.len();
         for (index, &(_, _, entry)) in group.iter().enumerate() {
             neighbours[entry] = Some(Neighbours {
+                place: (total > 1).then_some(SiblingPlace {
+                    rank: index + 1,
+                    total,
+                }),
                 left: title_at(index.checked_sub(1)),
                 right: title_at(index.checked_add(1)),
             });

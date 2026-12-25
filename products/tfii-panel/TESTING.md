@@ -11,12 +11,19 @@ swift build -Xswiftc -warnings-as-errors
 swift test
 ```
 
+The suites are in the order of the test pyramid ([TESTING.md](../../TESTING.md)
+at the root, The test pyramid), which says what belongs in each layer, how
+long each takes and which tests are slow because they are exhaustive. A
+placement rule is tested in `TfiiPanelCoreTests`, where
+`swift test --filter PanelGeometryTests` takes a fraction of a second, and only
+AppKit's own answers in `TfiiPanelInterfaceTests`.
+
 | Suite | What it covers |
 |---|---|
 | `TfiiProtocolTests` | the generated Swift types decode and re-encode every example message, and refuse what the schema forbids |
-| `TfiiPanelCoreTests` | trigger parsing, the double tap detector, the theme format and contrast, and the System theme's strengthening (DP3) |
+| `TfiiPanelCoreTests` | trigger parsing, the double tap detector, the theme format and contrast, the System theme's strengthening (DP3), and the native panel's geometry (`PanelGeometryTests`): the list a whole number of the table's rows at 100%, 200% and 300%, a row's two or three lines and icon centred, the panel's parts filling it without overlap, for both built in themes and every token at the ends of its range |
 | `TfiiPanelModelTests` | the daemon client over a real Unix socket and against doubles, the view model (a row's line as the daemon's context line, never with the kind and application put in front again, and its spoken label, which reads the neighbours' arrows as words, a tab's neighbours on a line of their own with the unseen mark before each arrow, and an arrow in a parent's title splitting nothing), the summon link, the tray menu, settings and the bundled resources |
-| `TfiiPanelInterfaceTests` | accessibility of every element, the tray menu and icon against the Rust golden images, contrast at run time, focus decisions with a window double, the drawn panel's presenter, a row's two or three lines centred without overlap in both built in themes and as tall in both panels, scrolling and hit testing by that height, neighbours kept on their sides whichever way their titles run, and the information property list, with no window seen on the screen |
+| `TfiiPanelInterfaceTests` | accessibility of every element, the tray menu and icon against the Rust golden images, contrast at run time, focus decisions with a window double, the drawn panel's presenter, the native panel's real views standing where the geometry puts them at the height the real table has, rows as tall in both panels, scrolling and hit testing by that height, neighbours kept on their sides whichever way their titles run, and the information property list, with no window seen on the screen |
 
 `sh products/tfii-panel/scripts/check-release-link.sh`, after both library
 profiles are built, proves the release build links only the release library
@@ -63,15 +70,14 @@ Per file:
 | `PanelFocusTests.swift`, `IndependentFocusProbeTests.swift` | the focus decision through `PanelSurfaceDouble`: the panel window is built but never shown |
 | `TrayIconRendererTests.swift`, `InfoPropertyListTests.swift` | images and the property list only; no window |
 
-No test needs a window that can be seen: a test runner has no active app,
-so no window it shows becomes key, transparent or not. Whether the real
-panel becomes key is the deviation below.
+No test needs a window that can be seen, and none is given the keyboard.
+Whether the real panel becomes key is the deviation below.
 
 ## Testing deviations
 
-A test runner has no active app, so whether the real panel becomes key when
-summoned is tested as a decision on a window double, and confirmed at the
-author's gate. A status item a test shows takes room in the menu bar for
+A test never gives a panel the keyboard (T36), so whether the real panel
+becomes key when summoned is tested as a decision on a window double, and
+confirmed at the author's gate. A status item a test shows takes room in the menu bar for
 the moment the test runs, though its window is transparent.
 
 ## Author gates

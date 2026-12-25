@@ -270,7 +270,8 @@ final class DrawnPanelTests: UnseenWindowsTestCase {
     var theme = try PanelResources.loadBuiltInTheme(.thyme).get().theme
     for (size, line) in [(25.0, 33.0), (50.0, 66.0)] {
       theme.fonts.detailSize = .specified(size)
-      XCTAssertEqual(PanelStyleSheet(theme: theme, preferences: .none).detailLineStep, line)
+      let styleSheet = PanelStyleSheet(theme: theme, preferences: .none)
+      XCTAssertEqual(styleSheet.geometry.detailLineStep, line)
     }
   }
 
@@ -284,10 +285,12 @@ final class DrawnPanelTests: UnseenWindowsTestCase {
       let styleSheet = PanelStyleSheet(
         theme: try PanelResources.loadBuiltInTheme(theme).get().theme, preferences: .none)
       let scale = Double(report.width_pixels) / controller.panelView.frame.width
+      // The renderer draws at the height asked for; only AppKit rounds it.
+      let rowHeight = styleSheet.geometry.askedForRowHeight
       XCTAssertEqual(
-        report.row_pitch_pixels / scale, styleSheet.rowHeight, accuracy: 0.001, "\(theme)")
+        report.row_pitch_pixels / scale, rowHeight, accuracy: 0.001, "\(theme)")
       XCTAssertEqual(
-        report.list.height / scale, 6 * styleSheet.rowHeight, accuracy: 0.001, "\(theme)")
+        report.list.height / scale, 6 * rowHeight, accuracy: 0.001, "\(theme)")
       viewModel.dismiss(.escape)
     }
   }

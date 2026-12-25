@@ -243,41 +243,57 @@ final class PanelWindowTests: UnseenWindowsTestCase {
     XCTAssertEqual(shownLabels(in: try rowView(3, of: controller)).count, 2)
   }
 
-  /// Three lines and two inside the row, one under the other, centred, in
-  /// both built in themes, and the rows as tall as the drawn panel's.
-  func testARowsLinesStandCentredAndNeverOverlap() async throws {
+  /// A height no screen's pixels hold, so AppKit rounds it here as it rounds
+  /// Thyme's 65.5 on a screen at 100%.
+  private func thymeWithARowHeightTheScreenRounds() throws -> PanelStyleSheet {
+    var theme = try PanelResources.loadBuiltInTheme(.thyme).get().theme
+    theme.layout.rowPitch = 46.3
+    return PanelStyleSheet(theme: theme, preferences: .none)
+  }
+
+  /// `PanelGeometryTests` holds the rules of placement; this holds the real
+  /// views to them, at the height the real table has.
+  func testTheViewsStandWhereTheGeometryPutsThem() async throws {
     let (controller, viewModel) = try makeController(results: [
       try Self.tab(neighbours: " · ← Drafts · → Sent"),
       try Self.result("thing-1", title: "Report"),
     ])
     await viewModel.summon(by: .link)
-    for builtIn in [BuiltInTheme.thyme, .system] {
-      let styleSheet = PanelStyleSheet(
-        theme: try PanelResources.loadBuiltInTheme(builtIn).get().theme, preferences: .none)
-      controller.apply(styleSheet)
-      // AppKit rounds the height to the screen's whole pixels.
-      let rowHeight = controller.resultsTable.rowHeight
-      XCTAssertEqual(rowHeight, styleSheet.rowHeight, accuracy: 0.5)
-      let titleHeight = ceil(styleSheet.titleFont.ascender - styleSheet.titleFont.descender)
-      for (row, lineCount) in [(0, 3), (1, 2)] {
-        let view = try rowView(row, of: controller)
-        let frames = shownLabels(in: view).map(\.frame)
-        XCTAssertEqual(frames.count, lineCount, "\(builtIn)")
-        for (upper, lower) in zip(frames, frames.dropFirst()) {
-          XCTAssertGreaterThanOrEqual(upper.minY, lower.maxY - 0.001, "\(builtIn) \(row)")
-        }
-        XCTAssertLessThanOrEqual(frames[0].maxY, rowHeight, "\(builtIn) \(row)")
-        XCTAssertGreaterThanOrEqual(frames[lineCount - 1].minY, 0, "\(builtIn) \(row)")
-        let block =
-          titleHeight + styleSheet.layout.titleToContextBaseline
-          + (lineCount == 3 ? styleSheet.detailLineStep : 0)
-        XCTAssertEqual(
-          rowHeight - frames[0].maxY, (rowHeight - block) / 2,
-          accuracy: 0.001, "\(builtIn) \(row)")
-        let icon = try XCTUnwrap(views(of: NSImageView.self, in: view).first).frame
-        XCTAssertEqual(icon.midY, rowHeight / 2, accuracy: 0.001)
-      }
+    viewModel.setStandingNotices(["Accessibility is not granted"])
+    let styleSheet = try thymeWithARowHeightTheScreenRounds()
+    controller.apply(styleSheet)
+    let tableRowHeight = controller.resultsTable.rowHeight
+    XCTAssertNotEqual(tableRowHeight, styleSheet.geometry.askedForRowHeight)
+    for (row, hasNeighbours) in [(0, true), (1, false)] {
+      let view = try rowView(row, of: controller)
+      let expected = styleSheet.geometry.rowFrames(
+        tableRowHeight: tableRowHeight, hasNeighbours: hasNeighbours)
+      let lines = [expected.title, expected.detail] + (hasNeighbours ? [expected.neighbours] : [])
+      XCTAssertEqual(shownLabels(in: view).map(\.frame), lines.map(Self.frame), "\(row)")
+      let icon = try XCTUnwrap(views(of: NSImageView.self, in: view).first)
+      XCTAssertEqual(icon.frame, Self.frame(expected.icon), "\(row)")
     }
+    let panelView = try XCTUnwrap(controller.queryField.superview)
+    let notices = try XCTUnwrap(
+      panelView.subviews.compactMap { subview in subview as? NSStackView }.first)
+    XCTAssertGreaterThan(notices.fittingSize.height, 0)
+    let expected = styleSheet.geometry.panelFrames(
+      tableRowHeight: tableRowHeight, resultCount: 2, noticesHeight: notices.fittingSize.height)
+    XCTAssertEqual(
+      controller.panel.frame.size,
+      NSSize(width: expected.windowWidth, height: expected.windowHeight))
+    XCTAssertEqual(panelView.frame, Self.frame(expected.panel))
+    XCTAssertEqual(controller.queryField.frame, Self.frame(expected.query))
+    XCTAssertEqual(
+      controller.resultsTable.enclosingScrollView?.frame, Self.frame(expected.list))
+    XCTAssertEqual(notices.frame, Self.frame(expected.notices))
+    XCTAssertTrue(
+      panelView.subviews.contains { subview in subview.frame == Self.frame(expected.divider) })
+  }
+
+  private static func frame(_ rectangle: PanelRectangle) -> NSRect {
+    NSRect(
+      x: rectangle.left, y: rectangle.bottom, width: rectangle.width, height: rectangle.height)
   }
 
   func testTheListIsAsTallAsTheRowsItShowsAndHitTestsByThem() async throws {
@@ -288,17 +304,13 @@ final class PanelWindowTests: UnseenWindowsTestCase {
     }
     let (controller, viewModel) = try makeController(results: results)
     await viewModel.summon(by: .link)
-    // A height no screen's pixels hold, so AppKit rounds it here as it
-    // rounds Thyme's 65.5 on a screen at 100%.
-    var theme = try PanelResources.loadBuiltInTheme(.thyme).get().theme
-    theme.layout.rowPitch = 46.3
-    let styleSheet = PanelStyleSheet(theme: theme, preferences: .none)
+    let styleSheet = try thymeWithARowHeightTheScreenRounds()
     controller.apply(styleSheet)
     let table = controller.resultsTable
     let scrollView = try XCTUnwrap(table.enclosingScrollView)
     let rowHeight = table.rowHeight
     XCTAssertEqual(rowHeight, 46.3 + 19, accuracy: 0.5)
-    XCTAssertNotEqual(rowHeight, styleSheet.rowHeight)
+    XCTAssertNotEqual(rowHeight, styleSheet.geometry.askedForRowHeight)
     XCTAssertEqual(scrollView.frame.height, 6 * rowHeight, accuracy: 0.001)
     for row in 0..<9 {
       XCTAssertEqual(table.rect(ofRow: row).height, rowHeight, accuracy: 0.001)

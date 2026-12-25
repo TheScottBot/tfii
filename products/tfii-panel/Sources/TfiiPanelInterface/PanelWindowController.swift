@@ -304,7 +304,7 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
         string: placeholder,
         attributes: [.foregroundColor: styleSheet.secondaryText, .font: styleSheet.queryFont])
     }
-    resultsTable.rowHeight = styleSheet.rowHeight
+    resultsTable.rowHeight = styleSheet.geometry.askedForRowHeight
     resultsTable.reloadData()
     if observesViewModel {
       render()
@@ -391,51 +391,30 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     }
   }
 
-  /// Lays the views out from the theme's layout tokens, top down.
+  /// Measures the notices and the table, and puts every view where the
+  /// geometry says.
   private func layout() {
-    let layout = styleSheet.layout
-    let width = layout.panelWidth
-    let innerWidth = width - layout.paddingHorizontal * 2
-    let queryHeight =
-      ceil(
-        styleSheet.queryFont.ascender - styleSheet.queryFont.descender
-          + styleSheet.queryFont.leading)
-      + 4
-    let visibleRows = min(viewModel.rows.count, layout.visibleRows)
-    // The table's own row height: AppKit rounds the one it is given to whole
-    // pixels, so on a screen at 100% a row of 65.5 is 66.
-    let listHeight = Double(visibleRows) * resultsTable.rowHeight
+    let geometry = styleSheet.geometry
     noticeStack.layoutSubtreeIfNeeded()
     for line in noticeStack.arrangedSubviews {
-      (line as? NoticeLineView)?.wrapWidth = innerWidth
+      (line as? NoticeLineView)?.wrapWidth = geometry.innerWidth
     }
     let noticesHeight = noticeStack.arrangedSubviews.isEmpty ? 0 : noticeStack.fittingSize.height
-    let noticeGap = noticesHeight > 0 ? layout.dividerToList : 0
-    let listGap = visibleRows > 0 ? layout.dividerToList : 0
-    let height =
-      layout.paddingVertical * 2 + queryHeight + layout.queryToDivider + layout.dividerWidth
-      + listGap + listHeight + noticeGap + noticesHeight
-    // Room around the tile for the glow to fall into.
-    let margin = ceil(styleSheet.glowOpacity > 0 ? styleSheet.glowRadius * 2 : 0)
-    let frameSize = NSSize(width: width + margin * 2, height: height + margin * 2)
-    var frame = panel.frame
-    let top = frame.maxY
-    frame.size = frameSize
-    frame.origin.y = top - frameSize.height
-    panel.setFrame(frame, display: false)
-    backgroundView.frame = NSRect(x: margin, y: margin, width: width, height: height)
-    var cursor = height - layout.paddingVertical - queryHeight
-    queryField.frame = NSRect(
-      x: layout.paddingHorizontal, y: cursor, width: innerWidth, height: queryHeight)
-    cursor -= layout.queryToDivider + layout.dividerWidth
-    divider.frame = NSRect(x: 0, y: cursor, width: width, height: layout.dividerWidth)
-    cursor -= listGap + listHeight
-    scrollView.frame = NSRect(x: 0, y: cursor, width: width, height: listHeight)
-    scrollView.isHidden = visibleRows == 0
-    resultsTable.tableColumns.first?.width = width
-    cursor -= noticeGap + noticesHeight
-    noticeStack.frame = NSRect(
-      x: layout.paddingHorizontal, y: cursor, width: innerWidth, height: noticesHeight)
+    let frames = geometry.panelFrames(
+      tableRowHeight: resultsTable.rowHeight, resultCount: viewModel.rows.count,
+      noticesHeight: noticesHeight)
+    var windowFrame = panel.frame
+    let top = windowFrame.maxY
+    windowFrame.size = NSSize(width: frames.windowWidth, height: frames.windowHeight)
+    windowFrame.origin.y = top - frames.windowHeight
+    panel.setFrame(windowFrame, display: false)
+    backgroundView.frame = NSRect(frames.panel)
+    queryField.frame = NSRect(frames.query)
+    divider.frame = NSRect(frames.divider)
+    scrollView.frame = NSRect(frames.list)
+    scrollView.isHidden = viewModel.rows.isEmpty
+    resultsTable.tableColumns.first?.width = frames.list.width
+    noticeStack.frame = NSRect(frames.notices)
   }
 
   // MARK: Input
@@ -494,7 +473,7 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
       tableView.makeView(withIdentifier: ResultRowView.identifier, owner: nil) as? ResultRowView
       ?? ResultRowView()
     rowView.show(
-      viewModel.rows[row], styleSheet: styleSheet, rowHeight: tableView.rowHeight,
+      viewModel.rows[row], styleSheet: styleSheet, tableRowHeight: tableView.rowHeight,
       selected: row == viewModel.selectedIndex)
     return rowView
   }
@@ -573,9 +552,8 @@ final class ResultRowView: NSTableCellView {
 
   @MainActor
   func show(
-    _ row: PanelResultRow, styleSheet: PanelStyleSheet, rowHeight: Double, selected: Bool
+    _ row: PanelResultRow, styleSheet: PanelStyleSheet, tableRowHeight: Double, selected: Bool
   ) {
-    let layout = styleSheet.layout
     titleLabel.stringValue = row.title
     titleLabel.font = styleSheet.titleFont
     titleLabel.textColor = selected ? styleSheet.selectionText : styleSheet.primaryText
@@ -591,30 +569,20 @@ final class ResultRowView: NSTableCellView {
     }
     iconView.image = RowIcon.image(for: row)
     setAccessibilityLabel(row.accessibilityLabel)
-    let textLeft = layout.paddingHorizontal + layout.iconSize + layout.iconToText
-    let width = max(layout.panelWidth - textLeft - layout.paddingHorizontal, 0)
-    let titleHeight = PanelStyleSheet.lineHeight(of: styleSheet.titleFont)
-    let detailHeight = PanelStyleSheet.lineHeight(of: styleSheet.detailFont)
-    // The lines are centred in the row as one block, as the drawn panel
-    // centres them: the title's line, the gap to the detail line's baseline,
-    // and one step more for the neighbours. The tops are measured down from
-    // the row's top.
-    let step = styleSheet.detailLineStep
-    let blockHeight =
-      titleHeight + layout.titleToContextBaseline + (row.neighbourLine == nil ? 0 : step)
-    let titleTop = (rowHeight - blockHeight) / 2
-    let detailTop =
-      titleTop + styleSheet.titleFont.ascender + layout.titleToContextBaseline
-      - styleSheet.detailFont.ascender
-    func lineFrame(top: Double, height: Double) -> NSRect {
-      NSRect(x: textLeft, y: rowHeight - top - height, width: width, height: height)
-    }
-    titleLabel.frame = lineFrame(top: titleTop, height: titleHeight)
-    detailLabel.frame = lineFrame(top: detailTop, height: detailHeight)
-    neighbourLabel.frame = lineFrame(top: detailTop + step, height: detailHeight)
-    iconView.frame = NSRect(
-      x: layout.paddingHorizontal, y: (rowHeight - layout.iconSize) / 2,
-      width: layout.iconSize, height: layout.iconSize)
+    let frames = styleSheet.geometry.rowFrames(
+      tableRowHeight: tableRowHeight, hasNeighbours: row.neighbourLine != nil)
+    iconView.frame = NSRect(frames.icon)
+    titleLabel.frame = NSRect(frames.title)
+    detailLabel.frame = NSRect(frames.detail)
+    neighbourLabel.frame = NSRect(frames.neighbours)
+  }
+}
+
+extension NSRect {
+  /// A frame in an unflipped view, which the geometry's rectangles are.
+  init(_ rectangle: PanelRectangle) {
+    self.init(
+      x: rectangle.left, y: rectangle.bottom, width: rectangle.width, height: rectangle.height)
   }
 }
 

@@ -7,6 +7,9 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+- The native panel's placement arithmetic is plain code in `TfiiPanelCore`
+  (`PanelGeometry`), tested without a window; nothing is placed differently
+  (T34).
 - The interface tests no longer ask for the keyboard or write to the
   clipboard while they run (T36).
 - A browser tab's neighbours are shown on a line of their own under its

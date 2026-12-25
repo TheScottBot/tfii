@@ -219,27 +219,17 @@ public struct PanelStyleSheet {
   /// Set when the theme's font is not installed and the system font is used.
   public let fontProblem: String?
 
-  /// How far a row's neighbour line stands below its detail line, and so
-  /// what it adds to the theme's `row_pitch`: one line of the detail font,
-  /// ascender to descender, rounded up to a whole unit, as the drawn panel's
-  /// renderer has it.
-  public var detailLineStep: Double {
-    Self.lineHeight(of: detailFont)
+  /// Where everything stands, from the fonts as AppKit measures them.
+  public var geometry: PanelGeometry {
+    PanelGeometry(
+      layout: layout, queryFont: Self.metrics(of: queryFont),
+      titleFont: Self.metrics(of: titleFont), detailFont: Self.metrics(of: detailFont),
+      glowOpacity: glowOpacity, glowRadius: glowRadius)
   }
 
-  /// Every row's height, with neighbours or without (shared/theme/README.md).
-  public var rowHeight: Double {
-    layout.rowPitch + detailLineStep
-  }
-
-  /// How far past a whole unit a line may be and still not be rounded up:
-  /// AppKit's metrics can be a hair above the font file's, which the drawn
-  /// panel's renderer reads with the same tolerance.
-  private static let lineRoundingTolerance = 0.01
-
-  /// A font's line, ascender to descender, rounded up to a whole unit.
-  static func lineHeight(of font: NSFont) -> Double {
-    ceil(font.ascender - font.descender - lineRoundingTolerance)
+  private static func metrics(of font: NSFont) -> PanelFontMetrics {
+    PanelFontMetrics(
+      ascender: font.ascender, descender: font.descender, leading: font.leading)
   }
 
   public init(theme: Theme, preferences: ThemeAccessibilityPreferences) {

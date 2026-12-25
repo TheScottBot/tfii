@@ -68,8 +68,8 @@ panel cannot load its built in themes or JetBrains Mono.
 
 - `Sources/TfiiProtocol`: the protocol's types, generated from
   `shared/protocol`.
-- `Sources/TfiiPanelCore`: the trigger parser, the double tap detector and the
-  theme format, with no AppKit.
+- `Sources/TfiiPanelCore`: the trigger parser, the double tap detector, the
+  native panel's geometry and the theme format, with no AppKit.
 - `Sources/TfiiPanelModel`: everything the panel decides, with no AppKit: the
   daemon client over the Unix socket (Network.framework, no Rust), the view
   model, the summon link, the tray menu as data, provider text made safe to

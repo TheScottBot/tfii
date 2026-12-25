@@ -9,8 +9,12 @@ its own entries.
 
 - A browser tab's neighbours have a line of their own in the panels (T33,
   specification revision 32). Shared code: the drawn panel's renderer and its
-  C ABI take a row's neighbour line, and the built in themes show 6 rows. The
-  protocol schema and the browser extension are unchanged.
+  C ABI take a row's neighbour line. The protocol schema and the browser
+  extension are unchanged.
+- Rows in the panels are as tall as their own lines, with one equal gap
+  between them (T37, specification revision 33). Shared code: the renderer,
+  its C ABI's report, and the built in themes' `row_pitch` and
+  `visible_rows`.
 
 ## v0.1.0, 25 December 2026
 

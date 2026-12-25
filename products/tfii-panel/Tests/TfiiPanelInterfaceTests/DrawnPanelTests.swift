@@ -179,7 +179,9 @@ final class DrawnPanelTests: UnseenWindowsTestCase {
 
   func testTheFieldTheCountTheListAndItsRowsAreAccessibilityElements() async throws {
     let (controller, viewModel) = try makeController(
-      results: [try Self.result("one", title: "Report"), try Self.result("two", title: "Notes")])
+      results: [
+        try PanelWindowTests.tab(neighbours: " · → Sent"), try Self.result("two", title: "Notes"),
+      ])
     await viewModel.summon(by: .link)
     await viewModel.queryChanged(to: "r")
     viewModel.setStandingNotices(["Accessibility is not granted"])
@@ -206,18 +208,17 @@ final class DrawnPanelTests: UnseenWindowsTestCase {
       XCTAssertTrue(
         controller.panel.frame.insetBy(dx: -1, dy: -1).intersects(row.accessibilityFrame()))
     }
-    // Each row's frame is its slot: a row high, one under the other, below
-    // the notice's slot. The screen's y runs upwards.
+    // The rows stand one under the other below the notice, each as tall as
+    // its own lines. The screen's y runs upwards.
     let report = try XCTUnwrap(controller.lastReport)
     XCTAssertEqual(report.notice_slots, 1)
     let scale = Double(report.width_pixels) / view.frame.width
-    let rowHeight = report.row_pitch_pixels / scale
-    for (index, row) in rows.enumerated() {
+    var rowTop = list.accessibilityFrame().maxY - report.three_line_row_height / scale
+    for (row, height) in zip(rows, [report.three_line_row_height, report.two_line_row_height]) {
       let frame = row.accessibilityFrame()
-      XCTAssertEqual(frame.height, rowHeight, accuracy: 0.001)
-      XCTAssertEqual(
-        frame.maxY, list.accessibilityFrame().maxY - Double(index + 1) * rowHeight,
-        accuracy: 0.001)
+      XCTAssertEqual(frame.height, height / scale, accuracy: 0.001)
+      XCTAssertEqual(frame.maxY, rowTop, accuracy: 0.001)
+      rowTop = frame.minY
     }
     let notice = try XCTUnwrap(
       children.first { element in
@@ -275,48 +276,78 @@ final class DrawnPanelTests: UnseenWindowsTestCase {
     }
   }
 
-  /// Both presentations' rows are as tall in both built in themes.
-  func testARowIsAsTallAsTheNativePanelsInEachBuiltInTheme() async throws {
+  /// Both presentations' rows are as tall in both built in themes, and as
+  /// many show from the top, whichever of them have neighbours.
+  func testTheRowsAreTheNativePanelsInEachBuiltInTheme() async throws {
     for theme in [BuiltInTheme.thyme, .system] {
-      let results = [try Self.result("window", title: "Report")]
-      let (controller, viewModel) = try makeController(results: results, theme: theme)
-      await viewModel.summon(by: .link)
-      let report = try XCTUnwrap(controller.lastReport)
-      let styleSheet = PanelStyleSheet(
-        theme: try PanelResources.loadBuiltInTheme(theme).get().theme, preferences: .none)
-      let scale = Double(report.width_pixels) / controller.panelView.frame.width
-      // The renderer draws at the height asked for; only AppKit rounds it.
-      let rowHeight = styleSheet.geometry.askedForRowHeight
-      XCTAssertEqual(
-        report.row_pitch_pixels / scale, rowHeight, accuracy: 0.001, "\(theme)")
-      XCTAssertEqual(
-        report.list.height / scale, 6 * rowHeight, accuracy: 0.001, "\(theme)")
-      viewModel.dismiss(.escape)
+      let geometry = PanelStyleSheet(
+        theme: try PanelResources.loadBuiltInTheme(theme).get().theme, preferences: .none
+      ).geometry
+      for tabsBeforeWindows in [0, 1, 2, 5, 9] {
+        let results = try (0..<9).map { index in
+          index < tabsBeforeWindows
+            ? try PanelWindowTests.tab("tab-\(index)", neighbours: " · → Sent")
+            : try Self.result("window-\(index)", title: "Report")
+        }
+        let (controller, viewModel) = try makeController(results: results, theme: theme)
+        await viewModel.summon(by: .link)
+        let report = try XCTUnwrap(controller.lastReport)
+        let scale = Double(report.width_pixels) / controller.panelView.frame.width
+        // The renderer draws at the heights asked for; only AppKit rounds.
+        let threeLines = geometry.askedForRowHeight(hasNeighbours: true)
+        XCTAssertEqual(
+          report.two_line_row_height / scale, geometry.askedForRowHeight(hasNeighbours: false),
+          accuracy: 0.001, "\(theme)")
+        XCTAssertEqual(
+          report.three_line_row_height / scale, threeLines, accuracy: 0.001, "\(theme)")
+        XCTAssertEqual(
+          report.list.height / scale, 5 * threeLines, accuracy: 0.001, "\(theme)")
+        let rows = viewModel.rows.map { row in
+          PanelGeometry.TableRow(tableRowHeight: 0, hasNeighbours: row.neighbourLine != nil)
+        }
+        XCTAssertEqual(
+          report.visible_row_count, geometry.restingRowCount(of: rows),
+          "\(theme) with \(tabsBeforeWindows) tabs")
+        viewModel.dismiss(.escape)
+      }
     }
   }
 
-  func testAClickSelectsTheRowUnderItAtTheNewHeight() async throws {
+  func testAClickSelectsTheRowUnderItWhateverTheHeightsAboveIt() async throws {
     let (controller, viewModel) = try makeController(
       results: try (0..<9).map { index in
-        try PanelWindowTests.tab("tab-\(index)", neighbours: index == 1 ? "" : " · → Sent")
+        try PanelWindowTests.tab("tab-\(index)", neighbours: index == 5 ? "" : " · → Sent")
       })
     await viewModel.summon(by: .link)
     viewModel.moveSelection(.last)
     let report = try XCTUnwrap(controller.lastReport)
-    XCTAssertEqual(report.first_visible_row, 3, "scrolled by whole rows")
+    XCTAssertEqual(report.first_visible_row, 4, "scrolled by whole rows")
+    XCTAssertEqual(report.visible_row_count, 5)
     let scale = Double(report.width_pixels) / controller.panelView.frame.width
-    for visibleRow in [0, 2, 5] {
-      let middle = report.slot_zero.top + (Double(visibleRow) + 0.9) * report.row_pitch_pixels
-      let place = NSPoint(x: report.slot_zero_text_left / scale, y: middle / scale)
+    let two = report.two_line_row_height
+    let three = report.three_line_row_height
+    func click(atPixel fromListTop: Double) throws {
+      let place = NSPoint(
+        x: report.row_text_left / scale, y: (report.list.top + fromListTop) / scale)
       let click = try XCTUnwrap(
         NSEvent.mouseEvent(
           with: .leftMouseDown, location: controller.panelView.convert(place, to: nil),
           modifierFlags: [], timestamp: 0, windowNumber: controller.panel.windowNumber,
           context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-      let firstRow = try XCTUnwrap(controller.lastReport).first_visible_row
       controller.panelView.mouseDown(with: click)
-      XCTAssertEqual(viewModel.selectedIndex, firstRow + visibleRow)
     }
+    // From the bottom up, just inside each row's top and bottom, so nothing
+    // scrolls between the clicks.
+    let heights = [three, two, three, three, three]
+    for visibleRow in heights.indices.reversed() {
+      let top = heights.prefix(visibleRow).reduce(0, +)
+      for place in [top + 2, top + heights[visibleRow] - 2] {
+        try click(atPixel: place)
+        XCTAssertEqual(viewModel.selectedIndex, 4 + visibleRow)
+      }
+    }
+    try click(atPixel: heights.reduce(0, +) + 2)
+    XCTAssertEqual(viewModel.selectedIndex, 4, "a click below the rows selects none")
   }
 
   func testTheCountAndTheSelectedRowAreAnnounced() async throws {

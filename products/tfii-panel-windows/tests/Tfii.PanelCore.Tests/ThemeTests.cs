@@ -18,7 +18,7 @@ public sealed class ThemeLoaderTests
         LoadedTheme thyme = ThemeLoader.LoadBuiltIn("thyme.json");
         Assert.AreEqual("Thyme", thyme.Theme.Name);
         Assert.AreEqual(new ThemeColour(0x12, 0x13, 0x1C), thyme.Theme.Colour("panel_fill"));
-        Assert.AreEqual(6.0, thyme.Theme.Number("visible_rows"));
+        Assert.AreEqual(5.0, thyme.Theme.Number("visible_rows"));
         LoadedTheme system = ThemeLoader.LoadBuiltIn("system.json");
         Assert.AreEqual("System", system.Theme.Name);
         Assert.IsInstanceOfType(system.Theme.Tokens["panel_fill"], typeof(ThemeValue.PlatformValue));

@@ -20,6 +20,12 @@ swift build -Xswiftc -warnings-as-errors
 swift test
 ```
 
+The script first removes everything Swift has compiled when the C headers
+differ from those of the last build in `.build`, or none are recorded, since
+SwiftPM does not compile a Swift file again when only a header changes, and
+an object built against an older structure crashes. It keeps the headers it
+saw in `.build/tfii-drawn-panel-ffi/headers-of-the-last-build`.
+
 The script builds with `cargo build --locked` and copies only the static
 library into `.build/tfii-drawn-panel-ffi/` here, named for its profile:
 `libtfii_drawn_panel_ffi_debug.a` by default, and
@@ -133,7 +139,10 @@ and 32 notices, each the longest allowed:
   a built in theme at 100% or 200% within 100 ms (the
   worst measured is about 45 ms); for the largest valid theme at 300%, the
   first frame within 2 s and later frames within 250 ms (the worst measured
-  first frame is about 720 ms). A first frame is slower because it draws the
+  first frame is about 720 ms). The one exception is a theme whose
+  `row_pitch` is far below its own detail line, so that its lines overlap: it
+  can show 180 rows, and each of its frames at 300% is within 2 s (the worst
+  measured is about 1.4 s). A first frame is slower because it draws the
   background, whose glow is blurred over the whole frame; later frames copy
   it. Shaping plans are kept for the frame, and text is fitted to its width
   by a search that tries short pieces first, so neither text that changes

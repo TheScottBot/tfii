@@ -8,15 +8,25 @@ CHANGELOG.md says what applies to every product.
 ## Unreleased
 
 - `tfii-drawn-panel` draws a row's neighbour line under its detail line, in
-  the same font and colours (T33, specification revision 32). Every row is
-  the theme's `row_pitch` plus one detail line high; two lines are centred in
-  it. The largest frame is 411,519,472 bytes, from 232,291,312.
+  the same font and colours (T33, specification revision 32). The largest
+  frame is 411,519,472 bytes, from 232,291,312.
+- `tfii-drawn-panel` draws each row as tall as its own lines: the theme's
+  `row_pitch`, and one detail line more with neighbours (T37, specification
+  revision 33). Only whole rows are drawn, the selected one always among
+  them. `FrameReport` gives `two_line_row` and `three_line_row` in place of
+  `slot_zero_row` and `row_pitch_pixels`, and `row_geometry` takes the
+  frame's rows.
+- `tfii-drawn-panel-ffi`: `TfiiDrawnPanelReport` gives `row_text_left`,
+  `two_line_row_height` and `three_line_row_height` in place of `slot_zero`,
+  `slot_zero_text_left` and `row_pitch_pixels`, so a caller must be built with
+  the new header.
 - `tfii-drawn-panel-ffi`: `TfiiDrawnPanelRow` gains `neighbours` after
   `detail`, with the same bound and checks; empty means none. This changes
   the struct's layout, so a caller must be built with the new header.
-- The built in themes' `visible_rows` is 6, from 8. The theme README says
-  what `row_pitch` now means and how a row's height follows from it; the
-  schema and its tokens are unchanged, so user themes keep working.
+- The built in themes' `visible_rows` is 5, from 8, and their `row_pitch`
+  60.5 (Thyme) and 53 (System), from 46.5 and 40. The theme README says what
+  both mean and how a row's height follows; the schema and its tokens are
+  unchanged, so user themes keep working.
 - The protocol's example search result carries a tab's place as `4 of 9`.
 
 ## v0.1.0, 25 December 2026

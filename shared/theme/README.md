@@ -148,47 +148,55 @@ The built in files themselves are read by the format's rules alone.
 | `padding_vertical` | size | From the panel's edge to the query above and the last row below |
 | `query_to_divider` | size | From the query line's bottom to the divider |
 | `divider_to_list` | size | From the divider to the first row's top |
-| `row_pitch` | size | The height of a row of two lines, the title and the detail line. Every row is one detail line taller than this (Row height, below) |
+| `row_pitch` | size | The height of a row of two lines, the title and the detail line, with the room between it and the next row. A row of three lines is one detail line taller (Row height, below) |
 | `title_to_context_baseline` | size | From a row's title baseline to its detail line baseline |
 | `icon_size` | size | The width and height of a row's kind icon |
 | `icon_to_text` | size | From a row's icon to its title and the lines under it |
 | `selection_inset` | size | How far the selection fill reaches beyond a row's icon and text, on each side |
 | `selection_corner_radius` | size | The selection fill's corner radius |
-| `visible_rows` | whole number | How many rows show before the list scrolls |
+| `visible_rows` | whole number | How many rows of three lines the list has room for before it scrolls; more rows of two lines may fit |
 
 Every piece of text is drawn at regular weight. The panel's height follows from
 the layout: the vertical padding twice, the query line, `query_to_divider`,
-`divider_width`, `divider_to_list` and `visible_rows` times the row height.
+`divider_width`, `divider_to_list` and `visible_rows` times the height of a row
+of three lines. That is the drawn panel's height; the native panel's list ends
+with the last whole row that fits, so it may be shorter.
 
 ### Row height
 
 A Thing with neighbours, such as a browser tab, has a third line under its
-detail line, in the same font and colours. Every row has the same height, with
-that line or without, and the panel works it out, so there is no token for it:
+detail line, in the same font and colours. A row is as tall as its own lines,
+and the panel works that out, so there is no token for it:
 
-    detail line = ascender to descender of the detail font, rounded up to a
-                  whole unit
-    row height  = row_pitch + detail line
+    detail line    = ascender to descender of the detail font, rounded up to a
+                     whole unit
+    two line row   = row_pitch
+    three line row = row_pitch + detail line
 
 A line less than 0.01 past a whole unit is not rounded up, since a platform's
 metrics for a font can be a hair above the font file's. The drawn panel takes
 no font's line as less than one or more than two times its size, so with a
-font beyond that its rows differ in height from the native panel's. AppKit
-rounds the native panel's rows to whole pixels: Thyme's 65.5 is 66 on a screen
-at 100%.
+font beyond that its rows differ in height from the native panel's. The native
+panel rounds its rows to the screen's whole pixels: on a screen at 100%,
+Thyme's 60.5 and 79.5 are 61 and 80.
 
 The neighbours' baseline is one detail line below the detail baseline. A row's
 lines are centred in it as one block: the title's line, then
 `title_to_context_baseline`, then, for three lines, one detail line more. So
-three lines have the room above and below that two have in a row of
-`row_pitch`. The icon is centred in the row too, and the selection is as tall
-in every row, enough for three lines. Notices in the drawn panel take whole
-rows.
+every row has the same room above and below its lines, and the gap from one
+row's last line to the next row's title is the same between any two rows. A
+larger `row_pitch` widens it. The icon is centred in the row, and the
+selection is as tall as the row it fills.
 
-Thyme's detail line is 19 units in JetBrains Mono, so its rows are 65.5 units
-and its panel, at 6 rows, 528.76; at 8 rows of 46.5 it was 507.76. The system
-theme's is 13 units in macOS's font, so its rows are 53 units and its drawn
-panel 376.31, where it was 378.31.
+The list has room for `visible_rows` rows of three lines. From the top it
+shows the rows that fit whole, never one cut off, and it scrolls no further
+than keeps the selected row whole. Notices in the drawn panel take the room of
+whole rows of three lines.
+
+Thyme's detail line is 19 units in JetBrains Mono, so its rows are 60.5 and
+79.5 units and its drawn panel, with room for 5, 533.26; at 6 rows of 65.5 it
+was 528.76. The system theme's is 13 units in macOS's font, so its rows are 53
+and 66 units and its drawn panel 388.31, where it was 376.31.
 
 ## The glow
 

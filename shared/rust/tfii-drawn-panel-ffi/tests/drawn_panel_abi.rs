@@ -386,15 +386,12 @@ fn a_frame_drawn_through_the_abi_is_the_frame_the_rust_api_draws_with_its_report
     assert_eq!(report.caret, rect_of(expected_report.caret));
     assert_eq!(report.result_count, rect_of(expected_report.result_count));
     assert_eq!(report.list, rect_of(expected_report.list));
-    assert_eq!(
-        report.slot_zero,
-        rect_of(expected_report.slot_zero_row.slot)
-    );
-    assert_eq!(
-        report.slot_zero_text_left,
-        expected_report.slot_zero_row.text_left
-    );
-    assert_eq!(report.row_pitch_pixels, expected_report.row_pitch_pixels);
+    let two_line_row = expected_report.two_line_row;
+    let three_line_row = expected_report.three_line_row;
+    assert_eq!(report.row_text_left, two_line_row.text_left);
+    assert_eq!(report.two_line_row_height, two_line_row.slot.height);
+    assert_eq!(report.three_line_row_height, three_line_row.slot.height);
+    assert!(report.three_line_row_height > report.two_line_row_height);
     assert_eq!(report.notice_slots, expected_report.notice_slots);
     assert_eq!(report.first_visible_row, expected_report.first_visible_row);
     assert_eq!(report.visible_row_count, expected_report.visible_row_count);

@@ -574,25 +574,41 @@ public final class DrawnPanelController: NSObject, NSWindowDelegate, PanelPresen
       height: rect.height / scale)
   }
 
-  /// The list's slot `index`, notices first, in pixels.
-  private func slotRect(_ index: Int, report: TfiiDrawnPanelReport) -> TfiiDrawnPanelRect {
-    var slot = report.slot_zero
-    slot.top += Double(index) * report.row_pitch_pixels
-    return slot
+  /// The part of the list the notices take, at its top, in pixels.
+  private func noticeArea(_ report: TfiiDrawnPanelReport) -> TfiiDrawnPanelRect {
+    var area = report.list
+    area.height = Double(report.notice_slots) * report.three_line_row_height
+    return area
+  }
+
+  /// The rows drawn, from the first visible one, in pixels: under the
+  /// notices, one under the other, each as tall as the renderer says a row
+  /// of its lines is.
+  private func visibleRowRects(_ report: TfiiDrawnPanelReport) -> [TfiiDrawnPanelRect] {
+    let notices = noticeArea(report)
+    var top = notices.top + notices.height
+    return viewModel.rows.dropFirst(report.first_visible_row).prefix(report.visible_row_count)
+      .map { row in
+        var rect = report.list
+        rect.top = top
+        rect.height =
+          row.neighbourLine == nil ? report.two_line_row_height : report.three_line_row_height
+        top += rect.height
+        return rect
+      }
   }
 
   private func clicked(at point: NSPoint, clickCount: Int) {
-    guard let report = lastReport, report.row_pitch_pixels > 0 else { return }
+    guard let report = lastReport else { return }
     let scale = Double(report.width_pixels) / max(panelView.frame.width, 1)
     let pixelX = point.x * scale
     let pixelY = point.y * scale
-    let list = report.list
-    guard pixelX >= list.left, pixelX < list.left + list.width, pixelY >= report.slot_zero.top
-    else { return }
-    let slot = Int((pixelY - report.slot_zero.top) / report.row_pitch_pixels)
-    let visibleIndex = slot - Int(report.notice_slots)
-    guard visibleIndex >= 0, visibleIndex < report.visible_row_count else { return }
-    viewModel.select(rowAt: report.first_visible_row + visibleIndex)
+    let clickedRow = visibleRowRects(report).firstIndex { rect in
+      pixelX >= rect.left && pixelX < rect.left + rect.width && pixelY >= rect.top
+        && pixelY < rect.top + rect.height
+    }
+    guard let clickedRow else { return }
+    viewModel.select(rowAt: report.first_visible_row + clickedRow)
     if clickCount == 2 {
       Task { await viewModel.confirm() }
     }
@@ -651,8 +667,7 @@ public final class DrawnPanelController: NSObject, NSWindowDelegate, PanelPresen
     countElement.setAccessibilityFrame(screenRect(report.result_count, scale: scale))
     listElement.setAccessibilityFrame(screenRect(report.list, scale: scale))
     let firstVisible = report.first_visible_row
-    let visibleRange = firstVisible..<(firstVisible + report.visible_row_count)
-    let noticeSlots = Int(report.notice_slots)
+    let visibleRects = visibleRowRects(report)
     rowElements = viewModel.rows.enumerated().map { index, row in
       let element = NSAccessibilityElement()
       element.setAccessibilityRole(.row)
@@ -661,9 +676,9 @@ public final class DrawnPanelController: NSObject, NSWindowDelegate, PanelPresen
       element.setAccessibilityParent(listElement)
       element.setAccessibilityIndex(index)
       // A row scrolled out of view has no place on the screen.
-      if visibleRange.contains(index) {
-        let slot = slotRect(noticeSlots + index - firstVisible, report: report)
-        element.setAccessibilityFrame(screenRect(slot, scale: scale))
+      if visibleRects.indices.contains(index - firstVisible) {
+        element.setAccessibilityFrame(
+          screenRect(visibleRects[index - firstVisible], scale: scale))
       }
       return element
     }
@@ -674,8 +689,7 @@ public final class DrawnPanelController: NSObject, NSWindowDelegate, PanelPresen
     if let notice = viewModel.notice {
       noticeTexts.insert(notice.text, at: 0)
     }
-    var noticeArea = slotRect(0, report: report)
-    noticeArea.height = Double(noticeSlots) * report.row_pitch_pixels
+    let noticeArea = noticeArea(report)
     let noticeElements = noticeTexts.map { text in
       let element = NSAccessibilityElement()
       element.setAccessibilityRole(.staticText)

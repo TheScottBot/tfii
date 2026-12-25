@@ -40,9 +40,9 @@ cannot know. Times are of the tests alone, in debug builds, measured on
 
 | Layer | What it is for | Suites | Measured |
 |---|---|---|---|
-| Pure logic | arithmetic, decisions, formats and drawing into memory: no window, socket, process or clock | Rust: `tfiid-search`, `tfiid-registry`, `tfii-protocol`, `tfii-configuration`, `tfii-displayable-text`, `tfii-drawn-panel`, `tfii-tray-icon`, the code generators and the repository checks. Swift: `TfiiPanelCoreTests`, `TfiiProtocolTests` | `tfiid-search` 119 tests in 0.7 seconds; `TfiiPanelCoreTests` 326 in 23, of which 21 are three exhaustive tests; `PanelGeometryTests` 10 in 0.2 |
-| Components against doubles | one component with its neighbours replaced, or two joined by a real socket or process on this machine | Rust: `tfiid-ipc`, `tfiid`, `tfii-client`, `tfii-cli`, `tfii-provider-contract`, both window providers, the native host, the C ABI. Swift: `TfiiPanelModelTests`. C#: `Tfii.PanelCore.Tests`, pure logic included. The browser extension's tests, against a fake browser | `tfiid-ipc` 209 in 14 seconds; the macOS window provider 160 in 17; `tfii-cli`, which starts the real executable, 160 in 30; `TfiiPanelModelTests` 225 in 24, of which 15 are one exhaustive test; `Tfii.PanelCore.Tests` 95 in 0.1; the extension's in 0.2 |
-| Real platform interface | what only AppKit or Windows can answer: how it rounds, lays out, scrolls, hit tests, draws and reports to VoiceOver | `TfiiPanelInterfaceTests` on macOS; `Tfii.PanelWin32.Tests` on Windows | `TfiiPanelInterfaceTests` 92 in 3 seconds, with a Swift build before it; the Windows tests not measured |
+| Pure logic | arithmetic, decisions, formats and drawing into memory: no window or socket; the few that time themselves, and the repository checks' own, which start processes, are here too | Rust: `tfiid-search`, `tfiid-registry`, `tfii-protocol`, `tfii-configuration`, `tfii-displayable-text`, `tfii-drawn-panel`, `tfii-tray-icon`, the code generators and the repository checks. Swift: `TfiiPanelCoreTests`, `TfiiProtocolTests` | `tfiid-search` 119 tests in 0.7 seconds; `TfiiPanelCoreTests` 329 in 23, of which 21 are three exhaustive tests; `PanelGeometryTests` 13 in 0.3 |
+| Components against doubles | one component with its neighbours replaced, or two joined by a real socket or process on this machine | Rust: `tfiid-ipc`, `tfiid`, `tfii-client`, `tfii-cli`, `tfii-provider-contract`, both window providers, the native host, the C ABI. Swift: `TfiiPanelModelTests`. C#: `Tfii.PanelCore.Tests`, pure logic included. The browser extension's tests, against a fake browser | `tfiid-ipc` 209 in 14 seconds; the macOS window provider 160 in 17; `tfii-cli`, which starts the real executable, 160 in 30; `TfiiPanelModelTests` 225 in 11, of which 5 are one exhaustive test; `Tfii.PanelCore.Tests` 95 in 0.1; the extension's in 0.2 |
+| Real platform interface | what only AppKit or Windows can answer: how it rounds, lays out, scrolls, hit tests, draws and reports to VoiceOver | `TfiiPanelInterfaceTests` on macOS; `Tfii.PanelWin32.Tests` on Windows | `TfiiPanelInterfaceTests` 96 in 2 seconds, with a Swift build before it; the Windows tests not measured |
 | Packaging and install | what is shipped: assembled, signed, linked, installed and uninstalled | stages `macos-packaging`, `swift-release`, `macos-release`, `experiment-kit` | `macos-packaging` 62 seconds with its executables built; the others not measured |
 | The whole app, by hand | the parts together on a real desktop | the author gates below | as long as a person takes |
 
@@ -55,7 +55,7 @@ leave them out with `--skip` while working on something else:
 - `testTheLoaderAgreesWithTheSchemaPatternOnEveryBasicPlaneScalar`, 15
   seconds, and the two `testTheLoaderAndTheSchemaAgreeOnEveryScalar` tests, 3
   seconds each, in `TfiiPanelCoreTests`;
-- `testEveryScalarIsRemovedOrJoinedExactlyAsTheIndependentListsSay`, 15
+- `testEveryScalarIsRemovedOrJoinedExactlyAsTheIndependentListsSay`, 5
   seconds, in `TfiiPanelModelTests`;
 - `variation_sequences`, 6 seconds, in `tfii-displayable-text`, and
   `codec_independent`, 5 seconds, in `tfii-protocol`.
@@ -68,10 +68,10 @@ The rules:
   and assigns, as `PanelWindowController` does with `PanelGeometry`.
 - A test that needs the platform's answer uses awkward values, not ones that
   happen to suit the machine it was written on: a height no screen's pixels
-  hold rather than 65.5, which a screen at 200% keeps and one at 100% rounds
-  (T34); either line ending; a clock the test sets.
+  hold rather than 60.5, which a screen at 200% keeps and one at 100% rounds
+  (T34, T37); either line ending; a clock the test sets.
 - A slower layer keeps only what the faster one cannot know. The table's real
-  row height is asked of a real table; what follows from it is not.
+  row heights are asked of a real table; what follows from them is not.
 
 What the pyramid does not show:
 

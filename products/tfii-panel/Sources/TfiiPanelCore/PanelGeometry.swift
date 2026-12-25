@@ -46,10 +46,11 @@ public struct PanelRectangle: Equatable, Sendable {
 
 /// The native panel's geometry under one theme and its fonts.
 ///
-/// AppKit rounds the row height a table is given to the screen's whole
-/// pixels, so there are two row heights: `askedForRowHeight`, which is only
-/// ever given to the table, and the table's own, which is read back from it
-/// and passed in as `tableRowHeight` wherever rows are placed or counted.
+/// The panel's window and a scrolled list only stand on the screen's whole
+/// pixels, so the table's rows do too, or a sum of them would be cut short.
+/// There are thus two heights of a row: `askedForRowHeight`, the theme's, and
+/// the one the table really has, which is read back from it and passed in
+/// wherever rows are placed or added up.
 public struct PanelGeometry: Equatable, Sendable {
   /// Room above and below the query's line for the field's own insets.
   private static let queryFieldInsets = 4.0
@@ -77,17 +78,24 @@ public struct PanelGeometry: Equatable, Sendable {
   // MARK: Rows
 
   /// How far a row's neighbour line stands below its detail line, and so
-  /// what it adds to the theme's `row_pitch`, as the drawn panel's renderer
-  /// has it.
+  /// how much taller than one without neighbours that row is, as the drawn
+  /// panel's renderer has it.
   public var detailLineStep: Double {
     detailFont.lineHeight
   }
 
-  /// The row height to give the table, with neighbours or without
-  /// (shared/theme/README.md, Row height). Never the height of a row on the
-  /// screen: that is the table's own.
-  public var askedForRowHeight: Double {
-    layout.rowPitch + detailLineStep
+  /// The height the theme asks for: as tall as the row's own lines and the
+  /// same room around them (shared/theme/README.md, Row height).
+  public func askedForRowHeight(hasNeighbours: Bool) -> Double {
+    layout.rowPitch + (hasNeighbours ? detailLineStep : 0)
+  }
+
+  /// The height to give the table for a row: the one asked for, rounded to
+  /// the whole pixels of a screen with this many to a unit. AppKit rounds a
+  /// table's one `rowHeight` so, but not the heights of single rows.
+  public func heightForTable(hasNeighbours: Bool, pixelsPerUnit: Double) -> Double {
+    (askedForRowHeight(hasNeighbours: hasNeighbours) * pixelsPerUnit)
+      .rounded(.toNearestOrAwayFromZero) / pixelsPerUnit
   }
 
   /// The parts of one row, in the row.
@@ -102,9 +110,14 @@ public struct PanelGeometry: Equatable, Sendable {
   /// The lines are centred in the row as one block, as the drawn panel
   /// centres them: the title's line, the gap to the detail line's baseline,
   /// and one step more for the neighbours.
-  public func rowFrames(tableRowHeight: Double, hasNeighbours: Bool) -> RowFrames {
+  ///
+  /// `rowWidth` is the table's own too: a scroll bar that is always shown
+  /// takes its width from the rows.
+  public func rowFrames(
+    tableRowHeight: Double, rowWidth: Double, hasNeighbours: Bool
+  ) -> RowFrames {
     let textLeft = layout.paddingHorizontal + layout.iconSize + layout.iconToText
-    let textWidth = max(layout.panelWidth - textLeft - layout.paddingHorizontal, 0)
+    let textWidth = max(rowWidth - textLeft - layout.paddingHorizontal, 0)
     let blockHeight =
       titleFont.lineHeight + layout.titleToContextBaseline + (hasNeighbours ? detailLineStep : 0)
     // The tops are measured down from the row's top.
@@ -131,14 +144,43 @@ public struct PanelGeometry: Equatable, Sendable {
     layout.panelWidth - layout.paddingHorizontal * 2
   }
 
-  public func visibleRowCount(resultCount: Int) -> Int {
-    min(resultCount, layout.visibleRows)
+  /// A row of the list, with the height the table really gives it.
+  public struct TableRow: Equatable, Sendable {
+    public var tableRowHeight: Double
+    public var hasNeighbours: Bool
+
+    public init(tableRowHeight: Double, hasNeighbours: Bool) {
+      self.tableRowHeight = tableRowHeight
+      self.hasNeighbours = hasNeighbours
+    }
   }
 
-  /// The list shows whole rows, so it is measured by the height the table's
-  /// rows really have.
-  public func listHeight(tableRowHeight: Double, resultCount: Int) -> Double {
-    Double(visibleRowCount(resultCount: resultCount)) * tableRowHeight
+  /// How far rows may pass the room for them and still fit: a sum of heights
+  /// such as 65.3 can end a hair past the same product.
+  private static let fitTolerance = 0.001
+
+  /// How many rows show from the top: those that fit whole in the room of
+  /// `visible_rows` rows with neighbours. The heights asked for are added up,
+  /// not the table's, so the count is the same at every scale and in the
+  /// drawn panel (`whole_rows_shown` in shared/rust/tfii-drawn-panel).
+  public func restingRowCount(of rows: [TableRow]) -> Int {
+    let room = Double(layout.visibleRows) * askedForRowHeight(hasNeighbours: true)
+    var taken = 0.0
+    return rows.prefix { row in
+      taken += askedForRowHeight(hasNeighbours: row.hasNeighbours)
+      return taken <= room + Self.fitTolerance
+    }.count
+  }
+
+  /// The list is as tall as the whole rows at its top, in the heights the
+  /// table's rows really have. Where one row fills it and a taller one is
+  /// selected, it is as tall as that, so the selected row is always whole.
+  public func listHeight(of rows: [TableRow], selectedRow: Int?) -> Double {
+    let restingHeight = rows.prefix(restingRowCount(of: rows)).reduce(0) { height, row in
+      height + row.tableRowHeight
+    }
+    guard let selectedRow, rows.indices.contains(selectedRow) else { return restingHeight }
+    return max(restingHeight, rows[selectedRow].tableRowHeight)
   }
 
   /// The window, and the parts of the panel in it.
@@ -157,14 +199,14 @@ public struct PanelGeometry: Equatable, Sendable {
   /// The list and the notices each bring the gap above them only when there
   /// is something in them.
   public func panelFrames(
-    tableRowHeight: Double, resultCount: Int, noticesHeight: Double
+    rows: [TableRow], selectedRow: Int?, noticesHeight: Double
   ) -> PanelFrames {
     let width = layout.panelWidth
     let queryHeight =
       (queryFont.ascender - queryFont.descender + queryFont.leading).rounded(.up)
       + Self.queryFieldInsets
-    let listHeight = listHeight(tableRowHeight: tableRowHeight, resultCount: resultCount)
-    let listGap = visibleRowCount(resultCount: resultCount) > 0 ? layout.dividerToList : 0
+    let listHeight = listHeight(of: rows, selectedRow: selectedRow)
+    let listGap = rows.isEmpty ? 0 : layout.dividerToList
     let noticeGap = noticesHeight > 0 ? layout.dividerToList : 0
     let height =
       layout.paddingVertical * 2 + queryHeight + layout.queryToDivider + layout.dividerWidth

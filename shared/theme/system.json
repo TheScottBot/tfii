@@ -26,13 +26,13 @@
     "padding_vertical": 12.0,
     "query_to_divider": 10.0,
     "divider_to_list": 8.0,
-    "row_pitch": 40.0,
+    "row_pitch": 53.0,
     "title_to_context_baseline": 16.0,
     "icon_size": 16.0,
     "icon_to_text": 8.0,
     "selection_inset": 6.0,
     "selection_corner_radius": 6.0,
-    "visible_rows": 6
+    "visible_rows": 5
   },
   "notes": {
     "panel_fill": "The platform's window background, light or dark as the system is set",
@@ -59,12 +59,12 @@
     "padding_vertical": "Chosen to sit with the platform's own metrics, WE9 author gate",
     "query_to_divider": "Chosen to sit with the platform's own metrics, WE9 author gate",
     "divider_to_list": "Chosen to sit with the platform's own metrics, WE9 author gate",
-    "row_pitch": "Chosen to sit with the platform's own metrics, WE9 author gate. The panel adds one detail line to every row, for a tab's neighbours (README.md, Row height)",
+    "row_pitch": "Chosen to sit with the platform's own metrics, WE9 author gate; 13 more than at first, so rows stand clearly apart. A row with a tab's neighbours is one detail line taller (README.md, Row height)",
     "title_to_context_baseline": "Chosen to sit with the platform's own metrics, WE9 author gate",
     "icon_size": "Chosen to sit with the platform's own metrics, WE9 author gate",
     "icon_to_text": "Chosen to sit with the platform's own metrics, WE9 author gate",
     "selection_inset": "Chosen to sit with the platform's own metrics, WE9 author gate",
     "selection_corner_radius": "Chosen to sit with the platform's own metrics, WE9 author gate",
-    "visible_rows": "Chosen to sit with the platform's own metrics, WE9 author gate; 6 since rows have room for three lines, which keeps the panel near its height at 8 rows of two (specification revision 32)"
+    "visible_rows": "Chosen to sit with the platform's own metrics, WE9 author gate; 5 rows of three lines keep the panel near its height at 6 rows of one height, and more rows of two lines may fit (specification revision 33)"
   }
 }

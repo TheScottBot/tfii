@@ -25,6 +25,7 @@ mod glyph;
 mod layout;
 mod paint;
 mod render;
+mod rows;
 mod text;
 mod theme;
 

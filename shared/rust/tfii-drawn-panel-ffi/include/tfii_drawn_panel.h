@@ -144,10 +144,11 @@ typedef struct TfiiDrawnPanelRect {
 } TfiiDrawnPanelRect;
 
 /*
- * What a frame drew and where. The list's slot n is slot_zero moved down n
- * times row_pitch_pixels, which is the theme's row_pitch and one detail
- * line, scaled; notices take the first notice_slots slots, and the rows from
- * first_visible_row the next visible_row_count.
+ * What a frame drew and where. From the top of list down stand the notices,
+ * notice_slots times three_line_row_height, then visible_row_count whole
+ * rows from first_visible_row, one under the other with nothing between
+ * them, each three_line_row_height high when its neighbours is not empty and
+ * two_line_row_height when it is. The heights are in pixels, unrounded.
  */
 typedef struct TfiiDrawnPanelReport {
     uint32_t width_pixels;
@@ -157,9 +158,9 @@ typedef struct TfiiDrawnPanelReport {
     TfiiDrawnPanelRect caret;
     TfiiDrawnPanelRect result_count;
     TfiiDrawnPanelRect list;
-    TfiiDrawnPanelRect slot_zero;
-    double slot_zero_text_left;
-    double row_pitch_pixels;
+    double row_text_left;
+    double two_line_row_height;
+    double three_line_row_height;
     uint32_t notice_slots;
     size_t first_visible_row;
     size_t visible_row_count;

@@ -3,9 +3,8 @@ import TfiiPanelCore
 import XCTest
 
 /// The native panel's placement rules, with no window. What only AppKit
-/// knows is given as numbers: its font metrics as it reports them, and its
-/// rounding of a row height by `heightInTable`. `PanelWindowTests` holds the
-/// real table and views to the same geometry.
+/// knows is given as numbers: its font metrics as it reports them.
+/// `PanelWindowTests` holds the real table and views to the same geometry.
 final class PanelGeometryTests: XCTestCase {
   /// A font's metrics for a size of one, as AppKit gives them on macOS 27.2.
   private struct FontShape {
@@ -95,43 +94,97 @@ final class PanelGeometryTests: XCTestCase {
   /// Made once, since loading them takes longer than every check of them.
   private static let themesToTheExtremes = Result { try makeThemesToTheExtremes() }
 
-  /// The height a table has once AppKit has rounded the one it was given to
-  /// the screen's pixels.
-  private func heightInTable(_ askedFor: Double, scale: Double) -> Double {
-    (askedFor * scale).rounded() / scale
-  }
+  private static let scales = [1.0, 2, 3]
 
-  /// The heights the geometry's rows have at 100%, 200% and 300%.
-  private func tableRowHeights(of geometry: PanelGeometry) -> [Double] {
-    [1, 2, 3].map { scale in heightInTable(geometry.askedForRowHeight, scale: scale) }
+  /// Rows with neighbours where the pattern says so, each as tall as a table
+  /// makes it at the scale.
+  private func rows(
+    _ neighbours: [Bool], of geometry: PanelGeometry, scale: Double
+  ) -> [PanelGeometry.TableRow] {
+    neighbours.map { hasNeighbours in
+      PanelGeometry.TableRow(
+        tableRowHeight: geometry.heightForTable(
+          hasNeighbours: hasNeighbours, pixelsPerUnit: scale),
+        hasNeighbours: hasNeighbours)
+    }
   }
 
   // MARK: Rows
 
-  func testTheListIsAWholeNumberOfTheTablesRowsAtEveryScale() throws {
+  func testTheListIsAsTallAsTheTablesWholeRowsAtEveryScale() throws {
     var geometry = try Self.thyme()
+    geometry.layout.visibleRows = 6
     var roundedHeights = 0
     for askedFor in [65.5, 65.3, 65.76, 65.25, 53, 31.01, 178.99] {
       geometry.layout.rowPitch = askedFor - geometry.detailLineStep
-      XCTAssertEqual(geometry.askedForRowHeight, askedFor, accuracy: 1e-9)
-      for scale in [1.0, 2, 3] {
-        let tableRowHeight = heightInTable(askedFor, scale: scale)
+      XCTAssertEqual(
+        geometry.askedForRowHeight(hasNeighbours: true), askedFor, accuracy: 1e-9)
+      for scale in Self.scales {
+        let tableRowHeight = geometry.heightForTable(hasNeighbours: true, pixelsPerUnit: scale)
+        XCTAssertEqual(tableRowHeight, askedFor, accuracy: 0.5 / scale + 1e-9)
+        XCTAssertEqual((tableRowHeight * scale).rounded(), tableRowHeight * scale, accuracy: 1e-9)
         roundedHeights += tableRowHeight == askedFor ? 0 : 1
-        for resultCount in 0...(geometry.layout.visibleRows + 3) {
-          let shownRows = min(resultCount, 6)
-          let listHeight = geometry.listHeight(
-            tableRowHeight: tableRowHeight, resultCount: resultCount)
+        for resultCount in 0...9 {
+          let rows = rows(
+            Array(repeating: true, count: resultCount), of: geometry, scale: scale)
+          let listHeight = geometry.listHeight(of: rows, selectedRow: 0)
           XCTAssertEqual(
-            listHeight / tableRowHeight, Double(shownRows), accuracy: 1e-9,
+            listHeight / tableRowHeight, Double(min(resultCount, 6)), accuracy: 1e-9,
             "\(askedFor) at \(scale)")
           XCTAssertEqual(
-            geometry.panelFrames(
-              tableRowHeight: tableRowHeight, resultCount: resultCount, noticesHeight: 0
-            ).list.height, listHeight)
+            geometry.panelFrames(rows: rows, selectedRow: 0, noticesHeight: 0).list.height,
+            listHeight)
         }
       }
     }
     XCTAssertGreaterThan(roundedHeights, 12, "the heights must be ones a screen rounds")
+  }
+
+  /// Every order of rows with and without neighbours in lists of up to ten:
+  /// the list ends where a row does, holds as many as fit, and is never
+  /// shorter than the selected row.
+  func testAListOfMixedRowsEndsWhereARowDoes() throws {
+    var geometry = try Self.thyme()
+    for visibleRows in [1, 2, 5] {
+      geometry.layout.visibleRows = visibleRows
+      let room = Double(visibleRows) * geometry.askedForRowHeight(hasNeighbours: true)
+      for resultCount in 1...10 {
+        for pattern in 0..<(1 << resultCount) {
+          let neighbours = (0..<resultCount).map { row in pattern >> row & 1 == 1 }
+          let rows = rows(neighbours, of: geometry, scale: 1)
+          let restingCount = geometry.restingRowCount(of: rows)
+          let asked = neighbours.map(geometry.askedForRowHeight)
+          XCTAssertLessThanOrEqual(asked.prefix(restingCount).reduce(0, +), room)
+          if restingCount < resultCount {
+            XCTAssertGreaterThan(asked.prefix(restingCount + 1).reduce(0, +), room)
+          }
+          let ends = rows.prefix(restingCount).map(\.tableRowHeight).reduce(0, +)
+          XCTAssertEqual(geometry.listHeight(of: rows, selectedRow: 0), ends)
+          XCTAssertEqual(geometry.listHeight(of: rows, selectedRow: nil), ends)
+          for (selected, row) in rows.enumerated() {
+            let listHeight = geometry.listHeight(of: rows, selectedRow: selected)
+            XCTAssertEqual(listHeight, max(ends, row.tableRowHeight))
+            if visibleRows > 1 { XCTAssertEqual(listHeight, ends) }
+          }
+        }
+      }
+    }
+  }
+
+  /// The counts `rows.rs` in the drawn panel's renderer is tested with.
+  func testAsManyRowsShowAtRestAsInTheDrawnPanel() throws {
+    let geometry = try Self.thyme()
+    let two = false
+    let three = true
+    for (neighbours, count) in [
+      ([], 0), ([two, two, two], 3), (Array(repeating: three, count: 9), 5),
+      (Array(repeating: two, count: 9), 6), ([two, two, three, three, three, two], 5),
+      ([two, two, two, two, three, three], 5), ([two, two, two, two, two, three], 6),
+    ] {
+      XCTAssertEqual(
+        geometry.restingRowCount(of: rows(neighbours, of: geometry, scale: 1)), count,
+        "\(neighbours)")
+    }
   }
 
   /// AppKit's line for JetBrains Mono at 25 and 50 is a hair above these
@@ -150,19 +203,49 @@ final class PanelGeometryTests: XCTestCase {
   func testARowsLinesAreCentredAsOneBlockWithItsIcon() throws {
     for (name, geometry) in try Self.themesToTheExtremes.get() {
       let layout = geometry.layout
-      for rowHeight in tableRowHeights(of: geometry) {
-        for hasNeighbours in [false, true] {
-          let frames = geometry.rowFrames(tableRowHeight: rowHeight, hasNeighbours: hasNeighbours)
-          let blockBottom =
-            frames.title.bottom - layout.titleToContextBaseline
-            - (hasNeighbours ? geometry.detailLineStep : 0)
-          XCTAssertEqual(rowHeight - frames.title.top, blockBottom, accuracy: 1e-9, name)
-          XCTAssertEqual(
-            (frames.title.top - geometry.titleFont.ascender)
-              - (frames.detail.top - geometry.detailFont.ascender),
-            layout.titleToContextBaseline, accuracy: 1e-9, name)
-          XCTAssertEqual(frames.neighbours.top, frames.detail.bottom, accuracy: 1e-9, name)
-          XCTAssertEqual(rowHeight - frames.icon.top, frames.icon.bottom, accuracy: 1e-9, name)
+      for row in Self.scales.flatMap({ scale in
+        rows([false, true], of: geometry, scale: scale)
+      }) {
+        let rowHeight = row.tableRowHeight
+        let frames = geometry.rowFrames(
+          tableRowHeight: rowHeight, rowWidth: layout.panelWidth,
+          hasNeighbours: row.hasNeighbours)
+        let blockBottom =
+          frames.title.bottom - layout.titleToContextBaseline
+          - (row.hasNeighbours ? geometry.detailLineStep : 0)
+        XCTAssertEqual(rowHeight - frames.title.top, blockBottom, accuracy: 1e-9, name)
+        XCTAssertEqual(
+          (frames.title.top - geometry.titleFont.ascender)
+            - (frames.detail.top - geometry.detailFont.ascender),
+          layout.titleToContextBaseline, accuracy: 1e-9, name)
+        XCTAssertEqual(frames.neighbours.top, frames.detail.bottom, accuracy: 1e-9, name)
+        XCTAssertEqual(rowHeight - frames.icon.top, frames.icon.bottom, accuracy: 1e-9, name)
+      }
+    }
+  }
+
+  /// From a row's last line to the next row's title there is one gap,
+  /// whichever of the two have neighbours, but for the half pixels of
+  /// AppKit's rounding (T37).
+  func testTheGapBetweenAnyTwoRowsIsTheSame() throws {
+    for (name, geometry) in try Self.themesToTheExtremes.get() {
+      for scale in Self.scales {
+        let shown = rows([false, true], of: geometry, scale: scale).map { row in
+          (
+            row,
+            geometry.rowFrames(
+              tableRowHeight: row.tableRowHeight, rowWidth: geometry.layout.panelWidth,
+              hasNeighbours: row.hasNeighbours)
+          )
+        }
+        let gaps = shown.flatMap { above, aboveFrames in
+          shown.map { below, belowFrames in
+            (above.hasNeighbours ? aboveFrames.neighbours : aboveFrames.detail).bottom
+              + below.tableRowHeight - belowFrames.title.top
+          }
+        }
+        for gap in gaps {
+          XCTAssertEqual(gap, gaps[0], accuracy: 1 / scale, "\(name) at \(scale)")
         }
       }
     }
@@ -171,38 +254,38 @@ final class PanelGeometryTests: XCTestCase {
   func testARowsTextFillsTheWidthTheIconLeaves() throws {
     for (name, geometry) in try Self.themesToTheExtremes.get() {
       let layout = geometry.layout
-      let frames = geometry.rowFrames(
-        tableRowHeight: geometry.askedForRowHeight, hasNeighbours: true)
-      XCTAssertEqual(frames.icon.left, layout.paddingHorizontal, name)
-      XCTAssertEqual(frames.icon.width, layout.iconSize, name)
-      XCTAssertEqual(frames.icon.height, layout.iconSize, name)
-      for line in [frames.title, frames.detail, frames.neighbours] {
-        XCTAssertEqual(
-          line.left, frames.icon.left + layout.iconSize + layout.iconToText, accuracy: 1e-9, name)
-        XCTAssertGreaterThan(line.width, 0, name)
-        XCTAssertEqual(
-          line.left + line.width, layout.panelWidth - layout.paddingHorizontal, accuracy: 1e-9,
-          name)
+      // The panel's width, and what a scroll bar of 17 always shown leaves.
+      for rowWidth in [layout.panelWidth, layout.panelWidth - 17] {
+        let frames = geometry.rowFrames(tableRowHeight: 80, rowWidth: rowWidth, hasNeighbours: true)
+        XCTAssertEqual(frames.icon.left, layout.paddingHorizontal, name)
+        XCTAssertEqual(frames.icon.width, layout.iconSize, name)
+        XCTAssertEqual(frames.icon.height, layout.iconSize, name)
+        for line in [frames.title, frames.detail, frames.neighbours] {
+          XCTAssertEqual(
+            line.left, frames.icon.left + layout.iconSize + layout.iconToText, accuracy: 1e-9, name)
+          XCTAssertGreaterThan(line.width, 0, name)
+          XCTAssertEqual(
+            line.left + line.width, rowWidth - layout.paddingHorizontal, accuracy: 1e-9, name)
+        }
       }
     }
-    var narrow = try Self.thyme()
-    narrow.layout.panelWidth = 60
     XCTAssertEqual(
-      narrow.rowFrames(tableRowHeight: 66, hasNeighbours: false).title.width, 0,
-      "a width is never negative")
+      try Self.thyme().rowFrames(tableRowHeight: 61, rowWidth: 60, hasNeighbours: false)
+        .title.width, 0, "a width is never negative")
   }
 
   /// A theme may ask for lines too large for its rows, so only the built in
   /// themes promise this.
   func testABuiltInThemesLinesStandInTheRowAndNeverOverlap() throws {
     for geometry in [try Self.thyme(), try Self.system()] {
-      for rowHeight in tableRowHeights(of: geometry) {
-        for hasNeighbours in [false, true] {
-          let frames = geometry.rowFrames(tableRowHeight: rowHeight, hasNeighbours: hasNeighbours)
-          XCTAssertLessThanOrEqual(frames.title.top, rowHeight)
+      for scale in Self.scales {
+        for row in rows([false, true], of: geometry, scale: scale) {
+          let frames = geometry.rowFrames(
+            tableRowHeight: row.tableRowHeight, rowWidth: 640, hasNeighbours: row.hasNeighbours)
+          XCTAssertLessThanOrEqual(frames.title.top, row.tableRowHeight)
           XCTAssertGreaterThanOrEqual(frames.title.bottom, frames.detail.top)
           XCTAssertGreaterThanOrEqual(frames.detail.bottom, 0)
-          if hasNeighbours {
+          if row.hasNeighbours {
             XCTAssertGreaterThanOrEqual(frames.neighbours.bottom, 0)
           }
         }
@@ -215,11 +298,13 @@ final class PanelGeometryTests: XCTestCase {
   func testThePartsStandUnderOneAnotherAndFillThePanel() throws {
     for (name, geometry) in try Self.themesToTheExtremes.get() {
       let layout = geometry.layout
-      for rowHeight in tableRowHeights(of: geometry) {
+      for scale in Self.scales {
         for resultCount in [0, 1, layout.visibleRows, layout.visibleRows + 3] {
+          let rows = rows(
+            (0..<resultCount).map { row in row.isMultiple(of: 3) }, of: geometry, scale: scale)
           for noticesHeight in [0, 17, 90.5] {
             let frames = geometry.panelFrames(
-              tableRowHeight: rowHeight, resultCount: resultCount, noticesHeight: noticesHeight)
+              rows: rows, selectedRow: nil, noticesHeight: noticesHeight)
             let listGap = resultCount > 0 ? layout.dividerToList : 0
             let noticeGap = noticesHeight > 0 ? layout.dividerToList : 0
             // From the top down, each gap is what stands between two parts,
@@ -245,7 +330,8 @@ final class PanelGeometryTests: XCTestCase {
   func testThePartsSpanThePanelOrStandBetweenItsPaddings() throws {
     for (name, geometry) in try Self.themesToTheExtremes.get() {
       let layout = geometry.layout
-      let frames = geometry.panelFrames(tableRowHeight: 66, resultCount: 2, noticesHeight: 17)
+      let frames = geometry.panelFrames(
+        rows: rows([false, true], of: geometry, scale: 1), selectedRow: 0, noticesHeight: 17)
       XCTAssertEqual(frames.panel.width, layout.panelWidth, name)
       for part in [frames.divider, frames.list] {
         XCTAssertEqual(part.left, 0, name)
@@ -266,7 +352,8 @@ final class PanelGeometryTests: XCTestCase {
     for (opacity, radius, margin) in [(0.4, 8.0, 16.0), (0.4, 7.3, 15), (1, 16, 32), (0, 8, 0)] {
       geometry.glowOpacity = opacity
       geometry.glowRadius = radius
-      let frames = geometry.panelFrames(tableRowHeight: 66, resultCount: 3, noticesHeight: 0)
+      let frames = geometry.panelFrames(
+        rows: rows([false], of: geometry, scale: 1), selectedRow: 0, noticesHeight: 0)
       XCTAssertEqual(frames.panel.left, margin)
       XCTAssertEqual(frames.panel.bottom, margin)
       XCTAssertEqual(frames.windowWidth, frames.panel.width + margin * 2)
@@ -278,34 +365,46 @@ final class PanelGeometryTests: XCTestCase {
 
   func testThymesNumbers() throws {
     let geometry = try Self.thyme()
-    XCTAssertEqual(geometry.askedForRowHeight, 65.5)
-    // At 100% a row is 66, at 200% the 65.5 asked for.
-    let atOneHundred = geometry.panelFrames(tableRowHeight: 66, resultCount: 9, noticesHeight: 0)
-    XCTAssertEqual(atOneHundred.list.height, 396)
-    XCTAssertEqual(atOneHundred.panel.height, 536)
-    XCTAssertEqual(atOneHundred.windowHeight, 568)
+    XCTAssertEqual(geometry.askedForRowHeight(hasNeighbours: false), 60.5)
+    XCTAssertEqual(geometry.askedForRowHeight(hasNeighbours: true), 79.5)
+    let nineTabs = Array(repeating: true, count: 9)
+    // At 100% a row with neighbours is 80, at 200% the 79.5 asked for.
+    let atOneHundred = geometry.panelFrames(
+      rows: rows(nineTabs, of: geometry, scale: 1), selectedRow: 0, noticesHeight: 0)
+    XCTAssertEqual(atOneHundred.list.height, 400)
+    XCTAssertEqual(atOneHundred.panel.height, 540)
+    XCTAssertEqual(atOneHundred.windowHeight, 572)
     XCTAssertEqual(atOneHundred.windowWidth, 672)
-    let atTwoHundred = geometry.panelFrames(tableRowHeight: 65.5, resultCount: 9, noticesHeight: 0)
-    XCTAssertEqual(atTwoHundred.list.height, 393)
-    XCTAssertEqual(atTwoHundred.panel.height, 533)
+    let atTwoHundred = geometry.panelFrames(
+      rows: rows(nineTabs, of: geometry, scale: 2), selectedRow: 0, noticesHeight: 0)
+    XCTAssertEqual(atTwoHundred.list.height, 397.5)
+    XCTAssertEqual(atTwoHundred.panel.height, 537.5)
     XCTAssertEqual(
-      atTwoHundred.query, PanelRectangle(left: 27, bottom: 475, width: 586, height: 28))
-    let empty = geometry.panelFrames(tableRowHeight: 65.5, resultCount: 0, noticesHeight: 0)
+      atTwoHundred.query, PanelRectangle(left: 27, bottom: 479.5, width: 586, height: 28))
+    let nineWindows = geometry.panelFrames(
+      rows: rows(nineTabs.map { _ in false }, of: geometry, scale: 2), selectedRow: 0,
+      noticesHeight: 0)
+    XCTAssertEqual(nineWindows.list.height, 363)
+    let empty = geometry.panelFrames(rows: [], selectedRow: nil, noticesHeight: 0)
     XCTAssertEqual(empty.panel.height, 114)
 
-    let threeLines = geometry.rowFrames(tableRowHeight: 66, hasNeighbours: true)
-    XCTAssertEqual(threeLines.title, PanelRectangle(left: 53, bottom: 41, width: 560, height: 23))
-    XCTAssertEqual(threeLines.icon, PanelRectangle(left: 27, bottom: 25, width: 16, height: 16))
-    let twoLines = geometry.rowFrames(tableRowHeight: 66, hasNeighbours: false)
-    XCTAssertEqual(twoLines.title.bottom, 31.5)
+    let threeLines = geometry.rowFrames(tableRowHeight: 80, rowWidth: 640, hasNeighbours: true)
+    XCTAssertEqual(threeLines.title, PanelRectangle(left: 53, bottom: 48, width: 560, height: 23))
+    XCTAssertEqual(threeLines.icon, PanelRectangle(left: 27, bottom: 32, width: 16, height: 16))
+    let twoLines = geometry.rowFrames(tableRowHeight: 61, rowWidth: 640, hasNeighbours: false)
+    XCTAssertEqual(twoLines.title.bottom, 29)
   }
 
-  /// The height WORK_TRACKER.md records for T33.
-  func testTheSystemThemesNativePanelIs381UnitsTall() throws {
+  /// 5 rows of 66 in place of 6 of 53, which made it 381 (WORK_TRACKER.md,
+  /// T33 and T37).
+  func testTheSystemThemesNativePanelIs393UnitsTall() throws {
     let geometry = try Self.system()
-    XCTAssertEqual(geometry.askedForRowHeight, 53)
-    let frames = geometry.panelFrames(tableRowHeight: 53, resultCount: 6, noticesHeight: 0)
-    XCTAssertEqual(frames.panel.height, 381)
-    XCTAssertEqual(frames.windowHeight, 381, "the system theme has no glow")
+    XCTAssertEqual(geometry.askedForRowHeight(hasNeighbours: false), 53)
+    XCTAssertEqual(geometry.askedForRowHeight(hasNeighbours: true), 66)
+    let frames = geometry.panelFrames(
+      rows: rows(Array(repeating: true, count: 6), of: geometry, scale: 1), selectedRow: 0,
+      noticesHeight: 0)
+    XCTAssertEqual(frames.panel.height, 393)
+    XCTAssertEqual(frames.windowHeight, 393, "the system theme has no glow")
   }
 }

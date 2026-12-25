@@ -35,13 +35,13 @@ enum IndependentThemeText {
     ("padding_vertical", "30.0"),
     ("query_to_divider", "25.0"),
     ("divider_to_list", "26.0"),
-    ("row_pitch", "46.5"),
+    ("row_pitch", "60.5"),
     ("title_to_context_baseline", "20.0"),
     ("icon_size", "16.0"),
     ("icon_to_text", "10.0"),
     ("selection_inset", "8.0"),
     ("selection_corner_radius", "6.5"),
-    ("visible_rows", "6"),
+    ("visible_rows", "5"),
   ]
 
   /// Every number token's bounds, written from the schema by hand.
@@ -208,7 +208,7 @@ final class IndependentThemeProbeTests: XCTestCase {
     XCTAssertEqual(theme.layout.paddingVertical, 30.0)  // PaddingVertical
     XCTAssertEqual(theme.layout.queryToDivider, 25.0)  // TimeColumnToDivider
     XCTAssertEqual(theme.layout.dividerToList, 26.0)  // DividerToZones
-    XCTAssertEqual(theme.layout.rowPitch, 20.0 + 26.5)  // baseline gap plus ZoneRowPitch
+    XCTAssertEqual(theme.layout.rowPitch, 20.0 + 26.5 + 14.0)  // baseline gap, ZoneRowPitch, and 14 by eye
     XCTAssertEqual(theme.layout.selectionCornerRadius, 6.5)  // PanelCornerRadius
   }
 

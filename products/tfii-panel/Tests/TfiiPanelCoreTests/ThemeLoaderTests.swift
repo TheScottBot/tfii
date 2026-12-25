@@ -173,9 +173,10 @@ final class ThemeLoaderTests: XCTestCase {
     XCTAssertEqual(layout.queryToDivider, 25.0)
     // `DividerToZones = 26.0`
     XCTAssertEqual(layout.dividerToList, 26.0)
-    // Chosen: title_to_context_baseline plus Thyme's `ZoneRowPitch = 26.5`
+    // Chosen: title_to_context_baseline plus Thyme's `ZoneRowPitch = 26.5`,
+    // and 14 more by eye, so rows stand clearly apart (T37).
     XCTAssertEqual(layout.titleToContextBaseline, 20.0)
-    XCTAssertEqual(layout.rowPitch, 20.0 + 26.5)
+    XCTAssertEqual(layout.rowPitch, 20.0 + 26.5 + 14.0)
     // Chosen: `PanelCornerRadius = 6.5`, since Thyme draws no selection
     XCTAssertEqual(layout.selectionCornerRadius, 6.5)
     // Chosen, with no equivalent in Thyme.
@@ -183,7 +184,7 @@ final class ThemeLoaderTests: XCTestCase {
     XCTAssertEqual(layout.iconSize, 16)
     XCTAssertEqual(layout.iconToText, 10)
     XCTAssertEqual(layout.selectionInset, 8)
-    XCTAssertEqual(layout.visibleRows, 6)
+    XCTAssertEqual(layout.visibleRows, 5)
   }
 
   func testEveryBuiltInFileCarriesItsBuiltInName() throws {

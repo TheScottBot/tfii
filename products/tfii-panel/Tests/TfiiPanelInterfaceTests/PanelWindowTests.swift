@@ -243,16 +243,27 @@ final class PanelWindowTests: UnseenWindowsTestCase {
     XCTAssertEqual(shownLabels(in: try rowView(3, of: controller)).count, 2)
   }
 
-  /// A height no screen's pixels hold, so AppKit rounds it here as it rounds
-  /// Thyme's 65.5 on a screen at 100%.
+  /// Heights no screen's pixels hold, so they are rounded here as Thyme's
+  /// 60.5 and 79.5 are on a screen at 100%.
   private func thymeWithARowHeightTheScreenRounds() throws -> PanelStyleSheet {
     var theme = try PanelResources.loadBuiltInTheme(.thyme).get().theme
     theme.layout.rowPitch = 46.3
     return PanelStyleSheet(theme: theme, preferences: .none)
   }
 
+  /// The table's rows as the geometry takes them, with their real heights.
+  private func tableRows(
+    of controller: PanelWindowController, _ viewModel: PanelViewModel
+  ) -> [PanelGeometry.TableRow] {
+    viewModel.rows.enumerated().map { index, row in
+      PanelGeometry.TableRow(
+        tableRowHeight: controller.resultsTable.rect(ofRow: index).height,
+        hasNeighbours: row.neighbourLine != nil)
+    }
+  }
+
   /// `PanelGeometryTests` holds the rules of placement; this holds the real
-  /// views to them, at the height the real table has.
+  /// views to them, at the heights the real table's rows have.
   func testTheViewsStandWhereTheGeometryPutsThem() async throws {
     let (controller, viewModel) = try makeController(results: [
       try Self.tab(neighbours: " · ← Drafts · → Sent"),
@@ -262,23 +273,28 @@ final class PanelWindowTests: UnseenWindowsTestCase {
     viewModel.setStandingNotices(["Accessibility is not granted"])
     let styleSheet = try thymeWithARowHeightTheScreenRounds()
     controller.apply(styleSheet)
-    let tableRowHeight = controller.resultsTable.rowHeight
-    XCTAssertNotEqual(tableRowHeight, styleSheet.geometry.askedForRowHeight)
-    for (row, hasNeighbours) in [(0, true), (1, false)] {
-      let view = try rowView(row, of: controller)
+    let rows = tableRows(of: controller, viewModel)
+    XCTAssertEqual(rows.map(\.hasNeighbours), [true, false])
+    for (index, row) in rows.enumerated() {
+      let askedFor = styleSheet.geometry.askedForRowHeight(hasNeighbours: row.hasNeighbours)
+      XCTAssertNotEqual(row.tableRowHeight, askedFor)
+      XCTAssertEqual(row.tableRowHeight, askedFor, accuracy: 0.5)
+      let view = try rowView(index, of: controller)
       let expected = styleSheet.geometry.rowFrames(
-        tableRowHeight: tableRowHeight, hasNeighbours: hasNeighbours)
-      let lines = [expected.title, expected.detail] + (hasNeighbours ? [expected.neighbours] : [])
-      XCTAssertEqual(shownLabels(in: view).map(\.frame), lines.map(Self.frame), "\(row)")
+        tableRowHeight: row.tableRowHeight, rowWidth: view.frame.width,
+        hasNeighbours: row.hasNeighbours)
+      let lines =
+        [expected.title, expected.detail] + (row.hasNeighbours ? [expected.neighbours] : [])
+      XCTAssertEqual(shownLabels(in: view).map(\.frame), lines.map(Self.frame), "\(index)")
       let icon = try XCTUnwrap(views(of: NSImageView.self, in: view).first)
-      XCTAssertEqual(icon.frame, Self.frame(expected.icon), "\(row)")
+      XCTAssertEqual(icon.frame, Self.frame(expected.icon), "\(index)")
     }
     let panelView = try XCTUnwrap(controller.queryField.superview)
     let notices = try XCTUnwrap(
       panelView.subviews.compactMap { subview in subview as? NSStackView }.first)
     XCTAssertGreaterThan(notices.fittingSize.height, 0)
     let expected = styleSheet.geometry.panelFrames(
-      tableRowHeight: tableRowHeight, resultCount: 2, noticesHeight: notices.fittingSize.height)
+      rows: rows, selectedRow: 0, noticesHeight: notices.fittingSize.height)
     XCTAssertEqual(
       controller.panel.frame.size,
       NSSize(width: expected.windowWidth, height: expected.windowHeight))
@@ -296,7 +312,9 @@ final class PanelWindowTests: UnseenWindowsTestCase {
       x: rectangle.left, y: rectangle.bottom, width: rectangle.width, height: rectangle.height)
   }
 
-  func testTheListIsAsTallAsTheRowsItShowsAndHitTestsByThem() async throws {
+  /// Nine results, every other one a tab with neighbours, shown at heights
+  /// the screen rounds.
+  private func shownWithMixedRows() async throws -> (PanelWindowController, PanelViewModel) {
     let results = try (0..<9).map { index in
       index.isMultiple(of: 2)
         ? try Self.tab("tab-\(index)", neighbours: " · → Sent")
@@ -304,20 +322,163 @@ final class PanelWindowTests: UnseenWindowsTestCase {
     }
     let (controller, viewModel) = try makeController(results: results)
     await viewModel.summon(by: .link)
-    let styleSheet = try thymeWithARowHeightTheScreenRounds()
-    controller.apply(styleSheet)
+    controller.apply(try thymeWithARowHeightTheScreenRounds())
+    return (controller, viewModel)
+  }
+
+  func testTheListEndsWhereARowDoesAndHitTestsByTheRowsOwnHeights() async throws {
+    let (controller, viewModel) = try await shownWithMixedRows()
+    let table = controller.resultsTable
+    let heights = tableRows(of: controller, viewModel).map(\.tableRowHeight)
+    XCTAssertEqual(heights[0], 46.3 + 19, accuracy: 0.5)
+    XCTAssertEqual(heights[1], 46.3, accuracy: 0.5)
+    // Five rows of three lines are 326.5; a sixth of these would pass it.
+    let listHeight = try XCTUnwrap(table.enclosingScrollView).frame.height
+    XCTAssertEqual(listHeight, heights.prefix(5).reduce(0, +), accuracy: 0.001)
+    var top = 0.0
+    for (row, height) in heights.enumerated() {
+      XCTAssertEqual(table.rect(ofRow: row).minY, top, accuracy: 0.001)
+      XCTAssertEqual(table.row(at: NSPoint(x: 40, y: top + 1)), row)
+      XCTAssertEqual(table.row(at: NSPoint(x: 40, y: top + height - 1)), row)
+      top += height
+    }
+  }
+
+  func testTheSelectedRowIsWholeAllTheWayDownAndBackUp() async throws {
+    let (controller, viewModel) = try await shownWithMixedRows()
+    let table = controller.resultsTable
+    func checkSelectedRowIsWhole() {
+      let row = table.rect(ofRow: table.selectedRow)
+      XCTAssertTrue(
+        table.visibleRect.insetBy(dx: 0, dy: -0.001).contains(row),
+        "\(table.selectedRow): \(row) in \(table.visibleRect)")
+    }
+    for selected in 1..<9 {
+      viewModel.moveSelection(.down)
+      XCTAssertEqual(table.selectedRow, selected)
+      checkSelectedRowIsWhole()
+    }
+    XCTAssertEqual(table.visibleRect.maxY, table.rect(ofRow: 8).maxY, accuracy: 0.001)
+    for selected in (0..<8).reversed() {
+      viewModel.moveSelection(.up)
+      XCTAssertEqual(table.selectedRow, selected)
+      checkSelectedRowIsWhole()
+    }
+    XCTAssertEqual(table.visibleRect.minY, 0)
+  }
+
+  /// The rows stand on the pixels of whichever screen the panel is on, and
+  /// the list and the window follow. One screen shows less of it than two of
+  /// different scales.
+  func testTheRowsStandOnTheWholePixelsOfEachScreen() async throws {
+    let (controller, viewModel) = try await shownWithMixedRows()
+    let geometry = try thymeWithARowHeightTheScreenRounds().geometry
+    let table = controller.resultsTable
+    for screen in NSScreen.screens {
+      controller.panel.setFrameOrigin(
+        NSPoint(x: screen.frame.midX - 336, y: screen.frame.midY - 200))
+      let pixelsPerUnit = controller.panel.backingScaleFactor
+      XCTAssertEqual(pixelsPerUnit, screen.backingScaleFactor)
+      let rows = tableRows(of: controller, viewModel)
+      for row in rows {
+        XCTAssertEqual(
+          row.tableRowHeight,
+          geometry.heightForTable(hasNeighbours: row.hasNeighbours, pixelsPerUnit: pixelsPerUnit),
+          accuracy: 0.001)
+      }
+      XCTAssertEqual(
+        try XCTUnwrap(table.enclosingScrollView).frame.height,
+        geometry.listHeight(of: rows, selectedRow: 0), accuracy: 0.001)
+    }
+  }
+
+  /// The window resizing can bring a layout into the middle of a layout, as
+  /// when it grows onto a screen of another scale. A theme change stands in
+  /// for the screen here, so any Mac shows it.
+  func testALayoutAskedForInTheMiddleOfOneIsTheOneThatStands() async throws {
+    let (controller, viewModel) = try await shownWithMixedRows()
+    var theme = try PanelResources.loadBuiltInTheme(.thyme).get().theme
+    theme.layout.rowPitch = 90
+    let taller = PanelStyleSheet(theme: theme, preferences: .none)
+    theme.layout.visibleRows = 3
+    let shorter = PanelStyleSheet(theme: theme, preferences: .none)
+    var isAsked = false
+    let observer = NotificationCenter.default.addObserver(
+      forName: NSWindow.didResizeNotification, object: controller.panel, queue: nil
+    ) { _ in
+      MainActor.assumeIsolated {
+        guard !isAsked else { return }
+        isAsked = true
+        controller.apply(shorter)
+      }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    controller.apply(taller)
+    XCTAssertTrue(isAsked)
+    let expected = shorter.geometry.panelFrames(
+      rows: tableRows(of: controller, viewModel), selectedRow: viewModel.selectedIndex,
+      noticesHeight: 0)
+    XCTAssertEqual(controller.panel.frame.height, expected.windowHeight, accuracy: 0.001)
+    XCTAssertEqual(
+      try XCTUnwrap(controller.resultsTable.enclosingScrollView).frame.height,
+      expected.list.height, accuracy: 0.001)
+  }
+
+  /// The first and last columns, in points, the selection fills in a row of
+  /// the bitmap `fromTop` points down.
+  private func selectionEnds(
+    in bitmap: NSBitmapImageRep, width: Double, fromTop: Double
+  ) throws -> (left: Double, right: Double) {
+    let scale = Double(bitmap.pixelsWide) / width
+    let filled = (0..<bitmap.pixelsWide).filter { column in
+      (bitmap.colorAt(x: column, y: Int(fromTop * scale))?.alphaComponent ?? 0) > 0.5
+    }
+    return (
+      Double(try XCTUnwrap(filled.first)) / scale, Double(try XCTUnwrap(filled.last) + 1) / scale
+    )
+  }
+
+  /// With a mouse attached the scroll bar is always there and takes its
+  /// width from the list. The selection ends before it, as rounded and as
+  /// far in as on the left, and so does the text, also when the bar comes
+  /// while the panel is shown.
+  func testTheSelectionAndTheTextEndBeforeAScrollBarThatIsAlwaysShown() async throws {
+    let (controller, viewModel) = try await shownWithMixedRows()
     let table = controller.resultsTable
     let scrollView = try XCTUnwrap(table.enclosingScrollView)
-    let rowHeight = table.rowHeight
-    XCTAssertEqual(rowHeight, 46.3 + 19, accuracy: 0.5)
-    XCTAssertNotEqual(rowHeight, styleSheet.geometry.askedForRowHeight)
-    XCTAssertEqual(scrollView.frame.height, 6 * rowHeight, accuracy: 0.001)
-    for row in 0..<9 {
-      XCTAssertEqual(table.rect(ofRow: row).height, rowHeight, accuracy: 0.001)
-      XCTAssertEqual(table.row(at: NSPoint(x: 40, y: (Double(row) + 0.5) * rowHeight)), row)
+    // Laid out without the bar first, so that the bar is what changes.
+    scrollView.scrollerStyle = .overlay
+    controller.render()
+    showingScrollBarsAlways(in: scrollView)
+    for drawnAgain in [false, true] {
+      if drawnAgain { controller.render() }
+      let scroller = try XCTUnwrap(scrollView.verticalScroller)
+      XCTAssertGreaterThan(scroller.frame.width, 10)
+      let selection = try XCTUnwrap(table.rowView(atRow: 0, makeIfNecessary: true))
+      XCTAssertTrue(selection.isSelected)
+      let inScrollView = selection.convert(selection.bounds, to: scrollView)
+      XCTAssertEqual(inScrollView.maxX, scroller.frame.minX, accuracy: 0.001)
+      let width = selection.bounds.width
+      let bitmap = try drawn(selection)
+      let layout = PanelStyleSheet(
+        theme: try PanelResources.loadBuiltInTheme(.thyme).get().theme, preferences: .none
+      ).layout
+      let inset = layout.selectionInset
+      let middle = try selectionEnds(
+        in: bitmap, width: width, fromTop: selection.bounds.height / 2)
+      XCTAssertEqual(middle.left, inset, accuracy: 0.5)
+      XCTAssertEqual(middle.right, width - inset, accuracy: 0.5)
+      let topEdge = try selectionEnds(in: bitmap, width: width, fromTop: 1.5)
+      XCTAssertGreaterThan(topEdge.left, middle.left + 1, "the left corner is square")
+      XCTAssertLessThan(topEdge.right, middle.right - 1, "the right corner is square")
+      let row = try rowView(0, of: controller)
+      for label in shownLabels(in: row) {
+        let labelRight = row.convert(label.frame, to: scrollView).maxX
+        XCTAssertEqual(
+          labelRight, scroller.frame.minX - layout.paddingHorizontal, accuracy: 0.001)
+      }
     }
-    viewModel.moveSelection(.last)
-    XCTAssertEqual(table.rows(in: table.visibleRect).upperBound, 9)
+    XCTAssertEqual(viewModel.selectedIndex, 0)
   }
 
   /// The row drawn into a bitmap, without its window.

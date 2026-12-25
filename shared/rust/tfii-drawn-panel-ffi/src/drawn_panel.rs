@@ -166,10 +166,12 @@ pub struct TfiiDrawnPanelRect {
     pub height: f64,
 }
 
-/// What a frame drew and where. The list's slot `n` is `slot_zero` moved
-/// down `n` times `row_pitch_pixels`, which is the theme's `row_pitch` and
-/// one detail line, scaled; notices take the first `notice_slots` slots and
-/// the rows from `first_visible_row` the next `visible_row_count`.
+/// What a frame drew and where. From the top of `list` down stand the
+/// notices, `notice_slots` times `three_line_row_height`, then
+/// `visible_row_count` whole rows from `first_visible_row`, one under the
+/// other with nothing between them, each `three_line_row_height` high when
+/// its `neighbours` is not empty and `two_line_row_height` when it is. The
+/// heights are in pixels, unrounded.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TfiiDrawnPanelReport {
@@ -180,9 +182,9 @@ pub struct TfiiDrawnPanelReport {
     pub caret: TfiiDrawnPanelRect,
     pub result_count: TfiiDrawnPanelRect,
     pub list: TfiiDrawnPanelRect,
-    pub slot_zero: TfiiDrawnPanelRect,
-    pub slot_zero_text_left: f64,
-    pub row_pitch_pixels: f64,
+    pub row_text_left: f64,
+    pub two_line_row_height: f64,
+    pub three_line_row_height: f64,
     pub notice_slots: u32,
     pub first_visible_row: usize,
     pub visible_row_count: usize,
@@ -486,9 +488,9 @@ fn report_from(report: &FrameReport) -> TfiiDrawnPanelReport {
         caret: rect_from(report.caret),
         result_count: rect_from(report.result_count),
         list: rect_from(report.list),
-        slot_zero: rect_from(report.slot_zero_row.slot),
-        slot_zero_text_left: report.slot_zero_row.text_left,
-        row_pitch_pixels: report.row_pitch_pixels,
+        row_text_left: report.two_line_row.text_left,
+        two_line_row_height: report.two_line_row.slot.height,
+        three_line_row_height: report.three_line_row.slot.height,
         notice_slots: report.notice_slots,
         first_visible_row: report.first_visible_row,
         visible_row_count: report.visible_row_count,

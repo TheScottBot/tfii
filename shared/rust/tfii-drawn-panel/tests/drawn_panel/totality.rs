@@ -484,3 +484,32 @@ fn adversarial_text_draws_within_the_stated_limit_for_the_largest_theme() {
         );
     }
 }
+
+/// The list has room for `visible_rows` rows of three lines, so a theme with
+/// the lowest `row_pitch` and the tallest detail line, whose lines overlap,
+/// shows 180 rows of two (T37). Each of its frames has the limit of a first
+/// frame, which the README states apart.
+#[test]
+fn the_theme_that_shows_the_most_rows_draws_within_the_stated_limit() {
+    let mut theme = thyme_theme();
+    for token_bound in NUMERIC_TOKEN_BOUNDS {
+        let value = if token_bound.token == "row_pitch" {
+            token_bound.minimum
+        } else {
+            token_bound.maximum
+        };
+        set_numeric_token(&mut theme, token_bound.token, value);
+    }
+    let limit = limit_on_this_host(ANY_THEME_FIRST_FRAME_LIMIT);
+    for (name, text) in adversarial_texts() {
+        let mut fixture = adversarial_frame(&text);
+        fixture.notices.clear();
+        for row in &mut fixture.rows {
+            row.neighbours.clear();
+        }
+        let [first, later] =
+            fastest_first_and_later_draw(&theme, &fixture, MAXIMUM_SCALE, [limit; 2]);
+        assert!(first < limit, "{name} first took {first:?} at the fastest");
+        assert!(later < limit, "{name} later took {later:?} at the fastest");
+    }
+}

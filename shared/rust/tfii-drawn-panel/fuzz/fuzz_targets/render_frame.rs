@@ -7,7 +7,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use tfii_drawn_panel::{FontSource, PanelFonts, PanelFrame, PanelRenderer, PanelRow, RowIcon};
+use tfii_drawn_panel::{
+    FontSource, FrameReport, PanelFonts, PanelFrame, PanelRenderer, PanelRow, RowIcon,
+};
 
 mod fuzz_input;
 
@@ -67,6 +69,7 @@ fuzz_target!(|bytes: &[u8]| {
     match renderer.render(&theme, &fonts, &frame) {
         Ok(first) => {
             assert_eq!(first.pixels.len(), first.report.size.buffer_length());
+            check_rows_are_whole(&first.report, &frame);
             let again = renderer
                 .render(&theme, &fonts, &frame)
                 .expect("a frame that drew once draws again");
@@ -82,3 +85,22 @@ fuzz_target!(|bytes: &[u8]| {
         }
     }
 });
+
+/// Every row drawn stands whole inside the list, the selected one among them
+/// unless the notices left no room.
+fn check_rows_are_whole(report: &FrameReport, frame: &PanelFrame) {
+    let shown = report.first_visible_row..report.first_visible_row + report.visible_row_count;
+    assert!(shown.end <= frame.rows.len());
+    let list_bottom = report.list.top + report.list.height;
+    for index in 0..report.visible_row_count {
+        let slot = report.row_geometry(frame.rows, index).slot;
+        assert!(slot.top >= report.list.top);
+        assert!(
+            slot.top + slot.height <= list_bottom + 0.01,
+            "a row is cut off"
+        );
+    }
+    if let Some(selected) = frame.selected_row {
+        assert!(shown.is_empty() || shown.contains(&selected));
+    }
+}

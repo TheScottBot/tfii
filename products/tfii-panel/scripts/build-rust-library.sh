@@ -55,7 +55,20 @@ if [ ! -f "$built_library" ]; then
     exit 1
 fi
 
+# SwiftPM compiles no Swift file again when only a C header it imports has
+# changed, so an object built against an older layout of a structure would be
+# linked with the new library, and crash. When the headers are not those the
+# last build saw, or none were recorded, everything compiled is removed.
+header_directory="$repository_root/shared/rust/tfii-drawn-panel-ffi/include"
+seen_headers="$destination_directory/headers-of-the-last-build"
+current_headers=$(cat "$header_directory"/*.h)
+if [ ! -f "$seen_headers" ] || [ "$current_headers" != "$(cat "$seen_headers")" ]; then
+    printf 'build-rust-library: the C headers are new to this build folder: removing anything Swift compiled against older ones\n'
+    (cd "$panel_directory" && swift package clean)
+fi
+
 mkdir -p "$destination_directory"
+printf '%s\n' "$current_headers" >"$seen_headers"
 # Only the static library is placed, never the dynamic one beside it, so the
 # linker cannot choose a library the app bundle would not carry.
 cp "$built_library" "$destination_directory/$placed_file_name"

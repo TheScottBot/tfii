@@ -8,17 +8,24 @@ CHANGELOG.md says what applies to every product.
 ## Unreleased
 
 - The native panel's placement arithmetic is plain code in `TfiiPanelCore`
-  (`PanelGeometry`), tested without a window; nothing is placed differently
-  (T34).
+  (`PanelGeometry`), tested without a window (T34).
 - The interface tests no longer ask for the keyboard or write to the
   clipboard while they run (T36).
 - A browser tab's neighbours are shown on a line of their own under its
   detail line, in both the native and the drawn panel (T33, specification
   revision 32). Only a Thing with a `position` has its line split, so an
   arrow in a parent's title splits nothing. VoiceOver still reads one text.
-- Every row is one detail line taller, two line rows and icons are centred,
-  and the built in themes show 6 rows in place of 8, which keeps the panel
-  close to its former height.
+- Every row is as tall as its own lines, two or three, with one equal gap
+  between any two, in both panels (T37, specification revision 33). The built
+  in themes have room for 5 rows of three lines in place of 8 of two, which
+  keeps the panel close to its former height. No row is shown cut off from
+  the top, and the selected row is always whole.
+- With a scroll bar that is always shown, as with a mouse attached, the native
+  panel's selection ends before it with round corners, and so does the text
+  (T37).
+- `scripts/build-rust-library.sh` removes what Swift has compiled when the C
+  headers differ from the last build's, which SwiftPM does not notice: an
+  object built against an older structure crashed the panel (T37).
 
 ## v0.1.0, 25 December 2026
 

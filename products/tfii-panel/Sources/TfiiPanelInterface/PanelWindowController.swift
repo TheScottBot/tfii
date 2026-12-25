@@ -252,7 +252,9 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
 
     let column = NSTableColumn(identifier: Self.resultColumnIdentifier)
     column.title = "Results"
+    column.resizingMask = .autoresizingMask
     resultsTable.addTableColumn(column)
+    resultsTable.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
     resultsTable.headerView = nil
     resultsTable.backgroundColor = .clear
     resultsTable.intercellSpacing = .zero
@@ -304,7 +306,7 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
         string: placeholder,
         attributes: [.foregroundColor: styleSheet.secondaryText, .font: styleSheet.queryFont])
     }
-    resultsTable.rowHeight = styleSheet.geometry.askedForRowHeight
+    // Each row's height is asked of `heightOfRow` again.
     resultsTable.reloadData()
     if observesViewModel {
       render()
@@ -336,7 +338,6 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     applyingSelection = true
     if let selectedIndex = viewModel.selectedIndex, selectedIndex < resultsTable.numberOfRows {
       resultsTable.selectRowIndexes(IndexSet(integer: selectedIndex), byExtendingSelection: false)
-      resultsTable.scrollRowToVisible(selectedIndex)
     } else {
       resultsTable.deselectAll(nil)
     }
@@ -391,18 +392,51 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     }
   }
 
+  /// A screen of another scale has other whole pixels for the rows.
+  public func windowDidChangeBackingProperties(_ notification: Foundation.Notification) {
+    NSAnimationContext.beginGrouping()
+    NSAnimationContext.current.duration = 0
+    resultsTable.noteHeightOfRows(
+      withIndexesChanged: IndexSet(integersIn: 0..<resultsTable.numberOfRows))
+    NSAnimationContext.endGrouping()
+    layout()
+  }
+
+  private var isPlacingViews = false
+  private var placesViewsAgain = false
+
+  /// Places every view. Resizing the window can move most of it onto a
+  /// screen of another scale, and AppKit then asks for a layout in the
+  /// middle of this one: that one waits its turn, so the last measurements
+  /// win. Three turns are enough, and end a window that would otherwise
+  /// change screens for ever.
+  private func layout() {
+    placesViewsAgain = true
+    guard !isPlacingViews else { return }
+    isPlacingViews = true
+    defer { isPlacingViews = false }
+    for _ in 0..<3 where placesViewsAgain {
+      placesViewsAgain = false
+      placeViews()
+    }
+  }
+
   /// Measures the notices and the table, and puts every view where the
   /// geometry says.
-  private func layout() {
+  private func placeViews() {
     let geometry = styleSheet.geometry
     noticeStack.layoutSubtreeIfNeeded()
     for line in noticeStack.arrangedSubviews {
       (line as? NoticeLineView)?.wrapWidth = geometry.innerWidth
     }
     let noticesHeight = noticeStack.arrangedSubviews.isEmpty ? 0 : noticeStack.fittingSize.height
+    let rows = viewModel.rows.enumerated().map { index, row in
+      PanelGeometry.TableRow(
+        tableRowHeight: resultsTable.rect(ofRow: index).height,
+        hasNeighbours: row.neighbourLine != nil)
+    }
     let frames = geometry.panelFrames(
-      tableRowHeight: resultsTable.rowHeight, resultCount: viewModel.rows.count,
-      noticesHeight: noticesHeight)
+      rows: rows, selectedRow: viewModel.selectedIndex, noticesHeight: noticesHeight)
     var windowFrame = panel.frame
     let top = windowFrame.maxY
     windowFrame.size = NSSize(width: frames.windowWidth, height: frames.windowHeight)
@@ -413,8 +447,14 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     divider.frame = NSRect(frames.divider)
     scrollView.frame = NSRect(frames.list)
     scrollView.isHidden = viewModel.rows.isEmpty
-    resultsTable.tableColumns.first?.width = frames.list.width
+    // The width a scroll bar that is always shown leaves; the table follows
+    // it by itself when the bar comes, goes or changes style later.
+    resultsTable.sizeLastColumnToFit()
     noticeStack.frame = NSRect(frames.notices)
+    // Once the list has its height, so that the selected row ends up whole.
+    if resultsTable.selectedRow >= 0 {
+      resultsTable.scrollRowToVisible(resultsTable.selectedRow)
+    }
   }
 
   // MARK: Input
@@ -473,9 +513,15 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
       tableView.makeView(withIdentifier: ResultRowView.identifier, owner: nil) as? ResultRowView
       ?? ResultRowView()
     rowView.show(
-      viewModel.rows[row], styleSheet: styleSheet, tableRowHeight: tableView.rowHeight,
-      selected: row == viewModel.selectedIndex)
+      viewModel.rows[row], styleSheet: styleSheet, selected: row == viewModel.selectedIndex)
     return rowView
+  }
+
+  public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+    let hasNeighbours =
+      viewModel.rows.indices.contains(row) && viewModel.rows[row].neighbourLine != nil
+    return styleSheet.geometry.heightForTable(
+      hasNeighbours: hasNeighbours, pixelsPerUnit: panel.backingScaleFactor)
   }
 
   public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -520,7 +566,7 @@ final class SelectionRowView: NSTableRowView {
 /// One result: its icon, its title, and the daemon's context line, which
 /// names the application and the kind, with why it cannot be focused when
 /// it cannot, and under it the neighbours' titles of a Thing that has them.
-/// Every row is as tall as one with three lines; two are centred in it.
+/// The parts are placed in whatever size the table gives the row.
 /// VoiceOver reads the row as one element with the view model's
 /// label; the parts inside are not read again.
 final class ResultRowView: NSTableCellView {
@@ -530,6 +576,8 @@ final class ResultRowView: NSTableCellView {
   private let titleLabel = NSTextField(labelWithString: "")
   private let detailLabel = NSTextField(labelWithString: "")
   private let neighbourLabel = NSTextField(labelWithString: "")
+  /// Set once a result is shown.
+  private var geometry: PanelGeometry?
 
   @MainActor
   init() {
@@ -550,10 +598,24 @@ final class ResultRowView: NSTableCellView {
     nil
   }
 
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    placeParts()
+  }
+
+  private func placeParts() {
+    guard let geometry else { return }
+    let frames = geometry.rowFrames(
+      tableRowHeight: bounds.height, rowWidth: bounds.width,
+      hasNeighbours: !neighbourLabel.isHidden)
+    iconView.frame = NSRect(frames.icon)
+    titleLabel.frame = NSRect(frames.title)
+    detailLabel.frame = NSRect(frames.detail)
+    neighbourLabel.frame = NSRect(frames.neighbours)
+  }
+
   @MainActor
-  func show(
-    _ row: PanelResultRow, styleSheet: PanelStyleSheet, tableRowHeight: Double, selected: Bool
-  ) {
+  func show(_ row: PanelResultRow, styleSheet: PanelStyleSheet, selected: Bool) {
     titleLabel.stringValue = row.title
     titleLabel.font = styleSheet.titleFont
     titleLabel.textColor = selected ? styleSheet.selectionText : styleSheet.primaryText
@@ -569,12 +631,8 @@ final class ResultRowView: NSTableCellView {
     }
     iconView.image = RowIcon.image(for: row)
     setAccessibilityLabel(row.accessibilityLabel)
-    let frames = styleSheet.geometry.rowFrames(
-      tableRowHeight: tableRowHeight, hasNeighbours: row.neighbourLine != nil)
-    iconView.frame = NSRect(frames.icon)
-    titleLabel.frame = NSRect(frames.title)
-    detailLabel.frame = NSRect(frames.detail)
-    neighbourLabel.frame = NSRect(frames.neighbours)
+    geometry = styleSheet.geometry
+    placeParts()
   }
 }
 

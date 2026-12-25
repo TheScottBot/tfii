@@ -9,7 +9,7 @@ use crate::paint::{Canvas, PixelBox, to_float};
 use crate::text::{ShapedLine, runs_right_to_left, shape_line, shape_line_to_fit, wrap_lines};
 use crate::{
     DrawnPanelError, FrameSize, MAXIMUM_CACHED_GLYPH_BYTES, MAXIMUM_SCALE, PanelFonts, PanelFrame,
-    PanelTheme, PixelRect,
+    PanelRow, PanelTheme, PixelRect,
 };
 
 /// What a frame drew and where, for the presenter's accessibility elements
@@ -25,17 +25,17 @@ pub struct FrameReport {
     pub caret: PixelRect,
     pub result_count: PixelRect,
     pub list: PixelRect,
-    /// The geometry of a row in the list's first slot; every other slot is
-    /// the same, one `row_pitch_pixels` further down.
-    pub slot_zero_row: RowGeometry,
-    /// How many of the list's slots the notices take, before the rows.
+    /// The geometry of a row of two lines at the list's top.
+    pub two_line_row: RowGeometry,
+    /// The geometry of a row of three lines, with its neighbours, at the
+    /// list's top: one detail line taller.
+    pub three_line_row: RowGeometry,
+    /// How many slots the notices take at the list's top, before the rows,
+    /// each as tall as a row of three lines.
     pub notice_slots: u32,
     /// The first row drawn and how many are drawn after it.
     pub first_visible_row: usize,
     pub visible_row_count: usize,
-    /// From one row's top to the next row's: the theme's `row_pitch` and one
-    /// detail line step, scaled.
-    pub row_pitch_pixels: f64,
     /// Glyphs no font supplied had: each would be an empty box.
     pub missing_glyphs: u32,
     /// Glyphs a font had but that could not be drawn, such as a colour
@@ -49,29 +49,42 @@ pub struct FrameReport {
 }
 
 impl FrameReport {
-    /// Where the row drawn `visible_index` places below the first is.
+    /// Where the row drawn `visible_index` places below the first is, `rows`
+    /// being the frame's. Rows stand one under the other with nothing
+    /// between them, each as tall as its own lines.
     #[must_use]
-    pub fn row_geometry(&self, visible_index: usize) -> RowGeometry {
-        let slots = to_float(visible_index) + f64::from(self.notice_slots);
-        self.slot_zero_row.moved_down(slots * self.row_pitch_pixels)
+    pub fn row_geometry(&self, rows: &[PanelRow], visible_index: usize) -> RowGeometry {
+        let kind_of = |row: &PanelRow| {
+            if row.neighbours.is_empty() {
+                self.two_line_row
+            } else {
+                self.three_line_row
+            }
+        };
+        let shown = rows.get(self.first_visible_row..).unwrap_or_default();
+        let above: f64 = shown
+            .iter()
+            .take(visible_index)
+            .map(|row| kind_of(row).slot.height)
+            .sum();
+        let notices = f64::from(self.notice_slots) * self.three_line_row.slot.height;
+        shown
+            .get(visible_index)
+            .map_or(self.two_line_row, kind_of)
+            .moved_down(notices + above)
     }
 }
 
 /// Where a row's parts go, in the frame's pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RowGeometry {
-    /// The row's whole slot, one `row_pitch_pixels` high and the panel's
-    /// width.
+    /// The whole row, the panel's width.
     pub slot: PixelRect,
     pub icon: PixelRect,
     /// Where the title and the detail line start.
     pub text_left: f64,
-    /// The baselines of a row with a title and a detail line only.
-    pub two_lines: RowBaselines,
-    /// The baselines of a row with its neighbours under its detail line.
-    pub three_lines: RowBaselines,
-    /// The selection fill, when the row is selected: the same for every row,
-    /// tall enough for three lines, so it keeps its size as it moves.
+    pub baselines: RowBaselines,
+    /// The selection fill, when the row is selected.
     pub selection: PixelRect,
 }
 
@@ -101,29 +114,34 @@ impl RowGeometry {
             slot: self.slot.moved_down(distance),
             icon: self.icon.moved_down(distance),
             text_left: self.text_left,
-            two_lines: self.two_lines.moved_down(distance),
-            three_lines: self.three_lines.moved_down(distance),
+            baselines: self.baselines.moved_down(distance),
             selection: self.selection.moved_down(distance),
         }
     }
 
-    /// A row in the list's first slot. Its lines are centred in the slot as
-    /// one block: the title's line, the gap to the detail line's baseline,
-    /// and one detail line step more when it has neighbours. The icon is
-    /// centred beside them. The slot is that step taller than the theme's
-    /// `row_pitch`, so three lines have the room above and below them that
-    /// two have in a slot of `row_pitch`.
-    fn in_first_slot(
+    /// A row at the list's top. Its lines are centred in it as one block:
+    /// the title's line, the gap to the detail line's baseline, and one
+    /// detail line step more when it has neighbours. A row is that step
+    /// taller too, so every row has the same room above and below its lines
+    /// and every two rows the same gap between theirs. The icon is centred
+    /// beside them.
+    fn at_the_lists_top(
         theme: &PanelTheme,
         metrics: LineMetrics,
         layout: &PanelLayout,
         scale: f64,
+        has_neighbours: bool,
     ) -> Self {
+        let (height, neighbours_step) = if has_neighbours {
+            (layout.three_line_row_height, layout.detail_line_step)
+        } else {
+            (layout.two_line_row_height, 0.0)
+        };
         let slot = PixelRect {
             left: layout.list.left,
             top: layout.list.top,
             width: layout.list.width,
-            height: layout.row_height,
+            height,
         };
         let icon_side = theme.icon_size * scale;
         let icon = PixelRect {
@@ -134,28 +152,27 @@ impl RowGeometry {
         };
         let title_line = theme.title_font_size * metrics.line_height * scale;
         let baseline_gap = theme.title_to_context_baseline * scale;
-        let step = layout.detail_line_step;
-        let block_top = slot.top + (slot.height - title_line - baseline_gap - step) / 2.0;
+        let block_top =
+            slot.top + (slot.height - title_line - baseline_gap - neighbours_step) / 2.0;
         let title = block_top + theme.title_font_size * metrics.ascender * scale;
-        let three_lines = RowBaselines {
+        let baselines = RowBaselines {
             title,
             detail: title + baseline_gap,
-            neighbours: title + baseline_gap + step,
+            neighbours: title + baseline_gap + layout.detail_line_step,
         };
+        let last_baseline = baselines.detail + neighbours_step;
         let detail_descent =
             theme.detail_font_size * (metrics.line_height - metrics.ascender) * scale;
         let inset = theme.selection_inset * scale;
         let selection_top = (block_top.min(icon.top) - inset).max(slot.top);
-        let selection_bottom = ((three_lines.neighbours + detail_descent).max(icon.bottom())
-            + inset)
-            .min(slot.bottom());
+        let selection_bottom =
+            ((last_baseline + detail_descent).max(icon.bottom()) + inset).min(slot.bottom());
         let selection_left = icon.left - inset;
         Self {
             slot,
             icon,
             text_left: icon.left + (theme.icon_size + theme.icon_to_text) * scale,
-            two_lines: three_lines.moved_down(step / 2.0),
-            three_lines,
+            baselines,
             selection: PixelRect {
                 left: selection_left,
                 top: selection_top,
@@ -371,25 +388,6 @@ fn paint_warning_sign(canvas: &mut Canvas, place: PixelRect, sign: PanelColour, 
     canvas.paint_mask(&mark_mask, width, left, top, mark, whole);
 }
 
-/// The rows shown: as far as the list scrolled before, moved only as far
-/// as keeps the selection in view.
-fn visible_rows(frame: &PanelFrame, available_slots: usize) -> (usize, usize) {
-    let row_count = frame.rows.len();
-    if available_slots == 0 {
-        return (frame.scroll_anchor_row.min(row_count), 0);
-    }
-    let last_first = row_count.saturating_sub(available_slots);
-    let mut first = frame.scroll_anchor_row.min(last_first);
-    if let Some(selected) = frame.selected_row {
-        if selected < first {
-            first = selected;
-        } else if selected >= first + available_slots {
-            first = selected + 1 - available_slots;
-        }
-    }
-    (first, available_slots.min(row_count - first))
-}
-
 fn whole_box(rect: PixelRect, canvas: &Canvas) -> PixelBox {
     PixelBox::covering(rect, canvas)
 }
@@ -515,8 +513,20 @@ impl PanelRenderer {
             size: layout.size,
             panel: layout.panel,
             list: layout.list,
-            row_pitch_pixels: layout.row_height,
-            slot_zero_row: RowGeometry::in_first_slot(theme, metrics, &layout, frame.scale),
+            two_line_row: RowGeometry::at_the_lists_top(
+                theme,
+                metrics,
+                &layout,
+                frame.scale,
+                false,
+            ),
+            three_line_row: RowGeometry::at_the_lists_top(
+                theme,
+                metrics,
+                &layout,
+                frame.scale,
+                true,
+            ),
             ..FrameReport::default()
         };
         paint_query_line(
@@ -788,10 +798,10 @@ fn paint_query_field(
     caret
 }
 
-/// The notices, each with its warning sign, in the list's first slots,
-/// wrapped to the text's width; past the list's slots the last line shown
-/// ends in an ellipsis and the cut is reported, whether the cut falls
-/// within a notice or between two.
+/// The notices, each with its warning sign, in slots at the list's top as
+/// tall as a row of three lines, wrapped to the text's width; past the
+/// list's slots the last line shown ends in an ellipsis and the cut is
+/// reported, whether the cut falls within a notice or between two.
 fn paint_notices(
     canvas: &mut Canvas,
     painter: &mut TextPainter,
@@ -804,10 +814,10 @@ fn paint_notices(
     let scale = frame.scale;
     let size_pixels = theme.detail_font_size * scale;
     let line_pitch = size_pixels * metrics.line_height;
-    let pitch_lines = (layout.row_height / line_pitch).floor().max(1.0);
+    let pitch_lines = (layout.three_line_row_height / line_pitch).floor().max(1.0);
     let lines_per_slot = usize::try_from(crate::frame::float_to_pixels(pitch_lines)).unwrap_or(1);
     let slot_count = usize::try_from(theme.visible_rows).unwrap_or(0);
-    let geometry = report.slot_zero_row;
+    let geometry = report.three_line_row;
     let text_width = (layout.content_right - geometry.text_left).max(0.0);
     let mut used_slots = 0;
     for (notice_index, notice) in frame.notices.iter().enumerate() {
@@ -837,8 +847,8 @@ fn paint_notices(
         }
         report.notices_cut |= cut;
         let slots = lines.len().div_ceil(lines_per_slot).max(1);
-        let place = geometry.moved_down(to_float(used_slots) * layout.row_height);
-        let block_height = to_float(slots) * layout.row_height;
+        let place = geometry.moved_down(to_float(used_slots) * layout.three_line_row_height);
+        let block_height = to_float(slots) * layout.three_line_row_height;
         let text_height = to_float(lines.len()) * line_pitch;
         let first_baseline =
             place.slot.top + (block_height - text_height) / 2.0 + size_pixels * metrics.ascender;
@@ -868,7 +878,32 @@ fn paint_notices(
     report.notice_slots = u32::try_from(used_slots).unwrap_or(u32::MAX);
 }
 
-/// The rows in the slots the notices left, the selected one filled.
+/// The first row shown and how many are, in the room of this many slots.
+/// Counted in design units, so the same rows show at every scale.
+fn rows_shown(frame: &PanelFrame, layout: &PanelLayout, free_slots: usize) -> (usize, usize) {
+    let two_lines = layout.two_line_row_height / frame.scale;
+    let three_lines = layout.three_line_row_height / frame.scale;
+    let row_heights: Vec<f64> = frame
+        .rows
+        .iter()
+        .map(|row| {
+            if row.neighbours.is_empty() {
+                two_lines
+            } else {
+                three_lines
+            }
+        })
+        .collect();
+    crate::rows::whole_rows_shown(
+        &row_heights,
+        to_float(free_slots) * three_lines,
+        frame.scroll_anchor_row,
+        frame.selected_row,
+    )
+}
+
+/// The whole rows that fit in the room the notices left, the selected one
+/// filled.
 fn paint_rows(
     canvas: &mut Canvas,
     painter: &mut TextPainter,
@@ -881,7 +916,7 @@ fn paint_rows(
     let slot_count = usize::try_from(theme.visible_rows).unwrap_or(0);
     let free_slots =
         slot_count.saturating_sub(usize::try_from(report.notice_slots).unwrap_or(usize::MAX));
-    let (first, count) = visible_rows(frame, free_slots);
+    let (first, count) = rows_shown(frame, layout, free_slots);
     report.first_visible_row = first;
     report.visible_row_count = count;
     let title_size = theme.title_font_size * scale;
@@ -893,7 +928,7 @@ fn paint_rows(
         let Some(row) = frame.rows.get(row_index) else {
             break;
         };
-        let geometry = report.row_geometry(visible_index);
+        let geometry = report.row_geometry(frame.rows, visible_index);
         let selected = frame.selected_row == Some(row_index);
         let slot_clip = whole_box(geometry.slot, canvas);
         if selected {
@@ -933,17 +968,22 @@ fn paint_rows(
         } else {
             (theme.primary_text, theme.secondary_text)
         };
-        let baselines = if row.neighbours.is_empty() {
-            geometry.two_lines
-        } else {
-            geometry.three_lines
-        };
         for (text, baseline, size_pixels, colour) in [
-            (row.title, baselines.title, title_size, title_colour),
-            (row.detail, baselines.detail, detail_size, detail_colour),
+            (
+                row.title,
+                geometry.baselines.title,
+                title_size,
+                title_colour,
+            ),
+            (
+                row.detail,
+                geometry.baselines.detail,
+                detail_size,
+                detail_colour,
+            ),
             (
                 row.neighbours,
-                baselines.neighbours,
+                geometry.baselines.neighbours,
                 detail_size,
                 detail_colour,
             ),

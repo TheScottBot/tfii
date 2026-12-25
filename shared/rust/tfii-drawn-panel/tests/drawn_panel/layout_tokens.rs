@@ -51,9 +51,9 @@ fn font_metrics() -> (f64, f64) {
     (ascender, ascender - descender)
 }
 
-/// Every row's height in design units: the theme's `row_pitch` and one line
-/// of the detail font, rounded up to a whole unit.
-fn row_height(theme: &PanelTheme) -> f64 {
+/// The height of a row of three lines in design units: the theme's
+/// `row_pitch` and one line of the detail font, rounded up to a whole unit.
+fn three_line_row_height(theme: &PanelTheme) -> f64 {
     let (_, line_height) = font_metrics();
     theme.row_pitch + (theme.detail_font_size * line_height).ceil()
 }
@@ -69,7 +69,7 @@ fn the_panel_is_as_tall_as_its_padding_query_divider_and_rows() {
             + theme.query_to_divider
             + theme.divider_width
             + theme.divider_to_list
-            + f64::from(theme.visible_rows) * row_height(&theme);
+            + f64::from(theme.visible_rows) * three_line_row_height(&theme);
         assert_close(report.panel.height, expected_units * scale, "panel height");
         assert_close(report.panel.width, theme.panel_width * scale, "panel width");
         assert_close(
@@ -163,13 +163,13 @@ fn padding_horizontal_moves_the_query_and_every_row_inwards() {
     assert_token_moves(
         "padding_horizontal",
         change,
-        |report| report.slot_zero_row.icon.left,
+        |report| report.two_line_row.icon.left,
         5.0,
     );
     assert_token_moves(
         "padding_horizontal",
         change,
-        |report| report.slot_zero_row.text_left,
+        |report| report.two_line_row.text_left,
         5.0,
     );
     assert_token_moves(
@@ -220,12 +220,18 @@ fn the_gaps_and_the_divider_move_the_list_down() {
 }
 
 #[test]
-fn row_pitch_and_visible_rows_size_the_list() {
+fn row_pitch_sizes_the_rows_and_visible_rows_the_list() {
     let base = thyme_theme();
     assert_token_moves(
         "row_pitch",
         |theme| theme.row_pitch += 4.0,
-        |report| report.row_pitch_pixels,
+        |report| report.two_line_row.slot.height,
+        4.0,
+    );
+    assert_token_moves(
+        "row_pitch",
+        |theme| theme.row_pitch += 4.0,
+        |report| report.three_line_row.slot.height,
         4.0,
     );
     assert_token_moves(
@@ -238,12 +244,15 @@ fn row_pitch_and_visible_rows_size_the_list() {
         "visible_rows",
         |theme| theme.visible_rows += 1,
         |report| report.list.height,
-        row_height(&base),
+        three_line_row_height(&base),
     );
     assert_token_moves(
         "row_pitch",
         |theme| theme.row_pitch += 4.0,
-        |report| report.row_geometry(1).slot.top - report.row_geometry(0).slot.top,
+        |report| {
+            let fixture = three_rows_selected();
+            fixture.row_geometry(report, 1).slot.top - fixture.row_geometry(report, 0).slot.top
+        },
         4.0,
     );
 }
@@ -257,7 +266,7 @@ fn a_detail_line_of_a_whole_number_of_units_is_not_rounded_up() {
             detail_font_size,
             ..thyme_theme()
         };
-        let row_height = report_for(&theme, 1.0).row_pitch_pixels;
+        let row_height = report_for(&theme, 1.0).three_line_row.slot.height;
         assert!((row_height - theme.row_pitch - detail_line).abs() < 0.001);
     }
 }
@@ -283,7 +292,7 @@ fn the_font_sizes_size_the_query_line_the_count_and_the_title() {
     assert_token_moves(
         "title_font_size",
         |theme| theme.title_font_size += 10.0,
-        |report| report.slot_zero_row.two_lines.title,
+        |report| report.two_line_row.baselines.title,
         10.0 * (ascender - line_height / 2.0),
     );
 }
@@ -292,9 +301,9 @@ fn the_font_sizes_size_the_query_line_the_count_and_the_title() {
 fn title_to_context_baseline_separates_the_two_lines_of_a_row() {
     let theme = thyme_theme();
     for scale in SCALES {
-        let geometry = report_for(&theme, scale).slot_zero_row;
+        let geometry = report_for(&theme, scale).two_line_row;
         assert_close(
-            geometry.two_lines.detail - geometry.two_lines.title,
+            geometry.baselines.detail - geometry.baselines.title,
             theme.title_to_context_baseline * scale,
             "baseline gap",
         );
@@ -302,7 +311,7 @@ fn title_to_context_baseline_separates_the_two_lines_of_a_row() {
     assert_token_moves(
         "title_to_context_baseline",
         |theme| theme.title_to_context_baseline += 6.0,
-        |report| report.slot_zero_row.two_lines.detail - report.slot_zero_row.two_lines.title,
+        |report| report.two_line_row.baselines.detail - report.two_line_row.baselines.title,
         6.0,
     );
 }
@@ -311,7 +320,7 @@ fn title_to_context_baseline_separates_the_two_lines_of_a_row() {
 fn icon_size_and_icon_to_text_place_the_icon_and_the_text() {
     let theme = thyme_theme();
     for scale in SCALES {
-        let geometry = report_for(&theme, scale).slot_zero_row;
+        let geometry = report_for(&theme, scale).two_line_row;
         assert_close(geometry.icon.width, theme.icon_size * scale, "icon width");
         assert_close(geometry.icon.height, theme.icon_size * scale, "icon height");
         assert_close(
@@ -323,7 +332,7 @@ fn icon_size_and_icon_to_text_place_the_icon_and_the_text() {
     assert_token_moves(
         "icon_to_text",
         |theme| theme.icon_to_text += 3.0,
-        |report| report.slot_zero_row.text_left,
+        |report| report.two_line_row.text_left,
         3.0,
     );
 }
@@ -333,7 +342,7 @@ fn selection_inset_reaches_the_selection_beyond_the_icon_and_text() {
     let theme = thyme_theme();
     for scale in SCALES {
         let report = report_for(&theme, scale);
-        let geometry = report.slot_zero_row;
+        let geometry = report.two_line_row;
         assert_close(
             geometry.icon.left - geometry.selection.left,
             theme.selection_inset * scale,
@@ -349,7 +358,7 @@ fn selection_inset_reaches_the_selection_beyond_the_icon_and_text() {
     assert_token_moves(
         "selection_inset",
         |theme| theme.selection_inset += 2.0,
-        |report| report.slot_zero_row.selection.width,
+        |report| report.two_line_row.selection.width,
         4.0,
     );
 }
@@ -394,7 +403,7 @@ fn corner_radius_and_selection_corner_radius_round_their_corners() {
         pixel_at(&round_frame, column, row),
         "corner_radius did not change the panel's corner"
     );
-    let selection = square_frame.report.slot_zero_row.selection;
+    let selection = square_frame.report.two_line_row.selection;
     let (column, row) = corner_pixel(selection.left, selection.top);
     assert_ne!(
         pixel_at(&square_frame, column, row),
@@ -411,28 +420,27 @@ fn line_reach(baseline: f64, size_pixels: f64) -> (f64, f64) {
 }
 
 /// Checks a row's lines in every built in theme at both scales: inside the
-/// slot, one under the other without touching, and centred.
+/// row, one under the other without touching, and centred.
 #[test]
-fn two_and_three_lines_stand_centred_inside_the_row_and_never_overlap() {
+fn two_and_three_lines_stand_centred_inside_their_row_and_never_overlap() {
     for (theme_name, theme) in built_in_themes() {
         for scale in SCALES {
-            let geometry = report_for(&theme, scale).slot_zero_row;
+            let report = report_for(&theme, scale);
             let what = |part: &str| format!("{theme_name} at {scale}: {part}");
-            let slot_bottom = geometry.slot.top + geometry.slot.height;
-            assert_close(
-                geometry.slot.height,
-                row_height(&theme) * scale,
-                &what("row height"),
-            );
             let title_size = theme.title_font_size * scale;
             let detail_size = theme.detail_font_size * scale;
-            let step = (row_height(&theme) - theme.row_pitch) * scale;
-            for (baselines, line_count) in [(geometry.two_lines, 2), (geometry.three_lines, 3)] {
-                let title = line_reach(baselines.title, title_size);
-                let detail = line_reach(baselines.detail, detail_size);
-                let neighbours = line_reach(baselines.neighbours, detail_size);
+            let step = (three_line_row_height(&theme) - theme.row_pitch) * scale;
+            for (geometry, height, line_count) in [
+                (report.two_line_row, theme.row_pitch, 2),
+                (report.three_line_row, three_line_row_height(&theme), 3),
+            ] {
+                let slot_bottom = geometry.slot.top + geometry.slot.height;
+                assert_close(geometry.slot.height, height * scale, &what("row height"));
+                let title = line_reach(geometry.baselines.title, title_size);
+                let detail = line_reach(geometry.baselines.detail, detail_size);
+                let neighbours = line_reach(geometry.baselines.neighbours, detail_size);
                 assert_close(
-                    baselines.neighbours - baselines.detail,
+                    geometry.baselines.neighbours - geometry.baselines.detail,
                     step,
                     &what("neighbours' step"),
                 );
@@ -455,23 +463,60 @@ fn two_and_three_lines_stand_centred_inside_the_row_and_never_overlap() {
                     geometry.slot.height - block - (title.0 - geometry.slot.top),
                     &what("room above and below"),
                 );
+                assert_close(
+                    geometry.icon.top - geometry.slot.top,
+                    slot_bottom - geometry.icon.top - geometry.icon.height,
+                    &what("icon centred"),
+                );
+                assert!(geometry.selection.top >= geometry.slot.top);
+                assert!(geometry.selection.top + geometry.selection.height <= slot_bottom);
             }
-            assert_close(
-                geometry.icon.top - geometry.slot.top,
-                slot_bottom - geometry.icon.top - geometry.icon.height,
-                &what("icon centred"),
-            );
-            assert!(geometry.selection.top >= geometry.slot.top);
-            assert!(geometry.selection.top + geometry.selection.height <= slot_bottom);
+        }
+    }
+}
+
+/// Between the last line of a row and the title of the next there is one
+/// gap, whichever of the two rows have neighbours, so rows look evenly
+/// spaced (T37).
+#[test]
+fn the_gap_between_any_two_rows_is_the_same() {
+    for (theme_name, theme) in built_in_themes() {
+        for scale in SCALES {
+            let fixture = FrameFixture {
+                rows: ["", "", "← A", "→ B", ""]
+                    .iter()
+                    .map(|neighbours| tab_row("Row", "2 of 9", neighbours, "#ff9500"))
+                    .collect(),
+                ..FrameFixture::default()
+            };
+            let report = fixture
+                .draw(&mut PanelRenderer::new(), &theme, &vendored_fonts(), scale)
+                .expect("five rows draw")
+                .report;
+            assert_eq!(report.visible_row_count, 5, "{theme_name}");
+            let gaps: Vec<f64> = (0..4)
+                .map(|index| {
+                    let above = fixture.row_geometry(&report, index).baselines;
+                    let last_baseline = if fixture.rows[index].neighbours.is_empty() {
+                        above.detail
+                    } else {
+                        above.neighbours
+                    };
+                    fixture.row_geometry(&report, index + 1).baselines.title - last_baseline
+                })
+                .collect();
+            for gap in &gaps {
+                assert_close(*gap, gaps[0], &format!("{theme_name} at {scale}: {gaps:?}"));
+            }
         }
     }
 }
 
 /// Whatever sizes a theme takes within the schema's bounds, three lines have
-/// exactly the room in a row that two had in a slot of `row_pitch`, so a
-/// theme whose rows held their text before holds it still.
+/// exactly the room in their row that two have in theirs, so a theme whose
+/// rows hold two lines holds three.
 #[test]
-fn three_lines_have_the_room_two_lines_had_at_every_extreme_of_the_schema() {
+fn three_lines_have_the_room_two_lines_have_at_every_extreme_of_the_schema() {
     let extremes = |token: &str| {
         let bound = NUMERIC_TOKEN_BOUNDS
             .iter()
@@ -490,14 +535,14 @@ fn three_lines_have_the_room_two_lines_had_at_every_extreme_of_the_schema() {
                         title_to_context_baseline,
                         ..thyme_theme()
                     };
-                    let geometry = report_for(&theme, 1.0).slot_zero_row;
+                    let geometry = report_for(&theme, 1.0).three_line_row;
                     let (_, line_height) = font_metrics();
                     let room_before =
                         (row_pitch - title_font_size * line_height - title_to_context_baseline)
                             / 2.0;
-                    let title = line_reach(geometry.three_lines.title, title_font_size);
-                    let detail = line_reach(geometry.three_lines.detail, detail_font_size);
-                    let neighbours = line_reach(geometry.three_lines.neighbours, detail_font_size);
+                    let title = line_reach(geometry.baselines.title, title_font_size);
+                    let detail = line_reach(geometry.baselines.detail, detail_font_size);
+                    let neighbours = line_reach(geometry.baselines.neighbours, detail_font_size);
                     assert_close(title.0 - geometry.slot.top, room_before, "room above");
                     let detail_bottom_before = room_before + detail.1 - title.0;
                     assert!(
@@ -573,9 +618,9 @@ fn the_neighbours_line_is_drawn_under_the_detail_line_in_its_colours() {
                 .expect("a tab's row draws")
             });
             assert_eq!(with.report.missing_glyphs, 0);
-            let geometry = with.report.slot_zero_row;
+            let geometry = with.report.three_line_row;
             let band = line_reach(
-                geometry.three_lines.neighbours.round(),
+                geometry.baselines.neighbours.round(),
                 theme.detail_font_size * scale,
             );
             let counts = differing_pixels(&with, &without, &[band]);
@@ -595,32 +640,45 @@ fn the_neighbours_line_is_drawn_under_the_detail_line_in_its_colours() {
     }
 }
 
-/// The list scrolls by whole rows of the new height, and as many rows show
-/// as the theme says, whether they have two lines or three.
+/// With rows of two and three lines mixed, every selection from the first
+/// row down to the last and back up is drawn whole inside the list, under
+/// the notices, and the rows drawn stand one under the other.
 #[test]
-fn rows_of_two_and_three_lines_scroll_alike() {
+fn scrolling_through_mixed_rows_keeps_the_selected_row_whole() {
     let theme = thyme_theme();
-    let shown = usize::try_from(theme.visible_rows).expect("a small count");
-    let rows = (0..shown + 4)
-        .map(|index| {
-            let neighbours = if index % 2 == 0 { "" } else { "← A · → B" };
-            tab_row(&format!("Tab {index}"), "2 of 9", neighbours, "#ff9500")
-        })
-        .collect();
-    let report = FrameFixture {
-        rows,
-        selected_row: Some(shown + 1),
+    let row_count = 14;
+    let mut fixture = FrameFixture {
+        rows: (0..row_count)
+            .map(|index| {
+                let neighbours = if index % 3 == 0 { "" } else { "← A · → B" };
+                tab_row(&format!("Tab {index}"), "2 of 9", neighbours, "#ff9500")
+            })
+            .collect(),
         ..FrameFixture::default()
+    };
+    let mut renderer = PanelRenderer::new();
+    for notices in [vec![], vec!["A notice".to_owned()]] {
+        fixture.notices.clone_from(&notices);
+        fixture.scroll_anchor_row = 0;
+        for selected in (0..row_count).chain((0..row_count).rev()) {
+            fixture.selected_row = Some(selected);
+            let report = fixture
+                .draw(&mut renderer, &theme, &vendored_fonts(), 1.0)
+                .expect("a list of tabs draws")
+                .report;
+            fixture.scroll_anchor_row = report.first_visible_row;
+            let mut next_top =
+                report.list.top + f64::from(report.notice_slots) * three_line_row_height(&theme);
+            for index in 0..report.visible_row_count {
+                let slot = fixture.row_geometry(&report, index).slot;
+                assert_close(slot.top, next_top, "a row under the one before");
+                next_top = slot.top + slot.height;
+            }
+            assert!(next_top <= report.list.top + report.list.height + 1e-6);
+            let shown =
+                report.first_visible_row..report.first_visible_row + report.visible_row_count;
+            assert!(shown.contains(&selected), "{selected} is not in {shown:?}");
+        }
+        assert_eq!(fixture.scroll_anchor_row, 0, "back at the top");
     }
-    .draw(&mut PanelRenderer::new(), &theme, &vendored_fonts(), 1.0)
-    .expect("a list of tabs draws")
-    .report;
-    assert_eq!(report.visible_row_count, shown);
-    assert_eq!(report.first_visible_row, 2);
-    let last = report.row_geometry(shown - 1).slot;
-    assert_close(
-        last.top + last.height,
-        report.list.top + report.list.height,
-        "the last row ends where the list does",
-    );
 }

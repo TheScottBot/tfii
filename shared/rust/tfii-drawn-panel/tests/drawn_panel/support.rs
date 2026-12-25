@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use tfii_drawn_panel::{
-    BYTES_PER_PIXEL, DrawnPanelError, FontSource, PanelColour, PanelFonts, PanelFrame,
-    PanelRenderer, PanelRow, PanelTheme, RenderedFrame, RowIcon,
+    BYTES_PER_PIXEL, DrawnPanelError, FontSource, FrameReport, PanelColour, PanelFonts, PanelFrame,
+    PanelRenderer, PanelRow, PanelTheme, RenderedFrame, RowGeometry, RowIcon,
 };
 
 /// Each channel of a straight alpha pixel may differ from the golden image by
@@ -397,6 +397,13 @@ impl FrameFixture {
         scale: f64,
     ) -> Result<RenderedFrame, DrawnPanelError> {
         self.with_frame(theme, scale, |frame| renderer.render(theme, fonts, frame))
+    }
+
+    /// Where a drawn frame's row `visible_index` places below the first is.
+    pub fn row_geometry(&self, report: &FrameReport, visible_index: usize) -> RowGeometry {
+        self.with_frame(&thyme_theme(), 1.0, |frame| {
+            report.row_geometry(frame.rows, visible_index)
+        })
     }
 }
 

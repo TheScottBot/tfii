@@ -10,8 +10,11 @@ special permission, and never asks for elevation.
 
 It will run under the per user mechanism WD19 settles, as the macOS provider
 runs under its LaunchAgent; the daemon never starts it. Started before the
-daemon listens, it waits up to 30 seconds for it, with one line when it
-starts waiting and one when it stops. It writes one JSON object per line to
+daemon listens, it waits up to 30 seconds for it. Nothing tells a process
+that a named pipe was created, so it tries again, after 50 milliseconds at
+first and then at most once a second. Meeting the daemon late is a normal
+start and writes nothing; giving up writes why it waited, the attempts and
+the time. It writes one JSON object per line to
 standard error, never a window's title or an executable's name.
 
 Until the Windows transport of WD15 is built, `DaemonEndpoint::for_current_user`

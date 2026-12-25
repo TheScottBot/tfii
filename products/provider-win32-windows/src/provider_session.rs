@@ -17,14 +17,12 @@
 use std::future::Future;
 use std::time::Instant;
 
-use tfii_client::{
-    DaemonEndpoint, DaemonWait, ProviderClient, ProviderHello, SendError, WaitEvent,
-};
+use tfii_client::{DaemonEndpoint, DaemonWait, ProviderClient, ProviderHello, SendError};
 use tfii_protocol::generated::{FocusOutcome, LocalId};
 use tokio::sync::mpsc::Receiver;
 
 use crate::observability::{
-    Counts, category, daemon_wait_line, focus_line, started_line, status_line,
+    Counts, category, focus_line, started_line, status_line, write_failed_daemon_wait,
 };
 use crate::provider_values::{
     DAEMON_WAIT, FOCUS_ANSWER_BUDGET, INSTANCE_LABEL, PROVIDER_DISPLAY_NAME, PROVIDER_ID,
@@ -72,7 +70,7 @@ pub async fn serve_session_until<System: WindowSystem>(
 }
 
 /// As [`serve_session_until`], waiting for the daemon as `wait` says and
-/// writing each line through `write_line`: the start, the wait, each status,
+/// writing each line through `write_line`: a wait that failed, the start, each status,
 /// each focus by result, and the counts when they matter. A refused hello
 /// ends the session at once, sending nothing more (section 5).
 pub async fn serve_session_waiting<System: WindowSystem>(
@@ -85,7 +83,7 @@ pub async fn serve_session_waiting<System: WindowSystem>(
 ) -> SessionEnd {
     let hello = provider_hello();
     let mut shutdown = std::pin::pin!(shutdown);
-    let report_wait = |event: WaitEvent| write_line(daemon_wait_line(&event, wait.give_up_after));
+    let report_wait = write_failed_daemon_wait(wait.give_up_after, &mut write_line);
     let connected = tokio::select! {
         connected = ProviderClient::connect_waiting(endpoint, &hello, wait, report_wait) => connected,
         () = &mut shutdown => return SessionEnd::Terminated,

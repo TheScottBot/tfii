@@ -166,24 +166,26 @@ pub const OUTGOING_QUEUE_BOUND: usize = 64;
 /// How long the provider waits for a daemon not yet listening at its start
 /// (TRANSPORT.md, section 3). `launchd` starts the daemon's and the
 /// provider's `LaunchAgent`s together at login, so the provider can try to
-/// connect before the daemon has bound its socket; without the wait it would
-/// end at once and be started again only after `launchd`'s ten second
-/// restart throttle, at every login.
+/// connect before the daemon is listening; without the wait it would end at
+/// once and be started again only after `launchd`'s ten second restart
+/// throttle.
 ///
-/// - First pause, 50 milliseconds: the daemon binds its socket within
-///   milliseconds of starting, so the usual login race is over by the first
-///   or second retry, and a missing socket costs no more than a failed
-///   system call to look for.
-/// - Doubling to at most 1 second: a login slowed by many other agents is
-///   still met within a second of the daemon listening, and the provider
-///   tries no more than once a second while it waits.
+/// The daemon is met by the change its socket makes to its directory, not by
+/// these times, which are only what stands behind that:
+///
+/// - A look every 5 seconds, for a change that was never told, and for a
+///   connect refused because a running daemon's listen queue is full, which
+///   changes nothing on the disk.
 /// - Giving up after 30 seconds: longer than two of `launchd`'s ten second
 ///   restart throttles, so a daemon that ended and is restarted by `launchd`
 ///   at the same time as the provider is met within one wait; past that the
 ///   daemon is not coming, and the session ends `daemon_unreachable`, logged,
 ///   for `launchd` to start the provider afresh.
 pub const DAEMON_WAIT: DaemonWait = DaemonWait {
-    first_pause: Duration::from_millis(50),
-    longest_pause: Duration::from_secs(1),
+    first_pause: SAFETY_CHECK,
+    longest_pause: SAFETY_CHECK,
     give_up_after: Duration::from_secs(30),
 };
+
+/// The pause of [`DAEMON_WAIT`], the same each time.
+const SAFETY_CHECK: Duration = Duration::from_secs(5);

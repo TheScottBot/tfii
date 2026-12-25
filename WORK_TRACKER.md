@@ -88,6 +88,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T38 | The native panel makes its rows again only when the results change | T37 | dev-T38 | Complete, 25 December 2026 |
 | T39 | The native panel's processor use as low as is reasonable for every action, with budgets that keep it there | T38 | dev-T39 | Complete, 25 December 2026 |
 | T40 | The native panel's glow given its shape, for less graphics work | T39 | dev-T40 | Complete, 25 December 2026 |
+| T41 | The macOS window provider is woken by the daemon being ready, and a normal start writes nothing about waiting | T10a | dev-T41 | Complete, 25 December 2026 |
 | T42 | One command to build, install and restart on macOS, with mise | T10 | dev-T42 | Complete, 25 December 2026 |
 | T43 | Dependency updates and security alerts with Dependabot | WE1 | dev-T43 | Working: first pull requests still to be seen |
 | T44 | Repository settings: protected main, private reports, code scanning, pinned actions | WE1 | dev-T44 | Complete, 25 December 2026 |
@@ -1293,6 +1294,20 @@ The glow is a layer's shadow. Without a path, Core Animation works its shape out
 | Glow, shape given | 0.04 to 0.05 ms |
 
 - 2026-12-25, dev-T40: `shapeGlow` gives the layer the panel's outline at each layout, which a theme change also brings. A glow never shaped, and one shaped only once, both fail its test. The two glows differ by at most 5 of 255 in any colour value, at 100% and 200%. The graphics cost of the panel on the screen itself, which macOS counts under its window server, is not measured.
+
+### T41: waiting for the daemon, not for a time
+
+At login `launchd` starts the daemon and the window provider together. In one start of 13 the provider was 63 ms early and logged `connect_refused`, then connected on its next try. On macOS the provider is now woken by the daemon being ready, and a normal start writes nothing. The daemon makes its socket as `tfiid.new` and renames it to `tfiid.sock` once it is listening; the client library watches the socket's directory with `kqueue`, from before each connect, so a daemon ready in between is not missed. What is left of time is a look every 5 seconds, for a change that was never told or a full listen queue, and the bound of 30 seconds. A wait that ends with no daemon writes both its lines at its end. Windows has no event for a pipe being created and keeps its bounded backoff.
+
+Dependency record (datum 0.13), for the Plan record.
+
+- `nix` 0.32.0, MIT, on macOS only, in `tfii-client`, with only its `event` feature. Behaviour: a safe interface to `kqueue`, so the kernel says when a directory changes. Why not the platform or what is here already: the standard library and tokio have no directory events; `rustix`, already in the lock file, marks the same call unsafe, and the crate forbids unsafe code off Windows. Maintenance: the nix-rust project's long lived crate, 0.32.0 being the newest release. Size: 349 KB packed, of which `event`, `poll` and the base are compiled; the crates it brings (`bitflags`, `cfg-if`, `cfg_aliases`, `libc`) were in the lock file. Security: it is given one descriptor of a directory of the user's and reads no outside data; its `event` module holds a few unsafe calls into `libc`. Tests: `daemon_wait_events.rs` and `daemon_wait_descriptors.rs` in `tfii-client`. Replacement cost: small, one file, `directory_watch.rs`.
+- tokio's safe `AsyncFd::with_interest` is deprecated in 1.54.1, since a type may misreport its descriptor, and its replacement is unsafe to call. An `OwnedFd` cannot misreport, so the deprecated call is kept, marked and explained in that file. tokio is pinned, so an upgrade that removes it fails the build.
+
+- 2026-12-25, dev-T41: the name `tfiid.new` and the start order are changes to the frozen `TRANSPORT.md`, marked proposed there. Anything but the user's own socket at either name is refused, never replaced.
+- 2026-12-25, dev-T41: planted faults, each caught: the socket bound at its own name; its mode set after the rename; no check before the rename; a leftover `tfiid.new` not cleared, or left by a refused start; the watch started after the connect; no event at all; a line for a normal start; no line for a failure; the parent directory not looked at again; only the socket's own directory watched; no limit on looks while the directory keeps changing; a descriptor left open. The timing tests ran 30 times on a quiet machine and 30 with two busy processes for each core, with no failure.
+- 2026-12-25, test-T41: passed, 3 findings: 0 high, 0 medium, 3 low. (1) A directory above the watched one moved away and replaced, or a linked parent pointed elsewhere, does not wake the wait; the look every 5 seconds meets the daemon. (2) With something else at `tfiid.new`, the daemon's start line says it is "at the socket path", where there is nothing wrong. (3) `wait_for_daemon` is public and only tests call it. Nine planted faults, eight caught; the check of a socket's owner has no test, as it needs a second user. 150 daemons killed at random moments of their start each left names the next one started over. Real executables, old and new mixed both ways, met each other in 40 starts each.
+- 2026-12-25, coordinator: test-T41's findings 1 and 2 fixed: `TRANSPORT.md` names a directory replaced higher up as a change only the slow look sees, and `socket_path_taken` now names both files. Finding 3 stands: `wait_for_daemon` stays public, since the tests outside the crate drive it with attempts of their own. Specification revision 35 records the start order.
 
 ### T42: tasks with mise
 

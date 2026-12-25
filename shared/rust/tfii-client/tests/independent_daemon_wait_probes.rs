@@ -4,19 +4,20 @@
 //! connected to, and nothing is tried past the bound.
 #![cfg(unix)]
 
+mod wait_scratch;
+
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use tfii_client::DaemonEndpoint;
 use tfii_client::daemon_wait::{
-    DaemonWait, NotYetListening, WaitEnded, WaitEvent, WaitOutcome, connect_waiting,
-    connect_waiting_reporting, wait_for_daemon, wait_for_daemon_reporting,
+    DaemonWait, FailedWait, NotYetListening, WaitOutcome, connect_waiting, wait_for_daemon,
 };
 use tfii_client::transport::ConnectError;
+use wait_scratch::Scratch;
 
 /// A bound long enough that a failure ending the wait at once is plainly
 /// shorter than it, short enough to run out in a test.
@@ -45,52 +46,20 @@ const LATE_START_WAIT: DaemonWait = DaemonWait {
 /// room for a late wake on a busy CI runner (80 ms was not enough).
 const JUST_BEFORE_THE_BOUND: Duration = Duration::from_millis(1_500);
 
-/// A fresh directory of its own, short enough for a socket path, removed
-/// when dropped.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "t10a-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).expect("a scratch directory");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-
-    fn endpoint(&self, name: &str) -> DaemonEndpoint {
-        DaemonEndpoint::at_socket_path(self.0.join(name)).expect("a short path")
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// What a wait at `endpoint` did: its error, the reason it said it was
-/// waiting, if any, and how long it took.
+/// What a wait at `endpoint` did: its error, the failed wait it reported, if
+/// any, and how long it took.
 struct Waited {
     error: Option<ErrorKind>,
-    reasons: Vec<NotYetListening>,
+    reported: Option<FailedWait>,
     took: Duration,
 }
 
 async fn wait_at(endpoint: &DaemonEndpoint, wait: &DaemonWait) -> Waited {
     let started = Instant::now();
-    let mut reasons = Vec::new();
+    let mut reported = None;
     let outcome = tokio::time::timeout(
         NEVER_ENDS,
-        connect_waiting(endpoint, wait, |reason| reasons.push(reason)),
+        connect_waiting(endpoint, wait, |failed| reported = Some(failed)),
     )
     .await
     .expect("the wait never ends");
@@ -102,7 +71,7 @@ async fn wait_at(endpoint: &DaemonEndpoint, wait: &DaemonWait) -> Waited {
     };
     Waited {
         error,
-        reasons,
+        reported,
         took,
     }
 }
@@ -110,7 +79,7 @@ async fn wait_at(endpoint: &DaemonEndpoint, wait: &DaemonWait) -> Waited {
 fn assert_ended_at_once(waited: &Waited, what: &str) {
     assert!(waited.error.is_some(), "{what}: connected");
     assert!(waited.took < AT_ONCE, "{what}: waited {:?}", waited.took);
-    assert_eq!(waited.reasons, vec![], "{what}: said it was waiting");
+    assert_eq!(waited.reported, None, "{what}: said it had waited");
 }
 
 #[tokio::test]
@@ -157,7 +126,11 @@ async fn a_stale_socket_is_waited_for_to_the_bound_and_no_further() {
     drop(UnixListener::bind(scratch.path().join("s")).expect("binds"));
     let waited = wait_at(&scratch.endpoint("s"), &PROBE_WAIT).await;
     assert_eq!(waited.error, Some(ErrorKind::ConnectionRefused));
-    assert_eq!(waited.reasons, vec![NotYetListening::ConnectRefused]);
+    let reported = waited.reported.expect("a failed wait is reported");
+    assert_eq!(reported.reason, NotYetListening::ConnectRefused);
+    assert_eq!(reported.outcome, WaitOutcome::GaveUp);
+    assert!(reported.attempts >= 2, "{reported:?}");
+    assert!(reported.waited >= PROBE_WAIT.give_up_after, "{reported:?}");
     assert!(waited.took >= PROBE_WAIT.give_up_after, "{:?}", waited.took);
     // At most one cut short pause and an attempt past the bound.
     assert!(
@@ -179,7 +152,7 @@ async fn a_daemon_that_starts_listening_just_before_the_bound_is_met() {
     let waited = wait_at(&endpoint, &LATE_START_WAIT).await;
     let _listener = binding.join().expect("bound");
     assert_eq!(waited.error, None, "took {:?}", waited.took);
-    assert_eq!(waited.reasons, vec![NotYetListening::SocketMissing]);
+    assert_eq!(waited.reported, None);
     assert!(waited.took >= JUST_BEFORE_THE_BOUND, "{:?}", waited.took);
 }
 
@@ -199,7 +172,10 @@ async fn a_daemon_that_goes_away_during_the_wait_is_waited_for_again() {
     let waited = wait_at(&endpoint, &PROBE_WAIT).await;
     flapping.join().expect("flapped");
     assert_eq!(waited.error, Some(ErrorKind::NotFound));
-    assert_eq!(waited.reasons, vec![NotYetListening::SocketMissing]);
+    assert_eq!(
+        waited.reported.map(|failed| failed.reason),
+        Some(NotYetListening::SocketMissing)
+    );
     assert!(waited.took >= PROBE_WAIT.give_up_after, "{:?}", waited.took);
 }
 
@@ -219,7 +195,7 @@ async fn a_zero_first_pause_does_not_spin() {
         NEVER_ENDS,
         wait_for_daemon(
             &wait,
-            |_reason| {},
+            |_failed| {},
             || {
                 attempts.fetch_add(1, Ordering::Relaxed);
                 async { Err(ConnectError::Io(ErrorKind::NotFound.into())) }
@@ -248,7 +224,7 @@ async fn a_bound_past_the_clock_does_not_panic() {
         tokio::spawn(async move {
             wait_for_daemon(
                 &wait,
-                |_reason| {},
+                |_failed| {},
                 || async { Err::<(), _>(ConnectError::Io(ErrorKind::PermissionDenied.into())) },
             )
             .await
@@ -260,156 +236,31 @@ async fn a_bound_past_the_clock_does_not_panic() {
     assert!(outcome.is_ok(), "the wait panicked: {outcome:?}");
 }
 
-// Retest (test-T10a, round 2): how the wait reports its start and its end.
-
-/// The events a reporting wait at a real `endpoint` gave, when `stop`
-/// completes first or the wait ends of itself.
-async fn events_until(
-    endpoint: &DaemonEndpoint,
-    wait: &DaemonWait,
-    stop: impl std::future::Future<Output = ()>,
-) -> Vec<WaitEvent> {
-    let mut events = Vec::new();
-    let stopped = tokio::time::timeout(NEVER_ENDS, async {
-        tokio::select! {
-            _ = connect_waiting_reporting(endpoint, wait, |event| events.push(event)) => {}
-            () = stop => {}
-        }
-    })
-    .await;
-    assert!(stopped.is_ok(), "the wait never ends");
-    events
-}
-
-fn ends(events: &[WaitEvent]) -> Vec<WaitEnded> {
-    events
-        .iter()
-        .filter_map(|event| match event {
-            WaitEvent::Ended(ended) => Some(*ended),
-            WaitEvent::Started(_) => None,
-        })
-        .collect()
-}
-
-#[tokio::test]
-async fn each_way_a_started_wait_ends_is_reported_exactly_once_after_its_start() {
-    let scratch = Scratch::new();
-    // Gives up: a stale socket.
-    drop(UnixListener::bind(scratch.path().join("stale")).expect("binds"));
-    let gave_up = events_until(
-        &scratch.endpoint("stale"),
-        &PROBE_WAIT,
-        std::future::pending(),
-    )
-    .await;
-    // Connected: a daemon bound 100 ms late.
-    let late = scratch.endpoint("late");
-    let late_path = late.socket_path().to_owned();
-    let binding = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(100));
-        UnixListener::bind(late_path).expect("binds")
-    });
-    let connected = events_until(&late, &PROBE_WAIT, std::future::pending()).await;
-    let _listener = binding.join().expect("bound");
-    // Cancelled: stopped 100 ms in.
-    let cancelled = events_until(
-        &scratch.endpoint("never"),
-        &PROBE_WAIT,
-        tokio::time::sleep(Duration::from_millis(100)),
-    )
-    .await;
-    for (events, outcome) in [
-        (&gave_up, WaitOutcome::GaveUp),
-        (&connected, WaitOutcome::Connected),
-        (&cancelled, WaitOutcome::Cancelled),
-    ] {
-        assert_eq!(events.len(), 2, "{outcome:?}: {events:?}");
-        assert!(matches!(events[0], WaitEvent::Started(_)), "{events:?}");
-        let ended = ends(events);
-        assert_eq!(ended.len(), 1, "{events:?}");
-        assert_eq!(ended[0].outcome, outcome);
-        assert!(ended[0].attempts >= 2, "{events:?}");
-    }
-    assert!(ends(&gave_up)[0].waited >= PROBE_WAIT.give_up_after);
-    assert!(ends(&cancelled)[0].waited >= Duration::from_millis(100));
-    assert!(ends(&cancelled)[0].waited < Duration::from_millis(300));
-}
-
-#[tokio::test]
-async fn a_wait_settled_by_its_first_attempt_or_stopped_during_it_reports_nothing() {
-    let scratch = Scratch::new();
-    let _listener = UnixListener::bind(scratch.path().join("up")).expect("binds");
-    let at_once = events_until(&scratch.endpoint("up"), &PROBE_WAIT, std::future::pending()).await;
-    assert_eq!(at_once, vec![]);
-    std::fs::create_dir(scratch.path().join("d")).expect("a directory");
-    let refused = events_until(&scratch.endpoint("d"), &PROBE_WAIT, std::future::pending()).await;
-    assert_eq!(refused, vec![]);
-    // A first attempt that never settles, stopped: the wait never started.
-    let mut events = Vec::new();
-    let stopped = tokio::time::timeout(
-        Duration::from_millis(50),
-        wait_for_daemon_reporting(
-            &PROBE_WAIT,
-            |event| events.push(event),
-            std::future::pending::<Result<(), ConnectError>>,
-        ),
-    )
-    .await;
-    assert!(stopped.is_err());
-    assert_eq!(events, vec![]);
-}
-
-#[tokio::test]
-async fn a_wait_stopped_during_a_later_attempt_counts_that_attempt_and_ends_cancelled() {
-    let mut events = Vec::new();
-    let attempts = AtomicUsize::new(0);
-    let stopped = tokio::time::timeout(
-        Duration::from_millis(100),
-        wait_for_daemon_reporting(
-            &PROBE_WAIT,
-            |event| events.push(event),
-            || {
-                let this = attempts.fetch_add(1, Ordering::Relaxed);
-                async move {
-                    if this == 0 {
-                        Err(ConnectError::Io(ErrorKind::ConnectionRefused.into()))
-                    } else {
-                        std::future::pending::<Result<(), ConnectError>>().await
-                    }
-                }
-            },
-        ),
-    )
-    .await;
-    assert!(stopped.is_err());
-    assert_eq!(
-        events.first(),
-        Some(&WaitEvent::Started(NotYetListening::ConnectRefused))
-    );
-    let ended = ends(&events);
-    assert_eq!(ended.len(), 1, "{events:?}");
-    assert_eq!(ended[0].outcome, WaitOutcome::Cancelled);
-    assert_eq!(ended[0].attempts, 2);
-}
-
 #[tokio::test]
 async fn with_no_bound_the_wait_tries_no_faster_than_its_longest_pause_until_stopped() {
     let wait = DaemonWait {
         give_up_after: Duration::MAX,
         ..PROBE_WAIT
     };
-    let scratch = Scratch::new();
-    let events = events_until(
-        &scratch.endpoint("never"),
-        &wait,
-        tokio::time::sleep(Duration::from_millis(400)),
+    let attempts = AtomicUsize::new(0);
+    let mut reported = None;
+    let stopped = tokio::time::timeout(
+        Duration::from_millis(400),
+        wait_for_daemon(
+            &wait,
+            |failed| reported = Some(failed),
+            || {
+                attempts.fetch_add(1, Ordering::Relaxed);
+                std::future::ready(Err::<(), _>(ConnectError::Io(ErrorKind::NotFound.into())))
+            },
+        ),
     )
     .await;
-    let ended = ends(&events);
-    assert_eq!(ended.len(), 1, "{events:?}");
-    assert_eq!(ended[0].outcome, WaitOutcome::Cancelled);
+    assert!(stopped.is_err(), "the wait ended with no bound");
+    assert_eq!(reported, None, "a wait that was stopped is not a failure");
     // 5, 10, 20, 40 ms, then every 40 ms: about 13 in 400 ms.
-    assert!(ended[0].attempts <= 16, "{:?}", ended[0]);
+    let attempts = attempts.load(Ordering::Relaxed);
+    assert!(attempts <= 16, "{attempts}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -424,7 +275,7 @@ async fn a_first_pause_longer_than_the_longest_is_capped() {
     let mut attempts_at = Vec::new();
     let _ = wait_for_daemon(
         &wait,
-        |_reason| {},
+        |_failed| {},
         || {
             attempts_at.push(started.elapsed());
             // The clock is paused: a wait that never pauses never ends.

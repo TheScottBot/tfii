@@ -15,6 +15,11 @@ its own entries.
   between them (T37, specification revision 33). Shared code: the renderer,
   its C ABI's report, and the built in themes' `row_pitch` and
   `visible_rows`.
+- The macOS window provider waits for the daemon to be ready, not for a time,
+  and a normal start writes nothing about it (T41). Shared code:
+  `tfii-client`, with `nix` as a new dependency on macOS,
+  `tfii-provider-support` and the provider contract suite's double. The
+  uninstaller also removes `tfiid.new`.
 - `mise.toml` gives one command for each everyday job on macOS, such as
   `mise run refresh` to build, install and restart (T42).
 - Dependabot proposes dependency updates once a month, and security fixes at

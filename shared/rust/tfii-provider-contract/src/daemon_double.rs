@@ -27,6 +27,9 @@ use tokio::task::JoinHandle;
 /// The socket file the double listens on inside its directory.
 const DOUBLE_SOCKET_FILE_NAME: &str = "double.sock";
 
+/// The name that socket is made under, until it is listening.
+const NEW_DOUBLE_SOCKET_FILE_NAME: &str = "double.new";
+
 /// The epoch the double grants. Any valid epoch would do; the real daemon's
 /// first.
 const DOUBLE_EPOCH: i64 = 1;
@@ -97,7 +100,11 @@ impl DaemonDouble {
     /// When the socket cannot be bound there.
     pub fn listen(directory: &Path, hello_answer: HelloAnswer) -> std::io::Result<Self> {
         let endpoint = Self::endpoint_in(directory)?;
-        let listener = UnixListener::bind(endpoint.socket_path())?;
+        // As the daemon does (TRANSPORT.md, section 1): the socket has its
+        // own name only once it is listening.
+        let new_path = directory.join(NEW_DOUBLE_SOCKET_FILE_NAME);
+        let listener = UnixListener::bind(&new_path)?;
+        std::fs::rename(&new_path, endpoint.socket_path())?;
         let record = Arc::new(Mutex::new(DoubleRecord::default()));
         let changed = Arc::new(Notify::new());
         let (focus_commands, focus_receiver) = mpsc::channel(FOCUS_COMMAND_CAPACITY);

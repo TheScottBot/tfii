@@ -7,7 +7,15 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- Waits for the daemon itself at the start, woken when its socket is ready,
+  in place of trying again after growing pauses (T41). A look every 5 seconds
+  and the bound of 30 seconds stand behind that.
+- A start that meets the daemon late, or is stopped while waiting, writes no
+  line. A wait that ends with no daemon writes `provider_waiting_for_daemon`
+  and `provider_daemon_wait_ended` together, at its end; the outcomes
+  `connected` and `cancelled` are gone.
+- Shared code: `tfii-client`, which now depends on `nix`, and
+  `tfii-provider-support`.
 
 ## v0.1.0, 25 December 2026
 

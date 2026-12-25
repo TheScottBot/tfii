@@ -8,10 +8,11 @@ titled window to the daemon, and raises a window when asked to focus it.
 
 It runs under its own LaunchAgent, `io.github.thescottbot.tfii-provider-macos-windows`,
 which starts it at login and restarts it whenever it ends; the daemon never
-starts it. Started beside the daemon's own LaunchAgent, it waits up to 30
-seconds for the daemon to start listening, with one line when it starts
-waiting and one, with the attempts and the time, when it stops, rather than
-ending at once. It writes one JSON object per line to standard error, never a
+starts it. Started beside the daemon's own LaunchAgent, it waits for the
+daemon rather than ending at once: it is woken when the daemon's socket is
+ready, looks every 5 seconds in case that was missed, and gives up after 30.
+Meeting the daemon late is a normal start and writes nothing; giving up
+writes why it waited, the attempts and the time. It writes one JSON object per line to standard error, never a
 window's title, which the LaunchAgent sends to
 `~/Library/Logs/tfii/tfii-provider-macos-windows.log`.
 

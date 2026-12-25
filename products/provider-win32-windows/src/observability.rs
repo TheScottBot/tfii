@@ -13,7 +13,7 @@ use std::ops::{Deref, DerefMut};
 use std::time::Duration;
 
 use serde_json::json;
-use tfii_client::WaitEvent;
+use tfii_client::FailedWait;
 use tfii_protocol::generated::{FocusOutcome, ProviderStatus};
 use tfii_provider_support::observability::{CategoryCounts, ProviderLines};
 
@@ -114,13 +114,13 @@ pub fn focus_line(outcome: &FocusOutcome) -> String {
     LINES.focus(outcome)
 }
 
-/// The line for a step of the wait for the daemon: once when it is not
-/// listening at the start, with why and how long the provider will wait for
-/// it, and once when the wait ends, with how, after how many connects and
-/// how long.
-#[must_use]
-pub fn daemon_wait_line(event: &WaitEvent, give_up_after: Duration) -> String {
-    LINES.daemon_wait(event, give_up_after)
+/// What writes the lines of a wait for the daemon at the start that ended with
+/// none: that it waited and why, and how it ended. Any other wait writes nothing.
+pub fn write_failed_daemon_wait(
+    give_up_after: Duration,
+    write_line: impl FnMut(String),
+) -> impl FnOnce(FailedWait) {
+    LINES.write_failed_daemon_wait(give_up_after, write_line)
 }
 
 /// Written when the session ends, with its category.

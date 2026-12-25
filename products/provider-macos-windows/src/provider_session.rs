@@ -27,14 +27,13 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_cha
 use std::time::Instant;
 
 use tfii_client::{
-    DaemonEndpoint, DaemonWait, FocusRequest, ProviderClient, ProviderHello, SendError, WaitEvent,
+    DaemonEndpoint, DaemonWait, FocusRequest, ProviderClient, ProviderHello, SendError,
 };
 use tfii_protocol::generated::{FocusFailure, FocusOutcome};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::observability::{
-    ProviderCounters, category, daemon_wait_ended_line, focus_line, started_line, status_line,
-    waiting_for_daemon_line,
+    ProviderCounters, category, focus_line, started_line, status_line, write_failed_daemon_wait,
 };
 use crate::provider_values::{
     DAEMON_WAIT, FOCUS_ANSWER_BUDGET, FOCUS_QUEUE_BOUND, INSTANCE_LABEL, OUTGOING_QUEUE_BOUND,
@@ -260,8 +259,8 @@ pub async fn serve_session(endpoint: &DaemonEndpoint, link: SessionLink) -> Sess
 
 /// As [`serve_session`], ending with a goodbye when `shutdown` completes, as
 /// when the process is asked to stop. It waits for a daemon not yet
-/// listening as [`DAEMON_WAIT`] says, writing the line that says so to
-/// standard error, as the executable writes every line.
+/// listening as [`DAEMON_WAIT`] says, writing the lines of a wait that failed
+/// to standard error, as the executable writes every line.
 pub async fn serve_session_until(
     endpoint: &DaemonEndpoint,
     link: SessionLink,
@@ -274,28 +273,20 @@ pub async fn serve_session_until(
 }
 
 /// As [`serve_session_until`], waiting for the daemon as `wait` says and
-/// writing the one line that says it is waiting through `write_line`.
+/// writing the lines of a wait that failed through `write_line`.
 /// Asked to stop, or the logic stopping, ends the wait at once.
 pub async fn serve_session_waiting(
     endpoint: &DaemonEndpoint,
     mut link: SessionLink,
     shutdown: impl std::future::Future<Output = ()>,
     wait: &DaemonWait,
-    mut write_line: impl FnMut(String),
+    write_line: impl FnMut(String),
 ) -> SessionEnd {
     let mut shutdown = std::pin::pin!(shutdown);
     let hello = provider_hello();
-    let say_waiting = |event: WaitEvent| match event {
-        WaitEvent::Started(reason) => {
-            write_line(waiting_for_daemon_line(
-                reason.category(),
-                wait.give_up_after,
-            ));
-        }
-        WaitEvent::Ended(ended) => write_line(daemon_wait_ended_line(&ended)),
-    };
+    let on_failed = write_failed_daemon_wait(wait.give_up_after, write_line);
     let connected = tokio::select! {
-        connected = ProviderClient::connect_waiting(endpoint, &hello, wait, say_waiting) => connected,
+        connected = ProviderClient::connect_waiting(endpoint, &hello, wait, on_failed) => connected,
         () = &mut shutdown => return SessionEnd::Terminated,
         _ = &mut link.engine_stopped => return SessionEnd::EngineStopped,
     };

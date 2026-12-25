@@ -1,7 +1,7 @@
 //! The provider waits for a daemon that is not yet listening at its start,
 //! as both `LaunchAgent`s start together at login (TRANSPORT.md, section 3):
-//! a daemon that starts late is met, the wait is said once and never per
-//! attempt, a refused hello is never tried again, a request to stop or the
+//! a daemon that starts late is met and nothing is said of it, a wait that
+//! fails is said once and never per attempt, a refused hello is never tried again, a request to stop or the
 //! logic stopping ends the wait at once, and the wait gives up at its bound.
 
 use std::sync::mpsc::{Receiver, channel};
@@ -20,8 +20,8 @@ use tfii_provider_macos_windows::window_system::WindowSystem;
 
 use crate::fixtures::{desk_with_three_windows, provider_session_waiting};
 
-/// Short pauses, so a daemon that starts late is met within milliseconds,
-/// and a bound far past anything a test waits for unless it means to.
+/// Short pauses, for many attempts within a test, and a bound far past
+/// anything a test waits for unless it means to.
 const QUICK_WAIT: DaemonWait = DaemonWait {
     first_pause: Duration::from_millis(5),
     longest_pause: Duration::from_millis(50),
@@ -63,6 +63,12 @@ fn wait_lines(lines: &Receiver<String>) -> WaitLines {
     }
 }
 
+fn assert_no_wait_line(lines: &Receiver<String>) {
+    let wait_lines = wait_lines(lines);
+    assert_eq!(wait_lines.waiting, Vec::<serde_json::Value>::new());
+    assert_eq!(wait_lines.ended, Vec::<serde_json::Value>::new());
+}
+
 /// The one wait ended line, checked to carry its counts and no title.
 fn the_end(wait_lines: &WaitLines, outcome: &str) -> serde_json::Value {
     assert_eq!(wait_lines.ended.len(), 1, "{:?}", wait_lines.ended);
@@ -92,57 +98,28 @@ fn snapshot_seen(record: &DoubleRecord) -> bool {
     })
 }
 
-/// The provider over three windows, waiting as [`QUICK_WAIT`] says for a
-/// daemon double in `scratch` that is not yet listening, with the lines its
-/// session writes.
-fn provider_waiting_in(
-    scratch: &ScratchDirectory,
-) -> (tokio::task::JoinHandle<SessionEnd>, Receiver<String>) {
+/// The standard wait: its first look without a change is long after
+/// [`PROMPT`], so only the daemon's own readiness can explain a snapshot
+/// within that.
+#[tokio::test]
+async fn a_daemon_that_starts_late_is_met_at_once_and_no_line_says_it_was_waited_for() {
+    assert!(DAEMON_WAIT.first_pause > WAITING_A_WHILE + PROMPT);
+    let scratch = ScratchDirectory::new();
     let endpoint = DaemonDouble::endpoint_in(scratch.path()).expect("a short path");
     let (line_sender, lines) = channel();
     let running = tokio::spawn(provider_session_waiting(
         desk_with_three_windows(),
         endpoint,
         std::future::pending(),
-        QUICK_WAIT,
+        DAEMON_WAIT,
         line_sender,
     ));
-    (running, lines)
-}
-
-#[tokio::test]
-async fn a_daemon_that_starts_after_the_provider_is_waited_for_and_sent_the_snapshot() {
-    let scratch = ScratchDirectory::new();
-    let (running, _lines) = provider_waiting_in(&scratch);
     tokio::time::sleep(WAITING_A_WHILE).await;
     assert!(!running.is_finished(), "the provider gave up at once");
     let daemon = DaemonDouble::listen(scratch.path(), HelloAnswer::Welcome).expect("binds");
     assert!(daemon.wait_until(PROMPT, snapshot_seen).await);
     running.abort();
-}
-
-#[tokio::test]
-async fn waiting_is_said_in_one_line_with_its_reason_and_bound_however_many_attempts_fail() {
-    let scratch = ScratchDirectory::new();
-    let (running, lines) = provider_waiting_in(&scratch);
-    // Many attempts at QUICK_WAIT's pauses.
-    tokio::time::sleep(WAITING_A_WHILE).await;
-    let daemon = DaemonDouble::listen(scratch.path(), HelloAnswer::Welcome).expect("binds");
-    assert!(daemon.wait_until(PROMPT, snapshot_seen).await);
-    running.abort();
-    let wait_lines = wait_lines(&lines);
-    let waiting = &wait_lines.waiting;
-    assert_eq!(waiting.len(), 1, "{waiting:?}");
-    assert_eq!(waiting[0]["provider"], "macos-windows");
-    assert_eq!(waiting[0]["reason"], "socket_missing");
-    assert_eq!(waiting[0]["give_up_after_ms"], 10_000);
-    assert!(
-        !waiting[0].to_string().contains("Plan of the week"),
-        "a title in {waiting:?}"
-    );
-    let ended = the_end(&wait_lines, "connected");
-    assert!(ended["attempts"].as_u64() > Some(1), "{ended}");
-    assert!(waited_at_least_a_while(&ended), "{ended}");
+    assert_no_wait_line(&lines);
 }
 
 #[tokio::test]
@@ -170,9 +147,7 @@ async fn a_refused_hello_ends_the_session_at_once_and_is_never_tried_again() {
     .await
     .expect("the session ends promptly");
     assert_eq!(session_end, SessionEnd::HelloRefused);
-    let wait_lines = wait_lines(&lines);
-    assert_eq!(wait_lines.waiting, Vec::<serde_json::Value>::new());
-    assert_eq!(wait_lines.ended, Vec::<serde_json::Value>::new());
+    assert_no_wait_line(&lines);
 }
 
 #[tokio::test]
@@ -194,8 +169,7 @@ async fn asked_to_stop_while_waiting_for_the_daemon_the_session_ends_at_once() {
     .await
     .expect("the session ends promptly");
     assert_eq!(session_end, SessionEnd::Terminated);
-    let ended = the_end(&wait_lines(&lines), "cancelled");
-    assert!(waited_at_least_a_while(&ended), "{ended}");
+    assert_no_wait_line(&lines);
 }
 
 #[tokio::test]
@@ -252,19 +226,24 @@ async fn a_daemon_still_not_listening_at_the_bound_ends_the_session_unreachable(
     let wait_lines = wait_lines(&lines);
     let waiting = &wait_lines.waiting;
     assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0]["provider"], "macos-windows");
     assert_eq!(waiting[0]["reason"], "connect_refused");
+    assert_eq!(waiting[0]["give_up_after_ms"], 300);
+    assert!(
+        !waiting[0].to_string().contains("Plan of the week"),
+        "a title in {waiting:?}"
+    );
     let ended = the_end(&wait_lines, "gave_up");
     assert!(ended["attempts"].as_u64() > Some(1), "{ended}");
     assert!(waited_at_least_a_while(&ended), "{ended}");
 }
 
 #[test]
-fn the_standard_wait_starts_quickly_and_outlasts_launchd_s_restart_throttle() {
+fn the_standard_wait_outlasts_launchd_s_restart_throttle() {
     // launchd restarts an ended agent at most once every ten seconds by
     // default (`packaging/macos/install.sh`); a daemon it restarts is met
     // within one wait.
     let launchd_throttle = Duration::from_secs(10);
-    assert!(DAEMON_WAIT.first_pause <= Duration::from_millis(100));
     assert!(DAEMON_WAIT.first_pause <= DAEMON_WAIT.longest_pause);
     assert!(DAEMON_WAIT.longest_pause < launchd_throttle);
     assert!(DAEMON_WAIT.give_up_after > launchd_throttle * 2);

@@ -884,6 +884,7 @@ test_uninstall_also_removes_what_the_daemon_left() {
     mkdir -m 0700 "$test_home/Library/Application Support/tfii/socket"
     : >"$test_home/Library/Application Support/tfii/socket/tfiid.lock"
     : >"$test_home/Library/Application Support/tfii/socket/tfiid.sock"
+    : >"$test_home/Library/Application Support/tfii/socket/tfiid.new"
     for executable in $launch_agent_executables; do
         printf '{"event":"started"}\n' >"$test_home/Library/Logs/tfii/$executable.log"
     done

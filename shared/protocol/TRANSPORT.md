@@ -78,6 +78,7 @@ The daemon listens on a Unix domain stream socket.
 | Socket directory | `$HOME/Library/Application Support/tfii/socket` | Accepted |
 | Socket file | `tfiid.sock` in that directory | Accepted |
 | Lock file | `tfiid.lock` in that directory | Accepted |
+| Name the socket is made under | `tfiid.new` in that directory | Accepted (revision 35) |
 | Longest socket path | 103 bytes | Accepted |
 | Directory mode | 0700 | Accepted |
 | Socket mode | 0600 | Accepted |
@@ -122,16 +123,28 @@ What the daemon does when it starts, in order:
    as a link or a directory, is never followed or deleted, and stops the
    daemon. If another process holds the lock, another daemon is running, and
    this one stops. So at most one daemon per socket directory listens.
-5. Removes a stale socket. With the lock held no other daemon is listening, so
-   a socket at the path is left from one that is gone, and is removed, but
-   only if it is a socket owned by the daemon's user. Anything else at the
-   path is never deleted, and stops the daemon.
-6. Binds the socket and sets its mode to 0600. Between the bind and the mode
-   change only the user can enter the directory, so nobody else can reach it.
+5. Makes its socket under the name `tfiid.new`, listening, with mode 0600.
+   Between the bind and the mode change only the user can enter the
+   directory, so nobody else can reach it. A socket already at that name was
+   left by a daemon stopped at this step, and is removed first.
+6. Renames it to `tfiid.sock`, in one step, replacing a stale socket there.
+   With the lock held no other daemon is listening, so a socket at the path
+   is left from one that is gone.
+
+At either name, anything other than a socket owned by the daemon's user is
+never deleted or replaced, and stops the daemon.
+
+So the socket's own name appears, or changes, only when a connect to it
+succeeds, and that change to the directory is the sign that a daemon is ready
+(section 3). A client never connects to `tfiid.new`. The kernel keeps the
+name a socket was bound under, so a client that asks for its peer's address
+(`getpeername`) reads the path ending in `tfiid.new`; the peer's user is read
+as before.
 
 The daemon removes neither the socket nor the lock file when it ends. A client
 that finds the socket but has its connection refused is talking to a stale
-socket: the daemon is not running.
+socket, and the daemon is not running, or, rarely, to a daemon whose listen
+queue is full (section 3).
 
 ### Windows
 
@@ -213,7 +226,7 @@ How a client connects:
    connection as if the daemon were missing. In Rust, `tfii-client` reports
    it by name.
 4. Treats an absent name, or every instance busy, as it treats a missing or
-   refused socket on macOS: a provider retries with backoff (section 3). A
+   refused socket on macOS: a provider waits, here with backoff (section 3). A
    consumer, which does not wait for a daemon that is not there, still waits
    out a busy pipe, which lasts only between one client's connect and the
    daemon's next instance: at most 500 milliseconds, the pause doubling from
@@ -241,7 +254,7 @@ which names no path either.
 | `directory_not_private` | The socket directory's mode is not 0700; the detail gives the mode |
 | `directory_owned_by_another_user` | The socket directory belongs to another user |
 | `directory_is_a_link` | The socket directory is a symbolic link |
-| `socket_path_taken` | Something other than the user's socket is at the socket path, or the socket directory's path is not a directory |
+| `socket_path_taken` | Something other than the user's socket is at the socket path or at `tfiid.new`, or the socket directory's path is not a directory |
 | `lock_path_taken` | Something other than a plain file is at the lock file's path |
 | `daemon_already_listening` | Another daemon holds the lock; on Windows, a daemon of the user holds the pipe's name and answers a hello there (accepted, author, 15 December 2026) |
 | `pipe_name_taken` | Windows only: the pipe's name is held by a process that is not a daemon of the user, possibly another user's, squatting on the name to keep tfii out (accepted, author, 15 December 2026) |
@@ -315,12 +328,31 @@ timeout ends the rest.
 Under a flood of connections the kernel's listen queue may fill before the
 daemon accepts, and a connect is then refused by the kernel
 (`ECONNREFUSED`) without the daemon seeing it. A refused connect looks the
-same as no daemon running, so a provider retries a refused connect with
-backoff rather than giving up at the first refusal. It does the same for a
-socket that does not exist yet, as when a provider starts beside the daemon
-at login, and gives up after a bound of its own choosing. In Rust,
-`tfii_client::daemon_wait` does both, and on Windows waits for a missing or
-busy pipe the same way; a refused hello is never retried.
+same as no daemon running, so a provider waits after one rather than giving
+up. It does the same for a socket that does not exist yet, as when a provider
+starts beside the daemon at login. A refused hello is never retried.
+
+How a provider waits:
+
+- **On macOS, for the daemon itself.** It watches the socket directory for
+  changes (`kqueue`, `EVFILT_VNODE`) and connects again when it changes, since
+  the socket takes its name only once the daemon is listening (section 1). It
+  starts the watch before the connect that decides to wait, or a daemon ready
+  in between is missed. While the directory does not exist it watches the
+  nearest one above that does. Behind this stand a slow look now and then,
+  for a change that was never told, such as a directory higher up being
+  replaced, and for a listen queue that was full, which changes nothing in
+  the directory, and a bound of the provider's own
+  choosing after which it gives up. Neither is how a daemon is met.
+- **On Windows, by trying again.** Nothing tells a process that a named pipe
+  was created, so a missing or busy pipe is tried again with bounded
+  exponential backoff, up to the same kind of bound.
+
+A wait that ends connected, or that is stopped by a request to end, is a
+normal start and is not logged. One that ends with no daemon is logged with
+why it began, how it ended, its attempts and its length, and nothing is
+written before it ends. In Rust,
+`tfii_client::daemon_wait` does all of this.
 
 ### Hello first
 

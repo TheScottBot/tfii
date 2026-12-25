@@ -108,12 +108,13 @@ author's gate.
   `launchd` starts it again (WD2). On `SIGTERM` the session says goodbye and
   the process exits cleanly. At its start the session waits for a daemon
   that is not yet listening, as `launchd` starts both `LaunchAgent`s together
-  at login (T10a): a missing socket or a refused connect is tried again with
-  bounded exponential backoff through `tfii_client::daemon_wait`, said once
-  in a `provider_waiting_for_daemon` line with the reason and the bound, and
-  counted in one `provider_daemon_wait_ended` line with the outcome
-  (`connected`, `gave_up`, `failed` or `cancelled`), the attempts and the
-  time waited; it is ended at once by `SIGTERM` or the logic stopping. A refused hello is never
+  at login (T10a): after a missing socket or a refused connect it is woken by
+  the daemon's socket taking its name, through `tfii_client::daemon_wait`
+  (T41). A wait that ends connected, or is ended by `SIGTERM` or the logic
+  stopping, writes nothing. One that ends with no daemon writes a
+  `provider_waiting_for_daemon` line with the reason and the bound, and a
+  `provider_daemon_wait_ended` line with the outcome (`gave_up` or `failed`),
+  the attempts and the time waited. A refused hello is never
   tried again. Still not listening at the bound, the session ends
   `daemon_unreachable` as before.
 
@@ -134,8 +135,7 @@ author's gate.
 | Focus queue | 16 | Past it, a request is answered as busy and counted |
 | Reads given up before one runs to its end | 2 in a row | A slow application still makes progress under a stream of focuses; the session's deadline answers any focus behind it |
 | Outgoing queue | 64 | Past it, the daemon has stopped reading: the session ends and `launchd` starts the provider afresh |
-| First pause waiting for the daemon | 50 milliseconds, doubling | The daemon binds its socket within milliseconds of starting, so the login race is over by the first or second retry (T10a) |
-| Longest pause waiting for the daemon | 1 second | A slow login is met within a second of the daemon listening, trying no more than once a second (T10a) |
+| Safety check while waiting for the daemon | 5 seconds | The daemon's socket wakes the wait; this look is only for a change that was never told, or a daemon whose listen queue was full (T41) |
 | Wait for the daemon at start | 30 seconds | More than two of `launchd`'s ten second restart throttles, so a daemon restarted with the provider is met within one wait; past it the session ends `daemon_unreachable` (T10a) |
 
 ### Findings

@@ -164,7 +164,9 @@ impl StartError {
                 "the socket directory is a symbolic link".to_owned()
             }
             Self::Bind(BindError::SocketPathTaken) => {
-                "something other than a socket is at the socket path".to_owned()
+                "something other than the user's own socket is at tfiid.sock, or at tfiid.new, \
+                 the name it is made under"
+                    .to_owned()
             }
             Self::Bind(BindError::DaemonAlreadyListening) => {
                 "another daemon of this user is listening".to_owned()

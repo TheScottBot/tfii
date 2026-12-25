@@ -7,7 +7,11 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- A start that meets the daemon late, or is stopped while waiting, writes no
+  line. A wait that ends with no daemon writes `provider_waiting_for_daemon`
+  and `provider_daemon_wait_ended` together, at its end; the outcomes
+  `connected` and `cancelled` are gone (T41). How it waits is unchanged.
+- Shared code: `tfii-client` and `tfii-provider-support`.
 
 ## v0.1.0, 25 December 2026
 

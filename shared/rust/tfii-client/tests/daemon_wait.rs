@@ -11,8 +11,8 @@ use std::io::ErrorKind;
 use std::time::Duration;
 
 use tfii_client::daemon_wait::{
-    BUSY_PIPE_WAIT, DaemonWait, NotYetListening, TransportKind, WaitEnded, WaitEvent, WaitOutcome,
-    wait_for_daemon_reporting, wait_out_busy_pipe,
+    BUSY_PIPE_WAIT, DaemonWait, FailedWait, NotYetListening, TransportKind, WaitOutcome,
+    wait_for_daemon, wait_out_busy_pipe,
 };
 use tfii_client::named_pipe::ServerUserMismatch;
 use tfii_client::transport::ConnectError;
@@ -60,12 +60,11 @@ fn transport_error(kind: ErrorKind) -> std::io::Error {
     kind.into()
 }
 
-/// Every attempt's time from the start, what the wait reported, and the
-/// outcome.
+/// Every attempt's time from the start, the failed wait reported, if any,
+/// and the outcome.
 struct WaitSeen {
     attempts_at: Vec<Duration>,
-    waiting_reasons: Vec<NotYetListening>,
-    events: Vec<WaitEvent>,
+    reported: Option<FailedWait>,
     outcome: Result<(), ConnectError>,
 }
 
@@ -90,10 +89,10 @@ async fn wait_through(wait: &DaemonWait, script: &[Scripted]) -> WaitSeen {
     let started = Instant::now();
     let mut script: VecDeque<Scripted> = script.iter().copied().collect();
     let mut attempts_at = Vec::new();
-    let mut events = Vec::new();
-    let outcome = wait_for_daemon_reporting(
+    let mut reported = None;
+    let outcome = wait_for_daemon(
         wait,
-        |event| events.push(event),
+        |failed| reported = Some(failed),
         || {
             attempts_at.push(started.elapsed());
             assert!(attempts_at.len() <= MOST_ATTEMPTS, "the wait never ends");
@@ -105,38 +104,26 @@ async fn wait_through(wait: &DaemonWait, script: &[Scripted]) -> WaitSeen {
         },
     )
     .await;
-    let waiting_reasons = events
-        .iter()
-        .filter_map(|event| match event {
-            WaitEvent::Started(reason) => Some(*reason),
-            WaitEvent::Ended(_) => None,
-        })
-        .collect();
     WaitSeen {
         attempts_at,
-        waiting_reasons,
-        events,
+        reported,
         outcome,
     }
 }
 
-/// The one end the wait reported, if any.
-fn ended(seen: &WaitSeen) -> Vec<WaitEnded> {
-    seen.events
-        .iter()
-        .filter_map(|event| match event {
-            WaitEvent::Ended(ended) => Some(*ended),
-            WaitEvent::Started(_) => None,
-        })
-        .collect()
-}
-
-fn ended_as(outcome: WaitOutcome, attempts: u32, waited_milliseconds: u64) -> Vec<WaitEnded> {
-    vec![WaitEnded {
+/// The report of a wait that began with `reason`.
+fn failed_as(
+    reason: NotYetListening,
+    outcome: WaitOutcome,
+    attempts: u32,
+    waited_milliseconds: u64,
+) -> FailedWait {
+    FailedWait {
+        reason,
         outcome,
         attempts,
         waited: Duration::from_millis(waited_milliseconds),
-    }]
+    }
 }
 
 fn milliseconds(values: &[u64]) -> Vec<Duration> {
@@ -157,9 +144,8 @@ async fn a_daemon_that_starts_listening_during_the_wait_is_connected_to() {
     .await;
     assert!(seen.outcome.is_ok(), "{:?}", seen.outcome);
     assert_eq!(seen.attempts_at, milliseconds(&[0, 10, 30, 70]));
-    // The wait that met the daemon reports its attempts and time, once.
-    assert_eq!(ended(&seen), ended_as(WaitOutcome::Connected, 4, 70));
-    assert_eq!(seen.events.len(), 2, "{:?}", seen.events);
+    // A daemon a moment late is a normal start.
+    assert_eq!(seen.reported, None);
 }
 
 #[tokio::test(start_paused = true)]
@@ -194,7 +180,7 @@ async fn the_wait_gives_up_at_its_bound_with_the_last_failure() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn waiting_is_reported_once_with_the_first_reason_however_many_attempts_fail() {
+async fn a_failed_wait_is_reported_with_its_first_reason() {
     let seen = wait_through(
         &WAIT,
         &[
@@ -204,19 +190,19 @@ async fn waiting_is_reported_once_with_the_first_reason_however_many_attempts_fa
     )
     .await;
     assert!(seen.attempts_at.len() > 2);
-    assert_eq!(seen.waiting_reasons, vec![REFUSED]);
+    assert_eq!(seen.reported.map(|failed| failed.reason), Some(REFUSED));
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_connect_that_succeeds_at_once_reports_no_waiting() {
+async fn a_connect_that_succeeds_at_once_reports_nothing() {
     let seen = wait_through(&WAIT, &[Scripted::Connects]).await;
     assert!(seen.outcome.is_ok());
     assert_eq!(seen.attempts_at, milliseconds(&[0]));
-    assert_eq!(seen.waiting_reasons, vec![]);
+    assert_eq!(seen.reported, None);
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_failure_that_waiting_cannot_mend_ends_the_wait_at_once() {
+async fn a_failure_that_waiting_cannot_mend_ends_the_wait_at_once_with_no_wait_to_report() {
     for failure in [
         Scripted::Fails(ErrorKind::PermissionDenied),
         Scripted::Fails(ErrorKind::Other),
@@ -225,7 +211,7 @@ async fn a_failure_that_waiting_cannot_mend_ends_the_wait_at_once() {
         let seen = wait_through(&WAIT, &[failure]).await;
         assert!(seen.outcome.is_err(), "{failure:?}");
         assert_eq!(seen.attempts_at, milliseconds(&[0]), "{failure:?}");
-        assert_eq!(seen.waiting_reasons, vec![], "{failure:?}");
+        assert_eq!(seen.reported, None, "{failure:?}");
     }
 }
 
@@ -317,7 +303,10 @@ fn a_server_user_mismatch_is_never_waited_out() {
 #[tokio::test(start_paused = true)]
 async fn a_wait_that_gives_up_reports_its_attempts_and_time() {
     let seen = wait_through(&WAIT, &[]).await;
-    assert_eq!(ended(&seen), ended_as(WaitOutcome::GaveUp, 10, 500));
+    assert_eq!(
+        seen.reported,
+        Some(failed_as(MISSING, WaitOutcome::GaveUp, 10, 500))
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -330,29 +319,21 @@ async fn a_wait_ended_by_a_failure_it_cannot_mend_reports_it() {
         ],
     )
     .await;
-    assert_eq!(ended(&seen), ended_as(WaitOutcome::Failed, 2, 10));
+    assert_eq!(
+        seen.reported,
+        Some(failed_as(MISSING, WaitOutcome::Failed, 2, 10))
+    );
 }
 
 #[tokio::test(start_paused = true)]
-async fn no_wait_is_reported_when_the_first_attempt_settles_it() {
-    for script in [
-        Scripted::Connects,
-        Scripted::Fails(ErrorKind::PermissionDenied),
-    ] {
-        let seen = wait_through(&WAIT, &[script]).await;
-        assert_eq!(seen.events, vec![], "{script:?}");
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_wait_dropped_part_way_reports_itself_cancelled_with_its_attempts() {
-    let mut events = Vec::new();
+async fn a_wait_dropped_part_way_reports_nothing() {
+    let mut reported = None;
     let mut attempts = 0_usize;
     let cut_short = tokio::time::timeout(
         Duration::from_millis(35),
-        wait_for_daemon_reporting(
+        wait_for_daemon(
             &WAIT,
-            |event| events.push(event),
+            |failed| reported = Some(failed),
             || {
                 attempts += 1;
                 assert!(attempts <= MOST_ATTEMPTS, "the wait never ends");
@@ -362,18 +343,9 @@ async fn a_wait_dropped_part_way_reports_itself_cancelled_with_its_attempts() {
     )
     .await;
     assert!(cut_short.is_err());
-    // Attempts at 0, 10 and 30 ms; dropped at 35.
-    assert_eq!(
-        events,
-        vec![
-            WaitEvent::Started(MISSING),
-            WaitEvent::Ended(WaitEnded {
-                outcome: WaitOutcome::Cancelled,
-                attempts: 3,
-                waited: Duration::from_millis(35),
-            }),
-        ]
-    );
+    // Attempts at 0, 10 and 30 ms; dropped at 35, as when asked to stop.
+    assert_eq!(attempts, 3);
+    assert_eq!(reported, None);
 }
 
 #[tokio::test(start_paused = true)]

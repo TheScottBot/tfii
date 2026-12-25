@@ -57,7 +57,8 @@ pub enum BindError {
     DirectoryOwnedByAnotherUser,
     /// The socket directory is a symbolic link, which could lead anywhere.
     DirectoryIsALink,
-    /// Something other than a socket is at the socket path. Never deleted.
+    /// Something other than the user's socket is at the socket path, or at
+    /// the name the socket is made under. Never deleted.
     SocketPathTaken,
     /// Something other than a plain file, such as a link or a directory, is
     /// at the daemon lock's path. Never followed or deleted.
@@ -90,7 +91,8 @@ impl std::fmt::Display for BindError {
             Self::SocketPathTaken => {
                 write!(
                     formatter,
-                    "something other than a socket is at the socket path"
+                    "something other than the user's own socket is at tfiid.sock, or at tfiid.new, \
+                     the name it is made under"
                 )
             }
             Self::DaemonAlreadyListening => {
@@ -267,6 +269,7 @@ mod unix_socket {
     use std::path::{Path, PathBuf};
 
     use tfii_client::DaemonEndpoint;
+    use tfii_client::endpoint::SOCKET_FILE_NAME;
     use tokio::net::{UnixListener, UnixStream};
 
     use super::{AcceptedConnection, BindError, ConnectionListener};
@@ -283,6 +286,14 @@ mod unix_socket {
     /// process ends, however it ends.
     pub const LOCK_FILE_NAME: &str = "tfiid.lock";
 
+    /// The name the socket is made under, beside its own, until it is
+    /// listening. One fixed name is enough, since only the daemon holding
+    /// the lock uses it.
+    pub const NEW_SOCKET_FILE_NAME: &str = "tfiid.new";
+
+    // No longer than the socket's own name, so where that fits, this does.
+    const _: () = assert!(NEW_SOCKET_FILE_NAME.len() <= SOCKET_FILE_NAME.len());
+
     /// The daemon's Unix domain socket.
     pub struct UnixSocketListener {
         listener: UnixListener,
@@ -292,8 +303,11 @@ mod unix_socket {
     }
 
     impl UnixSocketListener {
-        /// Prepares the directory, replaces a stale socket, binds and
-        /// restricts the socket.
+        /// Prepares the directory, takes the lock, makes the socket under
+        /// [`NEW_SOCKET_FILE_NAME`] and, once it is listening and
+        /// restricted, gives it its own name in one step, in place of any
+        /// stale socket. So the socket's own name, once it appears or
+        /// changes, is a daemon that accepts connections.
         ///
         /// # Errors
         ///
@@ -301,16 +315,17 @@ mod unix_socket {
         pub fn bind(endpoint: &DaemonEndpoint, daemon_user: PeerUser) -> Result<Self, BindError> {
             prepare_directory(endpoint.socket_directory(), daemon_user)?;
             let daemon_lock = take_daemon_lock(endpoint.socket_directory())?;
-            remove_stale_socket(endpoint.socket_path(), daemon_user)?;
-            let listener = UnixListener::bind(endpoint.socket_path()).map_err(BindError::Io)?;
-            // Between bind and this call the socket has the umask's mode, but
-            // only the user can enter its directory, so nobody else can
-            // reach it in that moment.
-            std::fs::set_permissions(
-                endpoint.socket_path(),
-                std::fs::Permissions::from_mode(SOCKET_MODE),
-            )
-            .map_err(BindError::Io)?;
+            let new_path = endpoint.socket_directory().join(NEW_SOCKET_FILE_NAME);
+            // Left by a daemon that was stopped before its rename.
+            if is_the_users_socket(&new_path, daemon_user)? {
+                std::fs::remove_file(&new_path).map_err(BindError::Io)?;
+            }
+            // Bound and listening from here.
+            let listener = UnixListener::bind(&new_path).map_err(BindError::Io)?;
+            if let Err(error) = put_in_place(&new_path, endpoint.socket_path(), daemon_user) {
+                let _ = std::fs::remove_file(&new_path);
+                return Err(error);
+            }
             Ok(Self {
                 listener,
                 _daemon_lock: daemon_lock,
@@ -408,19 +423,36 @@ mod unix_socket {
         }
     }
 
-    /// Removes a socket left by a daemon that is gone. Called only with the
-    /// daemon lock held, so no other daemon is listening on it: any socket
-    /// there is stale. Anything that is not the user's socket is left alone.
-    fn remove_stale_socket(socket_path: &Path, daemon_user: PeerUser) -> Result<(), BindError> {
+    /// Restricts the listening socket at `new_path` and renames it to
+    /// `socket_path`. Called only with the daemon lock held, so a socket
+    /// already there is stale, and the rename replaces it.
+    fn put_in_place(
+        new_path: &Path,
+        socket_path: &Path,
+        daemon_user: PeerUser,
+    ) -> Result<(), BindError> {
+        // Between the bind and this call the socket has the umask's mode,
+        // but only the user can enter its directory, so nobody else can
+        // reach it in that moment.
+        std::fs::set_permissions(new_path, std::fs::Permissions::from_mode(SOCKET_MODE))
+            .map_err(BindError::Io)?;
+        // Checked last, since a rename would replace a file as readily.
+        is_the_users_socket(socket_path, daemon_user)?;
+        std::fs::rename(new_path, socket_path).map_err(BindError::Io)
+    }
+
+    /// Whether the user's socket is at `socket_path`, or nothing is.
+    /// Anything else there is refused, and left alone.
+    fn is_the_users_socket(socket_path: &Path, daemon_user: PeerUser) -> Result<bool, BindError> {
         let metadata = match std::fs::symlink_metadata(socket_path) {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(BindError::Io(error)),
         };
         if !metadata.file_type().is_socket() || metadata.uid() != daemon_user.user_id {
             return Err(BindError::SocketPathTaken);
         }
-        std::fs::remove_file(socket_path).map_err(BindError::Io)
+        Ok(true)
     }
 }
 

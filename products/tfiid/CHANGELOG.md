@@ -12,6 +12,10 @@ CHANGELOG.md says what applies to every product.
   to the end, so their titles are cut far less: `Firefox · Browser tab 24 of
   52 · ← Icons: The Front Buttons · → Your Repositories` (T33, specification
   revision 32). The protocol is unchanged.
+- On macOS the socket is made as `tfiid.new` and renamed to `tfiid.sock` once
+  it is listening, so its name never refuses a client while the daemon
+  starts, and a stale socket is replaced in one step (T41). Anything but the
+  user's own socket at either name stops the daemon, as `socket_path_taken`.
 
 ## v0.1.0, 25 December 2026
 

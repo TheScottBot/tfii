@@ -58,10 +58,11 @@ set_install_paths() {
     support_folder="$HOME/Library/Application Support"
     tfii_support_folder="$support_folder/tfii"
     executables_folder="$tfii_support_folder/bin"
-    # The daemon's socket folder and its two files (shared/protocol/TRANSPORT.md).
-    # The daemon leaves both files behind when it ends.
+    # The daemon's socket folder and its files (shared/protocol/TRANSPORT.md).
+    # The daemon leaves the socket and the lock behind when it ends, and
+    # tfiid.new only when it is stopped as it starts.
     socket_folder="$tfii_support_folder/socket"
-    socket_files="tfiid.sock tfiid.lock"
+    socket_files="tfiid.sock tfiid.new tfiid.lock"
     receipt_file="$tfii_support_folder/install-receipt"
     launch_agents_folder="$HOME/Library/LaunchAgents"
     logs_folder="$HOME/Library/Logs/tfii"

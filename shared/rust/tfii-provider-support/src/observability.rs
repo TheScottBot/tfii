@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde_json::{Map, Value};
-use tfii_client::{WaitEnded, WaitEvent};
+use tfii_client::FailedWait;
 use tfii_protocol::generated::{FocusOutcome, ProviderStatus};
 
 /// The event names, one per kind of line.
@@ -172,44 +172,46 @@ impl ProviderLines {
         self.line(event::COUNTS, vec![("counts", Value::Object(by_category))])
     }
 
-    /// Written once when the daemon is not listening at the start, with why
-    /// and how long the provider will wait for it. Each later attempt writes
-    /// nothing; [`Self::daemon_wait_ended`] says how the wait ended.
+    /// Written when a wait for the daemon at the start ends with none, and
+    /// only then ([`FailedWait`] says why): that it waited, why and for how
+    /// long at most, then how it ended, how many connects it tried and how
+    /// long it waited, so the retries are counted as well as said (datum
+    /// 0.15).
     #[must_use]
-    pub fn waiting_for_daemon(self, reason: &str, give_up_after: Duration) -> String {
-        self.line(
-            event::WAITING_FOR_DAEMON,
-            vec![
-                ("reason", Value::from(reason)),
-                (
-                    "give_up_after_ms",
-                    Value::from(whole_milliseconds(give_up_after)),
-                ),
-            ],
-        )
+    pub fn failed_daemon_wait(self, failed: &FailedWait, give_up_after: Duration) -> [String; 2] {
+        [
+            self.line(
+                event::WAITING_FOR_DAEMON,
+                vec![
+                    ("reason", Value::from(failed.reason.category())),
+                    (
+                        "give_up_after_ms",
+                        Value::from(whole_milliseconds(give_up_after)),
+                    ),
+                ],
+            ),
+            self.line(
+                event::DAEMON_WAIT_ENDED,
+                vec![
+                    ("outcome", Value::from(failed.outcome.category())),
+                    ("attempts", Value::from(failed.attempts)),
+                    ("waited_ms", Value::from(whole_milliseconds(failed.waited))),
+                ],
+            ),
+        ]
     }
 
-    /// Written once when a wait for the daemon that started ends, with how it
-    /// ended, how many connects it tried and how long it waited, so the
-    /// retries are counted as well as said (datum 0.15).
-    #[must_use]
-    pub fn daemon_wait_ended(self, ended: &WaitEnded) -> String {
-        self.line(
-            event::DAEMON_WAIT_ENDED,
-            vec![
-                ("outcome", Value::from(ended.outcome.category())),
-                ("attempts", Value::from(ended.attempts)),
-                ("waited_ms", Value::from(whole_milliseconds(ended.waited))),
-            ],
-        )
-    }
-
-    /// The line for either step of the wait for the daemon.
-    #[must_use]
-    pub fn daemon_wait(self, wait_event: &WaitEvent, give_up_after: Duration) -> String {
-        match wait_event {
-            WaitEvent::Started(reason) => self.waiting_for_daemon(reason.category(), give_up_after),
-            WaitEvent::Ended(ended) => self.daemon_wait_ended(ended),
+    /// What a wait for the daemon calls when it fails, to write both lines of
+    /// [`Self::failed_daemon_wait`].
+    pub fn write_failed_daemon_wait(
+        self,
+        give_up_after: Duration,
+        write_line: impl FnMut(String),
+    ) -> impl FnOnce(FailedWait) {
+        move |failed| {
+            self.failed_daemon_wait(&failed, give_up_after)
+                .into_iter()
+                .for_each(write_line);
         }
     }
 
@@ -246,7 +248,7 @@ mod tests {
     use std::time::Duration;
 
     use serde_json::Value;
-    use tfii_client::{NotYetListening, WaitEnded, WaitEvent, WaitOutcome};
+    use tfii_client::{FailedWait, NotYetListening, WaitOutcome};
     use tfii_protocol::generated::{DegradedReason, FocusFailure, FocusOutcome, ProviderStatus};
 
     use super::{CategoryCounts, ProviderLines, category};
@@ -312,32 +314,19 @@ mod tests {
     }
 
     #[test]
-    fn the_wait_for_the_daemon_is_said_once_as_it_starts_and_once_as_it_ends() {
-        let give_up_after = Duration::from_secs(90);
-        let started = LINES.daemon_wait(
-            &WaitEvent::Started(NotYetListening::SocketMissing),
-            give_up_after,
-        );
-        assert_eq!(
-            started,
-            LINES.waiting_for_daemon(NotYetListening::SocketMissing.category(), give_up_after)
-        );
-        let parsed: Value = serde_json::from_str(&started).expect("a JSON line");
-        assert_eq!(parsed["event"], "provider_waiting_for_daemon");
-        assert_eq!(parsed["give_up_after_ms"], 90_000);
-        let ended = WaitEnded {
-            outcome: WaitOutcome::Connected,
+    fn a_failed_wait_for_the_daemon_is_said_with_its_reason_and_what_it_cost() {
+        let failed = FailedWait {
+            reason: NotYetListening::SocketMissing,
+            outcome: WaitOutcome::GaveUp,
             attempts: 4,
             waited: Duration::from_millis(1_500),
         };
-        let ended_line = LINES.daemon_wait(&WaitEvent::Ended(ended), give_up_after);
-        assert_eq!(ended_line, LINES.daemon_wait_ended(&ended));
         assert_eq!(
-            ended_line,
-            format!(
-                r#"{{"attempts":4,"event":"provider_daemon_wait_ended","outcome":"{}","provider":"org.example.windows","waited_ms":1500}}"#,
-                WaitOutcome::Connected.category()
-            )
+            LINES.failed_daemon_wait(&failed, Duration::from_secs(90)),
+            [
+                r#"{"event":"provider_waiting_for_daemon","give_up_after_ms":90000,"provider":"org.example.windows","reason":"socket_missing"}"#,
+                r#"{"attempts":4,"event":"provider_daemon_wait_ended","outcome":"gave_up","provider":"org.example.windows","waited_ms":1500}"#,
+            ]
         );
     }
 

@@ -28,6 +28,19 @@ CHANGELOG.md says what applies to every product.
   both mean and how a row's height follows; the schema and its tokens are
   unchanged, so user themes keep working.
 - The protocol's example search result carries a tab's place as `4 of 9`.
+- `tfii-client`: on macOS the wait for the daemon watches the socket's
+  directory and is woken when the daemon is ready (T41). A wait reports only
+  a failure, as a `FailedWait`, in place of `WaitEvent` and `WaitEnded`;
+  `wait_for_daemon` and `connect_waiting` take the place of their reporting
+  forms. New dependency, on macOS only: `nix` 0.32.0, with its `event`
+  feature.
+- `tfii-provider-support`: `ProviderLines::failed_daemon_wait` gives both
+  lines of a failed wait, in place of `waiting_for_daemon`,
+  `daemon_wait_ended` and `daemon_wait`.
+- `tfii-provider-contract`: the daemon double's socket takes its name once it
+  is listening, as the daemon's does.
+- `TRANSPORT.md`: the daemon's start order, the name `tfiid.new`, and how a
+  provider waits on each platform.
 
 ## v0.1.0, 25 December 2026
 

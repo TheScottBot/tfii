@@ -1,13 +1,21 @@
 //! Waiting for the daemon to start listening (TRANSPORT.md, section 3).
 //!
 //! A provider started beside the daemon, as both `LaunchAgent`s are at
-//! login, can try to connect before the daemon has bound its socket, or on
-//! Windows created its pipe. A refused connect, or a busy pipe, looks the
-//! same as no daemon at all, so the connect is tried again with bounded
-//! exponential backoff rather than given up at the first refusal. Only the
-//! connect is retried: once connected, whatever the daemon answers to the
-//! hello is final, so a refused hello is never tried again. The values
-//! belong to the product that waits, which passes them in.
+//! login, can try to connect before the daemon is listening, so a connect
+//! that finds no daemon is tried again rather than given up on.
+//!
+//! On macOS the wait is woken by the daemon itself: the daemon's socket
+//! takes its name only once it is listening, and the wait watches for that
+//! change to the socket's directory. The pauses of a [`DaemonWait`] are then
+//! only a safety check for a change that was never told, and its bound only
+//! an end for a daemon that never comes; neither is how a daemon is met.
+//! Windows has no such event for a pipe being created, so there the pauses
+//! are the mechanism: the connect is tried again with bounded exponential
+//! backoff.
+//!
+//! Only the connect is retried: once connected, whatever the daemon answers
+//! to the hello is final, so a refused hello is never tried again. The
+//! values belong to the product that waits, which passes them in.
 //!
 //! A consumer does not wait for a daemon that is not there, but on Windows
 //! it waits out a pipe that is busy for a moment, between one client's
@@ -28,11 +36,18 @@ use crate::transport::{ConnectError, TransportStream, connect};
 /// says: a zero pause would try again at once, for ever, and spin.
 pub const LEAST_PAUSE: Duration = Duration::from_millis(1);
 
-/// How long to wait for the daemon, and how often to look.
+/// The shortest time between two connects when changes wake the wait. The
+/// first change after a quiet time is acted on at once; this only stops a
+/// directory that changes all the time from keeping the process busy.
+const LEAST_BETWEEN_CHANGES: Duration = Duration::from_millis(10);
+
+/// How long to wait for the daemon, and how often to look when nothing says
+/// it is ready.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DaemonWait {
     /// The pause after the first failed connect. Each later pause doubles.
-    /// Taken as [`LEAST_PAUSE`] when shorter.
+    /// Taken as [`LEAST_PAUSE`] when shorter. A change to the socket's
+    /// directory cuts a pause short in [`connect_waiting`] on macOS.
     pub first_pause: Duration,
     /// The longest pause between two connects. Taken as [`LEAST_PAUSE`] when
     /// shorter.
@@ -120,20 +135,19 @@ impl NotYetListening {
     }
 }
 
-/// What the wait reports: that it started, and how it ended.
+/// A wait that ended with no daemon, with what it cost.
+///
+/// Only this is reported. The datum (0.15) wants a retry said, so that a
+/// component that is stuck does not look like one that works. A provider
+/// that starts a moment before its daemon and is then connected, or is asked
+/// to stop meanwhile, is not stuck: that is a normal start, and a line for
+/// each would hide the ones that matter. A wait that fails is always
+/// reported, with its reason and every attempt counted, and the wait's bound
+/// limits how long it can go unsaid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaitEvent {
-    /// The first attempt found no daemon listening, so the wait begins.
-    Started(NotYetListening),
-    /// The wait that started has ended. Reported once, and only after
-    /// [`WaitEvent::Started`].
-    Ended(WaitEnded),
-}
-
-/// How a wait ended, with what it cost, so retries are counted and surfaced
-/// rather than silent (datum 0.15).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WaitEnded {
+pub struct FailedWait {
+    /// Why the wait began: what the first connect found.
+    pub reason: NotYetListening,
     pub outcome: WaitOutcome,
     /// Every connect tried, the first included.
     pub attempts: u32,
@@ -141,18 +155,13 @@ pub struct WaitEnded {
     pub waited: Duration,
 }
 
-/// How a wait that started ended.
+/// How a wait ended with no daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaitOutcome {
-    /// A connect succeeded.
-    Connected,
     /// The bound passed with no daemon listening.
     GaveUp,
     /// A connect failed in a way waiting cannot mend.
     Failed,
-    /// The wait was dropped before it ended, as when the caller is asked to
-    /// stop.
-    Cancelled,
 }
 
 impl WaitOutcome {
@@ -160,20 +169,18 @@ impl WaitOutcome {
     #[must_use]
     pub const fn category(self) -> &'static str {
         match self {
-            Self::Connected => "connected",
             Self::GaveUp => "gave_up",
             Self::Failed => "failed",
-            Self::Cancelled => "cancelled",
         }
     }
 }
 
 /// Runs `attempt` until it connects, fails other than by finding no daemon
 /// listening, or the wait's bound passes, pausing between attempts as `wait`
-/// says. `on_waiting` is called once, with the reason, when the first
-/// attempt finds no daemon listening, so the caller can say once that it is
-/// waiting and why (datum 0.15), and never once per attempt. To hear how
-/// the wait ended as well, use [`wait_for_daemon_reporting`].
+/// says. `on_failed` is called, once, only when a wait that began ends with
+/// no daemon (see [`FailedWait`]): not when the wait connects or is dropped,
+/// nor when the first attempt fails in a way waiting cannot mend, since then
+/// nothing was waited for.
 ///
 /// # Errors
 ///
@@ -181,44 +188,15 @@ impl WaitOutcome {
 /// the bound passes.
 pub async fn wait_for_daemon<Connected, Attempt, AttemptFuture>(
     wait: &DaemonWait,
-    on_waiting: impl FnOnce(NotYetListening),
+    on_failed: impl FnOnce(FailedWait),
     attempt: Attempt,
 ) -> Result<Connected, ConnectError>
 where
     Attempt: FnMut() -> AttemptFuture,
     AttemptFuture: Future<Output = Result<Connected, ConnectError>>,
 {
-    let mut on_waiting = Some(on_waiting);
-    wait_for_daemon_reporting(
-        wait,
-        |event| {
-            if let (WaitEvent::Started(reason), Some(say_waiting)) = (event, on_waiting.take()) {
-                say_waiting(reason);
-            }
-        },
-        attempt,
-    )
-    .await
-}
-
-/// As [`wait_for_daemon`], reporting through `on_event` when the wait
-/// starts and, once, how it ended: connected, given up, failed, or
-/// cancelled when the wait is dropped part way. Nothing is reported when
-/// the first attempt connects or fails in a way waiting cannot mend.
-///
-/// # Errors
-///
-/// As [`wait_for_daemon`].
-pub async fn wait_for_daemon_reporting<Connected, Attempt, AttemptFuture>(
-    wait: &DaemonWait,
-    on_event: impl FnMut(WaitEvent),
-    attempt: Attempt,
-) -> Result<Connected, ConnectError>
-where
-    Attempt: FnMut() -> AttemptFuture,
-    AttemptFuture: Future<Output = Result<Connected, ConnectError>>,
-{
-    wait_retrying(wait, NotYetListening::from_error, on_event, attempt).await
+    let retried = NotYetListening::from_error;
+    wait_retrying(wait, retried, on_failed, std::future::pending, attempt).await
 }
 
 /// How long a consumer waits out a busy pipe: every instance connected for
@@ -252,54 +230,70 @@ where
         NotYetListening::from_transport_error(error, transport)
             .filter(|reason| *reason == NotYetListening::PipeBusy)
     };
-    wait_retrying(wait, busy_only, |_| {}, attempt).await
+    wait_retrying(wait, busy_only, |_| {}, std::future::pending, attempt).await
 }
 
-/// The wait itself: `retried` says which failures are waited out, and why.
-async fn wait_retrying<Connected, Attempt, AttemptFuture>(
+/// The wait itself. `retried` says which failures are waited out, and why.
+/// `next_change` is called before each attempt and gives a future that ends
+/// when the endpoint may have changed since that call, which cuts the pause
+/// after the attempt short. Called before the attempt, it cannot miss a
+/// daemon that is ready between the attempt and the pause.
+async fn wait_retrying<Connected, Change, Attempt, AttemptFuture>(
     wait: &DaemonWait,
     retried: impl Fn(&ConnectError) -> Option<NotYetListening>,
-    on_event: impl FnMut(WaitEvent),
+    on_failed: impl FnOnce(FailedWait),
+    next_change: impl Fn() -> Change,
     mut attempt: Attempt,
 ) -> Result<Connected, ConnectError>
 where
+    Change: Future<Output = ()>,
     Attempt: FnMut() -> AttemptFuture,
     AttemptFuture: Future<Output = Result<Connected, ConnectError>>,
 {
-    let mut tally = WaitTally {
-        on_event,
-        first_attempt: Instant::now(),
-        attempts: 0,
-        started: false,
-        ended: false,
-    };
+    let started = Instant::now();
     // A bound past what the clock can hold is no bound: the wait goes on
     // until a connect settles it or the caller drops it.
-    let deadline = tally.first_attempt.checked_add(wait.give_up_after);
+    let deadline = started.checked_add(wait.give_up_after);
     let mut pause = wait.first_pause.min(wait.longest_pause).max(LEAST_PAUSE);
+    let mut attempts = 0_u32;
+    let mut first_reason = None;
     loop {
-        tally.attempts = tally.attempts.saturating_add(1);
+        let changed = next_change();
+        attempts = attempts.saturating_add(1);
         let error = match attempt().await {
-            Ok(connected) => {
-                tally.end(WaitOutcome::Connected);
-                return Ok(connected);
-            }
+            Ok(connected) => return Ok(connected),
             Err(error) => error,
-        };
-        let Some(reason) = retried(&error) else {
-            tally.end(WaitOutcome::Failed);
-            return Err(error);
         };
         let now = Instant::now();
         let left = deadline.map(|deadline| deadline.saturating_duration_since(now));
-        if left == Some(Duration::ZERO) {
-            tally.end(WaitOutcome::GaveUp);
+        let reason = retried(&error);
+        first_reason = first_reason.or(reason);
+        let outcome = if reason.is_none() {
+            Some(WaitOutcome::Failed)
+        } else if left == Some(Duration::ZERO) {
+            Some(WaitOutcome::GaveUp)
+        } else {
+            None
+        };
+        if let Some(outcome) = outcome {
+            if let Some(reason) = first_reason {
+                on_failed(FailedWait {
+                    reason,
+                    outcome,
+                    attempts,
+                    waited: started.elapsed(),
+                });
+            }
             return Err(error);
         }
-        tally.start(reason);
         // The last pause is cut short, so the last attempt falls on the
         // bound rather than up to a whole pause past it.
-        tokio::time::sleep(left.map_or(pause, |left| pause.min(left))).await;
+        let this_pause = left.map_or(pause, |left| pause.min(left));
+        let _ = tokio::time::timeout(this_pause, async {
+            changed.await;
+            tokio::time::sleep_until(now + LEAST_BETWEEN_CHANGES).await;
+        })
+        .await;
         pause = pause
             .saturating_mul(2)
             .min(wait.longest_pause)
@@ -307,47 +301,9 @@ where
     }
 }
 
-/// What a wait has cost, and what it has reported. Dropped before the wait
-/// ended, as when the caller stops waiting, it reports the wait cancelled,
-/// so even a cut short wait is counted.
-struct WaitTally<OnEvent: FnMut(WaitEvent)> {
-    on_event: OnEvent,
-    first_attempt: Instant,
-    attempts: u32,
-    started: bool,
-    ended: bool,
-}
-
-impl<OnEvent: FnMut(WaitEvent)> WaitTally<OnEvent> {
-    fn start(&mut self, reason: NotYetListening) {
-        if !self.started {
-            self.started = true;
-            (self.on_event)(WaitEvent::Started(reason));
-        }
-    }
-
-    /// Reports the end once, and only for a wait that started.
-    fn end(&mut self, outcome: WaitOutcome) {
-        if self.started && !self.ended {
-            self.ended = true;
-            let ended = WaitEnded {
-                outcome,
-                attempts: self.attempts,
-                waited: self.first_attempt.elapsed(),
-            };
-            (self.on_event)(WaitEvent::Ended(ended));
-        }
-    }
-}
-
-impl<OnEvent: FnMut(WaitEvent)> Drop for WaitTally<OnEvent> {
-    fn drop(&mut self) {
-        self.end(WaitOutcome::Cancelled);
-    }
-}
-
 /// Connects to the daemon's endpoint, waiting for it as [`wait_for_daemon`]
-/// does.
+/// does. On macOS a daemon that starts listening wakes the wait at once,
+/// and `wait`'s pauses are only the safety check behind that.
 ///
 /// # Errors
 ///
@@ -355,20 +311,60 @@ impl<OnEvent: FnMut(WaitEvent)> Drop for WaitTally<OnEvent> {
 pub async fn connect_waiting(
     endpoint: &DaemonEndpoint,
     wait: &DaemonWait,
-    on_waiting: impl FnOnce(NotYetListening),
+    on_failed: impl FnOnce(FailedWait),
 ) -> Result<impl TransportStream, ConnectError> {
-    wait_for_daemon(wait, on_waiting, || connect(endpoint)).await
+    #[cfg(target_os = "macos")]
+    let next_change = || crate::directory_watch::next_change(endpoint.socket_directory());
+    #[cfg(not(target_os = "macos"))]
+    let next_change = std::future::pending;
+    let retried = NotYetListening::from_error;
+    wait_retrying(wait, retried, on_failed, next_change, || connect(endpoint)).await
 }
 
-/// As [`connect_waiting`], reporting as [`wait_for_daemon_reporting`] does.
-///
-/// # Errors
-///
-/// As [`wait_for_daemon`].
-pub async fn connect_waiting_reporting(
-    endpoint: &DaemonEndpoint,
-    wait: &DaemonWait,
-    on_event: impl FnMut(WaitEvent),
-) -> Result<impl TransportStream, ConnectError> {
-    wait_for_daemon_reporting(wait, on_event, || connect(endpoint)).await
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use std::io::ErrorKind;
+    use std::time::{Duration, Instant};
+
+    use super::{DaemonWait, NotYetListening, wait_retrying};
+    use crate::directory_watch::next_change;
+    use crate::transport::ConnectError;
+
+    /// No pause ends within the test, so only the change can wake it.
+    const ONLY_THE_CHANGE: DaemonWait = DaemonWait {
+        first_pause: Duration::from_secs(20),
+        longest_pause: Duration::from_secs(20),
+        give_up_after: Duration::from_secs(60),
+    };
+
+    /// The daemon is made ready inside the attempt that finds none, after
+    /// that attempt has settled on its answer and before the pause begins.
+    #[tokio::test]
+    async fn a_daemon_ready_between_the_attempt_and_the_pause_is_not_missed() {
+        let directory = std::env::temp_dir().join(format!("t41-between-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+        let ready = directory.join("ready");
+        let started = Instant::now();
+        let outcome = wait_retrying(
+            &ONLY_THE_CHANGE,
+            NotYetListening::from_error,
+            |failed| panic!("{failed:?}"),
+            || next_change(&directory),
+            || {
+                std::future::ready(if ready.exists() {
+                    Ok(())
+                } else {
+                    std::fs::write(&ready, b"").expect("written");
+                    Err(ConnectError::Io(ErrorKind::NotFound.into()))
+                })
+            },
+        )
+        .await;
+        std::fs::remove_dir_all(&directory).expect("removed");
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the pause ended the wait"
+        );
+    }
 }

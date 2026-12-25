@@ -23,6 +23,9 @@ CHANGELOG.md says what applies to every product.
 - With a scroll bar that is always shown, as with a mouse attached, the native
   panel's selection ends before it with round corners, and so does the text
   (T37).
+- The native panel makes its rows again only when the results change. An arrow
+  key redraws the two rows the selection moves between, for about a quarter of
+  the processor time (T38).
 - `scripts/build-rust-library.sh` removes what Swift has compiled when the C
   headers differ from the last build's, which SwiftPM does not notice: an
   object built against an older structure crashed the panel (T37).

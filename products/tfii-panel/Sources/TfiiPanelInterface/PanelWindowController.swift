@@ -168,6 +168,11 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
   /// the table's selection callback does not echo them back.
   private var applyingSelection = false
 
+  /// What the table's rows were last made from, so that a change of the
+  /// selection alone does not make them all again.
+  private var tabledRows: [PanelResultRow] = []
+  private var tabledSelection: Int?
+
   /// Posts an announcement for VoiceOver.
   public static func postAnnouncement(_ text: String) {
     NSAccessibility.post(
@@ -307,7 +312,7 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
         attributes: [.foregroundColor: styleSheet.secondaryText, .font: styleSheet.queryFont])
     }
     // Each row's height is asked of `heightOfRow` again.
-    resultsTable.reloadData()
+    remakeRows()
     if observesViewModel {
       render()
     }
@@ -334,7 +339,7 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     if queryField.stringValue != viewModel.query {
       queryField.stringValue = viewModel.query
     }
-    resultsTable.reloadData()
+    renderRows()
     applyingSelection = true
     if let selectedIndex = viewModel.selectedIndex, selectedIndex < resultsTable.numberOfRows {
       resultsTable.selectRowIndexes(IndexSet(integer: selectedIndex), byExtendingSelection: false)
@@ -366,6 +371,32 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     } else if surface.isVisible {
       surface.hide()
     }
+  }
+
+  /// Makes the rows again only when the results changed; when only the
+  /// selection moved, just the two rows it moved between are drawn again. A
+  /// panel about to be shown always makes them, so that an application's
+  /// new icon is seen.
+  private func renderRows() {
+    let previousSelection = tabledSelection
+    tabledSelection = viewModel.selectedIndex
+    guard surface.isVisible, viewModel.rows == tabledRows else {
+      remakeRows()
+      return
+    }
+    guard previousSelection != tabledSelection else { return }
+    for row in [previousSelection, tabledSelection].compactMap({ $0 })
+    where viewModel.rows.indices.contains(row) {
+      // A row scrolled out of view has no view, and is made when it returns.
+      let rowView = resultsTable.view(atColumn: 0, row: row, makeIfNecessary: false)
+      (rowView as? ResultRowView)?.show(
+        viewModel.rows[row], styleSheet: styleSheet, selected: row == tabledSelection)
+    }
+  }
+
+  private func remakeRows() {
+    tabledRows = viewModel.rows
+    resultsTable.reloadData()
   }
 
   /// A panel that did not become key is said, not swallowed.

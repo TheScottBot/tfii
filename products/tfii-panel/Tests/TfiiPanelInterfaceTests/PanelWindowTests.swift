@@ -8,7 +8,7 @@ import XCTest
 /// A client answering every search with the same results and every focus
 /// as the test sets.
 final class FixedClient: PanelDaemonClient, @unchecked Sendable {
-  let results: [SearchResult]
+  var results: [SearchResult]
   var focusAnswer: Result<FocusOutcome, DaemonCallFailure> = .success(.focused)
 
   init(results: [SearchResult]) {
@@ -47,9 +47,15 @@ final class PanelWindowTests: UnseenWindowsTestCase {
   private func makeController(results: [SearchResult]) throws -> (
     PanelWindowController, PanelViewModel
   ) {
+    try makeController(client: FixedClient(results: results))
+  }
+
+  private func makeController(client: FixedClient) throws -> (
+    PanelWindowController, PanelViewModel
+  ) {
     _ = NSApplication.shared
     announcements = []
-    let viewModel = PanelViewModel(client: FixedClient(results: results), log: PanelLog { _ in })
+    let viewModel = PanelViewModel(client: client, log: PanelLog { _ in })
     let thyme = try PanelResources.loadBuiltInTheme(.thyme).get().theme
     let controller = PanelWindowController(
       viewModel: viewModel, styleSheet: PanelStyleSheet(theme: thyme, preferences: .none),
@@ -422,6 +428,54 @@ final class PanelWindowTests: UnseenWindowsTestCase {
     XCTAssertEqual(
       try XCTUnwrap(controller.resultsTable.enclosingScrollView).frame.height,
       expected.list.height, accuracy: 0.001)
+  }
+
+  /// Making every row again for each arrow key took most of the panel's
+  /// processor time. A mark left on a row shows whether it was made again.
+  func testMovingTheSelectionDrawsOnlyTheTwoRowsItMovesBetween() async throws {
+    let (controller, viewModel) = try await shownWithMixedRows()
+    func title(_ row: Int) throws -> NSTextField {
+      try XCTUnwrap(shownLabels(in: try rowView(row, of: controller)).first)
+    }
+    let selectedColour = try title(0).textColor
+    let plainColour = try title(1).textColor
+    XCTAssertNotEqual(selectedColour, plainColour)
+    try title(2).stringValue = "mark"
+
+    viewModel.moveSelection(.down)
+    XCTAssertEqual(try title(0).textColor, plainColour)
+    XCTAssertEqual(try title(1).textColor, selectedColour)
+    XCTAssertEqual(controller.resultsTable.selectedRow, 1)
+    XCTAssertEqual(try title(2).stringValue, "mark", "every row was made again")
+
+    await viewModel.dismiss(.escape)
+    await viewModel.summon(by: .link)
+    XCTAssertNotEqual(try title(2).stringValue, "mark", "a summon shows rows from before it")
+  }
+
+  /// As many rows as before, for the same Things or in another order, are
+  /// still other rows when what they say has changed.
+  func testRowsAreMadeAgainWhenOnlyWhatTheySayChanges() async throws {
+    let client = FixedClient(results: [
+      try Self.result("thing-1", title: "Report"), try Self.result("thing-2", title: "Notes"),
+    ])
+    let (controller, viewModel) = try makeController(client: client)
+    await viewModel.summon(by: .link)
+    func shown() throws -> [String] {
+      try (0..<2).map { row in
+        let view = try rowView(row, of: controller)
+        let title = try XCTUnwrap(shownLabels(in: view).first).stringValue
+        XCTAssertTrue(try XCTUnwrap(view.accessibilityLabel()).contains(title))
+        return title
+      }
+    }
+    XCTAssertEqual(try shown(), ["Report", "Notes"])
+    client.results[1] = try Self.result("thing-2", title: "Invoice")
+    await viewModel.thingsChanged()
+    XCTAssertEqual(try shown(), ["Report", "Invoice"])
+    client.results.reverse()
+    await viewModel.thingsChanged()
+    XCTAssertEqual(try shown(), ["Invoice", "Report"])
   }
 
   /// The first and last columns, in points, the selection fills in a row of

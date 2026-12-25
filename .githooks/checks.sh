@@ -20,6 +20,10 @@
 #   swift-tests       the panel's tests
 #   swift-release     the panel's release build, checking that it links the
 #                     release Rust library and never the debug one
+#   csharp-tests      the Windows panel's C#: every project compiled with
+#                     warnings as errors, those that call Windows included,
+#                     and the portable core's tests run, on any platform
+#                     with the .NET SDK global.json names
 #   macos-packaging   the macOS packaging scripts, on macOS: the four
 #                     executables and the app icon's iconset writer built,
 #                     then assembled and signed ad hoc,
@@ -56,7 +60,8 @@
 #   push              commit, then clippy, leftover-check, rust-tests,
 #                     typescript, on
 #                     macOS with swift, swift-build, swift-tests and
-#                     swift-release, on macOS, macos-packaging, and on
+#                     swift-release, where the .NET SDK is installed,
+#                     csharp-tests, on macOS, macos-packaging, and on
 #                     Windows with PowerShell 7,
 #                     experiment-kit
 #
@@ -68,7 +73,8 @@
 # read git are pointed at that repository and index, with this directory as
 # the work tree, and no other stage, and no test, inherits them.
 #
-# The stages that run tests, rust-tests, swift-tests and macos-packaging,
+# The stages that run tests, rust-tests, swift-tests, csharp-tests and
+# macos-packaging,
 # must leave no process behind (T21). Each runs its tests in process groups
 # of their own, under a time limit; a process a test starts stays in its
 # group even once its parent has gone. After each stage, passed or failed,
@@ -91,6 +97,7 @@ unset CHECKS_GIT_DIR CHECKS_GIT_INDEX_FILE
 checks_binary="${CARGO_TARGET_DIR:-target}/debug/tfii-repository-checks"
 history_baseline_file=.githooks/history-baseline
 panel_directory=products/tfii-panel
+windows_panel_directory=products/tfii-panel-windows
 extension_directory=products/browser-bridge/extension
 experiment_kit_tests=shared/experiments/windows/tests
 
@@ -329,7 +336,7 @@ check_stage() {
     stage_name=$1
     shift
     case $stage_name in
-        rust-tests | swift-tests | macos-packaging) begin_watching_stage "$stage_name" ;;
+        rust-tests | swift-tests | csharp-tests | macos-packaging) begin_watching_stage "$stage_name" ;;
     esac
     case $stage_name in
         format)
@@ -415,6 +422,27 @@ check_stage() {
             sh "$panel_directory/scripts/build-rust-library.sh"
             sh "$panel_directory/scripts/build-rust-library.sh" release
             sh "$panel_directory/scripts/check-release-link.sh"
+            ;;
+        csharp-tests)
+            require dotnet "install the .NET SDK that $windows_panel_directory/global.json names"
+            say "csharp-tests: the Windows panel's C# and its portable core's tests"
+            run_tests sh -c '
+                set -eu
+                # No build server or compiler server outlives the stage.
+                export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0
+                export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+                # global.json is looked for from the working folder up.
+                cd "$1"
+                dotnet restore Tfii.PanelWindows.slnx --locked-mode \
+                    -p:EnableWindowsTargeting=true
+                # Compiled only: running these needs Windows and the C ABI
+                # library, which the build target asks for.
+                dotnet build tests/Tfii.PanelWin32.Tests -t:Compile --no-restore \
+                    --configuration Release -p:EnableWindowsTargeting=true \
+                    -p:UseSharedCompilation=false
+                dotnet test tests/Tfii.PanelCore.Tests --no-restore \
+                    --configuration Release -p:UseSharedCompilation=false
+            ' sh "$windows_panel_directory"
             ;;
         macos-packaging)
             require cargo "install Rust through rustup"
@@ -540,6 +568,11 @@ check_stage() {
                 check_stage swift-release
             else
                 say "not macOS with swift: swift-build, swift-tests and swift-release skipped"
+            fi
+            if command -v dotnet >/dev/null 2>&1; then
+                check_stage csharp-tests
+            else
+                say "the .NET SDK is not installed: csharp-tests skipped"
             fi
             if [ "$(uname -s)" = Darwin ]; then
                 check_stage macos-packaging

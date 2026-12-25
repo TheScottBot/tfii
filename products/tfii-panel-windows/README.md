@@ -57,7 +57,7 @@ the library both panels already link:
 
 ## Building
 
-The SDK is pinned by `global.json` (.NET 10, SDK 10.0.100, latest patch)
+The SDK is pinned by `global.json` (.NET 11, SDK 11.0.100, latest patch)
 and every package exactly by `Directory.Packages.props`. Every warning is an
 error, nullable references are on, and no project allows unsafe code. On
 Windows, from the repository root:

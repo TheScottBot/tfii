@@ -4,6 +4,8 @@
 node_modules/
 products/browser-bridge/extension/build/
 .build/
+products/tfii-panel-windows/**/bin/
+products/tfii-panel-windows/**/obj/
 .DS_Store
 /.idea/
 shared/rust/tfii-protocol/fuzz/target/

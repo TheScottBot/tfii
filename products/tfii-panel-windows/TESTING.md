@@ -41,5 +41,18 @@ with fifteen planted faults each caught by the test meant for it, and runs
 in the `windows-panel` job of `.github/workflows/ci.yml`: restore, build,
 and both test projects. The restore is in locked mode against the committed
 `packages.lock.json` files.
-The machine it was written on has no .NET SDK, so every C# change is first
-built there.
+
+## On a Mac
+
+Only what calls Windows needs Windows. With the .NET SDK `global.json` names,
+the checks stage `csharp-tests`, part of every push where `dotnet` is
+installed, compiles every project here with warnings as errors, the
+`(Windows only)` suites included, and runs `Tfii.PanelCore.Tests`:
+
+```sh
+sh .githooks/checks.sh csharp-tests
+```
+
+The tests take about a tenth of a second, and the stage a few seconds once
+the packages have been fetched. The `(Windows only)` suites run in the
+`windows-panel` job.

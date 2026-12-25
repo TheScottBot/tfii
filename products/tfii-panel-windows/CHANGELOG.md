@@ -7,6 +7,9 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+- .NET 11 and C# 15 in place of .NET 10 and C# 14; the packages are unchanged.
+  The checks stage `csharp-tests` compiles every project and runs the
+  portable core's tests on a Mac too, before each push (T35).
 - The view model gives a browser tab's neighbours as `NeighbourLine`, apart
   from `Detail` (T33, specification revision 32). Only a Thing with a
   `position` has its line split; `PanelResultRow` gains `HasPosition`. The

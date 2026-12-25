@@ -7,7 +7,12 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-No tag yet.
+Nothing yet.
+
+## v0.1.0, 25 December 2026
+
+The first tag. Built against the protocol schema at protocol 0.3; its digest,
+and the author gates outstanding, are in the repository's own CHANGELOG.md.
 
 - The window provider (WE7), and minimised windows published whatever their
   subrole (revision 24, T7a).

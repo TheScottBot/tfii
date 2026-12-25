@@ -7,7 +7,12 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-No tag yet.
+Nothing yet.
+
+## v0.1.0, 25 December 2026
+
+The first tag. Built against the protocol schema at protocol 0.3; its digest,
+and the author gates outstanding, are in the repository's own CHANGELOG.md.
 
 - The part of the Windows panel that needs no window (T12a): the protocol
   types generated in C# from the schema at protocol 0.2, the line codec, the

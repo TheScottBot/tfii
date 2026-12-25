@@ -7,7 +7,12 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-No tag yet.
+Nothing yet.
+
+## v0.1.0, 25 December 2026
+
+The first tag. Built against the protocol schema at protocol 0.3; its digest,
+and the author gates outstanding, are in the repository's own CHANGELOG.md.
 
 - The extension's version is 0.2.0: it waits for the host's settings
   message (T28), which an extension of 0.1.0 does not understand, so a

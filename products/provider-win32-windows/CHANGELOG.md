@@ -7,7 +7,12 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-No tag yet.
+Nothing yet.
+
+## v0.1.0, 25 December 2026
+
+The first tag. Built against the protocol schema at protocol 0.3; its digest,
+and the author gates outstanding, are in the repository's own CHANGELOG.md.
 
 - A placeholder executable (WE1).
 - The window provider (WE11, T11): enumeration with `EnumWindows`, an out of

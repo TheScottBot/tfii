@@ -7,9 +7,16 @@ its own entries.
 
 ## Unreleased
 
-No tag yet. Built so far against the protocol schema in
-`shared/protocol/tfii-protocol.schema.json`, frozen at WE5 on 13 December
-2026 (spec revision 23).
+Nothing yet.
+
+## v0.1.0, 25 December 2026
+
+The first tag, so it covers every change to shared code so far. Built
+against the protocol schema in `shared/protocol/tfii-protocol.schema.json`,
+frozen at WE5 on 13 December 2026 (spec revision 23) with two additive
+changes since, now protocol 0.3 (revision 29). Its SHA-256 is
+`9f2ac3f500707892a257dd14b14c7d515cfd1ba6411649ea0179f66e68479f0a`.
+The browser extension is 0.3.0.
 
 - The workspace, repository checks and continuous integration (WE1).
 - The protocol schema, its generated Rust, Swift and TypeScript types and
@@ -35,4 +42,14 @@ No tag yet. Built so far against the protocol schema in
   interface tests show nothing on the screen, and the checks stop and fail a
   test stage that leaves a process running from its build folders (T21).
 
-No author gate is cleared yet; TESTING.md lists those outstanding.
+- The configuration file `configuration.json`, holding the browser bridge's
+  settings (T28), and variation selectors kept only where Unicode registers
+  them (T29).
+- A browser tab's place and neighbours in its context line (T30 to T32,
+  protocol 0.3).
+
+No author gate is cleared in full at this tag; TESTING.md lists those
+outstanding. Part of WE10's was seen with a build of 16 December 2026, from
+before this tag: a restart after which the daemon, the window provider and
+the panel started at login. The Windows panel has no window yet (T12b), and
+Windows has no installer (T13).

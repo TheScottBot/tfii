@@ -431,8 +431,11 @@ check_stage() {
                 # No build server or compiler server outlives the stage.
                 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0
                 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
-                # global.json is looked for from the working folder up.
-                cd "$1"
+                # global.json is looked for from the working folder up. The
+                # real path: through a symbolic link, as in the temporary
+                # folder on macOS, NuGet takes each project for two and
+                # sometimes fails writing both at once.
+                cd -P "$1"
                 dotnet restore Tfii.PanelWindows.slnx --locked-mode \
                     -p:EnableWindowsTargeting=true
                 # Compiled only: running these needs Windows and the C ABI

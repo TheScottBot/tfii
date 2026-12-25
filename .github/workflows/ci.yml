@@ -21,11 +21,26 @@ env:
 permissions:
   contents: read
 
+# GitHub runs only a few Macs at a time, so a run nobody needs holds up the
+# next (T49). A pull request's run stops when a newer commit arrives. On main
+# a run that has started finishes, and of those still waiting only the newest
+# is kept.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Each check step runs one stage of .githooks/checks.sh, the one list of
   # checks the git hooks also run (T15).
   repository-checks:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    # On trial on Linux beside the Mac (T49): until it has passed there, a
+    # failure on Linux does not fail the run.
+    continue-on-error: ${{ matrix.os == 'ubuntu-latest' }}
     defaults:
       run:
         shell: bash
@@ -54,7 +69,14 @@ jobs:
   # Duplicate code within each language (DV1). jscpd is a development tool
   # only, pinned in package.json and pnpm-lock.yaml.
   duplicate-code:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    # On trial on Linux beside the Mac (T49): until it has passed there, a
+    # failure on Linux does not fail the run.
+    continue-on-error: ${{ matrix.os == 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -69,7 +91,14 @@ jobs:
   # The browser extension (WE8): strict tsc, eslint with warnings as errors,
   # its tests against a fake browser, and its build for each browser family.
   typescript:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    # On trial on Linux beside the Mac (T49): until it has passed there, a
+    # failure on Linux does not fail the run.
+    continue-on-error: ${{ matrix.os == 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1

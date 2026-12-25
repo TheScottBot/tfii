@@ -43,8 +43,13 @@ public struct PanelResultRow: Equatable, Sendable {
   public let icon: Icon?
   /// Why the Thing cannot be focused, when its provider says it cannot.
   public let unavailableReason: String?
+  /// Whether the Thing has a place among its siblings, as a browser tab has.
+  /// Only such a Thing's line names neighbours (section 7), so an arrow in
+  /// any other line is part of a parent's title. The text alone could not
+  /// tell the two apart.
+  public let hasPosition: Bool
 
-  /// Shown between the parts of the line under the title, as the daemon
+  /// Shown between the parts of the lines under the title, as the daemon
   /// separates the parts of its context line (section 7).
   public static let detailSeparator = " · "
 
@@ -53,13 +58,12 @@ public struct PanelResultRow: Equatable, Sendable {
   private static let leftNeighbourPart = detailSeparator + "← "
   private static let rightNeighbourPart = detailSeparator + "→ "
 
-  /// The same parts as shown, each arrow after a left-to-right mark. The
-  /// arrows and separators have no direction of their own, so without the
-  /// mark two right to left titles would be drawn in each other's place. It
+  /// Put before each arrow shown. The arrows and separators have no direction
+  /// of their own, so without the mark a right to left title would give the
+  /// line its direction and take its arrow's or the other title's place. It
   /// is added here because the displayable text rule removes any that comes
   /// with the daemon's line.
-  private static let shownLeftNeighbourPart = detailSeparator + "\u{200E}← "
-  private static let shownRightNeighbourPart = detailSeparator + "\u{200E}→ "
+  private static let leftToRightMark = "\u{200E}"
 
   /// The daemon's context line, which already names the application and
   /// the kind (section 7), so the row never puts them in front of it again.
@@ -71,20 +75,42 @@ public struct PanelResultRow: Equatable, Sendable {
       .joined(separator: Self.detailSeparator)
   }
 
-  /// The line under the title: the context, its neighbours kept in their
-  /// places by a mark that is not seen, then why the Thing cannot be focused,
-  /// if it cannot.
+  /// Where the neighbours' part of the shown context begins, at the separator
+  /// before its first arrow, for a Thing that has neighbours. The match is
+  /// literal, so a title that begins with a combining mark, which joins the
+  /// space before it, hides no arrow.
+  private var neighboursSeparator: String.Index? {
+    guard hasPosition else { return nil }
+    let shown = shownContext
+    return [Self.leftNeighbourPart, Self.rightNeighbourPart]
+      .compactMap { part in shown.range(of: part, options: .literal)?.lowerBound }
+      .min()
+  }
+
+  /// The line under the title: the context without its neighbours, then why
+  /// the Thing cannot be focused, if it cannot.
   public var detail: String {
-    let placedContext =
-      shownContext
-      .replacingOccurrences(
-        of: Self.leftNeighbourPart, with: Self.shownLeftNeighbourPart, options: .literal
-      )
-      .replacingOccurrences(
-        of: Self.rightNeighbourPart, with: Self.shownRightNeighbourPart, options: .literal)
-    return [placedContext, unavailableReason ?? ""]
+    let shown = shownContext
+    let context = neighboursSeparator.map { separator in String(shown[..<separator]) } ?? shown
+    return [context, unavailableReason ?? ""]
       .filter { part in !part.isEmpty }
       .joined(separator: Self.detailSeparator)
+  }
+
+  /// The line under the detail line, for a Thing with neighbours: each
+  /// neighbour's title after its arrow, kept in its place by a mark that is
+  /// not seen.
+  public var neighbourLine: String? {
+    guard let separator = neighboursSeparator else { return nil }
+    let mark = Self.leftToRightMark
+    let marked = [Self.leftNeighbourPart, Self.rightNeighbourPart].reduce(
+      String(shownContext[separator...])
+    ) { line, part in
+      line.replacingOccurrences(
+        of: part, with: Self.detailSeparator + mark + part.dropFirst(Self.detailSeparator.count),
+        options: .literal)
+    }
+    return String(marked.unicodeScalars.dropFirst(Self.detailSeparator.unicodeScalars.count))
   }
 
   /// What VoiceOver reads for the row: the title, the context with its
@@ -93,11 +119,14 @@ public struct PanelResultRow: Equatable, Sendable {
   /// focused. The replacements are literal, so a title that begins with a
   /// combining mark, which joins the space before it, hides no arrow.
   public var accessibilityLabel: String {
-    let spokenContext =
-      shownContext
-      .replacingOccurrences(of: Self.leftNeighbourPart, with: ", left: ", options: .literal)
-      .replacingOccurrences(of: Self.rightNeighbourPart, with: ", right: ", options: .literal)
-      .replacingOccurrences(of: Self.detailSeparator, with: ", ", options: .literal)
+    let namedContext =
+      hasPosition
+      ? shownContext
+        .replacingOccurrences(of: Self.leftNeighbourPart, with: ", left: ", options: .literal)
+        .replacingOccurrences(of: Self.rightNeighbourPart, with: ", right: ", options: .literal)
+      : shownContext
+    let spokenContext = namedContext.replacingOccurrences(
+      of: Self.detailSeparator, with: ", ", options: .literal)
     return [title, spokenContext, unavailableReason ?? ""]
       .filter { part in !part.isEmpty }
       .joined(separator: ", ")
@@ -411,6 +440,7 @@ public final class PanelViewModel {
       applicationName: ProviderText.displayable(details.application.displayName.value),
       applicationBundleIdentifier: details.application.bundleIdentifier.value,
       icon: details.icon,
-      unavailableReason: unavailableReason)
+      unavailableReason: unavailableReason,
+      hasPosition: details.position != nil)
   }
 }

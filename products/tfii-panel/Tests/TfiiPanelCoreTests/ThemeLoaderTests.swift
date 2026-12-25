@@ -183,7 +183,7 @@ final class ThemeLoaderTests: XCTestCase {
     XCTAssertEqual(layout.iconSize, 16)
     XCTAssertEqual(layout.iconToText, 10)
     XCTAssertEqual(layout.selectionInset, 8)
-    XCTAssertEqual(layout.visibleRows, 8)
+    XCTAssertEqual(layout.visibleRows, 6)
   }
 
   func testEveryBuiltInFileCarriesItsBuiltInName() throws {

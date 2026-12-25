@@ -106,8 +106,8 @@ final class PanelViewModelTests: XCTestCase {
   private let three = [
     SampleThings.result("one", title: "README.md", context: "Terminal · Window · tfii"),
     SampleThings.result(
-      "two", title: "Inbox", context: "Safari · tab 2/3 · ← Drafts · → Sent", kind: "tab",
-      application: "Safari"),
+      "two", title: "Inbox", context: "Safari · tab 2 of 3 · ← Drafts · → Sent", kind: "tab",
+      application: "Safari", position: 1),
     SampleThings.result("three", title: "zsh", context: "Terminal · Window"),
   ]
 
@@ -436,29 +436,87 @@ final class PanelViewModelTests: XCTestCase {
     XCTAssertEqual(inbox.kindLabel, "tab")
     XCTAssertEqual(inbox.applicationName, "Safari")
     // The daemon's line names the application and the kind; the row shows
-    // it as given but for the unseen marks before its arrows, and reads its
-    // separators as pauses and its arrows as words, without the marks.
+    // it as given but for the unseen marks before its arrows, its neighbours
+    // on a line of their own, and reads its separators as pauses and its
+    // arrows as words, without the marks.
+    XCTAssertEqual(inbox.detail, "Safari · tab 2 of 3")
+    XCTAssertEqual(inbox.neighbourLine, "\u{200E}← Drafts · \u{200E}→ Sent")
     XCTAssertEqual(
-      inbox.detail, "Safari · tab 2/3 · \u{200E}← Drafts · \u{200E}→ Sent")
-    XCTAssertEqual(inbox.accessibilityLabel, "Inbox, Safari, tab 2/3, left: Drafts, right: Sent")
+      inbox.accessibilityLabel, "Inbox, Safari, tab 2 of 3, left: Drafts, right: Sent")
   }
 
-  func testATitleBeginningWithACombiningMarkHidesNoArrow() async {
+  /// The one row shown for a result.
+  private func row(for result: SearchResult) async throws -> PanelResultRow {
     let viewModel = makeViewModel()
-    client.answer(
-      "",
-      with: [
-        SampleThings.result(
-          "x", title: "Inbox", context: "Safari · tab 2/3 · ← \u{301}x · → \u{301}y · z")
-      ])
+    client.answer("", with: [result])
     await viewModel.summon(by: .trigger)
+    return try XCTUnwrap(viewModel.rows.first)
+  }
+
+  func testATabsNeighboursHaveALineOfTheirOwn() async throws {
+    let place = "Firefox · Browser tab 24 of 52"
+    for (neighbours, shown, spoken) in [
+      (
+        " · ← Icons: The Front Buttons · → Your Repositories",
+        "\u{200E}← Icons: The Front Buttons · \u{200E}→ Your Repositories",
+        ", left: Icons: The Front Buttons, right: Your Repositories"
+      ),
+      (" · ← Drafts", "\u{200E}← Drafts", ", left: Drafts"),
+      (" · → Sent", "\u{200E}→ Sent", ", right: Sent"),
+    ] {
+      let row = try await row(
+        for: SampleThings.result(
+          "x", title: "TheScottBot/the-front-buttons", context: place + neighbours, position: 23))
+      XCTAssertEqual(row.detail, place)
+      XCTAssertEqual(row.neighbourLine, shown)
+      XCTAssertEqual(
+        row.accessibilityLabel,
+        "TheScottBot/the-front-buttons, Firefox, Browser tab 24 of 52" + spoken)
+    }
+    let alone = try await row(
+      for: SampleThings.result("x", title: "Only", context: "Firefox · Browser tab", position: 0))
+    XCTAssertEqual(alone.detail, "Firefox · Browser tab")
+    XCTAssertNil(alone.neighbourLine)
+  }
+
+  func testTheReasonATabCannotBeFocusedStaysOnTheDetailLine() async throws {
+    let row = try await row(
+      for: SampleThings.result(
+        "x", title: "Inbox", context: "Firefox · Browser tab 2 of 3 · ← Drafts · → Sent",
+        focusable: .notFocusable(reason: .permissionMissing), position: 1))
     XCTAssertEqual(
-      Array(viewModel.rows[0].detail.unicodeScalars),
-      Array("Safari · tab 2/3 · \u{200E}← \u{301}x · \u{200E}→ \u{301}y · z".unicodeScalars),
+      row.detail, "Firefox · Browser tab 2 of 3 · cannot be focused: a permission is missing")
+    XCTAssertEqual(row.neighbourLine, "\u{200E}← Drafts · \u{200E}→ Sent")
+    XCTAssertEqual(
+      row.accessibilityLabel,
+      "Inbox, Firefox, Browser tab 2 of 3, left: Drafts, right: Sent, "
+        + "cannot be focused: a permission is missing")
+  }
+
+  /// A parent's title may hold an arrow of its own. Its Thing has no place
+  /// among its siblings, so its line names no neighbours and is not split.
+  func testAnArrowInAParentsTitleSplitsNoLine() async throws {
+    let context = "GoLand · Plan · ← Back · → Next · Editor tab"
+    let row = try await row(for: SampleThings.result("x", title: "main.go", context: context))
+    XCTAssertEqual(row.detail, context)
+    XCTAssertNil(row.neighbourLine)
+    XCTAssertEqual(
+      row.accessibilityLabel, "main.go, GoLand, Plan, ← Back, → Next, Editor tab")
+  }
+
+  func testATitleBeginningWithACombiningMarkHidesNoArrow() async throws {
+    let row = try await row(
+      for: SampleThings.result(
+        "x", title: "Inbox", context: "Safari · tab 2 of 3 · ← \u{301}x · → \u{301}y · z",
+        position: 1))
+    XCTAssertEqual(row.detail, "Safari · tab 2 of 3")
+    XCTAssertEqual(
+      Array(try XCTUnwrap(row.neighbourLine).unicodeScalars),
+      Array("\u{200E}← \u{301}x · \u{200E}→ \u{301}y · z".unicodeScalars),
       "only the arrows are marked, not every separator")
     XCTAssertEqual(
-      Array(viewModel.rows[0].accessibilityLabel.unicodeScalars),
-      Array("Inbox, Safari, tab 2/3, left: \u{301}x, right: \u{301}y, z".unicodeScalars))
+      Array(row.accessibilityLabel.unicodeScalars),
+      Array("Inbox, Safari, tab 2 of 3, left: \u{301}x, right: \u{301}y, z".unicodeScalars))
   }
 
   func testAnEmptyContextLineStillNamesTheApplicationAndKind() async {

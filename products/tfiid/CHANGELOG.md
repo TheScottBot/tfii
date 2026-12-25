@@ -7,7 +7,11 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- A positioned Thing's context line gives its place as `24 of 52` again, and
+  its 64 characters are for the neighbours' part alone, from the first arrow
+  to the end, so their titles are cut far less: `Firefox · Browser tab 24 of
+  52 · ← Icons: The Front Buttons · → Your Repositories` (T33, specification
+  revision 32). The protocol is unchanged.
 
 ## v0.1.0, 25 December 2026
 

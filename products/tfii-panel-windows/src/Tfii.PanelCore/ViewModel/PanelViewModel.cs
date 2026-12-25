@@ -37,7 +37,12 @@ public enum DismissReason
     Focused,
 }
 
-/// <summary>One result as the panel shows it.</summary>
+/// <summary>
+/// One result as the panel shows it. <c>HasPosition</c> says whether the
+/// Thing has a place among its siblings, as a browser tab has. Only such a
+/// Thing's line names neighbours (section 7), so an arrow in any other line
+/// is part of a parent's title. The text alone could not tell the two apart.
+/// </summary>
 public sealed record PanelResultRow(
     ThingId ThingId,
     ProviderId Provider,
@@ -47,10 +52,11 @@ public sealed record PanelResultRow(
     string ApplicationName,
     string ApplicationIdentifier,
     Icon? Icon,
-    string? UnavailableReason)
+    string? UnavailableReason,
+    bool HasPosition)
 {
     /// <summary>
-    /// Shown between the parts of the line under the title, as the daemon
+    /// Shown between the parts of the lines under the title, as the daemon
     /// separates the parts of its context line (section 7).
     /// </summary>
     public const string DetailSeparator = " · ";
@@ -65,16 +71,19 @@ public sealed record PanelResultRow(
     private const string RightNeighbourPart = DetailSeparator + "→ ";
 
     /// <summary>
-    /// The left part as shown, its arrow after a left-to-right mark. The
-    /// arrows and separators have no direction of their own, so without the
-    /// mark two right to left titles would be drawn in each other's place.
-    /// It is added here because the displayable text rule removes any that
-    /// comes with the daemon's line.
+    /// Put before each arrow shown. The arrows and separators have no
+    /// direction of their own, so without the mark a right to left title
+    /// would give the line its direction and take its arrow's or the other
+    /// title's place. It is added here because the displayable text rule
+    /// removes any that comes with the daemon's line.
     /// </summary>
-    private const string ShownLeftNeighbourPart = DetailSeparator + "\u200E← ";
+    private const string LeftToRightMark = "\u200E";
+
+    /// <summary>The left part as shown, its arrow after the mark.</summary>
+    private const string ShownLeftNeighbourPart = DetailSeparator + LeftToRightMark + "← ";
 
     /// <summary>The same for the neighbour to the right.</summary>
-    private const string ShownRightNeighbourPart = DetailSeparator + "\u200E→ ";
+    private const string ShownRightNeighbourPart = DetailSeparator + LeftToRightMark + "→ ";
 
     /// <summary>
     /// The daemon's context line, which already names the application and
@@ -87,13 +96,23 @@ public sealed record PanelResultRow(
         : string.Join(DetailSeparator, new[] { ApplicationName, KindLabel }.Where(part => part.Length > 0));
 
     /// <summary>
-    /// The line under the title: the context, its neighbours kept in their
-    /// places by a mark that is not seen, then why the Thing cannot be
-    /// focused, if it cannot.
+    /// The line under the title: the context without its neighbours, then why
+    /// the Thing cannot be focused, if it cannot.
     /// </summary>
     public string Detail => string.Join(
         DetailSeparator,
-        new[] { PlacedContext, UnavailableReason ?? string.Empty }.Where(part => part.Length > 0));
+        new[] { ContextWithoutNeighbours, UnavailableReason ?? string.Empty }.Where(part => part.Length > 0));
+
+    /// <summary>
+    /// The line under the detail line, for a Thing with neighbours: each
+    /// neighbour's title after its arrow, kept in its place by a mark that
+    /// is not seen.
+    /// </summary>
+    public string? NeighbourLine => NeighboursSeparator is int separator
+        ? ShownContext[separator..]
+            .Replace(LeftNeighbourPart, ShownLeftNeighbourPart, StringComparison.Ordinal)
+            .Replace(RightNeighbourPart, ShownRightNeighbourPart, StringComparison.Ordinal)[DetailSeparator.Length..]
+        : null;
 
     /// <summary>
     /// What a screen reader reads for the row: the title, the context with
@@ -105,14 +124,41 @@ public sealed record PanelResultRow(
         ", ",
         new[] { Title, SpokenContext, UnavailableReason ?? string.Empty }.Where(part => part.Length > 0));
 
-    private string PlacedContext => ShownContext
-        .Replace(LeftNeighbourPart, ShownLeftNeighbourPart, StringComparison.Ordinal)
-        .Replace(RightNeighbourPart, ShownRightNeighbourPart, StringComparison.Ordinal);
+    /// <summary>
+    /// Where the neighbours' part of the shown context begins, at the
+    /// separator before its first arrow, for a Thing that has neighbours.
+    /// </summary>
+    private int? NeighboursSeparator
+    {
+        get
+        {
+            if (!HasPosition)
+            {
+                return null;
+            }
 
-    private string SpokenContext => ShownContext
-        .Replace(LeftNeighbourPart, ", left: ", StringComparison.Ordinal)
-        .Replace(RightNeighbourPart, ", right: ", StringComparison.Ordinal)
-        .Replace(DetailSeparator, ", ", StringComparison.Ordinal);
+            int left = ShownContext.IndexOf(LeftNeighbourPart, StringComparison.Ordinal);
+            int right = ShownContext.IndexOf(RightNeighbourPart, StringComparison.Ordinal);
+            if (left < 0 && right < 0)
+            {
+                return null;
+            }
+
+            return left < 0 || (right >= 0 && right < left) ? right : left;
+        }
+    }
+
+    private string ContextWithoutNeighbours => NeighboursSeparator is int separator
+        ? ShownContext[..separator]
+        : ShownContext;
+
+    private string NamedContext => HasPosition
+        ? ShownContext
+            .Replace(LeftNeighbourPart, ", left: ", StringComparison.Ordinal)
+            .Replace(RightNeighbourPart, ", right: ", StringComparison.Ordinal)
+        : ShownContext;
+
+    private string SpokenContext => NamedContext.Replace(DetailSeparator, ", ", StringComparison.Ordinal);
 }
 
 public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText displayableText, IPanelLog log)
@@ -403,7 +449,8 @@ public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText d
             displayableText.Displayable(details.Application.DisplayName.Value),
             details.Application.BundleIdentifier.Value,
             details.Icon,
-            unavailableReason);
+            unavailableReason,
+            details.Position is not null);
     }
 
     private void ShowFailure(PanelNotice failureNotice)

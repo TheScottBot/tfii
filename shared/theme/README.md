@@ -126,7 +126,7 @@ The built in files themselves are read by the format's rules alone.
 |---|---|---|
 | `panel_fill` | colour | The panel background |
 | `primary_text` | colour | The query as typed, and each result's title |
-| `secondary_text` | colour | Each result's context line: its application and parents |
+| `secondary_text` | colour | Each result's detail line, its application and parents or place, and its neighbours' line |
 | `dim_text` | colour | The query placeholder, kind labels and the result count |
 | `divider_colour` | colour | The rule between the query and the results |
 | `selection_fill` | colour | The selected row's background |
@@ -141,24 +141,52 @@ The built in files themselves are read by the format's rules alone.
 | `font_family` | font family name | The one typeface for every line |
 | `query_font_size` | size | The query line |
 | `title_font_size` | size | Each result's title |
-| `detail_font_size` | size | Context lines, kind labels and the result count |
+| `detail_font_size` | size | Detail lines, neighbours' lines and the result count |
 | `divider_width` | size | The divider's thickness |
 | `panel_width` | size | The panel's width, outline centre line to centre line |
 | `padding_horizontal` | size | From the panel's edge to the query and the rows' text, left and right |
 | `padding_vertical` | size | From the panel's edge to the query above and the last row below |
 | `query_to_divider` | size | From the query line's bottom to the divider |
 | `divider_to_list` | size | From the divider to the first row's top |
-| `row_pitch` | size | From one row's top to the next row's top |
-| `title_to_context_baseline` | size | From a row's title baseline to its context line baseline |
+| `row_pitch` | size | The height of a row of two lines, the title and the detail line. Every row is one detail line taller than this (Row height, below) |
+| `title_to_context_baseline` | size | From a row's title baseline to its detail line baseline |
 | `icon_size` | size | The width and height of a row's kind icon |
-| `icon_to_text` | size | From a row's icon to its title and context line |
+| `icon_to_text` | size | From a row's icon to its title and the lines under it |
 | `selection_inset` | size | How far the selection fill reaches beyond a row's icon and text, on each side |
 | `selection_corner_radius` | size | The selection fill's corner radius |
 | `visible_rows` | whole number | How many rows show before the list scrolls |
 
 Every piece of text is drawn at regular weight. The panel's height follows from
 the layout: the vertical padding twice, the query line, `query_to_divider`,
-`divider_width`, `divider_to_list` and `visible_rows` times `row_pitch`.
+`divider_width`, `divider_to_list` and `visible_rows` times the row height.
+
+### Row height
+
+A Thing with neighbours, such as a browser tab, has a third line under its
+detail line, in the same font and colours. Every row has the same height, with
+that line or without, and the panel works it out, so there is no token for it:
+
+    detail line = ascender to descender of the detail font, rounded up to a
+                  whole unit
+    row height  = row_pitch + detail line
+
+A line less than 0.01 past a whole unit is not rounded up, since a platform's
+metrics for a font can be a hair above the font file's. The drawn panel takes
+no font's line as less than one or more than two times its size, so with a
+font beyond that its rows differ in height from the native panel's.
+
+The neighbours' baseline is one detail line below the detail baseline. A row's
+lines are centred in it as one block: the title's line, then
+`title_to_context_baseline`, then, for three lines, one detail line more. So
+three lines have the room above and below that two have in a row of
+`row_pitch`. The icon is centred in the row too, and the selection is as tall
+in every row, enough for three lines. Notices in the drawn panel take whole
+rows.
+
+Thyme's detail line is 19 units in JetBrains Mono, so its rows are 65.5 units
+and its panel, at 6 rows, 528.76; at 8 rows of 46.5 it was 507.76. The system
+theme's is 13 units in macOS's font, so its rows are 53 units and its drawn
+panel 376.31, where it was 378.31.
 
 ## The glow
 

@@ -185,15 +185,19 @@ fn any_row() -> impl Strategy<Value = RowFixture> {
     (
         any_text(MAXIMUM_TITLE_BYTES),
         any_text(MAXIMUM_DETAIL_BYTES),
+        any_text(MAXIMUM_DETAIL_BYTES),
         any::<bool>(),
         proptest::option::of(any_colour()),
     )
-        .prop_map(|(title, detail, unavailable, icon_colour)| RowFixture {
-            title,
-            detail,
-            unavailable,
-            icon_colour,
-        })
+        .prop_map(
+            |(title, detail, neighbours, unavailable, icon_colour)| RowFixture {
+                title,
+                detail,
+                neighbours,
+                unavailable,
+                icon_colour,
+            },
+        )
 }
 
 fn any_frame() -> impl Strategy<Value = FrameFixture> {
@@ -300,6 +304,7 @@ fn the_largest_frame_of_the_largest_valid_theme_draws_within_the_bounds() {
         .map(|_| RowFixture {
             title: fill(MAXIMUM_TITLE_BYTES),
             detail: fill(MAXIMUM_DETAIL_BYTES),
+            neighbours: fill(MAXIMUM_DETAIL_BYTES),
             unavailable: false,
             icon_colour: Some(PanelColour::new(1, 2, 3)),
         })
@@ -376,6 +381,7 @@ fn adversarial_frame(text: &str) -> FrameFixture {
         .map(|_| RowFixture {
             title: cut_to(text, MAXIMUM_TITLE_BYTES),
             detail: cut_to(text, MAXIMUM_DETAIL_BYTES),
+            neighbours: cut_to(text, MAXIMUM_DETAIL_BYTES),
             unavailable: true,
             icon_colour: None,
         })

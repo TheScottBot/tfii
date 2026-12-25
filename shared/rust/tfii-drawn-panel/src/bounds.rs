@@ -7,7 +7,7 @@ pub const BYTES_PER_PIXEL: usize = 4;
 
 /// The display scales drawn: 100% to 300%. macOS draws at 1 and 2; Windows
 /// also uses fractional scales (WE15). Beyond 3 a frame of the largest valid
-/// theme would pass a quarter of a gigabyte, so larger scales are refused.
+/// theme would pass 412 MB, so larger scales are refused.
 pub const MINIMUM_SCALE: f64 = 1.0;
 pub const MAXIMUM_SCALE: f64 = 3.0;
 
@@ -23,7 +23,8 @@ pub const MAXIMUM_RESULT_COUNT_BYTES: usize = 64;
 /// A result's title: the protocol's `Title` is at most 1,024 scalars.
 pub const MAXIMUM_TITLE_BYTES: usize = 4096;
 /// A result's detail line: its kind label, application name, context line
-/// (at most 512 scalars) and any reason it cannot be focused, joined.
+/// (at most 512 scalars) and any reason it cannot be focused, joined. The
+/// neighbours' line under it, a part of the context line, has the same bound.
 pub const MAXIMUM_DETAIL_BYTES: usize = 4096;
 /// Results: the protocol's `SearchLimit` is at most 200.
 pub const MAXIMUM_ROWS: usize = 200;

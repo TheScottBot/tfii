@@ -285,19 +285,32 @@ pub fn icon_pixels(colour: PanelColour, side_pixels: u32) -> Vec<u8> {
 pub struct RowFixture {
     pub title: String,
     pub detail: String,
+    /// The line under the detail line; empty for a row of two lines.
+    pub neighbours: String,
     pub unavailable: bool,
     pub icon_colour: Option<PanelColour>,
 }
 
-/// A row as the view model shows it: its detail line is the kind label,
-/// application, context and any reason it cannot be focused, joined as
-/// the native panel joins them.
+/// A row of two lines: its detail line is the parts given, joined.
 pub fn row(title: &str, detail_parts: &[&str], icon_colour: Option<&str>) -> RowFixture {
     RowFixture {
         title: title.to_owned(),
         detail: detail_parts.join(", "),
+        neighbours: String::new(),
         unavailable: false,
         icon_colour: icon_colour.map(parse_hex_colour),
+    }
+}
+
+/// A browser tab's row of three lines, as the view model splits the daemon's
+/// line, each arrow after the panels' left-to-right mark.
+pub fn tab_row(title: &str, place: &str, neighbours: &str, icon_colour: &str) -> RowFixture {
+    RowFixture {
+        detail: format!("Firefox · Browser tab {place}"),
+        neighbours: neighbours
+            .replace('←', "\u{200e}←")
+            .replace('→', "\u{200e}→"),
+        ..row(title, &[], Some(icon_colour))
     }
 }
 
@@ -351,6 +364,7 @@ impl FrameFixture {
             .map(|(row, icon)| PanelRow {
                 title: &row.title,
                 detail: &row.detail,
+                neighbours: &row.neighbours,
                 unavailable: row.unavailable,
                 icon: icon.as_ref().map(|pixels| RowIcon {
                     side_pixels,
@@ -420,6 +434,39 @@ fn report_rows() -> Vec<RowFixture> {
     ]
 }
 
+/// Browser tabs with neighbours on both sides, on one, cut, and unavailable,
+/// beside a window's row of two lines.
+fn tab_rows() -> Vec<RowFixture> {
+    let mut asleep = tab_row(
+        "Release notes",
+        "52 of 52 · cannot be focused: the browser is not connected",
+        "← Quarterly figures",
+        "#ff9500",
+    );
+    asleep.unavailable = true;
+    vec![
+        tab_row(
+            "TheScottBot/the-front-buttons",
+            "24 of 52",
+            "← Icons: The Front Buttons · → Your Repositories",
+            "#ff9500",
+        ),
+        tab_row("Add-ons Manager", "1 of 52", "→ Inbox", "#ff9500"),
+        row(
+            "Quarterly report.pdf",
+            &["Preview · Window"],
+            Some("#e05a47"),
+        ),
+        tab_row(
+            "Weekly minutes",
+            "31 of 52",
+            "← Minutes of the planning mee… · → Actions and their owners, …",
+            "#ff9500",
+        ),
+        asleep,
+    ]
+}
+
 fn note_rows(count: usize) -> Vec<RowFixture> {
     (1..=count)
         .map(|number| {
@@ -433,7 +480,8 @@ fn note_rows(count: usize) -> Vec<RowFixture> {
 }
 
 /// One frame for every state the view model can be in (section 13): just
-/// summoned, with results and a selection, scrolled to a selection below
+/// summoned, with results and a selection, with browser tabs and their
+/// neighbours, scrolled to a selection below
 /// the fold, composing with an input method, with no results, failed with
 /// no results, with a focus failure beside its results, and with standing
 /// notices.
@@ -445,6 +493,15 @@ pub fn golden_states() -> Vec<(&'static str, FrameFixture)> {
             FrameFixture {
                 query: "report".to_owned(),
                 rows: report_rows(),
+                selected_row: Some(0),
+                ..FrameFixture::default()
+            },
+        ),
+        (
+            "neighbours",
+            FrameFixture {
+                query: "tab".to_owned(),
+                rows: tab_rows(),
                 selected_row: Some(0),
                 ..FrameFixture::default()
             },

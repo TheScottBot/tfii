@@ -101,8 +101,9 @@
 //! place and neighbours instead of its parents: the application, the kind's
 //! label and the Thing's place among its siblings, then `← ` and the
 //! title of the sibling with the nearest lower position and `→ ` and
-//! that of the nearest higher: `Firefox · Browser tab 25/63 · ← Inbox · → Docs`.
-//! The line aims at 64 characters: the two titles share what the rest leaves,
+//! that of the nearest higher: `Firefox · Browser tab 25 of 63 · ← Inbox · → Docs`.
+//! The part from the first arrow on, which the panels show on a line of its
+//! own, is at most 64 characters: the two titles share what the arrows leave,
 //! each keeping at least 8, and one over its share is cut with an ellipsis.
 //! Siblings are the Things of the same provider with the same parent that
 //! have a position; equal positions are ordered by Thing id. A side with no

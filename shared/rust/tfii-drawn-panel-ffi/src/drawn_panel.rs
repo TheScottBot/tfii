@@ -118,13 +118,16 @@ pub struct TfiiDrawnPanelTheme {
     pub glow_colour_rgb: u32,
 }
 
-/// One result. `icon_bgra` is null for no icon; otherwise it holds
-/// `icon_side_pixels` squared pixels, premultiplied BGRA.
+/// One result. `neighbours` is the line under the detail line, empty for a
+/// row of two lines, with the bound and checks of `detail`. `icon_bgra` is
+/// null for no icon; otherwise it holds `icon_side_pixels` squared pixels,
+/// premultiplied BGRA.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TfiiDrawnPanelRow {
     pub title: TfiiDrawnPanelText,
     pub detail: TfiiDrawnPanelText,
+    pub neighbours: TfiiDrawnPanelText,
     pub unavailable: u32,
     pub icon_side_pixels: u32,
     pub icon_bgra: *const u8,
@@ -164,7 +167,8 @@ pub struct TfiiDrawnPanelRect {
 }
 
 /// What a frame drew and where. The list's slot `n` is `slot_zero` moved
-/// down `n` row pitches; notices take the first `notice_slots` slots and
+/// down `n` times `row_pitch_pixels`, which is the theme's `row_pitch` and
+/// one detail line, scaled; notices take the first `notice_slots` slots and
 /// the rows from `first_visible_row` the next `visible_row_count`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -361,6 +365,8 @@ unsafe fn row_from<'call>(row: &TfiiDrawnPanelRow) -> Result<PanelRow<'call>, i3
     let title = unsafe { caller_text(row.title, MAXIMUM_TITLE_BYTES) }?;
     // SAFETY: as above.
     let detail = unsafe { caller_text(row.detail, MAXIMUM_DETAIL_BYTES) }?;
+    // SAFETY: as above.
+    let neighbours = unsafe { caller_text(row.neighbours, MAXIMUM_DETAIL_BYTES) }?;
     let icon = if row.icon_bgra.is_null() {
         None
     } else {
@@ -386,6 +392,7 @@ unsafe fn row_from<'call>(row: &TfiiDrawnPanelRow) -> Result<PanelRow<'call>, i3
     Ok(PanelRow {
         title,
         detail,
+        neighbours,
         unavailable: row.unavailable != 0,
         icon,
     })

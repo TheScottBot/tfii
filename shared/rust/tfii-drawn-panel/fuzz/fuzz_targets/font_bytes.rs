@@ -72,6 +72,7 @@ fuzz_target!(|bytes: &[u8]| {
         .map(|title| PanelRow {
             title,
             detail: title,
+            neighbours: "",
             unavailable: false,
             icon: None,
         })

@@ -163,7 +163,8 @@ enum DaemonReplies {
 enum SampleThings {
   static func thing(
     _ identifier: String, title: String, kind: String = "window",
-    application: String = "Terminal", focusable: Focusability = .focusable
+    application: String = "Terminal", focusable: Focusability = .focusable,
+    position: Int? = nil
   ) -> Thing {
     Thing(
       id: try! ThingId(identifier), provider: try! ProviderId("macos-windows"),
@@ -172,15 +173,18 @@ enum SampleThings {
         application: Application(
           bundleIdentifier: try! BundleIdentifier("com.apple.Terminal"),
           displayName: try! DisplayName(application)),
-        focusable: focusable))
+        focusable: focusable, position: position.map { place in try! Position(place) }))
   }
 
   static func result(
     _ identifier: String, title: String, context: String = "", kind: String = "window",
-    application: String = "Terminal"
+    application: String = "Terminal", focusable: Focusability = .focusable,
+    position: Int? = nil
   ) -> SearchResult {
     SearchResult(
-      thing: thing(identifier, title: title, kind: kind, application: application),
+      thing: thing(
+        identifier, title: title, kind: kind, application: application, focusable: focusable,
+        position: position),
       context: try! ContextLine(context))
   }
 

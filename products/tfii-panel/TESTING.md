@@ -15,8 +15,8 @@ swift test
 |---|---|
 | `TfiiProtocolTests` | the generated Swift types decode and re-encode every example message, and refuse what the schema forbids |
 | `TfiiPanelCoreTests` | trigger parsing, the double tap detector, the theme format and contrast, and the System theme's strengthening (DP3) |
-| `TfiiPanelModelTests` | the daemon client over a real Unix socket and against doubles, the view model (a row's line as the daemon's context line, never with the kind and application put in front again, and its spoken label, which reads the neighbours' arrows as words, and the unseen mark before each arrow shown), the summon link, the tray menu, settings and the bundled resources |
-| `TfiiPanelInterfaceTests` | accessibility of every element, the tray menu and icon against the Rust golden images, contrast at run time, focus decisions with a window double, the drawn panel's presenter, and the information property list, with no window seen on the screen |
+| `TfiiPanelModelTests` | the daemon client over a real Unix socket and against doubles, the view model (a row's line as the daemon's context line, never with the kind and application put in front again, and its spoken label, which reads the neighbours' arrows as words, a tab's neighbours on a line of their own with the unseen mark before each arrow, and an arrow in a parent's title splitting nothing), the summon link, the tray menu, settings and the bundled resources |
+| `TfiiPanelInterfaceTests` | accessibility of every element, the tray menu and icon against the Rust golden images, contrast at run time, focus decisions with a window double, the drawn panel's presenter, a row's two or three lines centred without overlap in both built in themes and as tall in both panels, scrolling and hit testing by that height, neighbours kept on their sides whichever way their titles run, and the information property list, with no window seen on the screen |
 
 `sh products/tfii-panel/scripts/check-release-link.sh`, after both library
 profiles are built, proves the release build links only the release library

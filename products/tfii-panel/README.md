@@ -139,13 +139,13 @@ and 32 notices, each the longest allowed:
   by a search that tries short pieces first, so neither text that changes
   direction or font at every character nor a long title costs more than a
   few shapings of its visible part.
-- Memory: a frame is at most `PanelRenderer::maximum_frame_bytes()`, 232,291,312
+- Memory: a frame is at most `PanelRenderer::maximum_frame_bytes()`, 411,519,472
   bytes for the largest valid theme at 300%; between frames the renderer
   holds at most that again for the background and 16 MiB of glyph images
   (`maximum_held_bytes()`); and while a first frame is drawn the glow's
   working memory, one value a pixel, is the third part of
-  `maximum_memory_bytes()`, 714,709,096 bytes in all. Thyme at 200% holds
-  about 12 MB while shown, and nothing once hidden.
+  `maximum_memory_bytes()`, 1,252,393,576 bytes in all. Thyme at 200% holds
+  about 13 MB while shown, and nothing once hidden.
 
 ## The daemon
 

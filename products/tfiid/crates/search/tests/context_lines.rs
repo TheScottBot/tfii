@@ -6,8 +6,8 @@ mod common;
 use common::{FIREFOX, GOLAND, fixture_kind_labels, search, thing};
 use tfii_protocol::generated::{DisplayName, Kind, ThingId};
 use tfiid_search::context::{
-    MAX_CONTEXT_PARENT_CHARACTERS, MAX_CONTEXT_PARENTS, MIN_NEIGHBOUR_TITLE_CHARACTERS, Neighbours,
-    POSITIONED_CONTEXT_CHARACTERS, SHORTENED_TITLE_MARK, SiblingPlace, positioned_context_text,
+    MAX_CONTEXT_PARENT_CHARACTERS, MAX_CONTEXT_PARENTS, NEIGHBOURS_CHARACTERS, Neighbours,
+    SHORTENED_TITLE_MARK, SiblingPlace, positioned_context_text,
 };
 use tfiid_search::{
     CollapsedAssociation, IndexInput, KindLabels, RecencyMode, SearchIndex, context_text,
@@ -221,16 +221,16 @@ fn a_positioned_thing_names_its_place_and_neighbours_instead_of_its_parent() {
     let lines = context_by_id(three_tabs_in_a_window());
     assert_eq!(
         context_of_id(&lines, "bb:tab-11"),
-        "Firefox · Browser tab 2/3 · ← TheScottBot/th… · → app.roll20.net"
+        "Firefox · Browser tab 2 of 3 · ← TheScottBot/the-front-buttons · → app.roll20.net"
     );
     assert_eq!(
         context_of_id(&lines, "bb:tab-10"),
-        "Firefox · Browser tab 1/3 · → Add-ons Manager",
+        "Firefox · Browser tab 1 of 3 · → Add-ons Manager",
         "the first has no left neighbour, so that side is left out"
     );
     assert_eq!(
         context_of_id(&lines, "bb:tab-12"),
-        "Firefox · Browser tab 3/3 · ← Add-ons Manager",
+        "Firefox · Browser tab 3 of 3 · ← Add-ons Manager",
         "the last has no right neighbour"
     );
     assert_eq!(
@@ -286,7 +286,7 @@ fn a_collapsed_generic_thing_is_never_named_as_a_neighbour_nor_counted() {
     let lines = every_context_line(&index);
     assert_eq!(
         context_of_id(&lines, "bb:tab-12"),
-        "Firefox · Browser tab 3/3 · ← Add-ons Manager",
+        "Firefox · Browser tab 3 of 3 · ← Add-ons Manager",
         "the collapsed Thing after it is passed over"
     );
     assert!(
@@ -315,11 +315,11 @@ fn a_tab_the_daemon_never_holds_is_passed_over_for_the_nearest_shown_one() {
     let lines = context_by_id(things);
     assert_eq!(
         context_of_id(&lines, "bb:tab-3"),
-        "Firefox · Browser tab 2/2 · ← Shown first"
+        "Firefox · Browser tab 2 of 2 · ← Shown first"
     );
     assert_eq!(
         context_of_id(&lines, "bb:tab-1"),
-        "Firefox · Browser tab 1/2 · → Shown second"
+        "Firefox · Browser tab 1 of 2 · → Shown second"
     );
 }
 
@@ -351,7 +351,7 @@ fn only_positioned_siblings_of_one_parent_and_provider_are_neighbours() {
     let lines = context_by_id(things);
     assert_eq!(
         context_of_id(&lines, "bb:tab-11"),
-        "Firefox · Browser tab 2/3 · ← TheScottBot/th… · → app.roll20.net"
+        "Firefox · Browser tab 2 of 3 · ← TheScottBot/the-front-buttons · → app.roll20.net"
     );
     assert_eq!(context_of_id(&lines, "bb:tab-30"), "Firefox · Browser tab");
     assert_eq!(context_of_id(&lines, "bb:tab-31"), "Firefox · Browser tab");
@@ -383,11 +383,11 @@ fn equal_positions_are_ordered_by_id_and_gaps_are_allowed() {
     let lines = context_by_id(things);
     assert_eq!(
         context_of_id(&lines, "bb:tab-a"),
-        "Firefox · Browser tab 1/3 · → Bee"
+        "Firefox · Browser tab 1 of 3 · → Bee"
     );
     assert_eq!(
         context_of_id(&lines, "bb:tab-b"),
-        "Firefox · Browser tab 2/3 · ← Ant · → Cat"
+        "Firefox · Browser tab 2 of 3 · ← Ant · → Cat"
     );
 }
 
@@ -410,10 +410,10 @@ fn neighbour_titles_are_shortened_and_a_blank_one_is_left_out() {
             .build(),
     ];
     let lines = context_by_id(things);
-    let shortened: String = "y".repeat(33) + &SHORTENED_TITLE_MARK.to_string();
+    let shortened: String = "y".repeat(61) + &SHORTENED_TITLE_MARK.to_string();
     assert_eq!(
         context_of_id(&lines, "bb:tab-2"),
-        format!("Firefox · Browser tab 2/3 · ← {shortened}"),
+        format!("Firefox · Browser tab 2 of 3 · ← {shortened}"),
         "the one neighbour named has all the room"
     );
 }
@@ -425,27 +425,27 @@ fn a_neighbours_rename_move_or_removal_shows_in_the_next_index() {
     let before = context_by_id(three_tabs_in_a_window());
     assert_eq!(
         context_of_id(&before, "bb:tab-11"),
-        "Firefox · Browser tab 2/3 · ← TheScottBot/th… · → app.roll20.net"
+        "Firefox · Browser tab 2 of 3 · ← TheScottBot/the-front-buttons · → app.roll20.net"
     );
     let mut renamed = three_tabs_in_a_window();
     renamed[3].thing.details.title =
         tfii_protocol::generated::Title::try_from("Renamed").expect("fits");
     assert_eq!(
         context_of_id(&context_by_id(renamed), "bb:tab-11"),
-        "Firefox · Browser tab 2/3 · ← TheScottBot/the-front… · → Renamed"
+        "Firefox · Browser tab 2 of 3 · ← TheScottBot/the-front-buttons · → Renamed"
     );
     let mut moved = three_tabs_in_a_window();
     moved[1].thing.details.position =
         Some(tfii_protocol::bounded::BoundedInteger::new(3).expect("fits"));
     assert_eq!(
         context_of_id(&context_by_id(moved), "bb:tab-11"),
-        "Firefox · Browser tab 1/3 · → app.roll20.net"
+        "Firefox · Browser tab 1 of 3 · → app.roll20.net"
     );
     let mut removed = three_tabs_in_a_window();
     removed.remove(1);
     assert_eq!(
         context_of_id(&context_by_id(removed), "bb:tab-11"),
-        "Firefox · Browser tab 1/2 · → app.roll20.net"
+        "Firefox · Browser tab 1 of 2 · → app.roll20.net"
     );
     let mut added = three_tabs_in_a_window();
     added.push(
@@ -460,7 +460,7 @@ fn a_neighbours_rename_move_or_removal_shows_in_the_next_index() {
         Some(tfii_protocol::bounded::BoundedInteger::new(3).expect("fits"));
     assert_eq!(
         context_of_id(&context_by_id(added), "bb:tab-11"),
-        "Firefox · Browser tab 3/4 · ← Newcomer · → app.roll20.net"
+        "Firefox · Browser tab 3 of 4 · ← Newcomer · → app.roll20.net"
     );
 }
 
@@ -491,15 +491,15 @@ fn a_place_is_the_rank_among_held_siblings_so_a_withheld_tab_does_not_show() {
     ]));
     assert_eq!(
         context_of_id(&with_gaps, "bb:tab-0"),
-        "Firefox · Browser tab 1/3 · → Two"
+        "Firefox · Browser tab 1 of 3 · → Two"
     );
     assert_eq!(
         context_of_id(&with_gaps, "bb:tab-1"),
-        "Firefox · Browser tab 2/3 · ← One · → Three"
+        "Firefox · Browser tab 2 of 3 · ← One · → Three"
     );
     assert_eq!(
         context_of_id(&with_gaps, "bb:tab-2"),
-        "Firefox · Browser tab 3/3 · ← Two"
+        "Firefox · Browser tab 3 of 3 · ← Two"
     );
     let without_gaps = context_by_id(tabs_in_a_window(&[
         (titles[0], 0),
@@ -520,7 +520,7 @@ fn a_sibling_with_a_blank_title_is_counted_though_not_named() {
     let lines = context_by_id(tabs_in_a_window(&[("", 0), ("Shown", 1), ("  ", 2)]));
     assert_eq!(
         context_of_id(&lines, "bb:tab-1"),
-        "Firefox · Browser tab 2/3"
+        "Firefox · Browser tab 2 of 3"
     );
 }
 
@@ -536,11 +536,11 @@ fn tabs_with_one_title_and_the_same_neighbours_are_told_apart_by_their_place() {
     ]));
     assert_eq!(
         context_of_id(&lines, "bb:tab-1"),
-        "Firefox · Browser tab 2/6 · ← Inbox · → Docs"
+        "Firefox · Browser tab 2 of 6 · ← Inbox · → Docs"
     );
     assert_eq!(
         context_of_id(&lines, "bb:tab-4"),
-        "Firefox · Browser tab 5/6 · ← Inbox · → Docs"
+        "Firefox · Browser tab 5 of 6 · ← Inbox · → Docs"
     );
 }
 
@@ -564,9 +564,9 @@ fn a_positioned_context_line_built_from_parts_at_their_bounds_fits_the_protocol_
             right: Some(&longest_title),
         },
     );
-    // Name 128, label 128 and a space, place 21, titles at their minimum of
-    // 8 each with marks of 2, and three separators of 3.
-    assert_eq!(line.chars().count(), 307);
+    // Name 128, label 128 and a space, place 24, two separators of 3 before
+    // the neighbours, and their part at its 64.
+    assert_eq!(line.chars().count(), 351);
     assert_fits_the_protocol_bound(line);
 }
 
@@ -586,8 +586,15 @@ fn tab_line(application: &str, left: Option<&str>, right: Option<&str>) -> Strin
     )
 }
 
+/// The part of a line a panel shows on a line of its own: from its first
+/// arrow to the end.
+fn neighbours_part(line: &str) -> &str {
+    line.find(['←', '→'])
+        .map_or("", |first_arrow| &line[first_arrow..])
+}
+
 #[test]
-fn two_long_neighbours_share_a_line_of_64_characters() {
+fn a_tabs_neighbours_are_whole_when_they_fit_the_line_they_have() {
     let line = tab_line(
         "Firefox",
         Some("Icons: The Front Buttons"),
@@ -595,9 +602,26 @@ fn two_long_neighbours_share_a_line_of_64_characters() {
     );
     assert_eq!(
         line,
-        "Firefox · Browser tab 24/52 · ← Icons: The Fr… · → Your Reposit…"
+        "Firefox · Browser tab 24 of 52 · ← Icons: The Front Buttons · → Your Repositories"
     );
-    assert_eq!(line.chars().count(), POSITIONED_CONTEXT_CHARACTERS);
+}
+
+#[test]
+fn two_long_neighbours_share_64_characters_the_odd_one_to_the_left() {
+    let long_title = "z".repeat(100);
+    let line = tab_line("Firefox", Some(&long_title), Some(&long_title));
+    assert_eq!(
+        line,
+        format!(
+            "Firefox · Browser tab 24 of 52 · ← {}… · → {}…",
+            "z".repeat(28),
+            "z".repeat(27)
+        )
+    );
+    assert_eq!(
+        neighbours_part(&line).chars().count(),
+        NEIGHBOURS_CHARACTERS
+    );
 }
 
 #[test]
@@ -605,66 +629,64 @@ fn a_short_neighbour_gives_the_room_it_does_not_need_to_the_other() {
     let long_title = "z".repeat(100);
     let given_right = tab_line("Firefox", Some("Inbox"), Some(&long_title));
     assert_eq!(
-        given_right,
-        format!(
-            "Firefox · Browser tab 24/52 · ← Inbox · → {}…",
-            "z".repeat(21)
-        )
+        neighbours_part(&given_right),
+        format!("← Inbox · → {}…", "z".repeat(51))
     );
     let given_left = tab_line("Firefox", Some(&long_title), Some("Inbox"));
     assert_eq!(
-        given_left,
-        format!(
-            "Firefox · Browser tab 24/52 · ← {}… · → Inbox",
-            "z".repeat(21)
-        )
+        neighbours_part(&given_left),
+        format!("← {}… · → Inbox", "z".repeat(51))
     );
     for line in [given_right, given_left] {
-        assert_eq!(line.chars().count(), POSITIONED_CONTEXT_CHARACTERS);
+        assert_eq!(
+            neighbours_part(&line).chars().count(),
+            NEIGHBOURS_CHARACTERS
+        );
     }
 }
 
 #[test]
 fn a_neighbour_alone_has_all_the_room_and_is_whole_when_it_just_fits() {
-    let fits = "z".repeat(32);
+    let fits = "z".repeat(62);
     assert_eq!(
         tab_line("Firefox", Some(&fits), None),
-        format!("Firefox · Browser tab 24/52 · ← {fits}")
+        format!("Firefox · Browser tab 24 of 52 · ← {fits}")
     );
-    let one_too_long = "z".repeat(33);
+    let one_too_long = "z".repeat(63);
     let line = tab_line("Firefox", None, Some(&one_too_long));
     assert_eq!(
         line,
-        format!("Firefox · Browser tab 24/52 · → {}…", "z".repeat(31))
+        format!("Firefox · Browser tab 24 of 52 · → {}…", "z".repeat(61))
     );
-    assert_eq!(line.chars().count(), POSITIONED_CONTEXT_CHARACTERS);
+    assert_eq!(
+        neighbours_part(&line).chars().count(),
+        NEIGHBOURS_CHARACTERS
+    );
 }
 
 #[test]
-fn a_long_application_name_is_kept_whole_and_leaves_each_title_its_minimum() {
-    let application = "A".repeat(60);
+fn a_long_application_name_takes_no_room_from_the_neighbours() {
+    let application = "A".repeat(128);
     let long_title = "z".repeat(100);
-    let least = "z".repeat(MIN_NEIGHBOUR_TITLE_CHARACTERS - 1);
-    assert_eq!(
-        tab_line(&application, Some(&long_title), Some(&long_title)),
-        format!("{application} · Browser tab 24/52 · ← {least}… · → {least}…")
-    );
-    assert_eq!(
-        tab_line(&application, Some("Eight ch"), Some("Nine char")),
-        format!("{application} · Browser tab 24/52 · ← Eight ch · → Nine ch…")
-    );
+    let long = tab_line(&application, Some(&long_title), Some(&long_title));
+    let short = tab_line("Firefox", Some(&long_title), Some(&long_title));
+    assert!(long.starts_with(&format!("{application} · Browser tab 24 of 52 · ← ")));
+    assert_eq!(neighbours_part(&long), neighbours_part(&short));
 }
 
 #[test]
 fn no_space_is_left_before_a_neighbours_ellipsis() {
-    // The left title's share of 14 ends after the space that follows
-    // `Twelve chars`.
+    // The left title's share of 29 ends after the space that follows
+    // `characters`.
     assert_eq!(
         tab_line(
             "Firefox",
-            Some("Twelve chars and more"),
-            Some("Your Repositories")
+            Some("Twenty seven and characters and more"),
+            Some(&"z".repeat(28))
         ),
-        "Firefox · Browser tab 24/52 · ← Twelve chars… · → Your Reposit…"
+        format!(
+            "Firefox · Browser tab 24 of 52 · ← Twenty seven and characters… · → {}",
+            "z".repeat(28)
+        )
     );
 }

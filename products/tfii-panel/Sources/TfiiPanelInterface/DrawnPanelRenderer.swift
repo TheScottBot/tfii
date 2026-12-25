@@ -206,6 +206,8 @@ public final class DrawnPanelFontFiles {
 struct DrawnPanelRowContent {
   let title: String
   let detail: String
+  /// The line under the detail line; empty for a row of two lines.
+  let neighbours: String
   let unavailable: Bool
   /// Premultiplied BGRA, `iconSidePixels` square, or nil for no icon.
   let iconPixels: [UInt8]?
@@ -303,7 +305,9 @@ final class DrawnPanelRenderer {
     let afterMarked = place(content.queryAfterMarked)
     let placeholder = place(content.placeholder)
     let count = place(content.resultCount)
-    let rowTexts = content.rows.map { row in (place(row.title), place(row.detail)) }
+    let rowTexts = content.rows.map { row in
+      (title: place(row.title), detail: place(row.detail), neighbours: place(row.neighbours))
+    }
     let noticeTexts = content.notices.map(place)
     var icons: [UInt8] = []
     let iconOffsets: [Int?] = content.rows.map { row in
@@ -328,7 +332,8 @@ final class DrawnPanelRenderer {
             iconBuffer.baseAddress.map { base in base + offset }
           }
           return TfiiDrawnPanelRow(
-            title: text(texts.0), detail: text(texts.1), unavailable: row.unavailable ? 1 : 0,
+            title: text(texts.title), detail: text(texts.detail),
+            neighbours: text(texts.neighbours), unavailable: row.unavailable ? 1 : 0,
             icon_side_pixels: iconPointer == nil ? 0 : content.iconSidePixels,
             icon_bgra: iconPointer,
             icon_length: iconPointer == nil ? 0 : (row.iconPixels?.count ?? 0))

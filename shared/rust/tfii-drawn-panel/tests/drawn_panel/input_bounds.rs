@@ -34,6 +34,7 @@ fn plain_row(title: &str) -> PanelRow<'_> {
     PanelRow {
         title,
         detail: "Window, Preview",
+        neighbours: "",
         unavailable: false,
         icon: None,
     }
@@ -167,7 +168,7 @@ fn the_query_and_the_text_after_the_marked_text_share_the_query_bound() {
 }
 
 #[test]
-fn a_title_detail_or_notice_past_its_bound_is_refused_naming_its_row_or_index() {
+fn a_title_detail_neighbours_or_notice_past_its_bound_is_refused_naming_its_row_or_index() {
     let fonts = vendored_fonts();
     let past_title = text_of(MAXIMUM_TITLE_BYTES + 1);
     let past_detail = text_of(MAXIMUM_DETAIL_BYTES + 1);
@@ -191,6 +192,28 @@ fn a_title_detail_or_notice_past_its_bound_is_refused_naming_its_row_or_index() 
             maximum_bytes: MAXIMUM_DETAIL_BYTES
         }
     );
+    let rows = [
+        plain_row("fine"),
+        PanelRow {
+            neighbours: &past_detail,
+            ..plain_row("fine")
+        },
+    ];
+    assert_eq!(
+        refusal_of(&plain_frame(&rows, &[]), &fonts),
+        DrawnPanelError::TextTooLong {
+            field: TextField::Neighbours { row: 1 },
+            maximum_bytes: MAXIMUM_DETAIL_BYTES
+        }
+    );
+    let at_bound = text_of(MAXIMUM_DETAIL_BYTES);
+    let rows = [PanelRow {
+        neighbours: &at_bound,
+        ..plain_row("fine")
+    }];
+    PanelRenderer::new()
+        .render(&thyme_theme(), &fonts, &plain_frame(&rows, &[]))
+        .expect("a neighbours' line at its bound draws");
     let notices = ["fine", "fine", past_notice.as_str()];
     assert_eq!(
         refusal_of(&plain_frame(&[], &notices), &fonts),

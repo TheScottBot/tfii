@@ -26,13 +26,15 @@ pub struct FrameReport {
     pub result_count: PixelRect,
     pub list: PixelRect,
     /// The geometry of a row in the list's first slot; every other slot is
-    /// the same, one row pitch further down.
+    /// the same, one `row_pitch_pixels` further down.
     pub slot_zero_row: RowGeometry,
     /// How many of the list's slots the notices take, before the rows.
     pub notice_slots: u32,
     /// The first row drawn and how many are drawn after it.
     pub first_visible_row: usize,
     pub visible_row_count: usize,
+    /// From one row's top to the next row's: the theme's `row_pitch` and one
+    /// detail line step, scaled.
     pub row_pitch_pixels: f64,
     /// Glyphs no font supplied had: each would be an empty box.
     pub missing_glyphs: u32,
@@ -58,15 +60,39 @@ impl FrameReport {
 /// Where a row's parts go, in the frame's pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RowGeometry {
-    /// The row's whole slot, one row pitch high and the panel's width.
+    /// The row's whole slot, one `row_pitch_pixels` high and the panel's
+    /// width.
     pub slot: PixelRect,
     pub icon: PixelRect,
     /// Where the title and the detail line start.
     pub text_left: f64,
-    pub title_baseline: f64,
-    pub detail_baseline: f64,
-    /// The selection fill, when the row is selected.
+    /// The baselines of a row with a title and a detail line only.
+    pub two_lines: RowBaselines,
+    /// The baselines of a row with its neighbours under its detail line.
+    pub three_lines: RowBaselines,
+    /// The selection fill, when the row is selected: the same for every row,
+    /// tall enough for three lines, so it keeps its size as it moves.
     pub selection: PixelRect,
+}
+
+/// Where the lines of a row stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RowBaselines {
+    pub title: f64,
+    pub detail: f64,
+    /// One detail line step below the detail line; nothing is drawn there
+    /// in a row without neighbours.
+    pub neighbours: f64,
+}
+
+impl RowBaselines {
+    fn moved_down(self, distance: f64) -> Self {
+        Self {
+            title: self.title + distance,
+            detail: self.detail + distance,
+            neighbours: self.neighbours + distance,
+        }
+    }
 }
 
 impl RowGeometry {
@@ -75,15 +101,18 @@ impl RowGeometry {
             slot: self.slot.moved_down(distance),
             icon: self.icon.moved_down(distance),
             text_left: self.text_left,
-            title_baseline: self.title_baseline + distance,
-            detail_baseline: self.detail_baseline + distance,
+            two_lines: self.two_lines.moved_down(distance),
+            three_lines: self.three_lines.moved_down(distance),
             selection: self.selection.moved_down(distance),
         }
     }
 
-    /// A row in the list's first slot. The title and its context line are
-    /// centred in the slot as one block, the title's line and the gap to the
-    /// context baseline; the icon is centred beside them.
+    /// A row in the list's first slot. Its lines are centred in the slot as
+    /// one block: the title's line, the gap to the detail line's baseline,
+    /// and one detail line step more when it has neighbours. The icon is
+    /// centred beside them. The slot is that step taller than the theme's
+    /// `row_pitch`, so three lines have the room above and below them that
+    /// two have in a slot of `row_pitch`.
     fn in_first_slot(
         theme: &PanelTheme,
         metrics: LineMetrics,
@@ -94,7 +123,7 @@ impl RowGeometry {
             left: layout.list.left,
             top: layout.list.top,
             width: layout.list.width,
-            height: layout.row_pitch,
+            height: layout.row_height,
         };
         let icon_side = theme.icon_size * scale;
         let icon = PixelRect {
@@ -105,22 +134,28 @@ impl RowGeometry {
         };
         let title_line = theme.title_font_size * metrics.line_height * scale;
         let baseline_gap = theme.title_to_context_baseline * scale;
-        let block_top = slot.top + (slot.height - title_line - baseline_gap) / 2.0;
-        let title_baseline = block_top + theme.title_font_size * metrics.ascender * scale;
-        let detail_baseline = title_baseline + baseline_gap;
+        let step = layout.detail_line_step;
+        let block_top = slot.top + (slot.height - title_line - baseline_gap - step) / 2.0;
+        let title = block_top + theme.title_font_size * metrics.ascender * scale;
+        let three_lines = RowBaselines {
+            title,
+            detail: title + baseline_gap,
+            neighbours: title + baseline_gap + step,
+        };
         let detail_descent =
             theme.detail_font_size * (metrics.line_height - metrics.ascender) * scale;
         let inset = theme.selection_inset * scale;
         let selection_top = (block_top.min(icon.top) - inset).max(slot.top);
-        let selection_bottom =
-            ((detail_baseline + detail_descent).max(icon.bottom()) + inset).min(slot.bottom());
+        let selection_bottom = ((three_lines.neighbours + detail_descent).max(icon.bottom())
+            + inset)
+            .min(slot.bottom());
         let selection_left = icon.left - inset;
         Self {
             slot,
             icon,
             text_left: icon.left + (theme.icon_size + theme.icon_to_text) * scale,
-            title_baseline,
-            detail_baseline,
+            two_lines: three_lines.moved_down(step / 2.0),
+            three_lines,
             selection: PixelRect {
                 left: selection_left,
                 top: selection_top,
@@ -480,7 +515,7 @@ impl PanelRenderer {
             size: layout.size,
             panel: layout.panel,
             list: layout.list,
-            row_pitch_pixels: layout.row_pitch,
+            row_pitch_pixels: layout.row_height,
             slot_zero_row: RowGeometry::in_first_slot(theme, metrics, &layout, frame.scale),
             ..FrameReport::default()
         };
@@ -769,7 +804,7 @@ fn paint_notices(
     let scale = frame.scale;
     let size_pixels = theme.detail_font_size * scale;
     let line_pitch = size_pixels * metrics.line_height;
-    let pitch_lines = (layout.row_pitch / line_pitch).floor().max(1.0);
+    let pitch_lines = (layout.row_height / line_pitch).floor().max(1.0);
     let lines_per_slot = usize::try_from(crate::frame::float_to_pixels(pitch_lines)).unwrap_or(1);
     let slot_count = usize::try_from(theme.visible_rows).unwrap_or(0);
     let geometry = report.slot_zero_row;
@@ -802,8 +837,8 @@ fn paint_notices(
         }
         report.notices_cut |= cut;
         let slots = lines.len().div_ceil(lines_per_slot).max(1);
-        let place = geometry.moved_down(to_float(used_slots) * layout.row_pitch);
-        let block_height = to_float(slots) * layout.row_pitch;
+        let place = geometry.moved_down(to_float(used_slots) * layout.row_height);
+        let block_height = to_float(slots) * layout.row_height;
         let text_height = to_float(lines.len()) * line_pitch;
         let first_baseline =
             place.slot.top + (block_height - text_height) / 2.0 + size_pixels * metrics.ascender;
@@ -898,23 +933,30 @@ fn paint_rows(
         } else {
             (theme.primary_text, theme.secondary_text)
         };
-        let title = shape_line_to_fit(&mut painter.fonts, row.title, title_size, text_width).0;
-        painter.draw(
-            canvas,
-            &title,
-            (geometry.text_left, geometry.title_baseline),
-            title_size,
-            title_colour,
-            text_clip,
-        );
-        let detail = shape_line_to_fit(&mut painter.fonts, row.detail, detail_size, text_width).0;
-        painter.draw(
-            canvas,
-            &detail,
-            (geometry.text_left, geometry.detail_baseline),
-            detail_size,
-            detail_colour,
-            text_clip,
-        );
+        let baselines = if row.neighbours.is_empty() {
+            geometry.two_lines
+        } else {
+            geometry.three_lines
+        };
+        for (text, baseline, size_pixels, colour) in [
+            (row.title, baselines.title, title_size, title_colour),
+            (row.detail, baselines.detail, detail_size, detail_colour),
+            (
+                row.neighbours,
+                baselines.neighbours,
+                detail_size,
+                detail_colour,
+            ),
+        ] {
+            let line = shape_line_to_fit(&mut painter.fonts, text, size_pixels, text_width).0;
+            painter.draw(
+                canvas,
+                &line,
+                (geometry.text_left, baseline),
+                size_pixels,
+                colour,
+                text_clip,
+            );
+        }
     }
 }

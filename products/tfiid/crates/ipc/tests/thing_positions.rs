@@ -88,7 +88,7 @@ async fn a_positioned_things_line_names_its_nearest_held_siblings() {
     let mut consumer = test.consumer().await;
     assert_eq!(
         context_of(&mut consumer, "Middle").await.as_deref(),
-        Some("Double · Double thing 2/3 · ← Inbox · → Docs"),
+        Some("Double · Double thing 2 of 3 · ← Inbox · → Docs"),
         "the tab never reported, at 2, is passed over and not counted"
     );
     assert_eq!(
@@ -114,7 +114,7 @@ async fn the_line_follows_a_neighbour_renamed_added_moved_or_removed() {
     wait_for_context(
         &mut consumer,
         "Middle",
-        "Double · Double thing 2/3 · ← Inbox · → Renamed",
+        "Double · Double thing 2 of 3 · ← Inbox · → Renamed",
     )
     .await;
     send(ProviderChange::Added {
@@ -124,7 +124,7 @@ async fn the_line_follows_a_neighbour_renamed_added_moved_or_removed() {
     wait_for_context(
         &mut consumer,
         "Middle",
-        "Double · Double thing 2/4 · ← Inbox · → Newcomer",
+        "Double · Double thing 2 of 4 · ← Inbox · → Newcomer",
     )
     .await;
     send(ProviderChange::Changed {
@@ -134,7 +134,7 @@ async fn the_line_follows_a_neighbour_renamed_added_moved_or_removed() {
     wait_for_context(
         &mut consumer,
         "Middle",
-        "Double · Double thing 1/4 · → Newcomer",
+        "Double · Double thing 1 of 4 · → Newcomer",
     )
     .await;
     send(ProviderChange::Removed {
@@ -144,7 +144,7 @@ async fn the_line_follows_a_neighbour_renamed_added_moved_or_removed() {
     wait_for_context(
         &mut consumer,
         "Middle",
-        "Double · Double thing 1/3 · → Renamed",
+        "Double · Double thing 1 of 3 · → Renamed",
     )
     .await;
 }

@@ -44,17 +44,44 @@ public sealed class PanelViewModelTests
     }
 
     [TestMethod]
-    public void ARowShowsTheDaemonsLineAndReadsItsSeparatorsAsPausesAndItsArrowsAsWords()
+    [DataRow(
+        " · ← Icons: The Front Buttons · → Your Repositories",
+        "\u200E← Icons: The Front Buttons · \u200E→ Your Repositories",
+        ", left: Icons: The Front Buttons, right: Your Repositories")]
+    [DataRow(" · ← Drafts", "\u200E← Drafts", ", left: Drafts")]
+    [DataRow(" · → Sent", "\u200E→ Sent", ", right: Sent")]
+    [DataRow("", null, "")]
+    public void ATabsNeighboursHaveALineOfTheirOwn(string neighbours, string? shown, string spoken)
     {
-        PanelResultRow row = new(
-            new ThingId("t1"), new ProviderId("browser-bridge"), "Inbox",
-            "Firefox · Browser tab 2/3 · ← Drafts · → Sent", "Browser tab", "Firefox",
-            "firefox.exe", null, "cannot be focused: a permission is missing");
+        PanelResultRow row = Tab("TheScottBot/the-front-buttons", $"Firefox · Browser tab 24 of 52{neighbours}", null);
+        Assert.AreEqual("Firefox · Browser tab 24 of 52", row.Detail);
+        Assert.AreEqual(shown, row.NeighbourLine);
         Assert.AreEqual(
-            "Firefox · Browser tab 2/3 · \u200E← Drafts · \u200E→ Sent · cannot be focused: a permission is missing",
-            row.Detail);
+            $"TheScottBot/the-front-buttons, Firefox, Browser tab 24 of 52{spoken}",
+            row.AccessibilityLabel);
+    }
+
+    [TestMethod]
+    public async Task OnlyAThingWithAPositionHasALineForItsNeighbours()
+    {
+        PanelViewModel model = Model(new ScriptedClient { FirstResultHasPosition = true });
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        Assert.IsTrue(model.Rows[0].HasPosition);
+        Assert.IsFalse(model.Rows[1].HasPosition);
+    }
+
+    [TestMethod]
+    public void TheReasonATabCannotBeFocusedStaysOnTheDetailLine()
+    {
+        PanelResultRow row = Tab(
+            "Inbox",
+            "Firefox · Browser tab 2 of 3 · ← Drafts · → Sent",
+            "cannot be focused: a permission is missing");
         Assert.AreEqual(
-            "Inbox, Firefox, Browser tab 2/3, left: Drafts, right: Sent, cannot be focused: a permission is missing",
+            "Firefox · Browser tab 2 of 3 · cannot be focused: a permission is missing", row.Detail);
+        Assert.AreEqual("\u200E← Drafts · \u200E→ Sent", row.NeighbourLine);
+        Assert.AreEqual(
+            "Inbox, Firefox, Browser tab 2 of 3, left: Drafts, right: Sent, cannot be focused: a permission is missing",
             row.AccessibilityLabel);
     }
 
@@ -68,15 +95,29 @@ public sealed class PanelViewModelTests
     [DataRow("\u05D0\u05D1", "\u0301x")]
     public void EachArrowIsMarkedInTheShownLineAndReadAsAWord(string left, string right)
     {
-        PanelResultRow row = new(
-            new ThingId("t1"), new ProviderId("browser-bridge"), "Inbox",
-            $"Firefox · Browser tab 2/3 · ← {left} · → {right}", "Browser tab", "Firefox",
-            "firefox.exe", null, null);
-        Assert.AreEqual($"Firefox · Browser tab 2/3 · \u200E← {left} · \u200E→ {right}", row.Detail);
+        PanelResultRow row = Tab("Inbox", $"Firefox · Browser tab 2 of 3 · ← {left} · → {right}", null);
+        Assert.AreEqual("Firefox · Browser tab 2 of 3", row.Detail);
+        Assert.AreEqual($"\u200E← {left} · \u200E→ {right}", row.NeighbourLine);
         string spokenLeft = left.Replace(" · ", ", ", StringComparison.Ordinal);
         Assert.AreEqual(
-            $"Inbox, Firefox, Browser tab 2/3, left: {spokenLeft}, right: {right}",
+            $"Inbox, Firefox, Browser tab 2 of 3, left: {spokenLeft}, right: {right}",
             row.AccessibilityLabel);
+    }
+
+    /// <summary>
+    /// A parent's title may hold an arrow of its own. Its Thing has no place
+    /// among its siblings, so its line names no neighbours and is not split.
+    /// </summary>
+    [TestMethod]
+    public void AnArrowInAParentsTitleSplitsNoLine()
+    {
+        const string context = "GoLand · Plan · ← Back · → Next · Editor tab";
+        PanelResultRow row = new(
+            new ThingId("t1"), new ProviderId("jetbrains"), "main.go", context, "Editor tab", "GoLand",
+            "goland64.exe", null, null, false);
+        Assert.AreEqual(context, row.Detail);
+        Assert.IsNull(row.NeighbourLine);
+        Assert.AreEqual("main.go, GoLand, Plan, ← Back, → Next, Editor tab", row.AccessibilityLabel);
     }
 
     [TestMethod]
@@ -84,8 +125,9 @@ public sealed class PanelViewModelTests
     {
         PanelResultRow row = new(
             new ThingId("t1"), new ProviderId("p"), "Bare", string.Empty, "Window", "Outlook",
-            "outlook.exe", null, null);
+            "outlook.exe", null, null, false);
         Assert.AreEqual("Outlook · Window", row.Detail);
+        Assert.IsNull(row.NeighbourLine);
         Assert.AreEqual("Bare, Outlook, Window", row.AccessibilityLabel);
     }
 
@@ -204,6 +246,11 @@ public sealed class PanelViewModelTests
         Assert.AreEqual("3 results", PanelViewModel.ResultCountText(3));
     }
 
+    /// <summary>A browser tab's row, which has a place among its siblings.</summary>
+    private static PanelResultRow Tab(string title, string context, string? unavailableReason) => new(
+        new ThingId("t1"), new ProviderId("browser-bridge"), title, context, "Browser tab", "Firefox",
+        "firefox.exe", null, unavailableReason, true);
+
     private static PanelViewModel Model(ScriptedClient client) => new(client, new MarkingDisplayableText(), new RecordingLog());
 
     private sealed class ScriptedClient : IPanelDaemonClient
@@ -213,6 +260,8 @@ public sealed class PanelViewModelTests
         public List<(string Thing, string Provider)> Focuses { get; } = [];
 
         public bool ReversedResults { get; set; }
+
+        public bool FirstResultHasPosition { get; set; }
 
         public DaemonCallFailure? SearchFailure { get; set; }
 
@@ -228,7 +277,7 @@ public sealed class PanelViewModelTests
                 return Task.FromResult(DaemonAnswer<DaemonSearchAnswer>.Failed(SearchFailure));
             }
 
-            SearchResult[] results = [Result("t1", "Inbox"), Result("t2", "Calendar")];
+            SearchResult[] results = [Result("t1", "Inbox", FirstResultHasPosition), Result("t2", "Calendar", false)];
             KindDeclaration window = KindDeclaration.FromJson(JsonDocument.Parse("""{"kind":"window","continuity":"session","display_name":"Window"}""").RootElement);
             return Task.FromResult(DaemonAnswer<DaemonSearchAnswer>.Success(
                 new DaemonSearchAnswer(ReversedResults ? Enumerable.Reverse(results).ToArray() : results, [window])));
@@ -241,8 +290,16 @@ public sealed class PanelViewModelTests
             return Task.FromResult(DaemonAnswer<FocusOutcome>.Success(Outcome));
         }
 
-        private static SearchResult Result(string thingId, string title) =>
-            SearchResult.FromJson(JsonDocument.Parse(
-                DaemonLines.SearchResult(thingId, title).Replace("\"context\":\"Outlook\"", "\"context\":\"Outlook context\"", System.StringComparison.Ordinal)).RootElement);
+        private static SearchResult Result(string thingId, string title, bool hasPosition)
+        {
+            string line = DaemonLines.SearchResult(thingId, title)
+                .Replace("\"context\":\"Outlook\"", "\"context\":\"Outlook context\"", StringComparison.Ordinal);
+            if (hasPosition)
+            {
+                line = line.Replace("\"kind\":\"window\"", "\"kind\":\"window\",\"position\":4", StringComparison.Ordinal);
+            }
+
+            return SearchResult.FromJson(JsonDocument.Parse(line).RootElement);
+        }
     }
 }

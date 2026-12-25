@@ -7,7 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- A browser tab's neighbours are shown on a line of their own under its
+  detail line, in both the native and the drawn panel (T33, specification
+  revision 32). Only a Thing with a `position` has its line split, so an
+  arrow in a parent's title splits nothing. VoiceOver still reads one text.
+- Every row is one detail line taller, two line rows and icons are centred,
+  and the built in themes show 6 rows in place of 8, which keeps the panel
+  close to its former height.
 
 ## v0.1.0, 25 December 2026
 

@@ -32,18 +32,28 @@ pub const LEFT_NEIGHBOUR_LABEL: &str = "← ";
 pub const RIGHT_NEIGHBOUR_LABEL: &str = "→ ";
 
 /// Joins a Thing's rank and the size of its group in a context line.
-pub const PLACE_OF_TOTAL: &str = "/";
+pub const PLACE_OF_TOTAL: &str = " of ";
 
-/// The length a positioned Thing's whole context line aims at, in
-/// characters: about what the panel shows of one line. The neighbours'
-/// titles share what the rest of the line leaves of it. Each neighbour's
-/// share is therefore always below [`MAX_CONTEXT_PARENT_CHARACTERS`].
-pub const POSITIONED_CONTEXT_CHARACTERS: usize = 64;
+/// The most characters the neighbours' part of a context line takes, from
+/// its first arrow to the end: about what the panels show of the line they
+/// give it. The two titles share what the arrows and the separator between
+/// them leave of it, so each is always shorter than
+/// [`MAX_CONTEXT_PARENT_CHARACTERS`].
+pub const NEIGHBOURS_CHARACTERS: usize = 64;
 
-/// The least a neighbour's title is given in a positioned Thing's context
-/// line, in characters including the ellipsis, even when a long application
-/// name or label then takes the line past [`POSITIONED_CONTEXT_CHARACTERS`].
+/// The least a neighbour's title is given, in characters including the
+/// ellipsis. Nothing but the arrows and one separator takes from
+/// [`NEIGHBOURS_CHARACTERS`], so half of the rest is always more than this,
+/// which the build checks.
 pub const MIN_NEIGHBOUR_TITLE_CHARACTERS: usize = 8;
+
+/// What the two arrows and the separator between them take, in characters:
+/// two for each arrow and its space, three for the separator.
+const BOTH_NEIGHBOURS_MARKS_CHARACTERS: usize = 7;
+const _: () = assert!(
+    (NEIGHBOURS_CHARACTERS - BOTH_NEIGHBOURS_MARKS_CHARACTERS) / 2
+        >= MIN_NEIGHBOUR_TITLE_CHARACTERS
+);
 
 /// A positioned Thing's place among the siblings the index holds: `rank`
 /// counts from 1 in their order and `total` is how many there are. It is
@@ -127,17 +137,17 @@ pub fn context_text(
 
 /// Builds the context line of a Thing with a position among its siblings:
 /// the application's display name, the kind's label followed by its place,
-/// such as `25/63`, then `← ` and the left neighbour's title and `→ ` and
-/// the right neighbour's. The place comes before the neighbours so a panel
-/// that cuts a long line keeps it. A side with no neighbour, or whose
-/// neighbour's title is blank, is left out. The parents' titles are left
-/// out: the neighbours tell such Things apart where the parent, such as a
-/// window titled by its active tab, does not.
+/// such as `25 of 63`, then `← ` and the left neighbour's title and `→ ` and
+/// the right neighbour's. The neighbours come last, so a panel can give them
+/// a line of their own by splitting this one at its first arrow. A side with
+/// no neighbour, or whose neighbour's title is blank, is left out. The
+/// parents' titles are left out: the neighbours tell such Things apart where
+/// the parent, such as a window titled by its active tab, does not.
 ///
-/// The titles share what the rest leaves of
-/// [`POSITIONED_CONTEXT_CHARACTERS`]: half each, the odd character to the
-/// left, and what one does not need to the other, but never less than
-/// [`MIN_NEIGHBOUR_TITLE_CHARACTERS`]. Nothing else in the line is cut.
+/// The titles share what the arrows leave of [`NEIGHBOURS_CHARACTERS`]:
+/// half each, the odd character to the left, and what one does not need to
+/// the other. The application, label and place take nothing from it and are
+/// never cut.
 #[must_use]
 pub fn positioned_context_text(
     application_display_name: &str,
@@ -148,25 +158,19 @@ pub fn positioned_context_text(
         || kind_label.to_owned(),
         |SiblingPlace { rank, total }| format!("{kind_label} {rank}{PLACE_OF_TOTAL}{total}"),
     );
-    let mut line = [application_display_name, &placed_label].join(CONTEXT_SEPARATOR);
-
     let characters = |text: &str| text.chars().count();
     let left = neighbours.left.map_or("", str::trim);
     let right = neighbours.right.map_or("", str::trim);
-    let marks_length: usize = [(LEFT_NEIGHBOUR_LABEL, left), (RIGHT_NEIGHBOUR_LABEL, right)]
-        .into_iter()
-        .filter(|(_, title)| !title.is_empty())
-        .map(|(mark, _)| characters(CONTEXT_SEPARATOR) + characters(mark))
-        .sum();
-    let room = POSITIONED_CONTEXT_CHARACTERS.saturating_sub(characters(&line) + marks_length);
-    let left_share = room
-        .div_ceil(2)
-        .max(room.saturating_sub(characters(right)))
-        .max(MIN_NEIGHBOUR_TITLE_CHARACTERS);
-    let right_share = (room / 2)
-        .max(room.saturating_sub(characters(left)))
-        .max(MIN_NEIGHBOUR_TITLE_CHARACTERS);
+    let marks_length = match (left.is_empty(), right.is_empty()) {
+        (false, false) => BOTH_NEIGHBOURS_MARKS_CHARACTERS,
+        (false, true) => characters(LEFT_NEIGHBOUR_LABEL),
+        (true, _) => characters(RIGHT_NEIGHBOUR_LABEL),
+    };
+    let room = NEIGHBOURS_CHARACTERS - marks_length;
+    let left_share = room.div_ceil(2).max(room.saturating_sub(characters(right)));
+    let right_share = (room / 2).max(room.saturating_sub(characters(left)));
 
+    let mut line = [application_display_name, &placed_label].join(CONTEXT_SEPARATOR);
     for (mark, title, share) in [
         (LEFT_NEIGHBOUR_LABEL, left, left_share),
         (RIGHT_NEIGHBOUR_LABEL, right, right_share),

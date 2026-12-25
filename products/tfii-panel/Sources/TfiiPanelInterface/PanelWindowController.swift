@@ -294,7 +294,7 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
         string: placeholder,
         attributes: [.foregroundColor: styleSheet.secondaryText, .font: styleSheet.queryFont])
     }
-    resultsTable.rowHeight = styleSheet.layout.rowPitch
+    resultsTable.rowHeight = styleSheet.rowHeight
     resultsTable.reloadData()
     if observesViewModel {
       render()
@@ -392,7 +392,7 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
           + styleSheet.queryFont.leading)
       + 4
     let visibleRows = min(viewModel.rows.count, layout.visibleRows)
-    let listHeight = Double(visibleRows) * layout.rowPitch
+    let listHeight = Double(visibleRows) * styleSheet.rowHeight
     noticeStack.layoutSubtreeIfNeeded()
     for line in noticeStack.arrangedSubviews {
       (line as? NoticeLineView)?.wrapWidth = innerWidth
@@ -527,7 +527,9 @@ final class SelectionRowView: NSTableRowView {
 
 /// One result: its icon, its title, and the daemon's context line, which
 /// names the application and the kind, with why it cannot be focused when
-/// it cannot. VoiceOver reads the row as one element with the view model's
+/// it cannot, and under it the neighbours' titles of a Thing that has them.
+/// Every row is as tall as one with three lines; two are centred in it.
+/// VoiceOver reads the row as one element with the view model's
 /// label; the parts inside are not read again.
 final class ResultRowView: NSTableCellView {
   static let identifier = NSUserInterfaceItemIdentifier("result-row")
@@ -535,17 +537,19 @@ final class ResultRowView: NSTableCellView {
   private let iconView = NSImageView()
   private let titleLabel = NSTextField(labelWithString: "")
   private let detailLabel = NSTextField(labelWithString: "")
+  private let neighbourLabel = NSTextField(labelWithString: "")
 
   @MainActor
   init() {
     super.init(frame: .zero)
     identifier = Self.identifier
-    for part in [iconView, titleLabel, detailLabel] as [NSView] {
+    for part in [iconView, titleLabel, detailLabel, neighbourLabel] as [NSView] {
       part.setAccessibilityElement(false)
       addSubview(part)
     }
     titleLabel.lineBreakMode = .byTruncatingTail
     detailLabel.lineBreakMode = .byTruncatingTail
+    neighbourLabel.lineBreakMode = .byTruncatingTail
     setAccessibilityElement(true)
     setAccessibilityRole(.cell)
   }
@@ -561,26 +565,41 @@ final class ResultRowView: NSTableCellView {
     titleLabel.font = styleSheet.titleFont
     titleLabel.textColor = selected ? styleSheet.selectionText : styleSheet.primaryText
     detailLabel.stringValue = row.detail
-    detailLabel.font = styleSheet.detailFont
-    detailLabel.textColor =
-      selected
-      ? styleSheet.selectionText
-      : (row.unavailableReason == nil ? styleSheet.secondaryText : styleSheet.dimText)
+    neighbourLabel.stringValue = row.neighbourLine ?? ""
+    neighbourLabel.isHidden = row.neighbourLine == nil
+    for label in [detailLabel, neighbourLabel] {
+      label.font = styleSheet.detailFont
+      label.textColor =
+        selected
+        ? styleSheet.selectionText
+        : (row.unavailableReason == nil ? styleSheet.secondaryText : styleSheet.dimText)
+    }
     iconView.image = RowIcon.image(for: row)
     setAccessibilityLabel(row.accessibilityLabel)
     let textLeft = layout.paddingHorizontal + layout.iconSize + layout.iconToText
     let width = max(layout.panelWidth - textLeft - layout.paddingHorizontal, 0)
-    let titleHeight = ceil(styleSheet.titleFont.ascender - styleSheet.titleFont.descender)
-    let detailHeight = ceil(styleSheet.detailFont.ascender - styleSheet.detailFont.descender)
-    let titleTop = (layout.rowPitch - titleHeight - layout.titleToContextBaseline) / 2
-    titleLabel.frame = NSRect(
-      x: textLeft, y: layout.rowPitch - titleTop - titleHeight, width: width, height: titleHeight)
-    detailLabel.frame = NSRect(
-      x: textLeft,
-      y: titleLabel.frame.minY - layout.titleToContextBaseline + (titleHeight - detailHeight),
-      width: width, height: detailHeight)
+    let titleHeight = PanelStyleSheet.lineHeight(of: styleSheet.titleFont)
+    let detailHeight = PanelStyleSheet.lineHeight(of: styleSheet.detailFont)
+    let rowHeight = styleSheet.rowHeight
+    // The lines are centred in the row as one block, as the drawn panel
+    // centres them: the title's line, the gap to the detail line's baseline,
+    // and one step more for the neighbours. The tops are measured down from
+    // the row's top.
+    let step = styleSheet.detailLineStep
+    let blockHeight =
+      titleHeight + layout.titleToContextBaseline + (row.neighbourLine == nil ? 0 : step)
+    let titleTop = (rowHeight - blockHeight) / 2
+    let detailTop =
+      titleTop + styleSheet.titleFont.ascender + layout.titleToContextBaseline
+      - styleSheet.detailFont.ascender
+    func lineFrame(top: Double, height: Double) -> NSRect {
+      NSRect(x: textLeft, y: rowHeight - top - height, width: width, height: height)
+    }
+    titleLabel.frame = lineFrame(top: titleTop, height: titleHeight)
+    detailLabel.frame = lineFrame(top: detailTop, height: detailHeight)
+    neighbourLabel.frame = lineFrame(top: detailTop + step, height: detailHeight)
     iconView.frame = NSRect(
-      x: layout.paddingHorizontal, y: (layout.rowPitch - layout.iconSize) / 2,
+      x: layout.paddingHorizontal, y: (rowHeight - layout.iconSize) / 2,
       width: layout.iconSize, height: layout.iconSize)
   }
 }

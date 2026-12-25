@@ -39,6 +39,6 @@ pub use error::{DrawnPanelError, TextField};
 pub use fonts::{FontSource, PanelFonts, face_index_for_postscript_name};
 pub use frame::{PanelFrame, PanelRow, RowIcon};
 pub use layout::{FrameSize, PixelRect};
-pub use render::{FrameReport, PanelRenderer, RenderedFrame, RowGeometry};
+pub use render::{FrameReport, PanelRenderer, RenderedFrame, RowBaselines, RowGeometry};
 pub use text::visual_cluster_order;
 pub use theme::{NUMERIC_TOKEN_BOUNDS, PanelTheme, TokenBound};

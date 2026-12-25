@@ -183,34 +183,186 @@ final class PanelWindowTests: UnseenWindowsTestCase {
     }
   }
 
+  /// A browser tab's result, as the daemon answers it.
+  static func tab(
+    _ identifier: String = "tab-1", title: String = "Inbox", neighbours: String,
+    focusable: Focusability = .focusable
+  ) throws -> SearchResult {
+    let plain = try result(identifier, title: title).thing
+    return SearchResult(
+      thing: Thing(
+        id: plain.id, provider: plain.provider,
+        details: ThingDetails(
+          title: plain.details.title, kind: plain.details.kind,
+          application: plain.details.application, focusable: focusable,
+          position: try Position(23))),
+      context: try ContextLine("Firefox · Browser tab 24 of 52" + neighbours))
+  }
+
+  /// A row's text fields that show, from the top down.
+  private func shownLabels(in rowView: NSView) -> [NSTextField] {
+    views(of: NSTextField.self, in: rowView).filter { field in !field.isHidden }
+      .sorted { one, other in one.frame.minY > other.frame.minY }
+  }
+
+  private func rowView(_ row: Int, of controller: PanelWindowController) throws -> NSView {
+    try XCTUnwrap(controller.resultsTable.view(atColumn: 0, row: row, makeIfNecessary: true))
+  }
+
+  func testATabsRowShowsItsNeighboursUnderItsDetailLineInItsColours() async throws {
+    let neighbours = " · ← Icons: The Front Buttons · → Your Repositories"
+    let (controller, viewModel) = try makeController(results: [
+      try Self.tab("tab-1", title: "TheScottBot/the-front-buttons", neighbours: neighbours),
+      try Self.tab("tab-2", neighbours: neighbours),
+      try Self.tab(
+        "tab-3", neighbours: neighbours, focusable: .notFocusable(reason: .permissionMissing)),
+      try Self.result("thing-1", title: "Report"),
+    ])
+    await viewModel.summon(by: .link)
+    let thyme = PanelStyleSheet(
+      theme: try PanelResources.loadBuiltInTheme(.thyme).get().theme, preferences: .none)
+    let selected = shownLabels(in: try rowView(0, of: controller))
+    XCTAssertEqual(
+      selected.map(\.stringValue),
+      [
+        "TheScottBot/the-front-buttons", "Firefox · Browser tab 24 of 52",
+        "\u{200E}← Icons: The Front Buttons · \u{200E}→ Your Repositories",
+      ])
+    XCTAssertEqual(
+      selected.map(\.textColor), [thyme.selectionText, thyme.selectionText, thyme.selectionText])
+    XCTAssertEqual(selected.map(\.font), [thyme.titleFont, thyme.detailFont, thyme.detailFont])
+    XCTAssertEqual(
+      shownLabels(in: try rowView(1, of: controller)).map(\.textColor),
+      [thyme.primaryText, thyme.secondaryText, thyme.secondaryText])
+    let unavailable = shownLabels(in: try rowView(2, of: controller))
+    XCTAssertEqual(
+      unavailable.map(\.textColor), [thyme.primaryText, thyme.dimText, thyme.dimText])
+    XCTAssertEqual(
+      unavailable[1].stringValue,
+      "Firefox · Browser tab 24 of 52 · cannot be focused: a permission is missing")
+    XCTAssertEqual(shownLabels(in: try rowView(3, of: controller)).count, 2)
+  }
+
+  /// Three lines and two inside the row, one under the other, centred, in
+  /// both built in themes, and the rows as tall as the drawn panel's.
+  func testARowsLinesStandCentredAndNeverOverlap() async throws {
+    let (controller, viewModel) = try makeController(results: [
+      try Self.tab(neighbours: " · ← Drafts · → Sent"),
+      try Self.result("thing-1", title: "Report"),
+    ])
+    await viewModel.summon(by: .link)
+    for builtIn in [BuiltInTheme.thyme, .system] {
+      let styleSheet = PanelStyleSheet(
+        theme: try PanelResources.loadBuiltInTheme(builtIn).get().theme, preferences: .none)
+      controller.apply(styleSheet)
+      XCTAssertEqual(controller.resultsTable.rowHeight, styleSheet.rowHeight)
+      let titleHeight = ceil(styleSheet.titleFont.ascender - styleSheet.titleFont.descender)
+      for (row, lineCount) in [(0, 3), (1, 2)] {
+        let view = try rowView(row, of: controller)
+        let frames = shownLabels(in: view).map(\.frame)
+        XCTAssertEqual(frames.count, lineCount, "\(builtIn)")
+        for (upper, lower) in zip(frames, frames.dropFirst()) {
+          XCTAssertGreaterThanOrEqual(upper.minY, lower.maxY - 0.001, "\(builtIn) \(row)")
+        }
+        XCTAssertLessThanOrEqual(frames[0].maxY, styleSheet.rowHeight, "\(builtIn) \(row)")
+        XCTAssertGreaterThanOrEqual(frames[lineCount - 1].minY, 0, "\(builtIn) \(row)")
+        let block =
+          titleHeight + styleSheet.layout.titleToContextBaseline
+          + (lineCount == 3 ? styleSheet.detailLineStep : 0)
+        XCTAssertEqual(
+          styleSheet.rowHeight - frames[0].maxY, (styleSheet.rowHeight - block) / 2,
+          accuracy: 0.001, "\(builtIn) \(row)")
+        let icon = try XCTUnwrap(views(of: NSImageView.self, in: view).first).frame
+        XCTAssertEqual(icon.midY, styleSheet.rowHeight / 2, accuracy: 0.001)
+      }
+    }
+  }
+
+  func testTheListIsAsTallAsTheRowsItShowsAndHitTestsByThem() async throws {
+    let results = try (0..<9).map { index in
+      index.isMultiple(of: 2)
+        ? try Self.tab("tab-\(index)", neighbours: " · → Sent")
+        : try Self.result("thing-\(index)", title: "Report")
+    }
+    let (controller, viewModel) = try makeController(results: results)
+    await viewModel.summon(by: .link)
+    let table = controller.resultsTable
+    let scrollView = try XCTUnwrap(table.enclosingScrollView)
+    let rowHeight = table.rowHeight
+    XCTAssertEqual(rowHeight, 46.5 + 19)
+    XCTAssertEqual(scrollView.frame.height, 6 * rowHeight, accuracy: 0.001)
+    for row in 0..<9 {
+      XCTAssertEqual(table.rect(ofRow: row).height, rowHeight, accuracy: 0.001)
+      XCTAssertEqual(table.row(at: NSPoint(x: 40, y: (Double(row) + 0.5) * rowHeight)), row)
+    }
+    viewModel.moveSelection(.last)
+    XCTAssertEqual(table.rows(in: table.visibleRect).upperBound, 9)
+  }
+
+  /// The row drawn into a bitmap, without its window.
+  private func drawn(_ view: NSView) throws -> NSBitmapImageRep {
+    let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: bitmap)
+    return bitmap
+  }
+
+  /// The columns, in points, holding ink within a label's frame.
+  private func inkColumns(of label: NSTextField, in view: NSView) throws -> [Double] {
+    let bitmap = try drawn(view)
+    let scale = Double(bitmap.pixelsWide) / view.bounds.width
+    let rows =
+      Int(
+        (view.bounds.height - label.frame.maxY) * scale)..<Int(
+        (view.bounds.height - label.frame.minY) * scale)
+    let columns = Int(label.frame.minX * scale)..<Int(label.frame.maxX * scale)
+    return columns.filter { column in
+      rows.contains { row in (bitmap.colorAt(x: column, y: row)?.alphaComponent ?? 0) > 0.3 }
+    }.map { column in Double(column) / scale }
+  }
+
+  /// The neighbours' line is seen, and starts at the text's left with its
+  /// arrow even when the only title in it runs from right to left.
+  func testTheNeighbourLineIsDrawnFromTheLeftWhicheverWayItsTitleRuns() async throws {
+    for title in ["Drafts", "\u{5D0}\u{5D1}\u{5D2}"] {
+      let (controller, viewModel) = try makeController(
+        results: [
+          try Self.result("thing-1", title: "Report"), try Self.tab(neighbours: " · ← \(title)"),
+        ])
+      await viewModel.summon(by: .link)
+      let view = try rowView(1, of: controller)
+      view.layoutSubtreeIfNeeded()
+      let label = try XCTUnwrap(shownLabels(in: view).last)
+      let ink = try inkColumns(of: label, in: view)
+      XCTAssertGreaterThan(ink.count, 10, title)
+      XCTAssertLessThan(try XCTUnwrap(ink.first), label.frame.minX + 8, title)
+      viewModel.dismiss(.escape)
+    }
+  }
+
   /// The native label lays its line out with CoreText, asked here where each
-  /// part of it stands.
+  /// part of it stands. The line begins with an arrow, which has no direction
+  /// of its own, so a right to left title after it must not give it one.
   func testNeighboursStandLeftAndRightWhicheverWayTheirTitlesRun() async throws {
     let hebrewLeft = "\u{5D0}\u{5D1}\u{5D2}"
     let hebrewRight = "\u{5E9}\u{5EA}"
-    for (left, right) in [
-      (hebrewLeft, hebrewRight), (hebrewLeft, "Sent"), ("Drafts", hebrewRight),
-      ("Drafts", "Sent"),
+    for parts in [
+      ["←", hebrewLeft, "→", hebrewRight], ["←", hebrewLeft, "→", "Sent"],
+      ["←", "Drafts", "→", hebrewRight], ["←", "Drafts", "→", "Sent"],
+      ["←", hebrewLeft], ["→", hebrewRight],
     ] {
-      let plain = try Self.result("thing-1", title: "Inbox")
-      let (controller, viewModel) = try makeController(results: [
-        SearchResult(
-          thing: plain.thing,
-          context: try ContextLine("Firefox · Browser tab 2/3 · ← \(left) · → \(right)"))
-      ])
+      let neighbours = stride(from: 0, to: parts.count, by: 2)
+        .map { index in " · \(parts[index]) \(parts[index + 1])" }.joined()
+      let (controller, viewModel) = try makeController(
+        results: [try Self.tab(neighbours: neighbours)])
       await viewModel.summon(by: .link)
-      let rowView = try XCTUnwrap(
-        controller.resultsTable.view(atColumn: 0, row: 0, makeIfNecessary: true))
-      let label = try XCTUnwrap(
-        views(of: NSTextField.self, in: rowView).first { field in
-          field.stringValue == viewModel.rows[0].detail
-        })
+      let label = try XCTUnwrap(shownLabels(in: try rowView(0, of: controller)).last)
+      XCTAssertEqual(label.stringValue, viewModel.rows[0].neighbourLine)
       let line = CTLineCreateWithAttributedString(label.attributedStringValue)
       let shown = label.stringValue as NSString
-      let places = try ["←", left, "→", right].map { part in
+      let places = try parts.map { part in
         try XCTUnwrap(Self.middle(of: shown.range(of: part), in: line))
       }
-      XCTAssertEqual(places, places.sorted(), "\(left) then \(right)")
+      XCTAssertEqual(places, places.sorted(), "\(parts)")
       viewModel.dismiss(.escape)
     }
   }

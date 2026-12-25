@@ -1,9 +1,10 @@
 import AppKit
 import TfiiPanelCore
-@testable import TfiiPanelInterface
 import TfiiPanelModel
 import TfiiProtocol
 import XCTest
+
+@testable import TfiiPanelInterface
 
 /// The drawn panel on macOS (section 13, WD21, WE14): one frame drawn by the
 /// Rust renderer from the view model and shown as a layer's contents in a
@@ -202,6 +203,19 @@ final class DrawnPanelTests: UnseenWindowsTestCase {
       XCTAssertTrue(
         controller.panel.frame.insetBy(dx: -1, dy: -1).intersects(row.accessibilityFrame()))
     }
+    // Each row's frame is its slot: a row high, one under the other, below
+    // the notice's slot. The screen's y runs upwards.
+    let report = try XCTUnwrap(controller.lastReport)
+    XCTAssertEqual(report.notice_slots, 1)
+    let scale = Double(report.width_pixels) / view.frame.width
+    let rowHeight = report.row_pitch_pixels / scale
+    for (index, row) in rows.enumerated() {
+      let frame = row.accessibilityFrame()
+      XCTAssertEqual(frame.height, rowHeight, accuracy: 0.001)
+      XCTAssertEqual(
+        frame.maxY, list.accessibilityFrame().maxY - Double(index + 1) * rowHeight,
+        accuracy: 0.001)
+    }
     let notice = try XCTUnwrap(
       children.first { element in
         (element.accessibilityLabel() ?? "").hasPrefix("Problem: ")
@@ -221,6 +235,82 @@ final class DrawnPanelTests: UnseenWindowsTestCase {
     // The daemon's line as it came, with nothing put in front of it.
     XCTAssertEqual(drawn, ["Finder · Window · Documents", "Preview · Window · Documents"])
     XCTAssertEqual(drawn, viewModel.rows.map(\.detail))
+  }
+
+  func testATabsNeighboursAreDrawnUnderItsDetailLine() async throws {
+    let (controller, viewModel) = try makeController(results: [
+      try PanelWindowTests.tab(
+        title: "TheScottBot/the-front-buttons",
+        neighbours: " · ← Icons: The Front Buttons · → Your Repositories"),
+      try PanelWindowTests.tab("tab-2", neighbours: " · → \u{5D0}\u{5D1}"),
+      try Self.result("window", title: "Report"),
+    ])
+    await viewModel.summon(by: .link)
+    let rows = controller.content(scale: 1).rows
+    XCTAssertEqual(
+      rows.map(\.detail),
+      [
+        "Firefox · Browser tab 24 of 52", "Firefox · Browser tab 24 of 52",
+        "Finder · Window · Documents",
+      ])
+    XCTAssertEqual(
+      rows.map(\.neighbours),
+      [
+        "\u{200E}← Icons: The Front Buttons · \u{200E}→ Your Repositories",
+        "\u{200E}→ \u{5D0}\u{5D1}", "",
+      ])
+  }
+
+  /// AppKit's line for the bundled font is a hair above these whole numbers,
+  /// where the drawn panel's renderer has them exactly.
+  func testADetailLineOfAWholeNumberOfUnitsIsNotRoundedUp() throws {
+    var theme = try PanelResources.loadBuiltInTheme(.thyme).get().theme
+    for (size, line) in [(25.0, 33.0), (50.0, 66.0)] {
+      theme.fonts.detailSize = .specified(size)
+      XCTAssertEqual(PanelStyleSheet(theme: theme, preferences: .none).detailLineStep, line)
+    }
+  }
+
+  /// Both presentations' rows are as tall in both built in themes.
+  func testARowIsAsTallAsTheNativePanelsInEachBuiltInTheme() async throws {
+    for theme in [BuiltInTheme.thyme, .system] {
+      let results = [try Self.result("window", title: "Report")]
+      let (controller, viewModel) = try makeController(results: results, theme: theme)
+      await viewModel.summon(by: .link)
+      let report = try XCTUnwrap(controller.lastReport)
+      let styleSheet = PanelStyleSheet(
+        theme: try PanelResources.loadBuiltInTheme(theme).get().theme, preferences: .none)
+      let scale = Double(report.width_pixels) / controller.panelView.frame.width
+      XCTAssertEqual(
+        report.row_pitch_pixels / scale, styleSheet.rowHeight, accuracy: 0.001, "\(theme)")
+      XCTAssertEqual(
+        report.list.height / scale, 6 * styleSheet.rowHeight, accuracy: 0.001, "\(theme)")
+      viewModel.dismiss(.escape)
+    }
+  }
+
+  func testAClickSelectsTheRowUnderItAtTheNewHeight() async throws {
+    let (controller, viewModel) = try makeController(
+      results: try (0..<9).map { index in
+        try PanelWindowTests.tab("tab-\(index)", neighbours: index == 1 ? "" : " · → Sent")
+      })
+    await viewModel.summon(by: .link)
+    viewModel.moveSelection(.last)
+    let report = try XCTUnwrap(controller.lastReport)
+    XCTAssertEqual(report.first_visible_row, 3, "scrolled by whole rows")
+    let scale = Double(report.width_pixels) / controller.panelView.frame.width
+    for visibleRow in [0, 2, 5] {
+      let middle = report.slot_zero.top + (Double(visibleRow) + 0.9) * report.row_pitch_pixels
+      let place = NSPoint(x: report.slot_zero_text_left / scale, y: middle / scale)
+      let click = try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: .leftMouseDown, location: controller.panelView.convert(place, to: nil),
+          modifierFlags: [], timestamp: 0, windowNumber: controller.panel.windowNumber,
+          context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+      let firstRow = try XCTUnwrap(controller.lastReport).first_visible_row
+      controller.panelView.mouseDown(with: click)
+      XCTAssertEqual(viewModel.selectedIndex, firstRow + visibleRow)
+    }
   }
 
   func testTheCountAndTheSelectedRowAreAnnounced() async throws {
@@ -519,7 +609,8 @@ final class DrawnPanelReplacementRangeTests: UnseenWindowsTestCase {
     }
     view.insertText("abc ", replacementRange: nowhere)
     await view.lastQueryChange?.value
-    view.setMarkedText("def", selectedRange: NSRange(location: 3, length: 0), replacementRange: nowhere)
+    view.setMarkedText(
+      "def", selectedRange: NSRange(location: 3, length: 0), replacementRange: nowhere)
     let composingAtTheEnd = candidateWindow()
     view.unmarkText()
     await view.lastQueryChange?.value

@@ -35,7 +35,7 @@ const STOPBATH_TABLE: [(&str, &str, &str); 6] = [
     (
         ids::ISSUES_TAB,
         "StopBath / Milestones",
-        "Firefox · Browser tab 2/3 · ← Releases · → Changelog",
+        "Firefox · Browser tab 2 of 3 · ← Releases · → Changelog",
     ),
 ];
 

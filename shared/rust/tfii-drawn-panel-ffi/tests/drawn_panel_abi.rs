@@ -13,8 +13,9 @@ use std::path::PathBuf;
 use std::ptr;
 
 use tfii_drawn_panel::{
-    FontSource, MAXIMUM_FALLBACK_FONTS, MAXIMUM_NOTICES, MAXIMUM_QUERY_BYTES, MAXIMUM_ROWS,
-    PanelColour, PanelFonts, PanelFrame, PanelRenderer, PanelRow, PanelTheme, RowIcon,
+    FontSource, MAXIMUM_DETAIL_BYTES, MAXIMUM_FALLBACK_FONTS, MAXIMUM_NOTICES, MAXIMUM_QUERY_BYTES,
+    MAXIMUM_ROWS, PanelColour, PanelFonts, PanelFrame, PanelRenderer, PanelRow, PanelTheme,
+    RowIcon,
 };
 use tfii_drawn_panel_ffi::{
     TFII_DRAWN_PANEL_STATUS_COLOUR_OUT_OF_RANGE,
@@ -160,6 +161,8 @@ const TITLES: [&str; 3] = [
     "report-draft.md",
 ];
 const DETAIL: &str = "Window, Preview";
+/// The second row's neighbours; the others have none, a null text.
+const NEIGHBOURS: &str = "← Drafts · → Sent";
 const NOTICE: &str = "The window could not be focused";
 /// The theme's icon size, 12, at the fixture's scale of 2.
 const ICON_SIDE: u32 = 24;
@@ -197,6 +200,14 @@ impl Fixture {
             .map(|(row_index, title)| TfiiDrawnPanelRow {
                 title: text(title),
                 detail: text(DETAIL),
+                neighbours: if row_index == 1 {
+                    text(NEIGHBOURS)
+                } else {
+                    TfiiDrawnPanelText {
+                        utf8: ptr::null(),
+                        length: 0,
+                    }
+                },
                 unavailable: u32::from(row_index == 2),
                 icon_side_pixels: if row_index == 1 { 0 } else { ICON_SIDE },
                 icon_bgra: if row_index == 1 {
@@ -237,6 +248,7 @@ impl Fixture {
             .map(|(row_index, title)| PanelRow {
                 title,
                 detail: DETAIL,
+                neighbours: if row_index == 1 { NEIGHBOURS } else { "" },
                 unavailable: row_index == 2,
                 icon: (row_index != 1).then_some(RowIcon {
                     side_pixels: ICON_SIDE,
@@ -534,6 +546,43 @@ fn every_refusal_of_a_text_or_a_count_returns_its_own_status_and_writes_nothing(
         TFII_DRAWN_PANEL_STATUS_TEXT_TOO_LONG,
         "a query past its bound",
     );
+    // A row's detail and its neighbours are checked alike.
+    let long_line = vec![b'a'; MAXIMUM_DETAIL_BYTES + 1];
+    let null_line = TfiiDrawnPanelText {
+        utf8: ptr::null(),
+        length: 1,
+    };
+    for (line, status, what) in [
+        (
+            bytes_as_text(&not_utf8),
+            TFII_DRAWN_PANEL_STATUS_TEXT_NOT_UTF8,
+            "not UTF-8",
+        ),
+        (
+            bytes_as_text(&long_line),
+            TFII_DRAWN_PANEL_STATUS_TEXT_TOO_LONG,
+            "past its bound",
+        ),
+        (
+            null_line,
+            TFII_DRAWN_PANEL_STATUS_NULL_ARGUMENT,
+            "null with a length",
+        ),
+    ] {
+        let mut with_detail = rows.clone();
+        with_detail[0].detail = line;
+        let mut with_neighbours = rows.clone();
+        with_neighbours[0].neighbours = line;
+        for (field, changed_rows) in [("detail", with_detail), ("neighbours", with_neighbours)] {
+            assert_refused(
+                &theme,
+                &fonts,
+                &Fixture::abi_frame(&changed_rows, &[]),
+                status,
+                &format!("{field} {what}"),
+            );
+        }
+    }
     let too_many_rows = vec![rows[0]; MAXIMUM_ROWS + 1];
     assert_refused(
         &theme,

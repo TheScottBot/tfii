@@ -97,12 +97,15 @@ typedef struct TfiiDrawnPanelTheme {
 } TfiiDrawnPanelTheme;
 
 /*
- * One result. icon_bgra is null for no icon; otherwise it holds
- * icon_side_pixels squared pixels, premultiplied BGRA, icon_length bytes.
+ * One result. neighbours is the line under the detail line, empty for a row
+ * of two lines, with the bound and checks of detail. icon_bgra is null for
+ * no icon; otherwise it holds icon_side_pixels squared pixels, premultiplied
+ * BGRA, icon_length bytes.
  */
 typedef struct TfiiDrawnPanelRow {
     TfiiDrawnPanelText title;
     TfiiDrawnPanelText detail;
+    TfiiDrawnPanelText neighbours;
     uint32_t unavailable;
     uint32_t icon_side_pixels;
     const uint8_t *icon_bgra;
@@ -142,7 +145,8 @@ typedef struct TfiiDrawnPanelRect {
 
 /*
  * What a frame drew and where. The list's slot n is slot_zero moved down n
- * row pitches; notices take the first notice_slots slots, and the rows from
+ * times row_pitch_pixels, which is the theme's row_pitch and one detail
+ * line, scaled; notices take the first notice_slots slots, and the rows from
  * first_visible_row the next visible_row_count.
  */
 typedef struct TfiiDrawnPanelReport {

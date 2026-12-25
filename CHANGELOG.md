@@ -7,7 +7,10 @@ its own entries.
 
 ## Unreleased
 
-Nothing yet.
+- A browser tab's neighbours have a line of their own in the panels (T33,
+  specification revision 32). Shared code: the drawn panel's renderer and its
+  C ABI take a row's neighbour line, and the built in themes show 6 rows. The
+  protocol schema and the browser extension are unchanged.
 
 ## v0.1.0, 25 December 2026
 

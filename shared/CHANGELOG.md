@@ -7,7 +7,17 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- `tfii-drawn-panel` draws a row's neighbour line under its detail line, in
+  the same font and colours (T33, specification revision 32). Every row is
+  the theme's `row_pitch` plus one detail line high; two lines are centred in
+  it. The largest frame is 411,519,472 bytes, from 232,291,312.
+- `tfii-drawn-panel-ffi`: `TfiiDrawnPanelRow` gains `neighbours` after
+  `detail`, with the same bound and checks; empty means none. This changes
+  the struct's layout, so a caller must be built with the new header.
+- The built in themes' `visible_rows` is 6, from 8. The theme README says
+  what `row_pitch` now means and how a row's height follows from it; the
+  schema and its tokens are unchanged, so user themes keep working.
+- The protocol's example search result carries a tab's place as `4 of 9`.
 
 ## v0.1.0, 25 December 2026
 

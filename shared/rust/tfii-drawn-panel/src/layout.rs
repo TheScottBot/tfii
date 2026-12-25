@@ -58,6 +58,12 @@ pub(crate) struct LineMetrics {
     pub(crate) line_height: f64,
 }
 
+/// How far past a whole unit a line may be and still not be rounded up. The
+/// platform's own metrics for a font can be a hair above the font file's, and
+/// `PanelStyleSheet` has the same tolerance, so a line of a whole number of
+/// units is as tall in both presentations.
+const LINE_ROUNDING_TOLERANCE: f64 = 0.01;
+
 impl LineMetrics {
     pub(crate) fn of(face: &rustybuzz::ttf_parser::Face) -> Self {
         let units_per_em = f64::from(face.units_per_em().max(1));
@@ -68,6 +74,14 @@ impl LineMetrics {
             ascender: ascender.clamp(0.0, line_height),
             line_height,
         }
+    }
+
+    /// How far a row's neighbour line stands below its detail line, and so
+    /// what it adds to the theme's `row_pitch`, in design units: one line of
+    /// the detail font, rounded up to a whole unit as the native panel's
+    /// labels are, so both presentations' rows are the same height.
+    pub(crate) fn detail_line_step(self, theme: &PanelTheme) -> f64 {
+        (theme.detail_font_size * self.line_height - LINE_ROUNDING_TOLERANCE).ceil()
     }
 
     /// The largest line any font may have, for the bound on a frame's size.
@@ -86,7 +100,10 @@ pub(crate) struct PanelLayout {
     pub(crate) query_baseline: f64,
     pub(crate) divider: PixelRect,
     pub(crate) list: PixelRect,
-    pub(crate) row_pitch: f64,
+    /// From one row's top to the next row's: the theme's `row_pitch` and
+    /// one detail line step, for every row, whether or not it has neighbours.
+    pub(crate) row_height: f64,
+    pub(crate) detail_line_step: f64,
     /// Where text and icons end on the right.
     pub(crate) content_right: f64,
     pub(crate) content_left: f64,
@@ -99,13 +116,15 @@ impl PanelLayout {
         let glow_reach = f64::from(crate::glow::reach_pixels(theme, scale));
         let outline_half = (theme.outline_width * scale / 2.0).ceil();
         let margin = glow_reach.max(outline_half) + 1.0;
+        let detail_line_step = metrics.detail_line_step(theme);
+        let row_height = theme.row_pitch + detail_line_step;
         let query_line_height = theme.query_font_size * metrics.line_height * scale;
         let panel_height = (theme.padding_vertical * 2.0
             + theme.query_font_size * metrics.line_height
             + theme.query_to_divider
             + theme.divider_width
             + theme.divider_to_list
-            + f64::from(theme.visible_rows) * theme.row_pitch)
+            + f64::from(theme.visible_rows) * row_height)
             * scale;
         let panel = PixelRect {
             left: margin,
@@ -129,7 +148,7 @@ impl PanelLayout {
             left: panel.left,
             top: divider.bottom() + theme.divider_to_list * scale,
             width: panel.width,
-            height: f64::from(theme.visible_rows) * theme.row_pitch * scale,
+            height: f64::from(theme.visible_rows) * row_height * scale,
         };
         let size = FrameSize {
             width_pixels: crate::frame::float_to_pixels(panel.width.ceil() + 2.0 * margin),
@@ -142,7 +161,8 @@ impl PanelLayout {
             query_baseline: query_line.top + theme.query_font_size * metrics.ascender * scale,
             divider,
             list,
-            row_pitch: theme.row_pitch * scale,
+            row_height: row_height * scale,
+            detail_line_step: detail_line_step * scale,
             content_left: query_line.left,
             content_right: margin + (theme.panel_width - theme.padding_horizontal) * scale,
         }

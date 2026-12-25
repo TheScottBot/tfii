@@ -7,7 +7,11 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- The view model gives a browser tab's neighbours as `NeighbourLine`, apart
+  from `Detail` (T33, specification revision 32). Only a Thing with a
+  `position` has its line split; `PanelResultRow` gains `HasPosition`. The
+  spoken label is still one text.
+- The built in themes show 6 rows in place of 8.
 
 ## v0.1.0, 25 December 2026
 

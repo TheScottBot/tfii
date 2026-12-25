@@ -472,7 +472,7 @@ public final class DrawnPanelController: NSObject, NSWindowDelegate, PanelPresen
       content.query, content.markedText, content.queryAfterMarked, content.placeholder,
       content.resultCount,
     ]
-      + content.rows.flatMap({ row in [row.title, row.detail] }) + content.notices
+      + content.rows.flatMap({ row in [row.title, row.detail, row.neighbours] }) + content.notices
     {
       fonts.cover(text)
     }
@@ -491,7 +491,7 @@ public final class DrawnPanelController: NSObject, NSWindowDelegate, PanelPresen
     let rows = viewModel.rows.map { row in
       DrawnPanelRowContent(
         title: row.title,
-        detail: row.detail,
+        detail: row.detail, neighbours: row.neighbourLine ?? "",
         unavailable: row.unavailableReason != nil, iconPixels: icon(for: row, side: iconSide))
     }
     var notices = viewModel.standingNotices

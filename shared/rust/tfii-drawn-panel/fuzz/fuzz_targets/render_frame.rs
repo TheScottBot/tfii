@@ -33,6 +33,7 @@ fuzz_target!(|bytes: &[u8]| {
         rows.push(PanelRow {
             title: reader.text(160),
             detail: reader.text(120),
+            neighbours: reader.text(120),
             unavailable: reader.byte() % 3 == 0,
             icon: with_icon.then_some(RowIcon {
                 side_pixels: whole(side.min(64.0)),

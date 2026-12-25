@@ -32,7 +32,7 @@
     "icon_to_text": 10.0,
     "selection_inset": 8.0,
     "selection_corner_radius": 6.5,
-    "visible_rows": 8
+    "visible_rows": 6
   },
   "notes": {
     "panel_fill": "Thyme internal/theme/theme.go, PanelFill",
@@ -59,12 +59,12 @@
     "padding_vertical": "Thyme internal/theme/theme.go, PaddingVertical",
     "query_to_divider": "Thyme internal/theme/theme.go, TimeColumnToDivider, a horizontal gap there, used here between the query and the divider",
     "divider_to_list": "Thyme internal/theme/theme.go, DividerToZones, a horizontal gap there, used here between the divider and the list",
-    "row_pitch": "Chosen: title_to_context_baseline 20 plus Thyme's ZoneRowPitch 26.5, so each row ends one Thyme row pitch after its context line; WE9 author gate",
+    "row_pitch": "Chosen: title_to_context_baseline 20 plus Thyme's ZoneRowPitch 26.5, so a row of two lines ends one Thyme row pitch after its detail line; WE9 author gate. The panel adds one detail line to every row, for a tab's neighbours (README.md, Row height)",
     "title_to_context_baseline": "Not in Thyme, whose TimeBaselineToDateBaseline 34 suits a 49 unit line: chosen, WE9 author gate",
     "icon_size": "Not in Thyme: chosen, WE9 author gate",
     "icon_to_text": "Not in Thyme: chosen, WE9 author gate",
     "selection_inset": "Not in Thyme, which has no selection: chosen, WE9 author gate",
     "selection_corner_radius": "Chosen as Thyme's PanelCornerRadius, since Thyme has no selection; WE9 author gate",
-    "visible_rows": "Not in Thyme, whose ZoneRowCapacity 4 is a clock's: chosen, WE9 author gate"
+    "visible_rows": "Not in Thyme, whose ZoneRowCapacity 4 is a clock's: chosen, WE9 author gate; 6 since rows have room for three lines, which keeps the panel near its height at 8 rows of two (specification revision 32)"
   }
 }

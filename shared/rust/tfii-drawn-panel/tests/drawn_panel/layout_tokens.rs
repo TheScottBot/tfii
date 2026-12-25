@@ -4,9 +4,14 @@
 //! renderer's own.
 
 use rustybuzz::ttf_parser;
-use tfii_drawn_panel::{FrameReport, PanelRenderer, PanelTheme};
+use tfii_drawn_panel::{
+    FrameReport, NUMERIC_TOKEN_BOUNDS, PanelColour, PanelRenderer, PanelTheme, RenderedFrame,
+};
 
-use crate::support::{FrameFixture, jetbrains_mono, pixel_at, row, thyme_theme, vendored_fonts};
+use crate::support::{
+    FrameFixture, built_in_themes, jetbrains_mono, pixel_at, row, tab_row, thyme_theme,
+    vendored_fonts,
+};
 
 const SCALES: [f64; 2] = [1.0, 2.0];
 
@@ -46,6 +51,13 @@ fn font_metrics() -> (f64, f64) {
     (ascender, ascender - descender)
 }
 
+/// Every row's height in design units: the theme's `row_pitch` and one line
+/// of the detail font, rounded up to a whole unit.
+fn row_height(theme: &PanelTheme) -> f64 {
+    let (_, line_height) = font_metrics();
+    theme.row_pitch + (theme.detail_font_size * line_height).ceil()
+}
+
 #[test]
 fn the_panel_is_as_tall_as_its_padding_query_divider_and_rows() {
     let theme = thyme_theme();
@@ -57,7 +69,7 @@ fn the_panel_is_as_tall_as_its_padding_query_divider_and_rows() {
             + theme.query_to_divider
             + theme.divider_width
             + theme.divider_to_list
-            + f64::from(theme.visible_rows) * theme.row_pitch;
+            + f64::from(theme.visible_rows) * row_height(&theme);
         assert_close(report.panel.height, expected_units * scale, "panel height");
         assert_close(report.panel.width, theme.panel_width * scale, "panel width");
         assert_close(
@@ -226,7 +238,7 @@ fn row_pitch_and_visible_rows_size_the_list() {
         "visible_rows",
         |theme| theme.visible_rows += 1,
         |report| report.list.height,
-        base.row_pitch,
+        row_height(&base),
     );
     assert_token_moves(
         "row_pitch",
@@ -234,6 +246,20 @@ fn row_pitch_and_visible_rows_size_the_list() {
         |report| report.row_geometry(1).slot.top - report.row_geometry(0).slot.top,
         4.0,
     );
+}
+
+/// The pinned font's line is 1.32 times its size, so at 25 and 50 it is a
+/// whole number of units, which rounding up must leave alone.
+#[test]
+fn a_detail_line_of_a_whole_number_of_units_is_not_rounded_up() {
+    for (detail_font_size, detail_line) in [(25.0, 33.0), (50.0, 66.0)] {
+        let theme = PanelTheme {
+            detail_font_size,
+            ..thyme_theme()
+        };
+        let row_height = report_for(&theme, 1.0).row_pitch_pixels;
+        assert!((row_height - theme.row_pitch - detail_line).abs() < 0.001);
+    }
 }
 
 #[test]
@@ -257,7 +283,7 @@ fn the_font_sizes_size_the_query_line_the_count_and_the_title() {
     assert_token_moves(
         "title_font_size",
         |theme| theme.title_font_size += 10.0,
-        |report| report.slot_zero_row.title_baseline,
+        |report| report.slot_zero_row.two_lines.title,
         10.0 * (ascender - line_height / 2.0),
     );
 }
@@ -268,7 +294,7 @@ fn title_to_context_baseline_separates_the_two_lines_of_a_row() {
     for scale in SCALES {
         let geometry = report_for(&theme, scale).slot_zero_row;
         assert_close(
-            geometry.detail_baseline - geometry.title_baseline,
+            geometry.two_lines.detail - geometry.two_lines.title,
             theme.title_to_context_baseline * scale,
             "baseline gap",
         );
@@ -276,7 +302,7 @@ fn title_to_context_baseline_separates_the_two_lines_of_a_row() {
     assert_token_moves(
         "title_to_context_baseline",
         |theme| theme.title_to_context_baseline += 6.0,
-        |report| report.slot_zero_row.detail_baseline - report.slot_zero_row.title_baseline,
+        |report| report.slot_zero_row.two_lines.detail - report.slot_zero_row.two_lines.title,
         6.0,
     );
 }
@@ -374,5 +400,227 @@ fn corner_radius_and_selection_corner_radius_round_their_corners() {
         pixel_at(&square_frame, column, row),
         pixel_at(&round_frame, column, row),
         "selection_corner_radius did not change the selection's corner"
+    );
+}
+
+/// A line's top and bottom, from its baseline and font size in pixels.
+fn line_reach(baseline: f64, size_pixels: f64) -> (f64, f64) {
+    let (ascender, line_height) = font_metrics();
+    let top = baseline - ascender * size_pixels;
+    (top, top + line_height * size_pixels)
+}
+
+/// Checks a row's lines in every built in theme at both scales: inside the
+/// slot, one under the other without touching, and centred.
+#[test]
+fn two_and_three_lines_stand_centred_inside_the_row_and_never_overlap() {
+    for (theme_name, theme) in built_in_themes() {
+        for scale in SCALES {
+            let geometry = report_for(&theme, scale).slot_zero_row;
+            let what = |part: &str| format!("{theme_name} at {scale}: {part}");
+            let slot_bottom = geometry.slot.top + geometry.slot.height;
+            assert_close(
+                geometry.slot.height,
+                row_height(&theme) * scale,
+                &what("row height"),
+            );
+            let title_size = theme.title_font_size * scale;
+            let detail_size = theme.detail_font_size * scale;
+            let step = (row_height(&theme) - theme.row_pitch) * scale;
+            for (baselines, line_count) in [(geometry.two_lines, 2), (geometry.three_lines, 3)] {
+                let title = line_reach(baselines.title, title_size);
+                let detail = line_reach(baselines.detail, detail_size);
+                let neighbours = line_reach(baselines.neighbours, detail_size);
+                assert_close(
+                    baselines.neighbours - baselines.detail,
+                    step,
+                    &what("neighbours' step"),
+                );
+                assert!(title.0 >= geometry.slot.top, "{}", what("title top"));
+                assert!(title.1 <= detail.0, "{}", what("title over detail"));
+                assert!(detail.1 <= neighbours.0, "{}", what("detail over next"));
+                let last_bottom = if line_count == 2 {
+                    detail.1
+                } else {
+                    neighbours.1
+                };
+                assert!(last_bottom <= slot_bottom, "{}", what("last line bottom"));
+                // The block the lines are centred as: the title's line, the
+                // gap to the detail baseline, and a step for a third line.
+                let block = title.1 - title.0
+                    + theme.title_to_context_baseline * scale
+                    + if line_count == 3 { step } else { 0.0 };
+                assert_close(
+                    title.0 - geometry.slot.top,
+                    geometry.slot.height - block - (title.0 - geometry.slot.top),
+                    &what("room above and below"),
+                );
+            }
+            assert_close(
+                geometry.icon.top - geometry.slot.top,
+                slot_bottom - geometry.icon.top - geometry.icon.height,
+                &what("icon centred"),
+            );
+            assert!(geometry.selection.top >= geometry.slot.top);
+            assert!(geometry.selection.top + geometry.selection.height <= slot_bottom);
+        }
+    }
+}
+
+/// Whatever sizes a theme takes within the schema's bounds, three lines have
+/// exactly the room in a row that two had in a slot of `row_pitch`, so a
+/// theme whose rows held their text before holds it still.
+#[test]
+fn three_lines_have_the_room_two_lines_had_at_every_extreme_of_the_schema() {
+    let extremes = |token: &str| {
+        let bound = NUMERIC_TOKEN_BOUNDS
+            .iter()
+            .find(|bound| bound.token == token)
+            .expect("a numeric token");
+        [bound.minimum, bound.maximum]
+    };
+    for title_font_size in extremes("title_font_size") {
+        for detail_font_size in extremes("detail_font_size") {
+            for row_pitch in extremes("row_pitch") {
+                for title_to_context_baseline in extremes("title_to_context_baseline") {
+                    let theme = PanelTheme {
+                        title_font_size,
+                        detail_font_size,
+                        row_pitch,
+                        title_to_context_baseline,
+                        ..thyme_theme()
+                    };
+                    let geometry = report_for(&theme, 1.0).slot_zero_row;
+                    let (_, line_height) = font_metrics();
+                    let room_before =
+                        (row_pitch - title_font_size * line_height - title_to_context_baseline)
+                            / 2.0;
+                    let title = line_reach(geometry.three_lines.title, title_font_size);
+                    let detail = line_reach(geometry.three_lines.detail, detail_font_size);
+                    let neighbours = line_reach(geometry.three_lines.neighbours, detail_font_size);
+                    assert_close(title.0 - geometry.slot.top, room_before, "room above");
+                    let detail_bottom_before = room_before + detail.1 - title.0;
+                    assert!(
+                        neighbours.1 - geometry.slot.top - (geometry.slot.height - row_pitch)
+                            <= detail_bottom_before + 1e-6,
+                        "the third line stands lower in its room than the second did"
+                    );
+                    assert!(detail.1 <= neighbours.0 + 1e-6, "the lines overlap");
+                }
+            }
+        }
+    }
+}
+
+/// How many pixels differ between two frames within each of the bands of
+/// `bands`, each a top and a bottom, and outside them all.
+fn differing_pixels(
+    first: &RenderedFrame,
+    second: &RenderedFrame,
+    bands: &[(f64, f64)],
+) -> Vec<usize> {
+    let width = usize::try_from(first.report.size.width_pixels).expect("a small frame");
+    let mut counts = vec![0; bands.len() + 1];
+    for (index, (one, other)) in first
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(second.pixels.as_chunks::<4>().0)
+        .enumerate()
+    {
+        if one != other {
+            let line = f64::from(u32::try_from(index / width).expect("a small frame"));
+            let band = bands
+                .iter()
+                .position(|(top, bottom)| line >= top.floor() && line < bottom.ceil())
+                .unwrap_or(bands.len());
+            counts[band] += 1;
+        }
+    }
+    counts
+}
+
+/// The neighbours' line is drawn, in its own place, in the detail line's
+/// colour: secondary, dim when unavailable, the selection's when selected.
+#[test]
+fn the_neighbours_line_is_drawn_under_the_detail_line_in_its_colours() {
+    let theme = PanelTheme {
+        secondary_text: PanelColour::new(0, 255, 0),
+        dim_text: PanelColour::new(0, 0, 255),
+        selection_text: PanelColour::new(255, 0, 0),
+        ..thyme_theme()
+    };
+    let neighbours = "← ██ · → ██";
+    for (selected_row, unavailable, expected) in [
+        (None, false, theme.secondary_text),
+        (None, true, theme.dim_text),
+        (Some(0), false, theme.selection_text),
+        (Some(0), true, theme.selection_text),
+    ] {
+        for scale in SCALES {
+            // A row whose third line is one unseen space differs from the
+            // whole one by that line's ink alone.
+            let [with, without] = [neighbours, " "].map(|neighbours| {
+                let mut tab = tab_row("Inbox", "2 of 3", neighbours, "#ff9500");
+                tab.unavailable = unavailable;
+                FrameFixture {
+                    rows: vec![tab],
+                    selected_row,
+                    ..FrameFixture::default()
+                }
+                .draw(&mut PanelRenderer::new(), &theme, &vendored_fonts(), scale)
+                .expect("a tab's row draws")
+            });
+            assert_eq!(with.report.missing_glyphs, 0);
+            let geometry = with.report.slot_zero_row;
+            let band = line_reach(
+                geometry.three_lines.neighbours.round(),
+                theme.detail_font_size * scale,
+            );
+            let counts = differing_pixels(&with, &without, &[band]);
+            assert!(counts[0] > 100, "only {} pixels were drawn", counts[0]);
+            assert_eq!(counts[1], 0, "the line drew outside its place");
+            let ink = [expected.blue, expected.green, expected.red, u8::MAX];
+            assert!(
+                with.pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(without.pixels.as_chunks::<4>().0)
+                    .any(|(drawn, empty)| drawn != empty && *drawn == ink),
+                "no pixel of the line is {expected:?}"
+            );
+        }
+    }
+}
+
+/// The list scrolls by whole rows of the new height, and as many rows show
+/// as the theme says, whether they have two lines or three.
+#[test]
+fn rows_of_two_and_three_lines_scroll_alike() {
+    let theme = thyme_theme();
+    let shown = usize::try_from(theme.visible_rows).expect("a small count");
+    let rows = (0..shown + 4)
+        .map(|index| {
+            let neighbours = if index % 2 == 0 { "" } else { "← A · → B" };
+            tab_row(&format!("Tab {index}"), "2 of 9", neighbours, "#ff9500")
+        })
+        .collect();
+    let report = FrameFixture {
+        rows,
+        selected_row: Some(shown + 1),
+        ..FrameFixture::default()
+    }
+    .draw(&mut PanelRenderer::new(), &theme, &vendored_fonts(), 1.0)
+    .expect("a list of tabs draws")
+    .report;
+    assert_eq!(report.visible_row_count, shown);
+    assert_eq!(report.first_visible_row, 2);
+    let last = report.row_geometry(shown - 1).slot;
+    assert_close(
+        last.top + last.height,
+        report.list.top + report.list.height,
+        "the last row ends where the list does",
     );
 }

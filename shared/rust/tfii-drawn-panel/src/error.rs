@@ -18,6 +18,9 @@ pub enum TextField {
     Detail {
         row: usize,
     },
+    Neighbours {
+        row: usize,
+    },
     Notice {
         index: usize,
     },
@@ -82,6 +85,7 @@ impl fmt::Display for TextField {
             Self::ResultCount => formatter.write_str("the result count"),
             Self::Title { row } => write!(formatter, "the title of row {row}"),
             Self::Detail { row } => write!(formatter, "the detail line of row {row}"),
+            Self::Neighbours { row } => write!(formatter, "the neighbours' line of row {row}"),
             Self::Notice { index } => write!(formatter, "notice {index}"),
         }
     }

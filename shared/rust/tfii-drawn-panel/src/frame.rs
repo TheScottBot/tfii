@@ -41,10 +41,15 @@ pub struct PanelFrame<'text> {
 #[derive(Clone, Copy, Debug)]
 pub struct PanelRow<'text> {
     pub title: &'text str,
-    /// The kind label, the application and the context line, joined.
+    /// The context line without its neighbours, and any reason the Thing
+    /// cannot be focused, joined.
     pub detail: &'text str,
+    /// The titles of the Thing's neighbours, such as those of the browser
+    /// tabs either side of a tab, drawn under the detail line in its font
+    /// and colour. Empty for a Thing without any, whose row has two lines.
+    pub neighbours: &'text str,
     /// The provider says the Thing cannot be focused: the detail line is
-    /// dimmed, and says why in its words.
+    /// dimmed, and says why in its words, and so is the neighbours' line.
     pub unavailable: bool,
     pub icon: Option<RowIcon<'text>>,
 }
@@ -145,6 +150,11 @@ impl PanelFrame<'_> {
             check_text(
                 row.detail,
                 TextField::Detail { row: row_index },
+                MAXIMUM_DETAIL_BYTES,
+            )?;
+            check_text(
+                row.neighbours,
+                TextField::Neighbours { row: row_index },
                 MAXIMUM_DETAIL_BYTES,
             )?;
             if let Some(icon) = row.icon

@@ -41,7 +41,7 @@ enum IndependentThemeText {
     ("icon_to_text", "10.0"),
     ("selection_inset", "8.0"),
     ("selection_corner_radius", "6.5"),
-    ("visible_rows", "8"),
+    ("visible_rows", "6"),
   ]
 
   /// Every number token's bounds, written from the schema by hand.

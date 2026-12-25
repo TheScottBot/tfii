@@ -23,7 +23,7 @@ jobs:
     env:
       NIGHTLY_TOOLCHAIN: nightly-2026-12-09
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install "$NIGHTLY_TOOLCHAIN" --profile minimal --component miri
       - run: cargo "+$NIGHTLY_TOOLCHAIN" miri test -p tfii-protocol
       # The whole search suite takes over fifteen minutes under Miri, so Miri

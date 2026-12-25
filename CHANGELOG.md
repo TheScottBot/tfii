@@ -19,6 +19,9 @@ its own entries.
   `mise run refresh` to build, install and restart (T42).
 - Dependabot proposes dependency updates once a month, and security fixes at
   once (T43).
+- Vulnerabilities are reported through GitHub's private form, and the
+  workflows name each action by its exact commit. GitHub scans the code
+  for security bugs (T44).
 
 ## v0.1.0, 25 December 2026
 

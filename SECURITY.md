@@ -70,5 +70,7 @@ the code signature checks of WD6 are built:
 
 ## Reporting a vulnerability
 
-Open an issue on the repository without the details, asking for a private
-channel, and the author will reply there.
+Report it privately at
+<https://github.com/TheScottBot/tfii/security/advisories/new>, or with
+"Report a vulnerability" on the repository's Security tab. Please do not open
+a public issue for it.

@@ -340,6 +340,19 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     }
   }
 
+  /// The glow is that of the panel's own outline, which is filled and so
+  /// needs no working out from what the panel holds each time it is
+  /// composited.
+  private func shapeGlow() {
+    guard let layer = backgroundView.layer else { return }
+    let radius = min(layer.cornerRadius, layer.bounds.width / 2, layer.bounds.height / 2)
+    let outline = CGPath(
+      roundedRect: layer.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    if layer.shadowPath != outline {
+      layer.shadowPath = outline
+    }
+  }
+
   /// Sets the layer colours, which a layer keeps as resolved, in the
   /// panel's appearance as it is now: on every restyle (a theme change, or
   /// a change of increased contrast) and whenever the appearance changes,
@@ -530,6 +543,7 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
       takenWindowFrame = panel.frame
     }
     backgroundView.frame = NSRect(frames.panel)
+    shapeGlow()
     queryField.frame = NSRect(frames.query)
     divider.frame = NSRect(frames.divider)
     scrollView.frame = NSRect(frames.list)

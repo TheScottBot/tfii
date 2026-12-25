@@ -87,6 +87,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T37 | Rows as tall as their own lines with one gap between them, no row cut off, and the native selection clear of a scroll bar that is always shown | T34 | dev-T37 | Complete, 25 December 2026 |
 | T38 | The native panel makes its rows again only when the results change | T37 | dev-T38 | Complete, 25 December 2026 |
 | T39 | The native panel's processor use as low as is reasonable for every action, with budgets that keep it there | T38 | dev-T39 | Complete, 25 December 2026 |
+| T40 | The native panel's glow given its shape, for less graphics work | T39 | dev-T40 | Complete, 25 December 2026 |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1276,3 +1277,15 @@ An arrow key held at 30 a second reads 7.6% of a core as macOS schedules it, on 
 - 2026-12-25, test-T39: pass on correctness; the ceiling as the author reads it is not met. A held arrow key over 50 rows for 10 seconds, release build, three runs of each in turn: 32.3% of a core by `getrusage` before, 8.5% after (`ps` agrees), at about 1.2 GHz; the 3% holds only at full clock. 3.6 million mutated messages: the old and the new decoder agreed on every verdict, and only a null separates them. No stale row in about 770 comparisons of a used panel with a new one. Ten budgets held in seven debug runs, three beside ten busy processes. Of ten planted faults six were caught; not caught are a line kept without its font or its width, icons never fetched again, and lines kept while hidden. Low: Thyme's icons do not stand on whole pixels as the changelog says. Older than T39: a theme change leaves the placeholder and a standing notice in the old font.
 - 2026-12-25: the low findings are settled. Tests hold the line cache's font and width, its release while hidden, and the icons fetched again at each summon; each of the four faults now fails. A theme change restyles the placeholder and a standing notice. The wording on icons and on the share at full clock is corrected. Open: a held arrow key reads 7.6 to 8.5% of a core as Activity Monitor shows it.
 - 2026-12-25: 7 to 9% as Activity Monitor shows it, while an arrow key is held, is accepted by the author. For comparison, a plain AppKit table moving its selection 30 times a second on the same Mac reads 5% with one line a row and 8% with three. T39 is complete.
+
+### T40: the glow's graphics cost
+
+The glow is a layer's shadow. Without a path, Core Animation works its shape out from the layer's contents at every frame. Drawn off screen with `CARenderer`, a panel of 640 by 480 units at 200%, graphics time for a frame on an Apple M6:
+
+| | Time |
+|---|---|
+| No glow | 0.04 ms |
+| Glow, shape worked out | 0.11 to 0.12 ms |
+| Glow, shape given | 0.04 to 0.05 ms |
+
+- 2026-12-25, dev-T40: `shapeGlow` gives the layer the panel's outline at each layout, which a theme change also brings. A glow never shaped, and one shaped only once, both fail its test. The two glows differ by at most 5 of 255 in any colour value, at 100% and 200%. The graphics cost of the panel on the screen itself, which macOS counts under its window server, is not measured.

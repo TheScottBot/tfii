@@ -171,6 +171,32 @@ final class PanelWorkCountTests: UnseenWindowsTestCase {
     XCTAssertTrue(ResultRowLine.linesKept.isEmpty)
   }
 
+  /// A glow without its shape is worked out from the panel's contents at
+  /// every frame; one with an old shape stands off the panel.
+  func testTheGlowHasThePanelsOutlineAsItsSizeAndThemeChange() async throws {
+    let panel = try await FullPanel()
+    let layer = try XCTUnwrap(panel.controller.panel.contentView?.subviews.first?.layer)
+    func assertOutlined(_ message: String) {
+      XCTAssertEqual(
+        layer.shadowPath,
+        CGPath(
+          roundedRect: layer.bounds, cornerWidth: layer.cornerRadius,
+          cornerHeight: layer.cornerRadius, transform: nil), message)
+    }
+    XCTAssertGreaterThan(layer.shadowOpacity, 0)
+    assertOutlined("shown")
+    let fullHeight = layer.bounds.height
+    panel.client.results = Array(panel.client.results.prefix(1))
+    await panel.viewModel.thingsChanged()
+    XCTAssertLessThan(layer.bounds.height, fullHeight)
+    assertOutlined("with fewer results")
+    var theme = try PanelResources.loadBuiltInTheme(.thyme).get().theme
+    theme.cornerRadius = .specified(20)
+    panel.controller.apply(PanelStyleSheet(theme: theme, preferences: .none))
+    XCTAssertEqual(layer.cornerRadius, 20)
+    assertOutlined("in another theme")
+  }
+
   func testAThemeChangeRestylesThePlaceholderAndAStandingNotice() async throws {
     let panel = try await FullPanel()
     panel.viewModel.setStandingNotices(["A problem"])

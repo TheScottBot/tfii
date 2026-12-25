@@ -35,6 +35,8 @@ CHANGELOG.md says what applies to every product.
   Budgets in instructions keep it so (`TESTING.md`, Processor budgets).
 - A theme change while the panel runs restyles the query's placeholder and a
   standing notice too (T39).
+- The glow is given the panel's outline as its shape, in place of being worked
+  out from what the panel holds at every frame. It looks the same (T40).
 - `scripts/build-rust-library.sh` removes what Swift has compiled when the C
   headers differ from the last build's, which SwiftPM does not notice: an
   object built against an older structure crashed the panel (T37).

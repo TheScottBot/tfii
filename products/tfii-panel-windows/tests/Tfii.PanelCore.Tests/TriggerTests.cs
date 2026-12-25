@@ -151,8 +151,8 @@ public sealed class DoubleTapDetectorTests
         Assert.AreEqual(350, DoubleTapInterval.Standard.Milliseconds);
         Assert.AreEqual(100, new DoubleTapInterval(100).Milliseconds);
         Assert.AreEqual(1000, new DoubleTapInterval(1000).Milliseconds);
-        Assert.ThrowsException<System.ArgumentOutOfRangeException>(() => new DoubleTapInterval(99));
-        Assert.ThrowsException<System.ArgumentOutOfRangeException>(() => new DoubleTapInterval(1001));
+        Assert.ThrowsExactly<System.ArgumentOutOfRangeException>(() => new DoubleTapInterval(99));
+        Assert.ThrowsExactly<System.ArgumentOutOfRangeException>(() => new DoubleTapInterval(1001));
     }
 
     private static HookKeyEvent RightShift(bool press, long milliseconds) =>
@@ -245,7 +245,7 @@ public sealed class SummonTriggerTests
     }
 
     private static SummonTriggerRefusal Refusal(string text) =>
-        Assert.ThrowsException<SummonTriggerRefusal>(() => SummonTrigger.Parse(text));
+        Assert.ThrowsExactly<SummonTriggerRefusal>(() => SummonTrigger.Parse(text));
 }
 
 [TestClass]

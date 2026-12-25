@@ -120,14 +120,14 @@ public sealed class GeneratedReaderTests
 
     private static LineRefusal RefusalOf(string line)
     {
-        return Assert.ThrowsException<LineRefusedException>(() => ProtocolLine.Decode(Encoding.UTF8.GetBytes(line))).Refusal;
+        return Assert.ThrowsExactly<LineRefusedException>(() => ProtocolLine.Decode(Encoding.UTF8.GetBytes(line))).Refusal;
     }
 
     private static ProtocolBoundException RefuseAsBound(Action read)
     {
         // ThrowsException wants this exact type, so an InvalidOperationException
         // from System.Text.Json fails the test rather than passing it.
-        return Assert.ThrowsException<ProtocolBoundException>(read);
+        return Assert.ThrowsExactly<ProtocolBoundException>(read);
     }
 
     private static JsonElement Parse(string json)

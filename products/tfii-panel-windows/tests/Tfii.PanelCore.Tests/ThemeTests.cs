@@ -81,7 +81,7 @@ public sealed class ThemeLoaderTests
         ];
         foreach ((byte[] file, ThemeRefusalCategory category, string? field) in cases)
         {
-            ThemeRefusal refusal = Assert.ThrowsException<ThemeRefusal>(() => ThemeLoader.Load(file), $"{category} {field}");
+            ThemeRefusal refusal = Assert.ThrowsExactly<ThemeRefusal>(() => ThemeLoader.Load(file), $"{category} {field}");
             Assert.AreEqual(category, refusal.Category, $"{field}: {refusal.Message}");
             Assert.AreEqual(field, refusal.Field, refusal.Message);
         }
@@ -98,7 +98,7 @@ public sealed class ThemeLoaderTests
     public void ARefusalNeverRepeatsALongOrUnusualName()
     {
         string longName = new('x', 200);
-        ThemeRefusal refusal = Assert.ThrowsException<ThemeRefusal>(() => ThemeLoader.Load(Edited(theme => theme[longName] = 1)));
+        ThemeRefusal refusal = Assert.ThrowsExactly<ThemeRefusal>(() => ThemeLoader.Load(Edited(theme => theme[longName] = 1)));
         Assert.AreEqual("(a name of 200 characters)", refusal.Field);
         Assert.IsFalse(refusal.Message.Contains(longName, StringComparison.Ordinal));
     }
@@ -108,7 +108,7 @@ public sealed class ThemeLoaderTests
     {
         foreach (string name in new[] { "Thyme", "thyme", "SYSTEM", "Th yme", "Ｔｈｙｍｅ", "Thymé", "Ѕystem", "Thyᴍe" })
         {
-            ThemeRefusal refusal = Assert.ThrowsException<ThemeRefusal>(
+            ThemeRefusal refusal = Assert.ThrowsExactly<ThemeRefusal>(
                 () => ThemeLoader.LoadUserTheme(Edited(theme => theme["name"] = name)), name);
             Assert.AreEqual(ThemeRefusalCategory.BuiltInName, refusal.Category, name);
         }
@@ -119,7 +119,7 @@ public sealed class ThemeLoaderTests
     [TestMethod]
     public void AFileThatCannotBeReadIsRefusedAsUnreadable()
     {
-        ThemeRefusal refusal = Assert.ThrowsException<ThemeRefusal>(
+        ThemeRefusal refusal = Assert.ThrowsExactly<ThemeRefusal>(
             () => ThemeLoader.LoadUserTheme(System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))));
         Assert.AreEqual(ThemeRefusalCategory.UnreadableFile, refusal.Category);
     }

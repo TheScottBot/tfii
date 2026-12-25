@@ -46,6 +46,11 @@ updates:
       node-security:
         applies-to: security-updates
         patterns: ["*"]
+    ignore:
+      # typescript-eslint 8.77.0 refuses to run with TypeScript 7. Remove
+      # this once it accepts it (T45).
+      - dependency-name: typescript
+        versions: [">=6.1.0"]
 
   - package-ecosystem: nuget
     directories:

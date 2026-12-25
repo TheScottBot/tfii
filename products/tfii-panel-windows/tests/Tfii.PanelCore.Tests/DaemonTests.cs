@@ -39,9 +39,9 @@ public sealed class ProtocolLineTests
     public void ALineIsRefusedBeforeItIsParsedWhenTooLongOrNotUtf8()
     {
         byte[] oversized = new byte[ProtocolConstants.MaximumMessageBytes + 1];
-        Assert.AreEqual(LineRefusal.Oversized, Assert.ThrowsException<LineRefusedException>(() => ProtocolLine.Decode(oversized)).Refusal);
-        Assert.AreEqual(LineRefusal.Unparseable, Assert.ThrowsException<LineRefusedException>(() => ProtocolLine.Decode(new byte[] { 0x7B, 0xC3, 0x28, 0x7D })).Refusal);
-        Assert.AreEqual(LineRefusal.Unparseable, Assert.ThrowsException<LineRefusedException>(() => ProtocolLine.Decode("{,}"u8)).Refusal);
+        Assert.AreEqual(LineRefusal.Oversized, Assert.ThrowsExactly<LineRefusedException>(() => ProtocolLine.Decode(oversized)).Refusal);
+        Assert.AreEqual(LineRefusal.Unparseable, Assert.ThrowsExactly<LineRefusedException>(() => ProtocolLine.Decode(new byte[] { 0x7B, 0xC3, 0x28, 0x7D })).Refusal);
+        Assert.AreEqual(LineRefusal.Unparseable, Assert.ThrowsExactly<LineRefusedException>(() => ProtocolLine.Decode("{,}"u8)).Refusal);
     }
 
     [TestMethod]
@@ -51,7 +51,7 @@ public sealed class ProtocolLineTests
         string repeated = DaemonLines.Focused(1).Replace("\"id\":1", "\"id\":1,\"id\":2", StringComparison.Ordinal);
         foreach (string line in new[] { unknown, repeated })
         {
-            Assert.AreEqual(LineRefusal.Invalid, Assert.ThrowsException<LineRefusedException>(() => ProtocolLine.Decode(Encoding.UTF8.GetBytes(line))).Refusal, line);
+            Assert.AreEqual(LineRefusal.Invalid, Assert.ThrowsExactly<LineRefusedException>(() => ProtocolLine.Decode(Encoding.UTF8.GetBytes(line))).Refusal, line);
         }
     }
 }

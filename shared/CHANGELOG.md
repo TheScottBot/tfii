@@ -41,6 +41,8 @@ CHANGELOG.md says what applies to every product.
   is listening, as the daemon's does.
 - `TRANSPORT.md`: the daemon's start order, the name `tfiid.new`, and how a
   provider waits on each platform.
+- `tfii-client` and `tfii-foreground-lending`: `windows-sys` 0.101.0, from
+  0.61.2, on Windows only; every binding they use is unchanged (T45).
 
 ## v0.1.0, 25 December 2026
 

@@ -17,12 +17,12 @@ tfiid-registry = { path = "../registry" }
 tfiid-search = { path = "../search" }
 tokio.workspace = true
 
-# The Win32 calls of the daemon's named pipe, the version already in the
-# lock file, with only the areas `src/win32` calls switched on: the security
-# descriptor from its definition language, and the pipe client's process id
-# (TRANSPORT.md, sections 1 and 2, Windows).
+# The Win32 calls of the daemon's named pipe, with only the areas
+# `src/win32` calls switched on: the security descriptor from its definition
+# language, and the pipe client's process id (TRANSPORT.md, sections 1 and 2,
+# Windows).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = [
+windows-sys = { version = "=0.101.0", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
@@ -39,7 +39,7 @@ tokio = { workspace = true, features = ["test-util"] }
 # client tokens the descriptor refuses, the descriptor read back, and the
 # level a client let the server impersonate it at.
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "=0.61.2", features = [
+windows-sys = { version = "=0.101.0", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",

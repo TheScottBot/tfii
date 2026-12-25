@@ -27,7 +27,8 @@ its own entries.
 - Vulnerabilities are reported through GitHub's private form, and the
   workflows name each action by its exact commit. GitHub scans the code
   for security bugs (T44).
-- Built with Rust 1.101.0, .NET SDK 11.0.101 and tokio 1.54.2 (T45).
+- Built with Rust 1.101.0, .NET SDK 11.0.101, tokio 1.54.2 and, on Windows,
+  windows-sys 0.101.0 (T45).
 
 ## v0.1.0, 25 December 2026
 

@@ -27,6 +27,16 @@ updates:
       rust-security:
         applies-to: security-updates
         patterns: ["*"]
+    ignore:
+      # typify 0.11 writes types that refuse null for an optional field, which
+      # 0.10 reads as absent. Remove this once the protocol settles which it
+      # is (T45).
+      - dependency-name: typify
+        versions: [">=0.11.0"]
+      # typify reads its input as schemars 0.8 types, 0.11 included. Remove
+      # this once it takes schemars 1 (T45).
+      - dependency-name: schemars
+        versions: [">=1.0.0"]
 
   - package-ecosystem: npm
     directories:

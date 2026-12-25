@@ -1,0 +1,106 @@
+# Dependency updates (T43). Security fixes come at once, as the repository's
+# settings ask; everything else once a month, a week or more after its
+# release. Each kind of package has one pull request for its minor and patch
+# versions and one for its major versions, which are likelier to need work.
+version: 2
+
+updates:
+  - package-ecosystem: cargo
+    # The fuzz targets are workspaces of their own, each with its lock file.
+    directories:
+      - /
+      - /products/tfiid/crates/search/fuzz
+      - /shared/rust/tfii-drawn-panel/fuzz
+      - /shared/rust/tfii-protocol/fuzz
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      rust:
+        update-types: [minor, patch]
+      rust-major:
+        update-types: [major]
+      rust-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directories:
+      - /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      node:
+        update-types: [minor, patch]
+      node-major:
+        update-types: [major]
+      node-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: nuget
+    directories:
+      - /products/tfii-panel-windows
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      dotnet:
+        update-types: [minor, patch]
+      dotnet-major:
+        update-types: [major]
+      dotnet-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directories:
+      - /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      actions:
+        update-types: [minor, patch]
+      actions-major:
+        update-types: [major]
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: dotnet-sdk
+    directory: /products/tfii-panel-windows
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope

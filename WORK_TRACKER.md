@@ -89,6 +89,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T39 | The native panel's processor use as low as is reasonable for every action, with budgets that keep it there | T38 | dev-T39 | Complete, 25 December 2026 |
 | T40 | The native panel's glow given its shape, for less graphics work | T39 | dev-T40 | Complete, 25 December 2026 |
 | T42 | One command to build, install and restart on macOS, with mise | T10 | dev-T42 | Complete, 25 December 2026 |
+| T43 | Dependency updates and security alerts with Dependabot | WE1 | dev-T43 | Working: first pull requests still to be seen |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1296,3 +1297,7 @@ The glow is a layer's shadow. Without a path, Core Animation works its shape out
 `mise.toml` names the everyday jobs, each only calling a script that works without it. Rust and .NET stay pinned in their own files, so mise supplies Node.js and pnpm alone.
 
 - 2026-12-25, dev-T42: run with mise 2026.12.16. `build`, `preview`, `packages` and `status` were run as they are; `refresh` and `remove` against stand in scripts, since they act on the installed tfii. A failed build ends `refresh` before the installer, and `remove` does nothing without an answer. `check` runs the stage each push runs, and was not run through mise.
+
+### T43: dependency updates
+
+`.github/dependabot.yml` covers Rust with the fuzz targets, Node.js, NuGet, GitHub Actions, the Rust toolchain and the .NET SDK. Updates are grouped, so a month brings few pull requests. Vendored files in `third_party/`, Swift, which has no packages, and the Node.js version in the workflows and `mise.toml` are not covered.

@@ -7,8 +7,9 @@ name: ci
 on:
   push:
     # Check branches carry a workflow of their own that reports without
-    # failing; this one runs on main and every other branch.
-    branches-ignore: ['check/**']
+    # failing. Dependabot's are checked once, as pull requests. This one runs
+    # on main and every other branch.
+    branches-ignore: ['check/**', 'dependabot/**']
   pull_request:
 
 env:
@@ -40,8 +41,10 @@ jobs:
       - run: sh .githooks/checks.sh repository
       # Commit message rules over every commit after .githooks/history-baseline.
       # A pull request is checked up to its own head, not the merge commit the
-      # runner makes for it.
-      - run: sh .githooks/checks.sh commit-messages "${PULL_REQUEST_HEAD:-HEAD}"
+      # runner makes for it. Dependabot's titles can name a folder and pass the
+      # length limit, so its messages are checked once they reach main.
+      - if: github.event.pull_request.user.login != 'dependabot[bot]'
+        run: sh .githooks/checks.sh commit-messages "${PULL_REQUEST_HEAD:-HEAD}"
         env:
           PULL_REQUEST_HEAD: ${{ github.event.pull_request.head.sha }}
 

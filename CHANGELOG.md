@@ -17,6 +17,8 @@ its own entries.
   `visible_rows`.
 - `mise.toml` gives one command for each everyday job on macOS, such as
   `mise run refresh` to build, install and restart (T42).
+- Dependabot proposes dependency updates once a month, and security fixes at
+  once (T43).
 
 ## v0.1.0, 25 December 2026
 

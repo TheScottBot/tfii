@@ -78,9 +78,11 @@ whoever runs it (T21).
   its place on PATH, and sign ad hoc, because the certificate WD12 names is
   only on the author's Mac. Signing with it, and a real install, are the
   author's (below).
-- The panel's interface tests cannot make a window key, since a test runner
-  has no active app; the decision is tested with a window double
-  (products/tfii-panel/README.md). Their panels are shown fully transparent,
+- The panel's interface tests never give a window the keyboard, since it
+  would take the keys typed into whatever application is in use, and never
+  touch the clipboard (T36); the focus decision is tested with a window
+  double (products/tfii-panel/README.md), and that the real panel takes
+  typing is seen by hand. Their panels are shown fully transparent,
   and a status item a test shows still takes room in the menu bar for the
   moment the test runs.
 - Windows suites wait on the Windows machine and its experiments

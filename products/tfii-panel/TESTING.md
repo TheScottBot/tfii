@@ -39,7 +39,9 @@ way the tests show real windows:
   scale and first responder, and visible to every assertion. A panel moved
   off every screen would also be unseen, but its scale would then come from
   no screen, which the drawn panel's tests compare with the pointer's
-  screen, so transparency is used rather than placement;
+  screen, so transparency is used rather than placement. It is ordered in
+  without being given the keyboard (T36): before, a panel no one could see
+  could take the keys typed into another application while the tests ran;
 - a status item is made through `UnseenWindows.statusItemController`, whose
   window in the menu bar is made fully transparent the same way;
 - every interface test case derives from `UnseenWindowsTestCase`, whose

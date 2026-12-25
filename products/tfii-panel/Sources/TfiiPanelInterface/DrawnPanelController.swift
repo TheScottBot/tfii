@@ -85,6 +85,10 @@ public final class DrawnPanelView: NSView, @preconcurrency NSTextInputClient {
 
   // MARK: Keys
 
+  /// What Command V pastes from: a test gives one of its own, so that it
+  /// never replaces what is on the clipboard.
+  var pasteboard = NSPasteboard.general
+
   public override func keyDown(with event: NSEvent) {
     if inputContext?.handleEvent(event) != true {
       interpretKeyEvents([event])
@@ -96,12 +100,12 @@ public final class DrawnPanelView: NSView, @preconcurrency NSTextInputClient {
     guard modifiers == .command, event.charactersIgnoringModifiers == "v" else {
       return super.performKeyEquivalent(with: event)
     }
-    paste(from: .general)
+    paste(from: pasteboard)
     return true
   }
 
   @objc public func paste(_ sender: Any?) {
-    paste(from: .general)
+    paste(from: pasteboard)
   }
 
   /// Pastes plain text, each line break as a space: the query is one line.

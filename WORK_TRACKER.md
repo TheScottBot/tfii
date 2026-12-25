@@ -82,6 +82,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T32 | A shorter context line for a tab: `Firefox · Browser tab 24/52 · ← Icons: The Fr… · → Your Reposit…`, aiming at 64 characters, the neighbours' titles sharing the room the rest leaves | T31 | dev-T32, test-T32 | Complete, 24 December 2026; the Windows panel's change first builds on main's CI |
 | T33 | A line of their own for a tab's neighbours: `Firefox · Browser tab 24 of 52`, then `← Icons: The Front Buttons · → Your Repositories`; every row one detail line taller, 6 rows in place of 8 | T32 | dev-T33 | Complete, 25 December 2026 |
 | T35 | .NET 11 for the Windows panel, and its C# compiled and its portable core tested before each push on a Mac | T12a | coordinator | Complete, 25 December 2026 |
+| T36 | The panel's interface tests never take the keyboard or the clipboard | T21 | coordinator | Complete, 25 December 2026 |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1149,6 +1150,13 @@ Decided by the author on 25 December 2026: T32's single line of 64 characters cu
 The Windows panel moves from .NET 10 to .NET 11 (the author, 25 December 2026). Both leave support on 14 November 2028. No package version changed. T32's missing `using` reached main because no C# was compiled before a push; the checks stage `csharp-tests` now does so wherever the SDK is installed. Whether the Windows App SDK that T12b needs supports .NET 11 is to be checked before T12b starts.
 
 - 2026-12-25: complete. All 95 `Tfii.PanelCore.Tests` pass on macOS, and both Windows only projects compile there with no warning. Removing `using System;` from `PanelViewModelTests.cs`, T32's fault, fails the stage. The Windows only tests run in CI's `windows-panel` job.
+
+
+### T36: Tests that leave the keyboard and clipboard alone
+
+Keys typed into other applications went missing on 25 December 2026 while the interface tests ran in the background (reported by the author). The tests showed transparent panels through the real surface, which asks the window server for the keyboard. One test also replaced the clipboard's contents.
+
+- 2026-12-25: complete. `PanelWindowSurface` takes how the panel is brought to the front, and `UnseenWindows.surface` only orders it in; the login question's tests do the same; `DrawnPanelView.pasteboard` is a named pasteboard in the Command V test. `testNoInterfaceTestTakesTheKeyboardOrTheClipboard` refuses the calls by name in every interface test file.
 
 ### T22: Shared provider support crate
 

@@ -15,6 +15,27 @@ final class UnseenWindowsTests: XCTestCase {
     !UnseenWindows.seen([window], screenFrames: screenFrames).isEmpty
   }
 
+  /// A window given the keyboard takes the keys typed into whatever
+  /// application is in use while the tests run, and the general pasteboard
+  /// is the clipboard of whoever runs them. So no interface test names
+  /// either call; both have a stand in (`UnseenWindows.surface` and
+  /// `DrawnPanelView.pasteboard`).
+  func testNoInterfaceTestTakesTheKeyboardOrTheClipboard() throws {
+    let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    let sources = try FileManager.default.contentsOfDirectory(
+      at: folder, includingPropertiesForKeys: nil
+    ).filter { file in file.pathExtension == "swift" }
+    XCTAssertGreaterThan(sources.count, 5)
+    // Written in two parts, so that this file does not name them either.
+    for call in ["make" + "Key", "NSPasteboard" + ".general", "NSApp" + ".activate"] {
+      for source in sources {
+        XCTAssertFalse(
+          try String(contentsOf: source, encoding: .utf8).contains(call),
+          "\(source.lastPathComponent) names \(call)")
+      }
+    }
+  }
+
   func testAnOpaqueWindowOrderedInOverAScreenIsSeen() {
     XCTAssertTrue(
       isSeen(.init(isVisible: true, alphaValue: 1, frame: onTheFirstScreen)))

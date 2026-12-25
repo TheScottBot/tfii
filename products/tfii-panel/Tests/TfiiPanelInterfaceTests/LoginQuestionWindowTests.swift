@@ -20,7 +20,7 @@ final class LoginQuestionWindowTests: UnseenWindowsTestCase {
   private func makeQuestion() -> LoginQuestionWindow {
     UnseenWindows.loginQuestion { [unowned self] window in
       self.broughtToFront.append(window)
-      window.makeKeyAndOrderFront(nil)
+      window.orderFrontRegardless()
     }
   }
 
@@ -55,8 +55,10 @@ final class LoginQuestionWindowTests: UnseenWindowsTestCase {
 
   func testStartAtLoginIsTheDefaultButtonOnReturnAndNotNowIsOnEscape() async throws {
     let question = makeQuestion()
+    // Read before the window is shown: AppKit takes Return off a default
+    // button whose window is in front without the keyboard, as it is here.
+    XCTAssertEqual(question.startButton.keyEquivalent, "\r")
     _ = try await answer(question) { question in
-      XCTAssertEqual(question.startButton.keyEquivalent, "\r")
       XCTAssertTrue(question.window.defaultButtonCell === question.startButton.cell)
       XCTAssertEqual(question.notNowButton.keyEquivalent, "\u{1b}")
       XCTAssertTrue(question.window.initialFirstResponder === question.startButton)

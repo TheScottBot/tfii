@@ -7,6 +7,8 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+- The interface tests no longer ask for the keyboard or write to the
+  clipboard while they run (T36).
 - A browser tab's neighbours are shown on a line of their own under its
   detail line, in both the native and the drawn panel (T33, specification
   revision 32). Only a Thing with a `position` has its line split, so an

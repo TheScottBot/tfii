@@ -92,14 +92,24 @@ public final class PanelWindowSurface: PanelSurface {
   /// What takes typing when the panel takes focus: the native panel's query
   /// field, or the drawn panel's view.
   private let firstResponder: NSResponder
+  private let bringToFront: @MainActor (PanelWindow) -> Void
 
   public convenience init(panel: PanelWindow, queryField: NSTextField) {
     self.init(panel: panel, firstResponder: queryField)
   }
 
-  public init(panel: PanelWindow, firstResponder: NSResponder) {
+  /// `bringToFront` orders the panel in and gives it the keyboard. The
+  /// panel takes every key typed on the Mac from then on, so a test gives
+  /// one that only orders it in.
+  public init(
+    panel: PanelWindow, firstResponder: NSResponder,
+    bringToFront: @escaping @MainActor (PanelWindow) -> Void = { panel in
+      panel.makeKeyAndOrderFront(nil)
+    }
+  ) {
     self.panel = panel
     self.firstResponder = firstResponder
+    self.bringToFront = bringToFront
   }
 
   public var isVisible: Bool { panel.isVisible }
@@ -121,7 +131,7 @@ public final class PanelWindowSurface: PanelSurface {
   }
 
   public func takeFocus() {
-    panel.makeKeyAndOrderFront(nil)
+    bringToFront(panel)
     panel.makeFirstResponder(firstResponder)
   }
 

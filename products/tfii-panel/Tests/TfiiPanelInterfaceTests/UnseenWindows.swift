@@ -8,7 +8,9 @@ import XCTest
 ///
 /// A panel here is fully transparent, so the window server composites
 /// nothing for it, and lets every click through, so it can take no click
-/// meant for a window beneath it. Everything else is as shown for real: it
+/// meant for a window beneath it. It is ordered in without being given the
+/// keyboard: a panel that takes it, seen or not, takes the keys typed into
+/// whatever application is in use. Everything else is as shown for real: it
 /// is ordered in on the screen with the pointer, takes its frame, its scale
 /// and its first responder, and reports itself visible. A window moved off
 /// every screen would also be unseen, but its scale would then come from no
@@ -18,13 +20,14 @@ enum UnseenWindows {
   /// The real surface for a panel no one sees.
   static func surface(panel: PanelWindow, firstResponder: NSResponder) -> PanelWindowSurface {
     makeUnseen(panel)
-    return PanelWindowSurface(panel: panel, firstResponder: firstResponder)
+    return PanelWindowSurface(
+      panel: panel, firstResponder: firstResponder,
+      bringToFront: { panel in panel.orderFrontRegardless() })
   }
 
   /// The real surface for a native panel no one sees.
   static func surface(panel: PanelWindow, queryField: NSTextField) -> PanelWindowSurface {
-    makeUnseen(panel)
-    return PanelWindowSurface(panel: panel, queryField: queryField)
+    surface(panel: panel, firstResponder: queryField)
   }
 
   /// A status item whose window in the menu bar is fully transparent. The

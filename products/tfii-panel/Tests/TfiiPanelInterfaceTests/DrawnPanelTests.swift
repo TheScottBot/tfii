@@ -162,8 +162,11 @@ final class DrawnPanelTests: UnseenWindowsTestCase {
     XCTAssertEqual(viewModel.selectedIndex, 1)
     view.doCommand(by: #selector(NSResponder.moveToBeginningOfDocument(_:)))
     XCTAssertEqual(viewModel.selectedIndex, 0)
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString("pasted", forType: .string)
+    XCTAssertEqual(view.pasteboard, .general)
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("tfii-drawn-panel-command-v"))
+    pasteboard.clearContents()
+    pasteboard.setString("pasted", forType: .string)
+    view.pasteboard = pasteboard
     let commandV = try XCTUnwrap(
       NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,

@@ -392,7 +392,9 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
           + styleSheet.queryFont.leading)
       + 4
     let visibleRows = min(viewModel.rows.count, layout.visibleRows)
-    let listHeight = Double(visibleRows) * styleSheet.rowHeight
+    // The table's own row height: AppKit rounds the one it is given to whole
+    // pixels, so on a screen at 100% a row of 65.5 is 66.
+    let listHeight = Double(visibleRows) * resultsTable.rowHeight
     noticeStack.layoutSubtreeIfNeeded()
     for line in noticeStack.arrangedSubviews {
       (line as? NoticeLineView)?.wrapWidth = innerWidth
@@ -482,7 +484,8 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
       tableView.makeView(withIdentifier: ResultRowView.identifier, owner: nil) as? ResultRowView
       ?? ResultRowView()
     rowView.show(
-      viewModel.rows[row], styleSheet: styleSheet, selected: row == viewModel.selectedIndex)
+      viewModel.rows[row], styleSheet: styleSheet, rowHeight: tableView.rowHeight,
+      selected: row == viewModel.selectedIndex)
     return rowView
   }
 
@@ -559,7 +562,9 @@ final class ResultRowView: NSTableCellView {
   }
 
   @MainActor
-  func show(_ row: PanelResultRow, styleSheet: PanelStyleSheet, selected: Bool) {
+  func show(
+    _ row: PanelResultRow, styleSheet: PanelStyleSheet, rowHeight: Double, selected: Bool
+  ) {
     let layout = styleSheet.layout
     titleLabel.stringValue = row.title
     titleLabel.font = styleSheet.titleFont
@@ -580,7 +585,6 @@ final class ResultRowView: NSTableCellView {
     let width = max(layout.panelWidth - textLeft - layout.paddingHorizontal, 0)
     let titleHeight = PanelStyleSheet.lineHeight(of: styleSheet.titleFont)
     let detailHeight = PanelStyleSheet.lineHeight(of: styleSheet.detailFont)
-    let rowHeight = styleSheet.rowHeight
     // The lines are centred in the row as one block, as the drawn panel
     // centres them: the title's line, the gap to the detail line's baseline,
     // and one step more for the neighbours. The tops are measured down from

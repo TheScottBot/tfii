@@ -255,7 +255,9 @@ final class PanelWindowTests: UnseenWindowsTestCase {
       let styleSheet = PanelStyleSheet(
         theme: try PanelResources.loadBuiltInTheme(builtIn).get().theme, preferences: .none)
       controller.apply(styleSheet)
-      XCTAssertEqual(controller.resultsTable.rowHeight, styleSheet.rowHeight)
+      // AppKit rounds the height to the screen's whole pixels.
+      let rowHeight = controller.resultsTable.rowHeight
+      XCTAssertEqual(rowHeight, styleSheet.rowHeight, accuracy: 0.5)
       let titleHeight = ceil(styleSheet.titleFont.ascender - styleSheet.titleFont.descender)
       for (row, lineCount) in [(0, 3), (1, 2)] {
         let view = try rowView(row, of: controller)
@@ -264,16 +266,16 @@ final class PanelWindowTests: UnseenWindowsTestCase {
         for (upper, lower) in zip(frames, frames.dropFirst()) {
           XCTAssertGreaterThanOrEqual(upper.minY, lower.maxY - 0.001, "\(builtIn) \(row)")
         }
-        XCTAssertLessThanOrEqual(frames[0].maxY, styleSheet.rowHeight, "\(builtIn) \(row)")
+        XCTAssertLessThanOrEqual(frames[0].maxY, rowHeight, "\(builtIn) \(row)")
         XCTAssertGreaterThanOrEqual(frames[lineCount - 1].minY, 0, "\(builtIn) \(row)")
         let block =
           titleHeight + styleSheet.layout.titleToContextBaseline
           + (lineCount == 3 ? styleSheet.detailLineStep : 0)
         XCTAssertEqual(
-          styleSheet.rowHeight - frames[0].maxY, (styleSheet.rowHeight - block) / 2,
+          rowHeight - frames[0].maxY, (rowHeight - block) / 2,
           accuracy: 0.001, "\(builtIn) \(row)")
         let icon = try XCTUnwrap(views(of: NSImageView.self, in: view).first).frame
-        XCTAssertEqual(icon.midY, styleSheet.rowHeight / 2, accuracy: 0.001)
+        XCTAssertEqual(icon.midY, rowHeight / 2, accuracy: 0.001)
       }
     }
   }
@@ -286,10 +288,17 @@ final class PanelWindowTests: UnseenWindowsTestCase {
     }
     let (controller, viewModel) = try makeController(results: results)
     await viewModel.summon(by: .link)
+    // A height no screen's pixels hold, so AppKit rounds it here as it
+    // rounds Thyme's 65.5 on a screen at 100%.
+    var theme = try PanelResources.loadBuiltInTheme(.thyme).get().theme
+    theme.layout.rowPitch = 46.3
+    let styleSheet = PanelStyleSheet(theme: theme, preferences: .none)
+    controller.apply(styleSheet)
     let table = controller.resultsTable
     let scrollView = try XCTUnwrap(table.enclosingScrollView)
     let rowHeight = table.rowHeight
-    XCTAssertEqual(rowHeight, 46.5 + 19)
+    XCTAssertEqual(rowHeight, 46.3 + 19, accuracy: 0.5)
+    XCTAssertNotEqual(rowHeight, styleSheet.rowHeight)
     XCTAssertEqual(scrollView.frame.height, 6 * rowHeight, accuracy: 0.001)
     for row in 0..<9 {
       XCTAssertEqual(table.rect(ofRow: row).height, rowHeight, accuracy: 0.001)

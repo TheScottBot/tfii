@@ -173,7 +173,9 @@ that line or without, and the panel works it out, so there is no token for it:
 A line less than 0.01 past a whole unit is not rounded up, since a platform's
 metrics for a font can be a hair above the font file's. The drawn panel takes
 no font's line as less than one or more than two times its size, so with a
-font beyond that its rows differ in height from the native panel's.
+font beyond that its rows differ in height from the native panel's. AppKit
+rounds the native panel's rows to whole pixels: Thyme's 65.5 is 66 on a screen
+at 100%.
 
 The neighbours' baseline is one detail line below the detail baseline. A row's
 lines are centred in it as one block: the title's line, then

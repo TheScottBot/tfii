@@ -82,3 +82,5 @@ earlier utility, already uses (WD12).
 ## Licence
 
 MIT, held by TheScottBot: [LICENSE](LICENSE).
+Files from elsewhere keep their own licences, listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

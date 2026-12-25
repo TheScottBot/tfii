@@ -94,6 +94,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T44 | Repository settings: protected main, private reports, code scanning, pinned actions | WE1 | dev-T44 | Complete, 25 December 2026 |
 | T45 | The first dependency updates, small ones first, then each major version | T43 | dev-T45 | Working: small updates, the .NET test tools, windows-sys and jsonschema in; typify 0.11 and schemars 1 wait for a protocol decision on `null` and for typify; TypeScript 7 waits for typescript-eslint |
 | T49 | Faster continuous integration: fewer Macs, then caches, split jobs and tests side by side | T15 | dev-T49 | Working: step 1, the generic checks on Linux and no stale runs |
+| T50 | The third party notices in a file of their own, so GitHub recognises the licence | WD13 | dev-T50 | Complete, 25 December 2026 |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1338,3 +1339,7 @@ On GitHub: main refuses a force push and deletion; private vulnerability reports
 - 2026-12-25, dev-T49: measured first. Fourteen runs on main: nine before Dependabot was on took 10 to 12 minutes with no wait; five after it took 14 to 44, with up to 37 minutes waiting for a Mac. The longest job was never over 12 minutes. A run used five Macs, all that a free account has at once. In the latest run `rust-tests` on macOS took 391 seconds, 192 of them in 141 test binaries run one after another.
 - Step 1: the repository, duplicate code and TypeScript checks run on Linux beside macOS, on trial and without failing the run; once they pass there the Mac copies go. A pull request's run stops for a newer commit, and main keeps only the newest run still waiting.
 - Then, each measured before the next: a Rust compilation cache; packaging and release builds in jobs of their own; one release build in place of two; `cargo-nextest`, after T47.
+
+### T50: third party notices apart from the licence
+
+- 2026-12-25, dev-T50: the paragraph on vendored files moved from `LICENSE` to `THIRD_PARTY_NOTICES.md`, which also lists the Unicode data. `LICENSE` now has the words of GitHub's own MIT text and nothing else. Whether GitHub names it MIT shows only after a push.

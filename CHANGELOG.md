@@ -29,6 +29,8 @@ its own entries.
   for security bugs (T44).
 - Built with Rust 1.101.0, .NET SDK 11.0.101, tokio 1.54.2 and, on Windows,
   windows-sys 0.101.0 (T45).
+- `LICENSE` holds the MIT licence alone. Files from elsewhere are listed in
+  `THIRD_PARTY_NOTICES.md`, now with the Unicode data as well (T50).
 
 ## v0.1.0, 25 December 2026
 

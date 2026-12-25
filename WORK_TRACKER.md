@@ -1298,6 +1298,7 @@ The glow is a layer's shadow. Without a path, Core Animation works its shape out
 `mise.toml` names the everyday jobs, each only calling a script that works without it. Rust and .NET stay pinned in their own files, so mise supplies Node.js and pnpm alone.
 
 - 2026-12-25, dev-T42: run with mise 2026.12.16. `build`, `preview`, `packages` and `status` were run as they are; `refresh` and `remove` against stand in scripts, since they act on the installed tfii. A failed build ends `refresh` before the installer, and `remove` does nothing without an answer. `check` runs the stage each push runs, and was not run through mise.
+- 2026-12-25, dev-T42: the first real `refresh` left the panel closed, since the installer stops it and never opens it, which the stand in scripts hid. `refresh` now opens it.
 
 ### T43: dependency updates
 

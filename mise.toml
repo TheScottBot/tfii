@@ -18,7 +18,11 @@ _.path = ["/usr/local/share/dotnet"]
 [tasks.refresh]
 description = "Build tfii, install it and restart it"
 depends = ["build"]
-run = "sh packaging/macos/install.sh --link-command"
+# The installer closes the panel to replace it and leaves it closed.
+run = [
+    "sh packaging/macos/install.sh --link-command",
+    "open \"$HOME/Applications/tfii.app\"",
+]
 
 [tasks.build]
 description = "Build the signed macOS release, without installing it"

@@ -47,7 +47,7 @@ png = "=0.18.1"
 proptest = "1.12.0"
 # Text shaping for the drawn panel (section 13, WD21; Plan record section 21).
 rustybuzz = "=0.20.1"
-schemars = "=0.8.22"
+schemars = "=0.9.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # The async runtime and Unix domain socket for the daemon, the client library

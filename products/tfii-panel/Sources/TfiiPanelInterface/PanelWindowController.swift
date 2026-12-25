@@ -36,6 +36,15 @@ public final class PanelWindow: NSPanel {
   public override var canBecomeKey: Bool { true }
   public override var canBecomeMain: Bool { false }
 
+  /// How often the window was given a frame, each a call to the window
+  /// server, for the tests to count.
+  private(set) var framesGiven = 0
+
+  public override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+    framesGiven += 1
+    super.setFrame(frameRect, display: flag)
+  }
+
   /// What the native and the drawn panel share: floating above the current
   /// desktop context, never animated, clear around the panel's own shape.
   @MainActor
@@ -49,6 +58,10 @@ public final class PanelWindow: NSPanel {
     animationBehavior = .none
     isOpaque = false
     backgroundColor = .clear
+    // Eight bits a channel, in the screen's own colours. Where the screen's
+    // range is wider the layers would otherwise hold half floats, which cost
+    // far more to fill and show nothing here that eight bits do not.
+    depthLimit = .twentyfourBitRGB
     // The glow is the theme's shadow; the system's own is not drawn.
     hasShadow = false
     isMovable = false
@@ -93,6 +106,7 @@ public final class PanelWindowSurface: PanelSurface {
   /// field, or the drawn panel's view.
   private let firstResponder: NSResponder
   private let bringToFront: @MainActor (PanelWindow) -> Void
+  private let pointerLocation: @MainActor () -> NSPoint
 
   public convenience init(panel: PanelWindow, queryField: NSTextField) {
     self.init(panel: panel, firstResponder: queryField)
@@ -100,16 +114,19 @@ public final class PanelWindowSurface: PanelSurface {
 
   /// `bringToFront` orders the panel in and gives it the keyboard. The
   /// panel takes every key typed on the Mac from then on, so a test gives
-  /// one that only orders it in.
+  /// one that only orders it in. `pointerLocation` chooses the screen, so a
+  /// test can choose it too without moving the pointer.
   public init(
     panel: PanelWindow, firstResponder: NSResponder,
     bringToFront: @escaping @MainActor (PanelWindow) -> Void = { panel in
       panel.makeKeyAndOrderFront(nil)
-    }
+    },
+    pointerLocation: @escaping @MainActor () -> NSPoint = { NSEvent.mouseLocation }
   ) {
     self.panel = panel
     self.firstResponder = firstResponder
     self.bringToFront = bringToFront
+    self.pointerLocation = pointerLocation
   }
 
   public var isVisible: Bool { panel.isVisible }
@@ -118,7 +135,7 @@ public final class PanelWindowSurface: PanelSurface {
   public func present() {
     // On the screen with the pointer, a third of the way down, as a
     // launcher panel sits.
-    let pointer = NSEvent.mouseLocation
+    let pointer = pointerLocation()
     let screen =
       NSScreen.screens.first { candidate in candidate.frame.contains(pointer) } ?? NSScreen.main
     if let visibleFrame = screen?.visibleFrame {
@@ -155,7 +172,7 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
   private let backgroundView = AppearanceFollowingView()
   private let divider = NSView()
   private let scrollView = NSScrollView()
-  private let noticeStack = NSStackView()
+  let noticeStack = NSStackView()
   private let viewModel: PanelViewModel
   private let announce: @MainActor (String) -> Void
   private var styleSheet: PanelStyleSheet
@@ -172,6 +189,9 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
   /// selection alone does not make them all again.
   private var tabledRows: [PanelResultRow] = []
   private var tabledSelection: Int?
+  /// Whether each of those rows has a line of neighbours. Finding out reads
+  /// the row's text, so it is done once for each change of the results.
+  private var tabledNeighbours: [Bool] = []
 
   /// Posts an announcement for VoiceOver.
   public static func postAnnouncement(_ text: String) {
@@ -263,7 +283,8 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     resultsTable.headerView = nil
     resultsTable.backgroundColor = .clear
     resultsTable.intercellSpacing = .zero
-    resultsTable.selectionHighlightStyle = .regular
+    // `SelectionRowView` shows it.
+    resultsTable.selectionHighlightStyle = .none
     resultsTable.style = .plain
     // Typing stays in the query field; the table only shows the selection.
     resultsTable.refusesFirstResponder = true
@@ -306,12 +327,13 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     applyLayerColours()
     queryField.font = styleSheet.queryFont
     queryField.textColor = styleSheet.primaryText
-    if let placeholder = queryField.placeholderString {
-      queryField.placeholderAttributedString = NSAttributedString(
-        string: placeholder,
-        attributes: [.foregroundColor: styleSheet.secondaryText, .font: styleSheet.queryFont])
-    }
+    // Not read back from the field, which has no plain text once styled.
+    queryField.placeholderAttributedString = NSAttributedString(
+      string: Self.queryPlaceholder,
+      attributes: [.foregroundColor: styleSheet.secondaryText, .font: styleSheet.queryFont])
+    renderNotices(restyled: true)
     // Each row's height is asked of `heightOfRow` again.
+    tabledSelection = viewModel.selectedIndex
     remakeRows()
     if observesViewModel {
       render()
@@ -336,6 +358,12 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
 
   /// Brings every view into line with the view model.
   public func render() {
+    guard viewModel.isShown || surface.isVisible else { return }
+    if !viewModel.isShown {
+      // Nothing is drawn for a panel about to go: a summon makes it afresh.
+      surface.hide()
+      return
+    }
     if queryField.stringValue != viewModel.query {
       queryField.stringValue = viewModel.query
     }
@@ -360,16 +388,12 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     // any other change leaves focus alone.
     let focusAsked = viewModel.focusRequests != lastFocusRequests
     lastFocusRequests = viewModel.focusRequests
-    if viewModel.isShown {
-      if !surface.isVisible {
-        surface.present()
-        confirmFocus()
-      } else if focusAsked && !surface.isKeyWindow {
-        surface.takeFocus()
-        confirmFocus()
-      }
-    } else if surface.isVisible {
-      surface.hide()
+    if !surface.isVisible {
+      surface.present()
+      confirmFocus()
+    } else if focusAsked && !surface.isKeyWindow {
+      surface.takeFocus()
+      confirmFocus()
     }
   }
 
@@ -380,23 +404,48 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
   private func renderRows() {
     let previousSelection = tabledSelection
     tabledSelection = viewModel.selectedIndex
-    guard surface.isVisible, viewModel.rows == tabledRows else {
+    guard surface.isVisible else {
+      RowIcon.forgetApplicationIcons()
       remakeRows()
       return
     }
+    guard viewModel.rows == tabledRows else {
+      let previousNeighbours = tabledNeighbours
+      noteRows()
+      if tabledNeighbours == previousNeighbours {
+        // As many rows, each as tall as before, so the table stands and only
+        // the rows in view say something else.
+        resultsTable.enumerateAvailableRowViews { _, row in
+          showRow(row)
+        }
+      } else {
+        resultsTable.reloadData()
+      }
+      return
+    }
     guard previousSelection != tabledSelection else { return }
-    for row in [previousSelection, tabledSelection].compactMap({ $0 })
-    where viewModel.rows.indices.contains(row) {
-      // A row scrolled out of view has no view, and is made when it returns.
-      let rowView = resultsTable.view(atColumn: 0, row: row, makeIfNecessary: false)
-      (rowView as? ResultRowView)?.show(
-        viewModel.rows[row], styleSheet: styleSheet, selected: row == tabledSelection)
+    for row in [previousSelection, tabledSelection].compactMap({ $0 }) {
+      showRow(row)
     }
   }
 
+  /// Shows a row in the view the table has for it. A row without one, scrolled
+  /// out of view, is made when it returns.
+  private func showRow(_ row: Int) {
+    guard tabledRows.indices.contains(row) else { return }
+    let rowView = resultsTable.view(atColumn: 0, row: row, makeIfNecessary: false)
+    (rowView as? ResultRowView)?.show(
+      tabledRows[row], styleSheet: styleSheet, selected: row == tabledSelection)
+  }
+
   private func remakeRows() {
-    tabledRows = viewModel.rows
+    noteRows()
     resultsTable.reloadData()
+  }
+
+  private func noteRows() {
+    tabledRows = viewModel.rows
+    tabledNeighbours = tabledRows.map(\.hasNeighbourLine)
   }
 
   /// A panel that did not become key is said, not swallowed.
@@ -408,12 +457,12 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     }
   }
 
-  private func renderNotices() {
+  private func renderNotices(restyled: Bool = false) {
     var texts = viewModel.standingNotices
     if let notice = viewModel.notice {
       texts.insert(notice.text, at: 0)
     }
-    guard texts != noticeLines.map(\.text) else { return }
+    guard restyled || texts != noticeLines.map(\.text) else { return }
     for line in noticeStack.arrangedSubviews {
       noticeStack.removeArrangedSubview(line)
       line.removeFromSuperview()
@@ -433,6 +482,8 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     layout()
   }
 
+  private var askedWindowSize = NSSize.zero
+  private var takenWindowFrame = NSRect.zero
   private var isPlacingViews = false
   private var placesViewsAgain = false
 
@@ -461,10 +512,9 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
       (line as? NoticeLineView)?.wrapWidth = geometry.innerWidth
     }
     let noticesHeight = noticeStack.arrangedSubviews.isEmpty ? 0 : noticeStack.fittingSize.height
-    let rows = viewModel.rows.enumerated().map { index, row in
+    let rows = tabledNeighbours.enumerated().map { index, hasNeighbours in
       PanelGeometry.TableRow(
-        tableRowHeight: resultsTable.rect(ofRow: index).height,
-        hasNeighbours: row.neighbourLine != nil)
+        tableRowHeight: resultsTable.rect(ofRow: index).height, hasNeighbours: hasNeighbours)
     }
     let frames = geometry.panelFrames(
       rows: rows, selectedRow: viewModel.selectedIndex, noticesHeight: noticesHeight)
@@ -472,7 +522,13 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     let top = windowFrame.maxY
     windowFrame.size = NSSize(width: frames.windowWidth, height: frames.windowHeight)
     windowFrame.origin.y = top - frames.windowHeight
-    panel.setFrame(windowFrame, display: false)
+    // Even a frame it already has costs a call to the window server. The
+    // size is compared as asked for, since the window rounds what it takes.
+    if windowFrame.size != askedWindowSize || panel.frame != takenWindowFrame {
+      askedWindowSize = windowFrame.size
+      panel.setFrame(windowFrame, display: false)
+      takenWindowFrame = panel.frame
+    }
     backgroundView.frame = NSRect(frames.panel)
     queryField.frame = NSRect(frames.query)
     divider.frame = NSRect(frames.divider)
@@ -494,8 +550,10 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
     await viewModel.queryChanged(to: queryField.stringValue)
   }
 
-  /// The native panel keeps nothing between summons that it can give back.
-  public func releaseWhileHidden() {}
+  /// The native panel keeps only the rows it last showed.
+  public func releaseWhileHidden() {
+    ResultRowLine.forgetLinesKept()
+  }
 
   /// The native panel always shows the view model.
   public var presentationProblem: String? { nil }
@@ -533,30 +591,33 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
   // MARK: Table
 
   public func numberOfRows(in tableView: NSTableView) -> Int {
-    viewModel.rows.count
+    tabledRows.count
   }
 
   public func tableView(
     _ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int
   ) -> NSView? {
-    guard row < viewModel.rows.count else { return nil }
+    guard tabledRows.indices.contains(row) else { return nil }
     let rowView =
       tableView.makeView(withIdentifier: ResultRowView.identifier, owner: nil) as? ResultRowView
       ?? ResultRowView()
     rowView.show(
-      viewModel.rows[row], styleSheet: styleSheet, selected: row == viewModel.selectedIndex)
+      tabledRows[row], styleSheet: styleSheet, selected: row == tabledSelection)
     return rowView
   }
 
   public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-    let hasNeighbours =
-      viewModel.rows.indices.contains(row) && viewModel.rows[row].neighbourLine != nil
+    let hasNeighbours = tabledNeighbours.indices.contains(row) && tabledNeighbours[row]
     return styleSheet.geometry.heightForTable(
       hasNeighbours: hasNeighbours, pixelsPerUnit: panel.backingScaleFactor)
   }
 
   public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-    SelectionRowView(styleSheet: styleSheet)
+    let rowView =
+      tableView.makeView(withIdentifier: SelectionRowView.identifier, owner: nil)
+      as? SelectionRowView ?? SelectionRowView()
+    rowView.styleSheet = styleSheet
+    return rowView
   }
 
   public func tableViewSelectionDidChange(_ notification: Foundation.Notification) {
@@ -565,28 +626,65 @@ public final class PanelWindowController: NSObject, NSWindowDelegate, NSTextFiel
   }
 }
 
-/// The selected row drawn as the theme's selection: inset, rounded, filled.
+/// The selected row filled as the theme's selection: inset and rounded. The
+/// fill is a layer's own colour, so moving the selection draws no pixels here.
 final class SelectionRowView: NSTableRowView {
-  private let styleSheet: PanelStyleSheet
+  static let identifier = NSUserInterfaceItemIdentifier("selection-row")
+
+  /// Set before the row is shown.
+  var styleSheet: PanelStyleSheet? {
+    didSet {
+      if isSelected { needsDisplay = true }
+    }
+  }
+  private let selectionLayer = CALayer()
+
+  /// The fill as shown, or nil when there is none, for the tests.
+  var highlightColour: CGColor? { selectionLayer.isHidden ? nil : selectionLayer.backgroundColor }
 
   @MainActor
-  init(styleSheet: PanelStyleSheet) {
-    self.styleSheet = styleSheet
+  init() {
     super.init(frame: .zero)
+    identifier = Self.identifier
+    wantsLayer = true
   }
 
   required init?(coder: NSCoder) {
     nil
   }
 
-  override func drawSelection(in dirtyRect: NSRect) {
-    let inset = styleSheet.layout.selectionInset
-    let path = NSBezierPath(
-      roundedRect: bounds.insetBy(dx: inset, dy: 1),
-      xRadius: styleSheet.layout.selectionCornerRadius,
-      yRadius: styleSheet.layout.selectionCornerRadius)
-    styleSheet.selectionFill.setFill()
-    path.fill()
+  /// The table, which highlights nothing itself, does not ask for this.
+  override var isSelected: Bool {
+    didSet {
+      if isSelected != oldValue { needsDisplay = true }
+    }
+  }
+
+  override var wantsUpdateLayer: Bool { true }
+
+  /// How often the highlight was brought up to date, for the tests to count.
+  private(set) var updateCount = 0
+
+  override func updateLayer() {
+    updateCount += 1
+    // A layer without a view animates every change unless told not to.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if selectionLayer.superlayer == nil {
+      layer?.insertSublayer(selectionLayer, at: 0)
+    }
+    selectionLayer.isHidden = !isSelected
+    if isSelected, let styleSheet {
+      selectionLayer.cornerRadius = styleSheet.layout.selectionCornerRadius
+      selectionLayer.frame = bounds.insetBy(dx: styleSheet.layout.selectionInset, dy: 1)
+      selectionLayer.backgroundColor = styleSheet.selectionFill.cgColor
+    }
+    CATransaction.commit()
+  }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    if isSelected { needsDisplay = true }
   }
 
   override var interiorBackgroundStyle: NSView.BackgroundStyle {
@@ -594,33 +692,99 @@ final class SelectionRowView: NSTableRowView {
   }
 }
 
+/// One line of a row's text, cut short with an ellipsis where it does not fit.
+struct ResultRowLine {
+  let text: String
+  let font: NSFont
+  var colour: NSColor
+  var frame = NSRect.zero
+
+  /// The colour is the context's, so that a laid out line serves any.
+  var attributedText: NSAttributedString {
+    NSAttributedString(
+      string: text,
+      attributes: [
+        .font: font,
+        NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+      ])
+  }
+
+  @MainActor
+  func draw(in context: CGContext, from origin: CGPoint, width: Double) {
+    context.textPosition = origin
+    colour.setFill()
+    CTLineDraw(laidOut(width: width), context)
+  }
+
+  struct Layout: Hashable {
+    let text: String
+    let font: NSFont
+    let width: Double
+  }
+
+  /// Room for the three lines of each of the 50 results, twice over.
+  private static let maximumLinesKept = 300
+
+  /// The lines Core Text has laid out, most of the cost of a row: a line is
+  /// soon wanted again, in another colour, as the list scrolls back, or as
+  /// typing brings the same results.
+  @MainActor private(set) static var linesKept: [Layout: CTLine] = [:]
+
+  @MainActor
+  static func forgetLinesKept() {
+    linesKept = [:]
+  }
+
+  @MainActor
+  func laidOut(width: Double) -> CTLine {
+    let layout = Layout(text: text, font: font, width: width)
+    if let kept = Self.linesKept[layout] { return kept }
+    if Self.linesKept.count >= Self.maximumLinesKept {
+      Self.linesKept.removeAll(keepingCapacity: true)
+    }
+    let line = lineCut(to: width)
+    Self.linesKept[layout] = line
+    return line
+  }
+
+  private func lineCut(to width: Double) -> CTLine {
+    // Core Text lets a line that ends with a space pass the width.
+    let end = text.lastIndex { character in !character.isWhitespace }
+    let shownLength = end.map { end in text[...end].utf16.count } ?? 0
+    let shown = attributedText.attributedSubstring(
+      from: NSRange(location: 0, length: shownLength))
+    let whole = CTLineCreateWithAttributedString(shown)
+    guard shownLength > 0, CTLineGetTypographicBounds(whole, nil, nil, nil) > width else {
+      return whole
+    }
+    let ellipsis = CTLineCreateWithAttributedString(
+      NSAttributedString(
+        string: "\u{2026}", attributes: shown.attributes(at: 0, effectiveRange: nil)))
+    return CTLineCreateTruncatedLine(whole, width, .end, ellipsis) ?? whole
+  }
+}
+
 /// One result: its icon, its title, and the daemon's context line, which
 /// names the application and the kind, with why it cannot be focused when
 /// it cannot, and under it the neighbours' titles of a Thing that has them.
-/// The parts are placed in whatever size the table gives the row.
-/// VoiceOver reads the row as one element with the view model's
-/// label; the parts inside are not read again.
+/// The parts are placed in whatever size the table gives the row, and drawn
+/// together into its one layer, since a view for each was most of the cost of
+/// showing a row (T39).
+/// VoiceOver reads the row as one element with the view model's label.
 final class ResultRowView: NSTableCellView {
   static let identifier = NSUserInterfaceItemIdentifier("result-row")
 
-  private let iconView = NSImageView()
-  private let titleLabel = NSTextField(labelWithString: "")
-  private let detailLabel = NSTextField(labelWithString: "")
-  private let neighbourLabel = NSTextField(labelWithString: "")
+  private(set) var lines: [ResultRowLine] = []
+  private(set) var iconFrame = NSRect.zero
+  private let iconCell = NSImageCell()
   /// Set once a result is shown.
+  private var shownRow: PanelResultRow?
   private var geometry: PanelGeometry?
 
   @MainActor
   init() {
     super.init(frame: .zero)
     identifier = Self.identifier
-    for part in [iconView, titleLabel, detailLabel, neighbourLabel] as [NSView] {
-      part.setAccessibilityElement(false)
-      addSubview(part)
-    }
-    titleLabel.lineBreakMode = .byTruncatingTail
-    detailLabel.lineBreakMode = .byTruncatingTail
-    neighbourLabel.lineBreakMode = .byTruncatingTail
     setAccessibilityElement(true)
     setAccessibilityRole(.cell)
   }
@@ -630,6 +794,7 @@ final class ResultRowView: NSTableCellView {
   }
 
   override func setFrameSize(_ newSize: NSSize) {
+    guard newSize != frame.size else { return }
     super.setFrameSize(newSize)
     placeParts()
   }
@@ -637,33 +802,89 @@ final class ResultRowView: NSTableCellView {
   private func placeParts() {
     guard let geometry else { return }
     let frames = geometry.rowFrames(
-      tableRowHeight: bounds.height, rowWidth: bounds.width,
-      hasNeighbours: !neighbourLabel.isHidden)
-    iconView.frame = NSRect(frames.icon)
-    titleLabel.frame = NSRect(frames.title)
-    detailLabel.frame = NSRect(frames.detail)
-    neighbourLabel.frame = NSRect(frames.neighbours)
+      tableRowHeight: bounds.height, rowWidth: bounds.width, hasNeighbours: lines.count > 2)
+    iconFrame = NSRect(frames.icon)
+    for (index, frame) in zip(lines.indices, [frames.title, frames.detail, frames.neighbours]) {
+      lines[index].frame = NSRect(frame)
+    }
+    needsDisplay = true
   }
 
+  /// How many rows have been drawn, for the tests to count.
+  static private(set) var drawnCount = 0
+
+  override func draw(_ dirtyRect: NSRect) {
+    Self.drawnCount += 1
+    guard let geometry, let context = NSGraphicsContext.current?.cgContext else { return }
+    drawIcon(in: context)
+    context.textMatrix = .identity
+    for index in lines.indices {
+      let text = geometry.textPlace(
+        inLine: PanelRectangle(lines[index].frame), ascender: lines[index].font.ascender,
+        pixelsPerUnit: scale)
+      lines[index].draw(
+        in: context, from: CGPoint(x: text.left, y: text.baseline), width: text.width)
+    }
+  }
+
+  /// An icon that is a picture is drawn as pixels made once for all rows. A
+  /// symbol takes its colour from the row, so it is drawn each time.
+  private func drawIcon(in context: CGContext) {
+    guard let icon = iconCell.image, !icon.isTemplate,
+      let pixels = RowIcon.pixels(of: icon, side: iconFrame.width, scale: scale)
+    else {
+      iconCell.draw(withFrame: iconFrame, in: self)
+      return
+    }
+    context.draw(pixels, in: iconFrame)
+  }
+
+  private var scale: Double { Double(window?.backingScaleFactor ?? 1) }
+
+  /// Draws the row again only where something it shows has changed.
   @MainActor
   func show(_ row: PanelResultRow, styleSheet: PanelStyleSheet, selected: Bool) {
-    titleLabel.stringValue = row.title
-    titleLabel.font = styleSheet.titleFont
-    titleLabel.textColor = selected ? styleSheet.selectionText : styleSheet.primaryText
-    detailLabel.stringValue = row.detail
-    neighbourLabel.stringValue = row.neighbourLine ?? ""
-    neighbourLabel.isHidden = row.neighbourLine == nil
-    for label in [detailLabel, neighbourLabel] {
-      label.font = styleSheet.detailFont
-      label.textColor =
-        selected
-        ? styleSheet.selectionText
-        : (row.unavailableReason == nil ? styleSheet.secondaryText : styleSheet.dimText)
+    let titleColour = selected ? styleSheet.selectionText : styleSheet.primaryText
+    let detailColour =
+      selected
+      ? styleSheet.selectionText
+      : (row.unavailableReason == nil ? styleSheet.secondaryText : styleSheet.dimText)
+    var hasChanged = false
+    if row != shownRow || styleSheet.titleFont != lines.first?.font
+      || styleSheet.detailFont != lines.last?.font
+    {
+      shownRow = row
+      lines =
+        [ResultRowLine(text: row.title, font: styleSheet.titleFont, colour: titleColour)]
+        + [row.detail, row.neighbourLine].compactMap { $0 }.map { text in
+          ResultRowLine(text: text, font: styleSheet.detailFont, colour: detailColour)
+        }
+      setAccessibilityLabel(row.accessibilityLabel)
+      hasChanged = true
     }
-    iconView.image = RowIcon.image(for: row)
-    setAccessibilityLabel(row.accessibilityLabel)
-    geometry = styleSheet.geometry
-    placeParts()
+    let colours = [titleColour, detailColour, detailColour]
+    for (index, colour) in zip(lines.indices, colours) where lines[index].colour != colour {
+      lines[index].colour = colour
+      hasChanged = true
+    }
+    let icon = RowIcon.image(for: row)
+    if icon != iconCell.image {
+      iconCell.image = icon
+      hasChanged = true
+    }
+    if geometry != styleSheet.geometry {
+      geometry = styleSheet.geometry
+      hasChanged = true
+    }
+    if hasChanged {
+      placeParts()
+    }
+  }
+}
+
+extension PanelRectangle {
+  init(_ frame: NSRect) {
+    self.init(left: frame.minX, bottom: frame.minY, width: frame.width, height: frame.height)
   }
 }
 
@@ -693,8 +914,56 @@ enum RowIcon {
     }
   }
 
+  /// The icons fetched since the panel was last about to be shown: a
+  /// scrolling list asks for the same few over and over.
+  @MainActor private static var applicationIcons: [String: NSImage] = [:]
+
+  /// Those icons as the pixels last drawn, by the icon.
+  @MainActor private static var applicationIconPixels: [ObjectIdentifier: CGImage] = [:]
+
+  @MainActor
+  static func forgetApplicationIcons() {
+    applicationIcons = [:]
+    applicationIconPixels = [:]
+  }
+
+  /// An application's icon as the pixels of a square with sides of so many
+  /// units on a screen of this scale, or nil for any other image. The pixels
+  /// are half floats of extended range, as the system's icons are: eight bits
+  /// would have their highlights toned down.
+  @MainActor
+  static func pixels(of icon: NSImage, side: Double, scale: Double) -> CGImage? {
+    let key = ObjectIdentifier(icon)
+    let pixelSide = Int((side * scale).rounded(.up))
+    if let known = applicationIconPixels[key], known.width == pixelSide { return known }
+    guard applicationIcons.values.contains(where: { known in known === icon }),
+      let colours = CGColorSpace(name: CGColorSpace.extendedSRGB),
+      let context = CGContext(
+        data: nil, width: pixelSide, height: pixelSide, bitsPerComponent: 16, bytesPerRow: 0,
+        space: colours,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+          | CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder16Little.rawValue)
+    else { return nil }
+    context.scaleBy(x: scale, y: scale)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+    icon.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+    NSGraphicsContext.restoreGraphicsState()
+    let pixels = context.makeImage()
+    applicationIconPixels[key] = pixels
+    return pixels
+  }
+
   @MainActor
   private static func applicationIcon(_ bundleIdentifier: String) -> NSImage? {
+    if let known = applicationIcons[bundleIdentifier] { return known }
+    let icon = fetchedApplicationIcon(bundleIdentifier)
+    applicationIcons[bundleIdentifier] = icon
+    return icon
+  }
+
+  @MainActor
+  private static func fetchedApplicationIcon(_ bundleIdentifier: String) -> NSImage? {
     guard
       let applicationURL = NSWorkspace.shared.urlForApplication(
         withBundleIdentifier: bundleIdentifier)

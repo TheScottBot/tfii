@@ -227,6 +227,21 @@ final class PanelViewModelTests: XCTestCase {
     XCTAssertNil(viewModel.notice)
   }
 
+  /// The same answer makes no row again, but only while its rows are shown.
+  func testTheSameAnswerAfterAFailureIsShownAgain() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    await viewModel.summon(by: .trigger)
+    let shownRows = viewModel.rows
+    XCTAssertEqual(shownRows.count, 3)
+    client.fail("z", with: .timedOut)
+    await viewModel.queryChanged(to: "z")
+    XCTAssertEqual(viewModel.rows, [])
+    await viewModel.queryChanged(to: "")
+    XCTAssertEqual(viewModel.rows, shownRows)
+    XCTAssertEqual(viewModel.selectedIndex, 0)
+  }
+
   // MARK: Navigation
 
   func testArrowsMoveTheSelectionAndStopAtEachEnd() async {

@@ -99,10 +99,12 @@ public func decodeMessageLine(_ line: Data) throws(MessageDecodeError) -> Protoc
     } catch {
       throw schemaRefusal(String(describing: error))
     }
-    // JSONDecoder reads null as an absent optional and skips what its types
-    // do not name, so the decoded message must encode back to exactly the
-    // JSON it came from. A difference is a breach of the schema.
-    guard reencodesToTheSameJson(decodedMessage, as: line) else {
+    // JSONDecoder reads null as an absent optional, so a message with a null
+    // must encode back to exactly the JSON it came from. A difference is a
+    // breach of the schema. Without a null there is none to find: the types
+    // refuse every key they do not name and the scan every repeated key and
+    // inexact number, so the costliest step of decoding is left out.
+    guard !findings.holdsNull || reencodesToTheSameJson(decodedMessage, as: line) else {
       throw schemaRefusal("the message holds a value its types do not keep, such as a null")
     }
     return decodedMessage

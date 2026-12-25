@@ -1,9 +1,10 @@
 import AppKit
 import TfiiPanelCore
-import TfiiPanelInterface
 import TfiiPanelModel
 import TfiiProtocol
 import XCTest
+
+@testable import TfiiPanelInterface
 
 /// A client answering every search with the same results and every focus
 /// as the test sets.
@@ -31,7 +32,7 @@ final class FixedClient: PanelDaemonClient, @unchecked Sendable {
 final class PanelWindowTests: UnseenWindowsTestCase {
   private var announcements: [String] = []
 
-  private static func result(_ identifier: String, title: String) throws -> SearchResult {
+  static func result(_ identifier: String, title: String) throws -> SearchResult {
     SearchResult(
       thing: Thing(
         id: try ThingId(identifier), provider: try ProviderId("macos-windows"),
@@ -44,13 +45,13 @@ final class PanelWindowTests: UnseenWindowsTestCase {
       context: try ContextLine("Finder · Window · Documents"))
   }
 
-  private func makeController(results: [SearchResult]) throws -> (
+  func makeController(results: [SearchResult]) throws -> (
     PanelWindowController, PanelViewModel
   ) {
     try makeController(client: FixedClient(results: results))
   }
 
-  private func makeController(client: FixedClient) throws -> (
+  func makeController(client: FixedClient) throws -> (
     PanelWindowController, PanelViewModel
   ) {
     _ = NSApplication.shared
@@ -181,7 +182,7 @@ final class PanelWindowTests: UnseenWindowsTestCase {
     for index in 0..<2 {
       let rowView = try XCTUnwrap(
         controller.resultsTable.view(atColumn: 0, row: index, makeIfNecessary: true))
-      let shown = views(of: NSTextField.self, in: rowView).map(\.stringValue)
+      let shown = shownLabels(in: rowView).map(\.stringValue)
       // The daemon's line as it came, with nothing put in front of it.
       XCTAssertEqual(viewModel.rows[index].detail, "Finder · Window · Documents")
       XCTAssertTrue(
@@ -205,9 +206,9 @@ final class PanelWindowTests: UnseenWindowsTestCase {
       context: try ContextLine("Firefox · Browser tab 24 of 52" + neighbours))
   }
 
-  /// A row's text fields that show, from the top down.
-  private func shownLabels(in rowView: NSView) -> [NSTextField] {
-    views(of: NSTextField.self, in: rowView).filter { field in !field.isHidden }
+  /// The lines of text a row draws, from the top down.
+  private func shownLabels(in rowView: NSView) -> [ResultRowLine] {
+    ((rowView as? ResultRowView)?.lines ?? [])
       .sorted { one, other in one.frame.minY > other.frame.minY }
   }
 
@@ -292,8 +293,8 @@ final class PanelWindowTests: UnseenWindowsTestCase {
       let lines =
         [expected.title, expected.detail] + (row.hasNeighbours ? [expected.neighbours] : [])
       XCTAssertEqual(shownLabels(in: view).map(\.frame), lines.map(Self.frame), "\(index)")
-      let icon = try XCTUnwrap(views(of: NSImageView.self, in: view).first)
-      XCTAssertEqual(icon.frame, Self.frame(expected.icon), "\(index)")
+      let icon = try XCTUnwrap(view as? ResultRowView)
+      XCTAssertEqual(icon.iconFrame, Self.frame(expected.icon), "\(index)")
     }
     let panelView = try XCTUnwrap(controller.queryField.superview)
     let notices = try XCTUnwrap(
@@ -434,23 +435,26 @@ final class PanelWindowTests: UnseenWindowsTestCase {
   /// processor time. A mark left on a row shows whether it was made again.
   func testMovingTheSelectionDrawsOnlyTheTwoRowsItMovesBetween() async throws {
     let (controller, viewModel) = try await shownWithMixedRows()
-    func title(_ row: Int) throws -> NSTextField {
+    func title(_ row: Int) throws -> ResultRowLine {
       try XCTUnwrap(shownLabels(in: try rowView(row, of: controller)).first)
     }
     let selectedColour = try title(0).textColor
     let plainColour = try title(1).textColor
     XCTAssertNotEqual(selectedColour, plainColour)
-    try title(2).stringValue = "mark"
+    try rowView(2, of: controller).setAccessibilityLabel("mark")
 
     viewModel.moveSelection(.down)
     XCTAssertEqual(try title(0).textColor, plainColour)
     XCTAssertEqual(try title(1).textColor, selectedColour)
     XCTAssertEqual(controller.resultsTable.selectedRow, 1)
-    XCTAssertEqual(try title(2).stringValue, "mark", "every row was made again")
+    XCTAssertEqual(
+      try rowView(2, of: controller).accessibilityLabel(), "mark", "every row was made again")
 
     await viewModel.dismiss(.escape)
     await viewModel.summon(by: .link)
-    XCTAssertNotEqual(try title(2).stringValue, "mark", "a summon shows rows from before it")
+    XCTAssertNotEqual(
+      try rowView(2, of: controller).accessibilityLabel(), "mark",
+      "a summon shows rows from before it")
   }
 
   /// As many rows as before, for the same Things or in another order, are
@@ -543,7 +547,7 @@ final class PanelWindowTests: UnseenWindowsTestCase {
   }
 
   /// The columns, in points, holding ink within a label's frame.
-  private func inkColumns(of label: NSTextField, in view: NSView) throws -> [Double] {
+  private func inkColumns(of label: ResultRowLine, in view: NSView) throws -> [Double] {
     let bitmap = try drawn(view)
     let scale = Double(bitmap.pixelsWide) / view.bounds.width
     let rows =
@@ -672,4 +676,11 @@ final class KeyedWindowSurface: PanelSurface {
   func present() { window.present() }
   func takeFocus() { window.takeFocus() }
   func hide() { window.hide() }
+}
+
+/// A line of a row under the names a text field gives the same facts.
+extension ResultRowLine {
+  var stringValue: String { text }
+  var textColor: NSColor { colour }
+  var attributedStringValue: NSAttributedString { attributedText }
 }

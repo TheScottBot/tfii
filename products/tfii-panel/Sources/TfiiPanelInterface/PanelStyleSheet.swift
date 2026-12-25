@@ -220,12 +220,7 @@ public struct PanelStyleSheet {
   public let fontProblem: String?
 
   /// Where everything stands, from the fonts as AppKit measures them.
-  public var geometry: PanelGeometry {
-    PanelGeometry(
-      layout: layout, queryFont: Self.metrics(of: queryFont),
-      titleFont: Self.metrics(of: titleFont), detailFont: Self.metrics(of: detailFont),
-      glowOpacity: glowOpacity, glowRadius: glowRadius)
-  }
+  public let geometry: PanelGeometry
 
   private static func metrics(of font: NSFont) -> PanelFontMetrics {
     PanelFontMetrics(
@@ -270,6 +265,10 @@ public struct PanelStyleSheet {
     titleFont = fonts.title
     detailFont = fonts.detail
     fontProblem = fonts.problem
+    geometry = PanelGeometry(
+      layout: layout, queryFont: Self.metrics(of: queryFont),
+      titleFont: Self.metrics(of: titleFont), detailFont: Self.metrics(of: detailFont),
+      glowOpacity: glowOpacity, glowRadius: glowRadius)
   }
 
   private static func fonts(for themeFonts: ThemeFonts) -> (

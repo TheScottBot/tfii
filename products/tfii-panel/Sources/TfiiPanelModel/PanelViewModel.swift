@@ -87,6 +87,9 @@ public struct PanelResultRow: Equatable, Sendable {
       .min()
   }
 
+  /// Whether there is a `neighbourLine`, without making it.
+  public var hasNeighbourLine: Bool { neighboursSeparator != nil }
+
   /// The line under the title: the context without its neighbours, then why
   /// the Thing cannot be focused, if it cannot.
   public var detail: String {
@@ -141,7 +144,9 @@ public final class PanelViewModel {
   /// the link and the trigger summon it accepting typing at once).
   public private(set) var focusRequests = 0
   public private(set) var query = ""
-  public private(set) var rows: [PanelResultRow] = []
+  public private(set) var rows: [PanelResultRow] = [] {
+    didSet { shownAnswer = nil }
+  }
   public private(set) var selectedIndex: Int?
   /// The failure or refusal to show, with an icon and text, until the next
   /// search succeeds.
@@ -166,6 +171,9 @@ public final class PanelViewModel {
   /// query, or one arriving after dismissal, is never applied.
   private var searchGeneration = 0
   private var announcedResultCount: Int?
+  /// The answer `rows` was made from, while it is what is shown, so that the
+  /// same answer again, as to most keys typed, makes no row again.
+  private var shownAnswer: DaemonSearchAnswer?
   /// While a focus is in flight, the panel losing focus is the focus working,
   /// not the person leaving, so it does not dismiss: a failure must still be
   /// shown (WR11).
@@ -267,6 +275,25 @@ public final class PanelViewModel {
   }
 
   private func apply(_ searchAnswer: DaemonSearchAnswer) {
+    if searchAnswer != shownAnswer {
+      showRows(of: searchAnswer)
+    }
+    // A panel without focus stays said until it has focus, whatever the
+    // search finds; an earlier failure is over.
+    if notice != .panelNotFocused {
+      notice = nil
+    }
+    noticeBehindFocus = nil
+    if announcedResultCount != rows.count {
+      announcedResultCount = rows.count
+      announce(Self.resultCountText(rows.count))
+    }
+    changed()
+  }
+
+  /// Makes the rows of an answer, keeping the selected Thing selected if it is
+  /// still there.
+  private func showRows(of searchAnswer: DaemonSearchAnswer) {
     let kindLabels = Dictionary(
       searchAnswer.kinds.map { declaration in
         (declaration.kind.value, declaration.displayName?.value ?? declaration.kind.value)
@@ -281,17 +308,7 @@ public final class PanelViewModel {
     } else {
       selectedIndex = rows.firstIndex { row in row.thingId == previouslySelected } ?? 0
     }
-    // A panel without focus stays said until it has focus, whatever the
-    // search finds; an earlier failure is over.
-    if notice != .panelNotFocused {
-      notice = nil
-    }
-    noticeBehindFocus = nil
-    if announcedResultCount != rows.count {
-      announcedResultCount = rows.count
-      announce(Self.resultCountText(rows.count))
-    }
-    changed()
+    shownAnswer = searchAnswer
   }
 
   private func show(_ failureNotice: PanelNotice) {

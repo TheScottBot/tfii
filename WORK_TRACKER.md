@@ -86,6 +86,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T36 | The panel's interface tests never take the keyboard or the clipboard | T21 | coordinator | Complete, 25 December 2026 |
 | T37 | Rows as tall as their own lines with one gap between them, no row cut off, and the native selection clear of a scroll bar that is always shown | T34 | dev-T37 | Complete, 25 December 2026 |
 | T38 | The native panel makes its rows again only when the results change | T37 | dev-T38 | Complete, 25 December 2026 |
+| T39 | The native panel's processor use as low as is reasonable for every action, with budgets that keep it there | T38 | dev-T39 | Built and tested, 25 December 2026; open: whether 3% is counted at full clock or as Activity Monitor shows it |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1246,3 +1247,31 @@ The hidden panel used 0.03 s of processor time in 20 s. Looking up an applicatio
 - 2026-12-25, dev-T38: `PanelWindowController.renderRows` makes the rows again when the results differ or the panel is about to be shown; when only the selection moved, it draws the two rows it moved between. 97 interface tests pass.
 - 2026-12-25, test-T38: pass, no stale row found. 55 seeded random sequences of 150 steps (moves, table selection, scrolling, changed results, failures, restyles, summons, the router) matched a panel that reloads on every render in 13,336 rows and 410 bitmaps. Of seven planted faults the permanent tests caught four; still untested are a changed result with the same number of rows (medium) and the rows made again on a summon (low).
 - 2026-12-25: the findings are settled. A test changes a title, then the order, with the number of rows the same. `apply` and `renderRows` make the rows through one function, so neither can leave the other's record out of date. An icon that changes while the panel is shown is seen at the next summon, and Unicode forms that look the same are not redrawn; both stay. T38 is complete.
+
+### T39: the native panel's processor use
+
+About 20% of a core was seen while moving through the results. The ceiling is now 3% of one core at full clock (specification revision 34). Release build, 50 results of three lines, on a screen at 200%, measured by the same tests over the old sources and the new, in millions of instructions, with milliseconds of processor time at the low clock macOS chose as a guide:
+
+| Action | Before | After | Asked for |
+|---|---|---|---|
+| Arrow key, two rows in view | 25.7 (9.1 ms) | 2.6 (2.4 ms) | 5 |
+| Arrow key, the list scrolls | 30.0 (15.0 ms) | 3.6 (3.3 ms) | 7 |
+| Render, nothing changed | 4.0 (1.9 ms) | 0.6 (0.9 ms) | 2 |
+| Things changed, same results | 5.7 (2.4 ms) | 0.7 (0.9 ms) | 2 |
+| Typing, same results | 9.6 (4.9 ms) | 4.3 (4.0 ms) | 2 |
+| Typing, other results | 92.6 (10.3 ms) | 12.7 (6.1 ms) | 25 |
+| Decoding the daemon's answer | 26.8 (5.3 ms) | 15.6 (3.6 ms) | none |
+| Closing and opening | 105.8 (12.5 ms) | 35.8 (13.2 ms) | 40 |
+| Open and left alone, 20 ms | 0.3 | 0.3 | near 0 |
+| Hidden, Things changed | 1.1 | 0.4 | near 0 |
+| First summon | 758 | 687 | none |
+| Making the panel | 252 | 240 | none |
+
+An arrow key held at 30 a second reads 7.6% of a core as macOS schedules it, on an efficiency core at about 1.3 GHz, from 28.5%; over a list with three applications' icons, 8.5% from 32.3%. At full clock that is 2 to 3%.
+
+- 2026-12-25, dev-T39: a row draws its lines and icon into one layer in place of a view for each; the selection is a layer's own colour; layers hold eight bits a channel, not half floats; laid out lines, icon pixels and neighbours are kept; the window is given a frame only when it changes; the same answer makes no row again; an answer is encoded back to check it only when it holds a null, the one case that check can find.
+- 2026-12-25, dev-T39: typing that finds the same results misses its 2 million. The panel's own part is 0.6; the rest is AppKit drawing the query field, whose text did change.
+- 2026-12-25, dev-T39: bitmaps of 20 kinds of row, both themes, light, dark and increased contrast, at 100% and 200%, match the old panel but for emoji up to one pixel higher, application icons on whole pixels, and rounding at the edges of letters and of the selection's corners.
+- 2026-12-25, dev-T39: planted faults caught: every row made again, a frame given on every render, no icon cache, no icon pixels kept, half float layers, no lines kept, rows made for the same answer, every answer encoded back, the highlight not redrawn. Not caught: a hidden panel that renders, which costs 0.2 million.
+- 2026-12-25, test-T39: pass on correctness; the ceiling as the author reads it is not met. A held arrow key over 50 rows for 10 seconds, release build, three runs of each in turn: 32.3% of a core by `getrusage` before, 8.5% after (`ps` agrees), at about 1.2 GHz; the 3% holds only at full clock. 3.6 million mutated messages: the old and the new decoder agreed on every verdict, and only a null separates them. No stale row in about 770 comparisons of a used panel with a new one. Ten budgets held in seven debug runs, three beside ten busy processes. Of ten planted faults six were caught; not caught are a line kept without its font or its width, icons never fetched again, and lines kept while hidden. Low: Thyme's icons do not stand on whole pixels as the changelog says. Older than T39: a theme change leaves the placeholder and a standing notice in the old font.
+- 2026-12-25: the low findings are settled. Tests hold the line cache's font and width, its release while hidden, and the icons fetched again at each summon; each of the four faults now fails. A theme change restyles the placeholder and a standing notice. The wording on icons and on the share at full clock is corrected. Open: a held arrow key reads 7.6 to 8.5% of a core as Activity Monitor shows it.

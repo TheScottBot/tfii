@@ -26,6 +26,15 @@ CHANGELOG.md says what applies to every product.
 - The native panel makes its rows again only when the results change. An arrow
   key redraws the two rows the selection moves between, for about a quarter of
   the processor time (T38).
+- The native panel uses far less of the processor (T39, specification revision
+  34): an eighth as many instructions for an arrow key that scrolls the list, a
+  seventh for typing that finds other results, a third for closing and opening.
+  A row is one drawing in place of four views, and nothing is laid out, drawn
+  or decoded twice. Emoji stand up to one pixel higher than before, and in
+  System the application icons stand on whole pixels at 200%.
+  Budgets in instructions keep it so (`TESTING.md`, Processor budgets).
+- A theme change while the panel runs restyles the query's placeholder and a
+  standing notice too (T39).
 - `scripts/build-rust-library.sh` removes what Swift has compiled when the C
   headers differ from the last build's, which SwiftPM does not notice: an
   object built against an older structure crashed the panel (T37).

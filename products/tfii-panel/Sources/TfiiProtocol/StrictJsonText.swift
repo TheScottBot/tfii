@@ -32,6 +32,9 @@ struct StrictJsonFindings {
   /// True when the top level id is a number not written as an integer, which
   /// the Rust codec cannot read as a request id.
   var idIsInexact = false
+  /// True when a null stands anywhere in the line. JSONDecoder reads one as an
+  /// absent optional, so the typed decode alone cannot refuse it.
+  var holdsNull = false
 }
 
 /// The envelope keys the Rust codec reads itself, where a repeat is an invalid
@@ -126,7 +129,7 @@ private struct StrictJsonScanner {
     case UInt8(ascii: "f"):
       try scanLiteral("false")
     case UInt8(ascii: "n"):
-      try scanLiteral("null")
+      try scanNull()
     case UInt8(ascii: "-"), UInt8(ascii: "0")...UInt8(ascii: "9"):
       try scanNumber(rangeIsParseError: reading == .parsedForId, isId: reading == .parsedForId)
     default:
@@ -158,9 +161,9 @@ private struct StrictJsonScanner {
       }
       // The Rust envelope matches its own keys as validated strings.
       let key = try scanString(validatingSurrogates: isEnvelope || reading == .parsedForId)
-      let keyText = String(decoding: key, as: UTF8.self)
       // serde reports a repeated field when it reads the key, before its value.
       if !keysSeen.insert(key).inserted {
+        let keyText = String(decoding: key, as: UTF8.self)
         if isEnvelope && envelopeKeys.contains(key) {
           throw .invalidEnvelope("the key \(keyText) is repeated")
         }
@@ -169,9 +172,9 @@ private struct StrictJsonScanner {
       skipWhitespace()
       try expect(UInt8(ascii: ":"))
       skipWhitespace()
-      if isEnvelope && keyText == "method" {
+      if isEnvelope && key.elementsEqual("method".utf8) {
         try scanEnvelopeMethod()
-      } else if isEnvelope && keyText == "id" {
+      } else if isEnvelope && key.elementsEqual("id".utf8) {
         try scanValue(depth: depth, reading: .parsedForId)
       } else {
         try scanValue(depth: depth, reading: reading)
@@ -224,7 +227,7 @@ private struct StrictJsonScanner {
       _ = try scanString(validatingSurrogates: true)
       return
     case UInt8(ascii: "n"):
-      try scanLiteral("null")
+      try scanNull()
       return
     case UInt8(ascii: "t"):
       try scanLiteral("true")
@@ -238,6 +241,11 @@ private struct StrictJsonScanner {
       throw .notJsonText("no JSON value at byte \(position)")
     }
     throw .invalidEnvelope("method is not a string")
+  }
+
+  private mutating func scanNull() throws(StrictJsonRefusal) {
+    try scanLiteral("null")
+    findings.holdsNull = true
   }
 
   private mutating func scanLiteral(_ literal: String) throws(StrictJsonRefusal) {
@@ -324,7 +332,15 @@ private struct StrictJsonScanner {
     -> [UInt8]
   {
     try expect(UInt8(ascii: "\""))
-    var unescaped: [UInt8] = []
+    // Most strings hold no escape, so what stands before the first one is
+    // copied in one piece.
+    let start = position
+    while let current = peek(), current != UInt8(ascii: "\""), current != UInt8(ascii: "\\"),
+      current >= 0x20
+    {
+      position += 1
+    }
+    var unescaped = Array(lineBytes[start..<position])
     while true {
       let current = try next()
       switch current {

@@ -18,11 +18,25 @@ import XCTest
 @MainActor
 enum UnseenWindows {
   /// The real surface for a panel no one sees.
-  static func surface(panel: PanelWindow, firstResponder: NSResponder) -> PanelWindowSurface {
+  static func surface(
+    panel: PanelWindow, firstResponder: NSResponder,
+    pointerLocation: @escaping @MainActor () -> NSPoint = { NSEvent.mouseLocation }
+  ) -> PanelWindowSurface {
     makeUnseen(panel)
     return PanelWindowSurface(
       panel: panel, firstResponder: firstResponder,
-      bringToFront: { panel in panel.orderFrontRegardless() })
+      bringToFront: { panel in panel.orderFrontRegardless() }, pointerLocation: pointerLocation)
+  }
+
+  /// The middle of the screen with the most pixels to a unit, where a panel
+  /// costs the most to draw, so that a cost measured there is the same
+  /// wherever the pointer happens to be.
+  static func sharpestScreenMiddle() -> NSPoint {
+    let sharpest = NSScreen.screens.max { one, other in
+      one.backingScaleFactor < other.backingScaleFactor
+    }
+    let frame = sharpest?.frame ?? .zero
+    return NSPoint(x: frame.midX, y: frame.midY)
   }
 
   /// The real surface for a native panel no one sees.

@@ -23,7 +23,7 @@ AppKit's own answers in `TfiiPanelInterfaceTests`.
 | `TfiiProtocolTests` | the generated Swift types decode and re-encode every example message, and refuse what the schema forbids |
 | `TfiiPanelCoreTests` | trigger parsing, the double tap detector, the theme format and contrast, the System theme's strengthening (DP3), and the native panel's geometry (`PanelGeometryTests`): the list ending where one of the table's rows does at 100%, 200% and 300% for every order of rows of two and three lines, one gap between any two rows, a row's lines and icon centred, the panel's parts filling it without overlap, for both built in themes and every token at the ends of its range |
 | `TfiiPanelModelTests` | the daemon client over a real Unix socket and against doubles, the view model (a row's line as the daemon's context line, never with the kind and application put in front again, and its spoken label, which reads the neighbours' arrows as words, a tab's neighbours on a line of their own with the unseen mark before each arrow, and an arrow in a parent's title splitting nothing), the summon link, the tray menu, settings and the bundled resources |
-| `TfiiPanelInterfaceTests` | accessibility of every element, the tray menu and icon against the Rust golden images, contrast at run time, focus decisions with a window double, the drawn panel's presenter, the native panel's real views standing where the geometry puts them at the heights the real table's rows have on each screen, rows as tall and as many in both panels, the selected row whole all the way down and back up, hit testing by each row's own height, the selection and the text ending before a scroll bar that is always shown, neighbours kept on their sides whichever way their titles run, and the information property list, with no window seen on the screen |
+| `TfiiPanelInterfaceTests` | accessibility of every element, the tray menu and icon against the Rust golden images, contrast at run time, focus decisions with a window double, the drawn panel's presenter, the native panel's real views standing where the geometry puts them at the heights the real table's rows have on each screen, rows as tall and as many in both panels, the selected row whole all the way down and back up, hit testing by each row's own height, the selection and the text ending before a scroll bar that is always shown, neighbours kept on their sides whichever way their titles run, the information property list, and what each action costs the processor (Processor budgets, below), with no window seen on the screen |
 
 `sh products/tfii-panel/scripts/check-release-link.sh`, after both library
 profiles are built, proves the release build links only the release library
@@ -65,6 +65,7 @@ Per file:
 |---|---|
 | `DrawnPanelTests.swift` | drawn and native panels shown for real, focus taken through `KeyedWindowSurface` or `LoggingSurface` over an unseen surface; the router tests use presenter doubles and show nothing |
 | `PanelWindowTests.swift` | the native panel shown for real through `KeyedWindowSurface` over an unseen surface |
+| `PanelCostTests.swift` | the native panel shown for real the same way, always on the sharpest screen, so that its cost does not depend on where the pointer is |
 | `ThemeContrastAtRunTimeTests.swift` | builds the native panel over an unseen surface; it never summons it |
 | `TrayMenuBuilderTests.swift`, `IndependentInterfaceTests.swift` | a real status item with a transparent window, removed at the end of each test; the menu bar still makes room for it while the test runs, the one trace left |
 | `PanelFocusTests.swift`, `IndependentFocusProbeTests.swift` | the focus decision through `PanelSurfaceDouble`: the panel window is built but never shown |
@@ -72,6 +73,79 @@ Per file:
 
 No test needs a window that can be seen, and none is given the keyboard.
 Whether the real panel becomes key is the deviation below.
+
+## Processor budgets
+
+The native panel may use at most 3% of one core at full clock while an arrow
+key is held (30 a second), while typing (10 a second) and while Things change
+(10 a second), in a release build (specification revision 34). `PanelCostTests`
+holds each action to a number of instructions, since time varies with the
+clock and with what else runs, and instructions hardly do: ten runs, five of
+them with ten busy processes beside them, differed by less than 5% for every
+action above 2 million.
+
+50 results of three lines, Thyme, on a screen at 200%, in millions of
+instructions, measured on 25 December 2026 on an Apple M6:
+
+| Action | Release | Release budget | Debug | Debug budget |
+|---|---|---|---|---|
+| An arrow key between two rows in view | 2.6 | 3.9 | 2.8 | 4.2 |
+| An arrow key that scrolls the list | 3.6 | 5.3 | 3.9 | 5.8 |
+| Typing that finds the same results | 4.3 | 6.4 | 4.3 | 6.5 |
+| Typing that finds other results | 12.7 | 19 | 33.7 | 50 |
+| Decoding the daemon's answer, once for each key typed | 15.6 | 20 | 43.3 | 50 |
+| Closing and opening | 35.8 | 54 | 56.8 | 85 |
+| A render with nothing changed | 0.6 | 1.5 | 0.6 | 1.5 |
+| Things changed, same results | 0.7 | 1.5 | 0.7 | 1.5 |
+| 20 ms of an open panel left alone | 0.3 | 1.5 | 0.3 | 1.5 |
+| Things changed while hidden | 0.4 | 1.5 | 0.4 | 1.5 |
+
+The checks run the debug build. For the release build:
+
+```sh
+swift test -c release -Xswiftc -enable-testing --filter PanelCostTests
+```
+
+How the percentage becomes a number of instructions:
+
+- 3% of one core is 30 ms of processor time in a second: 1 ms for each of 30
+  arrow keys, 3 ms for each of 10 keys typed.
+- 7 million instructions to the millisecond is taken as the rate, which makes
+  the ceiling 7 million for an arrow key and 21 million for a key typed. It is
+  a cautious rate: at full clock this Mac retired 15 to 24 million.
+- A budget is about one and a half times what was measured, and never above
+  the ceiling. The last four rows are mostly the test's own waiting, so they
+  share one budget.
+- A key typed costs its decoding as well: 20.0 million when the results stay
+  the same, and 28.3 when every key finds other results. The second is over 21
+  million, and was 1.1 ms of the 3 ms allowed when measured at full clock.
+
+**Activity Monitor reads higher.** For light work macOS uses an efficiency core
+at a low clock, where the same instructions take several times as long. Measured
+with an arrow key at 30 a second:
+
+| | Instructions for a key | Time for a key | Of one core |
+|---|---|---|---|
+| At full clock, one key straight after another | 2.5 million | 0.16 ms | 0.5% if 30 a second cost the same |
+| At 30 a second, as macOS schedules it, about 1.3 GHz | 2.7 to 3.5 million | 2.5 to 2.9 ms | 7.6 to 8.5% |
+
+Keys a thirtieth of a second apart find colder caches than keys straight after
+one another: each took about 3.5 million cycles, which at full clock would be 2
+to 3% of a core, under the ceiling but by less than the first row suggests.
+
+So a percentage read while a key is held says as much about the clock as about
+the panel. Compare instructions.
+
+A budget that fails means that something is done again for nothing; look for it
+before raising the budget. `PanelWorkCountTests`, in the same file, usually
+says what: it counts the rows drawn and the frames given to the window for each
+action, and holds on any machine. Where instructions are not counted, as on
+most virtual machines, the budgets are skipped with that reason and the counts
+still run.
+
+Not budgeted: the first summon after the start, about 690 million instructions
+and 50 ms, and making the panel, about 240 million. Nearly all of both is AppKit loading
+what it needs once.
 
 ## Testing deviations
 

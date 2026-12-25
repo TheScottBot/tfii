@@ -395,6 +395,24 @@ final class PanelGeometryTests: XCTestCase {
     XCTAssertEqual(twoLines.title.bottom, 29)
   }
 
+  /// Where a text field of the same frame put its text: 2 units in from each
+  /// end, from a whole pixel at the top.
+  func testALinesTextStandsWhereATextFieldPutsIt() throws {
+    let geometry = try Self.system()
+    let line = PanelRectangle(left: 53, bottom: 29.25, width: 100, height: 16)
+    let atOneHundred = geometry.textPlace(inLine: line, ascender: 11.6, pixelsPerUnit: 1)
+    XCTAssertEqual(
+      [atOneHundred.left, atOneHundred.baseline, atOneHundred.width], [55, 33, 96])
+    let atTwoHundred = geometry.textPlace(
+      inLine: PanelRectangle(left: 53, bottom: 29.75, width: 100, height: 16), ascender: 11.4,
+      pixelsPerUnit: 2)
+    XCTAssertEqual(atTwoHundred.baseline, 34.5, "a half unit is a whole pixel at 200%")
+    let narrow = geometry.textPlace(
+      inLine: PanelRectangle(left: 0, bottom: 0, width: 3, height: 16), ascender: 11,
+      pixelsPerUnit: 1)
+    XCTAssertEqual(narrow.width, 0, "never less than nothing")
+  }
+
   /// 5 rows of 66 in place of 6 of 53, which made it 381 (WORK_TRACKER.md,
   /// T33 and T37).
   func testTheSystemThemesNativePanelIs393UnitsTall() throws {

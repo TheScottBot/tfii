@@ -137,6 +137,30 @@ public struct PanelGeometry: Equatable, Sendable {
       neighbours: line(top: detailTop + detailLineStep, height: detailFont.lineHeight))
   }
 
+  /// The room a text field leaves at either end of its line, kept now that
+  /// the rows draw their own text.
+  private static let lineInset = 2.0
+
+  /// Where a line's text is drawn: from `left`, on the baseline, no wider
+  /// than `width`.
+  public struct TextPlace: Equatable, Sendable {
+    public var left: Double
+    public var baseline: Double
+    public var width: Double
+  }
+
+  /// The text of a line whose frame is one of `rowFrames`, as a text field
+  /// places it: the line's top on a whole pixel, and the baseline whole units
+  /// below it.
+  public func textPlace(
+    inLine line: PanelRectangle, ascender: Double, pixelsPerUnit: Double
+  ) -> TextPlace {
+    let top = (line.top * pixelsPerUnit).rounded(.down) / pixelsPerUnit
+    return TextPlace(
+      left: line.left + Self.lineInset, baseline: top - ascender.rounded(),
+      width: max(line.width - Self.lineInset * 2, 0))
+  }
+
   // MARK: The panel
 
   /// The width between the paddings, which the query and the notices fill.

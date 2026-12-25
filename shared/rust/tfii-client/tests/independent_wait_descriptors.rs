@@ -27,12 +27,12 @@ async fn a_wait_that_connects_leaves_only_its_connection_open() {
         // Even rounds find a daemon listening; odd ones meet it late.
         let late = round % 2 == 1;
         let listen = || listen_at(&socket_path);
-        let already = (!late).then(&listen);
+        let already = (!late).then(listen);
         let (stream, listener) = tokio::join!(
             connect_waiting(&endpoint, &ONLY_THE_CHANGE, |failed| panic!("{failed:?}")),
             async {
                 tokio::time::sleep(Duration::from_millis(10)).await;
-                already.unwrap_or_else(&listen)
+                already.unwrap_or_else(listen)
             }
         );
         let stream = stream.unwrap_or_else(|error| panic!("round {round}: {error}"));

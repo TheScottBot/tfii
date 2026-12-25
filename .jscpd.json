@@ -20,6 +20,7 @@
     "products/browser-bridge/extension/src/generated/protocol-validators.ts",
     "products/browser-bridge/extension/src/generated/bridge-values.ts"
   ],
+  "minLines": 6,
   "minTokens": 50,
   "exitCode": 1,
   "reporters": [

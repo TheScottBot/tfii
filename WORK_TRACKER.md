@@ -90,7 +90,8 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T40 | The native panel's glow given its shape, for less graphics work | T39 | dev-T40 | Complete, 25 December 2026 |
 | T42 | One command to build, install and restart on macOS, with mise | T10 | dev-T42 | Complete, 25 December 2026 |
 | T43 | Dependency updates and security alerts with Dependabot | WE1 | dev-T43 | Working: first pull requests still to be seen |
-| T44 | Repository settings: protected main, private reports, code scanning, pinned actions | WE1 | dev-T44 | Working: first code scanning run still to be seen |
+| T44 | Repository settings: protected main, private reports, code scanning, pinned actions | WE1 | dev-T44 | Complete, 25 December 2026 |
+| T45 | The first dependency updates, small ones first, then each major version | T43 | dev-T45 | Working: small updates in; TypeScript 7, the .NET test tools and the major Rust updates to come |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1307,3 +1308,8 @@ The glow is a layer's shadow. Without a path, Core Animation works its shape out
 ### T44: repository settings
 
 On GitHub: main refuses a force push and deletion; private vulnerability reports and code scanning are on; merged branches are deleted; the wiki and projects are off. Code scanning covers Rust, C#, TypeScript and the workflows. It leaves out Swift, whose package needs the Rust library built first, and C, of which there are only headers. The workflows name each action by commit, which `.github/dependabot.yml` keeps current.
+
+### T45: the first dependency updates
+
+- 2026-12-25, dev-T45: small updates. Rust 1.101.0, .NET SDK 11.0.101, tokio 1.54.2, ESLint 10.17.0, jscpd 5.4.4 and typescript-eslint 8.76.0. Clippy is clean on macOS and for `x86_64-pc-windows-msvc`. jscpd 5.4.4 fixes `--min-lines`, which had dropped a clone of exactly that many lines: 5.4.3 at 4 and 5.4.4 at 5 report the same 14 clones here, and both report none one line higher. `minLines` is now 6, which keeps the rule as it was.
+- The first code scan gave ten warnings. Eight asked for the workflows' permissions to be written down, which they now are, read only. Two are false alarms in tests: a string Windows wrote, read to its terminator, and a check that a log line does not hold an address.

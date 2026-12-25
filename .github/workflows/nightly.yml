@@ -12,6 +12,9 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
 
+permissions:
+  contents: read
+
 jobs:
   # The date is pinned so a run is reproducible. Miri covers the codec and
   # grammar crates; the fuzz runs give the codec, the query grammar and the

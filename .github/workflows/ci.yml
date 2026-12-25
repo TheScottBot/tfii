@@ -18,6 +18,9 @@ env:
   # command arguments so no job needs cargo's argument separator.
   RUSTFLAGS: -D warnings
 
+permissions:
+  contents: read
+
 jobs:
   # Each check step runs one stage of .githooks/checks.sh, the one list of
   # checks the git hooks also run (T15).

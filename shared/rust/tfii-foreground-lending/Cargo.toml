@@ -14,7 +14,7 @@ tfii-protocol = { path = "../tfii-protocol" }
 # The one Win32 call, `AllowSetForegroundWindow`, from the version already in
 # the lock file, with only its area switched on.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "=0.101.0", features = ["Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 serde_json.workspace = true

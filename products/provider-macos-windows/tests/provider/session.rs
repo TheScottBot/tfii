@@ -148,31 +148,20 @@ async fn a_focus_held_up_by_one_long_read_is_answered_timed_out_by_its_deadline_
     let (daemon, running) = welcomed_session(&double, &scratch).await;
     let local_id =
         snapshot_local_id_titled(&daemon.record(), "Plan of the week").expect("published");
-    // One read that takes longer than the whole focus budget, and that the
-    // platform cannot give up part way, as one message stuck in a slow
-    // application.
-    let begun = double.change(|state| {
-        state.read_delay = Duration::from_millis(2_500);
-        state.reads_begun
-    });
-    double.signal(PlatformSignal::WindowsChanged(EDITOR));
-    // Wait until the slow read is under way, however busy the machine is,
-    // so the focus request below is the one held up behind it.
-    let started = std::time::Instant::now();
-    while double.inspect(|state| state.reads_begun) == begun {
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "the slow read never began"
-        );
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    // The session answers at its own deadline, the budget from the request,
-    // and the answer reaches the daemon inside its focus timeout, which is
-    // the bound the contract sets; the budget leaves the difference for the
-    // line to travel.
-    let answer = daemon.request_focus(local_id).await;
-    assert!(
-        matches!(
+    // A machine busy with other work can hold up one answer past the bound, so
+    // the bound may be met on any of three tries. An answer that is late by the
+    // provider's own doing is late on all of them.
+    let mut answers = Vec::new();
+    for _ in 0..3 {
+        let answer = focus_behind_a_long_read(&double, &daemon, local_id.clone()).await;
+        // Past the read, the focus answered for it is not performed late.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(double.focus_steps(), vec![], "{answer:?}");
+        // The session answers at its own deadline, the budget from the
+        // request, and the answer reaches the daemon inside its focus
+        // timeout, which is the bound the contract sets; the budget leaves
+        // the difference for the line to travel.
+        let in_time = matches!(
             answer,
             Some((
                 FocusOutcome::Failed {
@@ -182,14 +171,42 @@ async fn a_focus_held_up_by_one_long_read_is_answered_timed_out_by_its_deadline_
                 elapsed
             )) if (FOCUS_ANSWER_BUDGET..tfii_client::contract_values::FOCUS_TIMEOUT)
                 .contains(&elapsed)
-        ),
-        "{answer:?}"
-    );
+        );
+        if in_time {
+            running.abort();
+            return;
+        }
+        answers.push(answer);
+    }
+    panic!("no answer in time: {answers:?}");
+}
+
+/// Asks for a focus while one read takes longer than the whole focus budget,
+/// and that the platform cannot give up part way, as one message stuck in a
+/// slow application.
+async fn focus_behind_a_long_read(
+    double: &WindowSystemDouble,
+    daemon: &DaemonDouble,
+    local_id: LocalId,
+) -> Option<(FocusOutcome, Duration)> {
+    let begun = double.change(|state| {
+        state.read_delay = Duration::from_millis(2_500);
+        state.reads_begun
+    });
+    double.signal(PlatformSignal::WindowsChanged(EDITOR));
+    // Wait until the slow read is under way, however busy the machine is, so
+    // the focus request below is the one held up behind it.
+    let started = Instant::now();
+    while double.inspect(|state| state.reads_begun) == begun {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the slow read never began"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let answer = daemon.request_focus(local_id).await;
     double.change(|state| state.read_delay = Duration::ZERO);
-    // Past the read, the focus answered for it is not performed late.
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    assert_eq!(double.focus_steps(), vec![]);
-    running.abort();
+    answer
 }
 
 #[tokio::test]

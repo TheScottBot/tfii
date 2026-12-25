@@ -22,7 +22,7 @@ tokio.workspace = true
 # of the generated types that wrote it (section 12, WE6). No default features,
 # so it never fetches a remote schema (Plan record dependency record). typify
 # 0.10 keeps version 0.61.2 in the lock file beside this one (T45).
-jsonschema = { version = "=0.64.1", default-features = false }
+jsonschema = { version = "=0.66.1", default-features = false }
 # The guard that stops a child the tests start however a test ends (T21).
 tfii-provider-contract = { path = "../../shared/rust/tfii-provider-contract" }
 

@@ -34,9 +34,9 @@ updates:
       - dependency-name: typify
         versions: [">=0.11.0"]
       # typify reads its input as schemars 0.8 types, 0.11 included. Remove
-      # this once it takes schemars 1 (T45).
+      # this once it takes a later schemars (T45).
       - dependency-name: schemars
-        versions: [">=1.0.0"]
+        versions: [">=0.9.0"]
 
   - package-ecosystem: npm
     directories:

@@ -15,6 +15,8 @@ its own entries.
   between them (T37, specification revision 33). Shared code: the renderer,
   its C ABI's report, and the built in themes' `row_pitch` and
   `visible_rows`.
+- `mise.toml` gives one command for each everyday job on macOS, such as
+  `mise run refresh` to build, install and restart (T42).
 
 ## v0.1.0, 25 December 2026
 

@@ -108,6 +108,9 @@ sh packaging/macos/install.sh --dry-run
 sh packaging/macos/install.sh --link-command
 ```
 
+`mise run refresh`, from `mise.toml` at the repository's root, builds the
+release and then runs the second of these.
+
 `--link-command` links `~/.local/bin/tfii` to the installed `tfii`, so the
 command line runs by name with no administrator rights (T26);
 `--no-link-command` does not, and giving both is a usage error. With

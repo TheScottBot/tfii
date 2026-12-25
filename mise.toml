@@ -1,0 +1,50 @@
+# One command for each everyday job on macOS, for mise (https://mise.jdx.dev).
+# `mise tasks` lists them. Each only calls the project's own scripts, which
+# hold the steps and work without mise.
+#
+# Rust and .NET are not listed as tools: rust-toolchain.toml and
+# products/tfii-panel-windows/global.json already pin them for rustup and
+# dotnet. Swift comes with Xcode. Node.js is the version continuous
+# integration uses, and pnpm takes its exact version from package.json.
+
+[tools]
+node = "26"
+pnpm = "12"
+
+[env]
+# Where the .NET installer puts dotnet, which it does not add to every shell.
+_.path = ["/usr/local/share/dotnet"]
+
+[tasks.refresh]
+description = "Build tfii, install it and restart it"
+depends = ["build"]
+run = "sh packaging/macos/install.sh --link-command"
+
+[tasks.build]
+description = "Build the signed macOS release, without installing it"
+run = "sh packaging/macos/build-release.sh"
+
+[tasks.preview]
+description = "Show what installing the last build would do, changing nothing"
+run = "sh packaging/macos/install.sh --dry-run --link-command"
+
+[tasks.check]
+description = "Run the checks a push runs"
+depends = ["packages"]
+run = "sh .githooks/checks.sh push"
+
+[tasks.packages]
+description = "Install the Node.js packages the checks need"
+run = "pnpm install --frozen-lockfile"
+
+[tasks.status]
+description = "Show tfii's processes and whether its providers are healthy"
+run = [
+    "ps -axo pid,lstart,time,rss,comm | grep -E '/(Application Support/tfii/bin|tfii[.]app/Contents/MacOS)/' | grep -v grep || echo 'tfii is not running'",
+    "\"$HOME/Library/Application Support/tfii/bin/tfii\" providers",
+]
+
+[tasks.remove]
+description = "Uninstall tfii"
+confirm = "Uninstall tfii from this Mac?"
+run = "sh packaging/macos/uninstall.sh"

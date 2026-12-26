@@ -1352,6 +1352,7 @@ The panel tried again after 1, 2, 4, 8, 16 and then every 30 seconds, writing tw
 - Step 1: the repository, duplicate code and TypeScript checks run on Linux beside macOS, on trial and without failing the run; once they pass there the Mac copies go. A pull request's run stops for a newer commit, and main keeps only the newest run still waiting.
 - 2026-12-25, dev-T49: the trial passed, in 10.5 minutes with no wait for a Mac. Repository 70 seconds on Linux and 107 on macOS, TypeScript 15 and 30, duplicate code 12 and 24. The three now run on Linux only.
 - 2026-12-26, dev-T49: steps 2 to 4. `Swatinem/rust-cache` 2.9.3 keeps compiled dependencies for each Rust job, written by main only. `macos-packaging` and `macos-release` are jobs of their own, so a run uses four Macs. `swift-release` no longer runs in CI, as `macos-release` makes the same build and runs the same link check; pre-push keeps it.
+- 2026-12-26, dev-T49: measured, with no wait for a Mac: 9.2 minutes with empty caches and 7.0 with filled ones, where it was 10 to 12. The longest job is `rust` on macOS, 9.2 and 7.0 minutes; on Windows it went from 5.9 to 3.8. With filled caches `macos-release` failed: the cache keeps the assembled release's folder without its marker, and the assembly rightly refuses it. The job now removes that folder first.
 - Then `cargo-nextest`, after T47.
 
 ### T50: third party notices apart from the licence

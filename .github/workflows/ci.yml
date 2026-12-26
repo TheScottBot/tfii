@@ -194,6 +194,9 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-bin: "false"
+      # The cache step empties the assembled release but keeps its folder, and
+      # the assembly refuses a folder without its own marker.
+      - run: rm -rf target/tfii-macos-release
       - run: sh .githooks/checks.sh macos-release
 
   # The Windows panel (T12a): the generated C# types, the portable core and

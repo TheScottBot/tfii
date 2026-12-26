@@ -119,6 +119,12 @@ whoever runs it (T21).
 - The panel's interface tests show real panels fully transparent and
   passing clicks through, and every interface test case fails a test that
   leaves a window anyone could see (products/tfii-panel/TESTING.md).
+- `rust-tests` runs every test side by side, each in a process of its own,
+  where `cargo-nextest` is installed (`mise run check` brings it, or
+  `brew install cargo-nextest`), and one test program after another where it
+  is not; the same tests run either way (T49). `cargo-nextest` gives each
+  test a process group of its own, so `.githooks/record-test-group.sh`
+  starts each test and records its group for the check below.
 - `rust-tests`, `swift-tests` and `macos-packaging` run their tests in
   process groups of their own, under a time limit (`cargo test` and
   `swift test` 30 minutes, which `TFII_TEST_TIME_LIMIT_SECONDS` changes). A
@@ -134,8 +140,8 @@ whoever runs it (T21).
   still running is stopped whole, so a Ctrl-C also ends a packaging suite.
   Executables are read with `lsof` on macOS and `/proc` on Linux; on
   Windows the stages run as before and the check is skipped. The stage
-  `leftover-check` (`.githooks/tests/test-leftover-check.sh`, on macOS in
-  continuous integration's `rust` job) shows the check catching leftovers
+  `leftover-check` (`.githooks/tests/test-leftover-check.sh`, in
+  continuous integration in the `rust` job on macOS and on Linux) shows the check catching leftovers
   from passing and failing stages, under a path with spaces and one that
   ignores TERM, leaving alone another run's test from the same folder, a
   process in a neighbouring folder and one started beforehand, and a

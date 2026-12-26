@@ -35,6 +35,9 @@ run = "sh packaging/macos/install.sh --dry-run --link-command"
 [tasks.check]
 description = "Run the checks a push runs"
 depends = ["packages"]
+# It runs the Rust tests side by side; continuous integration uses the same
+# version. Without it they run one program after another.
+tools = { cargo-nextest = "0.9.154" }
 run = "sh .githooks/checks.sh push"
 
 [tasks.packages]

@@ -8,6 +8,22 @@
 //! applications, refuses reads without the permission, wakes from another
 //! thread, and holds its memory flat over thousands of passes, which an
 //! autorelease pool missing from any platform pass would not.
+//!
+//! cargo-nextest asks every test program for its tests with `--list`, so this
+//! one names itself, and says that it has none that is ignored.
+
+/// Answers a request for this program's tests. Whether it was one.
+fn listed_its_test() -> bool {
+    let arguments: Vec<String> = std::env::args().collect();
+    let is_given = |name: &str| arguments.iter().any(|argument| argument == name);
+    if !is_given("--list") {
+        return false;
+    }
+    if !is_given("--ignored") {
+        println!("main_thread_accessibility: test");
+    }
+    true
+}
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -32,6 +48,9 @@ fn main() {
     /// Waits each ended by a wake from another thread.
     const WAKES: usize = 100;
 
+    if listed_its_test() {
+        return;
+    }
     let main_thread = MainThreadMarker::new().expect("a harness free test runs on the main thread");
     let mut system = AccessibilityWindowSystem::new(main_thread, &ProviderTimings::STANDARD)
         .expect("the window system starts");
@@ -139,5 +158,8 @@ fn resident_kilobytes() -> i64 {
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
+    if listed_its_test() {
+        return;
+    }
     println!("main thread accessibility: macOS only, nothing to check here");
 }

@@ -91,6 +91,15 @@ cat >"$stand_in_folder/cargo" <<STAND_IN
 . "$planting_functions"
 STAND_IN
 cat >>"$stand_in_folder/cargo" <<'STAND_IN'
+# The documentation tests, which run beside cargo-nextest, leave nothing.
+case " $* " in *" --doc "*) exit 0 ;; esac
+# The program checks.sh asks cargo-nextest to start each test through.
+for argument in "$@"; do
+    case $argument in
+        target.*.runner=*) TEST_RUNNER=$(printf '%s\n' "$argument" | sed 's/.*"\(.*\)"]$/\1/') ;;
+    esac
+done
+export TEST_RUNNER
 if [ "${IGNORE_TERM:-no}" = all ]; then
     trap '' TERM
 fi
@@ -350,6 +359,25 @@ run_stage rust-tests "$tree_folder" "$spaced_target" LEFT_EXECUTABLE="$spaced_ex
 left=$(cat "$run_left_number")
 check "$(yes_if fails)" "the stage fails"
 check "$(yes_if names "$run_output" "$left $spaced_executable")" "the leftover is named whole"
+check_gone "$run_left_reader" "the leftover is stopped"
+
+printf 'a leftover of cargo-nextest, whose tests each have a group of their own\n'
+nextest_folder="$scratch_root/with-nextest"
+mkdir -p "$nextest_folder" "$tree_folder/.githooks"
+cp "$(dirname "$checks_script")/record-test-group.sh" "$tree_folder/.githooks/"
+: >"$nextest_folder/cargo-nextest"
+cat >"$nextest_folder/in-its-own-group" <<'OWN_GROUP'
+#!/bin/sh
+exec perl -e 'setpgrp; exec @ARGV' sh "$TEST_RUNNER" "$OWN_GROUP_EXECUTABLE" "$@"
+OWN_GROUP
+chmod +x "$nextest_folder/cargo-nextest" "$nextest_folder/in-its-own-group"
+run_stage rust-tests "$tree_folder" "$target_folder" \
+    PATH="$nextest_folder:$stand_in_folder:$PATH" \
+    LEFT_EXECUTABLE="$nextest_folder/in-its-own-group" \
+    OWN_GROUP_EXECUTABLE="$planted_executable"
+left=$(cat "$run_left_number")
+check "$(yes_if fails)" "the stage fails"
+check "$(yes_if names "$run_output" "$left $planted_executable")" "the leftover is named"
 check_gone "$run_left_reader" "the leftover is stopped"
 
 printf 'a process of this run in a folder whose name begins with the target'"'"'s\n'

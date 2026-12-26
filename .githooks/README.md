@@ -38,7 +38,7 @@ place. Every Rust build treats warnings as errors.
 |---|---|---|
 | `pre-commit` | the index, through `git checkout-index` | `commit`: `cargo fmt --all --check`, the repository checks `all`, `jscpd`, and `swift format lint --strict` on the panel where `swift` is installed |
 | `commit-msg` | the index, to build the checks | `message-file` on the message git is about to record |
-| `pre-push` | the pushed tip, read into a temporary index | trunk rules, then `commit-messages` over the commits the remote lacks, then `push`: the `commit` stages, strict clippy, `cargo test --workspace`, the browser extension's `typescript` stage, and on macOS `swift build` and `swift test` for the panel |
+| `pre-push` | the pushed tip, read into a temporary index | trunk rules, then `commit-messages` over the commits the remote lacks, then `push`: the `commit` stages, strict clippy, the workspace's Rust tests, the browser extension's `typescript` stage, and on macOS `swift build` and `swift test` for the panel |
 
 ### What the copy guarantees, and what it does not
 

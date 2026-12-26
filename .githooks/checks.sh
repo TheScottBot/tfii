@@ -15,7 +15,8 @@
 #   typescript        the browser extension: tsc, eslint with no warnings,
 #                     its tests, and its build for each browser family
 #   clippy            clippy over the workspace
-#   rust-tests        the workspace's tests
+#   rust-tests        the workspace's tests, side by side where cargo-nextest
+#                     is installed, else one test program after another
 #   swift-build       the panel
 #   swift-tests       the panel's tests
 #   swift-release     the panel's release build, checking that it links the
@@ -294,6 +295,9 @@ executables_of() {
 # lies under a watched folder, as PID PATH lines. A folder matches only as a
 # whole name: target does not hold target-dev.
 processes_left_in_stage_groups() {
+    if [ -n "$test_groups_file" ] && [ -f "$test_groups_file" ]; then
+        stage_process_groups="$stage_process_groups $(cat "$test_groups_file")"
+    fi
     if [ -z "$stage_process_groups" ]; then
         return 0
     fi
@@ -333,6 +337,8 @@ watched_stage=
 stage_process_groups=
 running_process_group=
 watchdog_job=
+# Where cargo-nextest's tests record their process groups, or nothing.
+test_groups_file=
 
 # Runs one test command of a watched stage in a process group of its own,
 # with a limit in seconds that TFII_TEST_TIME_LIMIT_SECONDS may change, so a
@@ -343,6 +349,28 @@ run_tests() {
     else
         "$@"
     fi
+}
+
+# cargo-nextest runs every test of the workspace, each in a process of its
+# own, and no documentation tests, so cargo runs those. The groups its tests
+# run in are recorded where leftovers are checked.
+run_rust_tests() {
+    if ! command -v cargo-nextest >/dev/null 2>&1; then
+        say "cargo-nextest is not installed, so the test programs run one after another"
+        run_tests cargo test --locked --workspace
+        return
+    fi
+    set -- cargo nextest run --locked --workspace --no-fail-fast \
+        --status-level slow --final-status-level slow
+    if leftovers_are_checked; then
+        test_groups_file=$(mktemp "${TMPDIR:-/tmp}/tfii-test-groups.XXXXXX")
+        export TFII_TEST_GROUPS_FILE="$test_groups_file"
+        test_host=$(rustc -vV | sed -n 's/^host: //p')
+        set -- "$@" --config \
+            "target.$test_host.runner=[\"sh\", \"$PWD/.githooks/record-test-group.sh\"]"
+    fi
+    run_tests "$@"
+    run_tests cargo test --locked --workspace --doc
 }
 
 begin_watching_stage() {
@@ -363,6 +391,10 @@ stop_processes_left_by_stage() {
     fi
     left_processes=$(processes_left_in_stage_groups)
     stage_process_groups=
+    if [ -n "$test_groups_file" ]; then
+        rm -f "$test_groups_file"
+        test_groups_file=
+    fi
     if [ -z "$left_processes" ]; then
         return 0
     fi
@@ -490,7 +522,7 @@ check_stage() {
         rust-tests)
             require cargo "install Rust through rustup"
             say "rust-tests: the workspace"
-            run_tests cargo test --locked --workspace
+            run_rust_tests
             ;;
         leftover-check)
             if leftovers_are_checked; then

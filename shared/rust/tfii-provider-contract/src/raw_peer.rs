@@ -8,10 +8,7 @@ use tfii_client::framing::{BoundedLineReader, LineRead};
 use tfii_client::transport::{ConnectError, TransportStream, connect};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 
-/// How long a raw peer waits for a line before concluding none is coming.
-/// Real time, because it bounds a wait on a real socket in a test; it is long
-/// enough for a loaded machine and short enough to keep a failing test quick.
-pub const RAW_PEER_READ_BOUND: std::time::Duration = std::time::Duration::from_secs(5);
+use crate::waits::within_backstop;
 
 /// What a raw peer read.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,8 +17,6 @@ pub enum RawRead {
     Message(Value),
     /// The daemon closed the connection.
     Closed,
-    /// Nothing arrived within [`RAW_PEER_READ_BOUND`].
-    Silent,
 }
 
 /// A connected raw peer.
@@ -71,14 +66,18 @@ impl RawPeer {
         self.send_bytes(&line).await
     }
 
-    /// The next line, the close, or silence.
+    /// The next line, or the close. To show that no line comes, ask for
+    /// something answered after it would have been, and read that answer.
+    ///
+    /// # Panics
+    ///
+    /// When neither comes within the backstop.
     pub async fn read(&mut self) -> RawRead {
-        match tokio::time::timeout(RAW_PEER_READ_BOUND, self.lines.read_line()).await {
-            Err(_) => RawRead::Silent,
-            Ok(Ok(LineRead::Line(line))) => {
+        match within_backstop("a line or the close", self.lines.read_line()).await {
+            Ok(LineRead::Line(line)) => {
                 serde_json::from_slice(&line).map_or(RawRead::Closed, RawRead::Message)
             }
-            Ok(Ok(LineRead::End | LineRead::Oversized) | Err(_)) => RawRead::Closed,
+            Ok(LineRead::End | LineRead::Oversized) | Err(_) => RawRead::Closed,
         }
     }
 
@@ -86,11 +85,11 @@ impl RawPeer {
     ///
     /// # Panics
     ///
-    /// When the connection closes or stays silent instead.
+    /// When the connection closes instead, or neither comes.
     pub async fn expect_message(&mut self) -> Value {
         match self.read().await {
             RawRead::Message(message) => message,
-            other => panic!("expected a message, got {other:?}"),
+            closed @ RawRead::Closed => panic!("expected a message, got {closed:?}"),
         }
     }
 }

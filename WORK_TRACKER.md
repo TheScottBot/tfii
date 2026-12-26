@@ -94,7 +94,8 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T44 | Repository settings: protected main, private reports, code scanning, pinned actions | WE1 | dev-T44 | Complete, 25 December 2026 |
 | T45 | The first dependency updates, small ones first, then each major version | T43 | dev-T45 | Working: small updates, the .NET test tools, windows-sys and jsonschema in; typify 0.11 and schemars 1 wait for a protocol decision on `null` and for typify; TypeScript 7 waits for typescript-eslint |
 | T46 | The macOS panel is woken by the daemon being ready, and a restart writes nothing about waiting | T41 | dev-T46 | Complete, 26 December 2026 |
-| T49 | Faster continuous integration: fewer Macs, then caches, split jobs and tests side by side | T15 | dev-T49 | Working: steps 1 to 4 in, to be measured; step 5 waits for T47 |
+| T47 | Every timed wait in the Rust code outside the browser bridge waits for the thing itself, or for a clock moved by hand | T41 | dev-T47, test-T47 | Complete, 26 December 2026 |
+| T49 | Faster continuous integration: fewer Macs, then caches, split jobs and tests side by side | T15 | dev-T49 | Working: steps 1 to 4 in and measured; step 5 to come |
 | T50 | The third party notices in a file of their own, so GitHub recognises the licence | WD13 | dev-T50 | Complete, 25 December 2026 |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
@@ -1353,8 +1354,35 @@ The panel tried again after 1, 2, 4, 8, 16 and then every 30 seconds, writing tw
 - 2026-12-25, dev-T49: the trial passed, in 10.5 minutes with no wait for a Mac. Repository 70 seconds on Linux and 107 on macOS, TypeScript 15 and 30, duplicate code 12 and 24. The three now run on Linux only.
 - 2026-12-26, dev-T49: steps 2 to 4. `Swatinem/rust-cache` 2.9.3 keeps compiled dependencies for each Rust job, written by main only. `macos-packaging` and `macos-release` are jobs of their own, so a run uses four Macs. `swift-release` no longer runs in CI, as `macos-release` makes the same build and runs the same link check; pre-push keeps it.
 - 2026-12-26, dev-T49: measured, with no wait for a Mac: 9.2 minutes with empty caches and 7.0 with filled ones, where it was 10 to 12. The longest job is `rust` on macOS, 9.2 and 7.0 minutes; on Windows it went from 5.9 to 3.8. With filled caches `macos-release` failed: the cache keeps the assembled release's folder without its marker, and the assembly rightly refuses it. The job now removes that folder first.
+- 2026-12-26, dev-T49: with that fix and filled caches every job passed, in 7.3 minutes with no wait for a Mac. The longest are `rust` on macOS, 7.2, `rust` on Windows, 5.2, and `macos-release`, 4.5.
 - Then `cargo-nextest`, after T47.
 
 ### T50: third party notices apart from the licence
 
 - 2026-12-25, dev-T50: the paragraph on vendored files moved from `LICENSE` to `THIRD_PARTY_NOTICES.md`, which also lists the Unicode data. `LICENSE` now has the words of GitHub's own MIT text and nothing else. Whether GitHub names it MIT shows only after a push.
+
+### T47: waiting for the thing itself, not for a time
+
+Every timed wait in the Rust code was sorted, except in `products/browser-bridge` and `shared/experiments`. A wait for something to happen now waits for that thing. That something does not happen is shown by a later event in the same order, or by moving a clock past the moment. Where time is the behaviour it stays in the product, and the tests move a clock by hand. A time stands behind a wait only as a backstop of 30 seconds, which never decides a pass. TESTING.md has the rule.
+
+Counted by pattern (sleeps and timed waits; checks of elapsed time), before and after. What is left in tests is on a clock moved by hand, a backstop, or a measurement run by hand.
+
+| Package | Product waits | Waits in tests | Elapsed time checks in tests |
+|---|---|---|---|
+| `products/provider-macos-windows` | 2, 3 | 40, 0 | 6, 3 |
+| `products/provider-win32-windows` | 4, 4 | 2, 0 | 1, 2 |
+| `products/tfii-cli` | 1, 1 | 8, 0 | 5, 2 |
+| `products/tfiid` | 7, 7 | 34, 6 | 1, 0 |
+| `shared/rust/tfii-client` | 5, 5 | 25, 6 | 11, 7 |
+| `shared/rust/tfii-configuration` | 0, 0 | 1, 1 | 0, 0 |
+| `shared/rust/tfii-drawn-panel` | 0, 0 | 2, 0 | 0, 0 |
+| `shared/rust/tfii-provider-contract` | 0, 0 | 7, 7 | 1, 3 |
+
+The macOS provider's extra one is `SystemClock`, the same `sleep_until` behind the clock its logic and session are given. The test programs took 170.5 seconds one after another before, and 75.9 after; the drawn panel's take longer, 11.5 from 7.3, as each frame it holds to a limit is drawn by a program of its own.
+
+- 2026-12-26, dev-T47: product changes, none to behaviour. The macOS provider's logic and session read one clock, given to both. The Windows provider's session reads the time from tokio's clock, whose timers it already waited on. The daemon's library tells a waiting test of each change to its state, and how many connections are open.
+- 2026-12-26, dev-T47: the drawn panel's stated limits are now checked in instructions and cycles, which `/usr/bin/time -l` counts for a program that draws one frame. Processor time was tried first and failed under load: a busy Mac moves a thread to a slower core, where the largest frame cost 2.6 seconds against its limit of 2. Its instructions varied by 0.03% while its time tripled. Instructions alone missed a planted slowdown whose every step waited on the last, so the program's cycles are held too, with half as much again allowed for a slower core. The stated limits are unchanged, at the Mac's measured rates for the slowest frames, 28.8 million instructions and 4.7 million cycles a millisecond. As before, CI and other hosts are held to the 10 second bound. The other tests of a cost read the thread's processor time. Dependency record: `nix` 0.32.0, already approved for `tfii-client` (T41), is now also used by `tfii-provider-contract`, on macOS, with its `time` feature, for `clock_gettime`. That crate is in no product.
+- 2026-12-26, dev-T47: repeated runs found faults in the changed tests, each mended. A test closed a listener while another in the same program was starting a process, whose copy of the listener kept it open: the two are now separate programs. A test read the daemon's event log before the daemon's writing thread had finished. Planted faults found two tests that could hang for ever, as the code under test held the test's own thread: a stuck event log now lets go at the backstop, and a backstop that cannot be told to the test ends the program and names what was waited for.
+- 2026-12-26, test-T47: no change in behaviour, lost wake or deadlock found. 840 calm and 1,270 busy runs of the changed programs, none failed. 15 of 20 planted faults caught; the rest, and a check that failed 59 of 1,500 runs alone, are dealt with below.
+- 2026-12-26, dev-T47: mended after test-T47. The check that a clock is held read the real time before tokio's, and a tick between the two made a running clock look held: 174 of 1,500 runs, and none of 3,000 with the order changed. `SystemClock::sleep_until`, the client's write timeout of 5 seconds and its call timeout of 6 now have tests of their own. A program a test runs to its end is stopped at the backstop with what it started (`output_within_backstop`), and a backstop that ends the whole program stops that program's children first, except on Windows. A count of no cycles fails the drawn panel's limits. Each was shown by a planted fault.
+- 2026-12-26, dev-T47: not covered. The accessibility code's own looks every 20 ms for an activation stay, since testing them would take the keyboard focus. The Windows provider's `win32` module was compiled and linted for Windows, not run. `main_thread_accessibility` shows that no wake is lost, not that a wake ends the turn of the run loop in progress: without `wake_up` a wait would end up to 250 ms later, which only a bound on time could tell.

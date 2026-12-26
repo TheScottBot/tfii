@@ -117,7 +117,7 @@ async fn with_every_place_held_after_hello_a_new_connection_is_refused_and_no_pl
             >= 66
     })
     .await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    test.wait_for_open_connections(0).await;
     let mut consumers = Vec::new();
     for _ in 0..6 {
         consumers.push(test.consumer().await);

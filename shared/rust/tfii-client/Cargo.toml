@@ -42,6 +42,8 @@ windows-sys = { version = "=0.101.0", features = ["Win32_Security_Authorization"
 [dev-dependencies]
 # The paused clock, so the write timeout's tests pass in no real time.
 tokio = { workspace = true, features = ["test-util"] }
+# How a test waits (`waits`). A cycle Cargo allows, since it is for tests only.
+tfii-provider-contract = { path = "../tfii-provider-contract" }
 
 [lints]
 workspace = true

@@ -155,16 +155,15 @@ async fn a_new_session_of_an_owned_provider_after_an_unexpected_end_counts_as_a_
         .expect("first");
     first.end_unexpectedly().await;
     test.wait_for_session_count(0).await;
-    // The daemon starts nothing itself: no session appears until the
-    // provider's own supervisor (launchd) starts it again.
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    assert_eq!(test.daemon.live_sessions().len(), 0);
     assert_eq!(test.daemon.counters().restarts_total(), 0);
     let _second = test
         .provider(OWNED_SINGLE, "Windows", &[])
         .await
         .expect("returns");
     let counters = test.daemon.counters();
+    // The daemon starts nothing itself: the only sessions are the two opened
+    // here, the second as the provider's own supervisor (launchd) would.
+    assert_eq!(counters.sessions_started(), 2);
     assert_eq!(counters.restarts(&provider_id(OWNED_SINGLE)), 1);
     assert_eq!(counters.sessions_ended(SessionEndReason::UnexpectedEnd), 1);
 }
@@ -199,12 +198,12 @@ async fn a_provider_owned_by_another_application_is_never_restarted_nor_its_end_
     test.wait_for_session_count(0).await;
     // Its Things are removed at once (WR9).
     test.wait_for_thing_count(0).await;
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    assert_eq!(test.daemon.live_sessions().len(), 0);
     let _again = test
         .provider(BROWSER_LIKE, "Firefox", &[])
         .await
         .expect("returns");
+    // Only the two sessions opened here: nothing was started in between.
+    assert_eq!(test.daemon.counters().sessions_started(), 2);
     assert_one_end_by_the_owning_application_and_no_restart(&test);
 }
 

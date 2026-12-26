@@ -6,7 +6,7 @@ use tfii_client::DaemonEndpoint;
 use tfii_protocol::generated::{Continuity, HelloParams};
 use tfii_provider_contract::fixtures::ScratchDirectory;
 use tfii_provider_contract::suite::{
-    CheckVerdict, ContractReport, ProviderUnderTest, run_provider_contract_suite,
+    CheckVerdict, ContractReport, ProviderUnderTest, run_provider_contract_suite_in_held_time,
 };
 use tfii_provider_win32_windows::provider_session::{provider_hello, serve_session_waiting};
 use tfii_provider_win32_windows::provider_values::{DAEMON_WAIT, PROVIDER_ID, WINDOW_KIND};
@@ -45,7 +45,13 @@ impl ProviderUnderTest for OverTheDouble {
 
 async fn report_over(desk: fn() -> Win32Double) -> ContractReport {
     let scratch = ScratchDirectory::new();
-    run_provider_contract_suite(&OverTheDouble { desk }, scratch.path()).await
+    // Neither desk falls silent on purpose, so nothing ever tells it so.
+    run_provider_contract_suite_in_held_time(
+        &OverTheDouble { desk },
+        scratch.path(),
+        &tokio::sync::Notify::new(),
+    )
+    .await
 }
 
 fn desk_without_window_events() -> Win32Double {
@@ -54,7 +60,7 @@ fn desk_without_window_events() -> Win32Double {
     double
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_provider_passes_every_check_of_the_contract_suite() {
     let report = report_over(desk_of_three).await;
     for result in &report.results {
@@ -62,7 +68,7 @@ async fn the_provider_passes_every_check_of_the_contract_suite() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_provider_degraded_for_a_platform_limitation_breaches_no_check() {
     let report = report_over(desk_without_window_events).await;
     assert!(report.breaches().is_empty(), "{:?}", report.breaches());

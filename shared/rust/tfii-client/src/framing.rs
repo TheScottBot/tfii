@@ -238,9 +238,13 @@ mod tests {
         writer.write_all(b"{\"first\":").await.expect("written");
         // The read takes the partial line, then is dropped while it waits
         // for the rest, as a losing `select!` branch is.
-        let abandoned =
-            tokio::time::timeout(std::time::Duration::from_millis(20), lines.read_line()).await;
-        assert!(abandoned.is_err());
+        {
+            let mut abandoned = std::pin::pin!(lines.read_line());
+            let polled = std::future::poll_fn(|context| {
+                std::task::Poll::Ready(abandoned.as_mut().poll(context))
+            });
+            assert!(polled.await.is_pending());
+        }
         writer.write_all(b"1}\n").await.expect("written");
         assert_eq!(
             lines.read_line().await.expect("read"),

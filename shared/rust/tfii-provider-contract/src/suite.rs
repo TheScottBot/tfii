@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::Path;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::time::Duration;
 
 use tfii_client::DaemonEndpoint;
@@ -19,21 +19,16 @@ use tfii_protocol::generated::{
     FocusOutcome, HelloParams, Kind, LocalId, Notification, PROTOCOL_VERSION, ProvidedThing,
     ProviderChange, RefusalReason, Request, Response, ResultBody,
 };
+use tokio::sync::Notify;
 
 use crate::daemon_double::{DaemonDouble, DoubleRecord, HelloAnswer, ObservedLine};
 use crate::fixtures::local_id;
+use crate::waits::{BACKSTOP, HeldTime, within_backstop};
 
-/// How long a provider has, once welcomed, to send a complete snapshot. The
-/// contract asks for a snapshot after the welcome; five seconds is far beyond
-/// what reading a few hundred windows or tabs takes, and bounds the wait.
-pub const SNAPSHOT_BOUND: Duration = Duration::from_secs(5);
-
-/// How long a refused provider has to close its connection.
-pub const REFUSED_CLOSE_BOUND: Duration = Duration::from_secs(2);
-
-/// How long the suite keeps listening after its last focus answer, to catch
-/// anything a provider sends unprompted.
-pub const SETTLE_BOUND: Duration = Duration::from_millis(300);
+/// How long the suite waits, on tokio's clock, for a snapshot or for a
+/// connection to end before it calls that missing. The contract sets no time
+/// for either, so this only ends the wait for a provider that breaches it.
+pub const MISSING_AFTER: Duration = BACKSTOP;
 
 /// The local id the suite asks to focus, which no provider reported.
 pub const UNKNOWN_LOCAL_ID: &str = "contract-suite-never-reported";
@@ -179,6 +174,33 @@ pub async fn run_provider_contract_suite(
     ContractReport { results }
 }
 
+/// Runs every check with tokio's clock held still, so how busy the machine
+/// is cannot make a provider late. A provider that misbehaves by saying
+/// nothing tells `silent` once it has fallen silent, and the clock then moves
+/// past every bound.
+///
+/// # Panics
+///
+/// As [`run_provider_contract_suite`], when the clock cannot be held
+/// ([`HeldTime::hold`]), and when the suite has not ended by the backstop.
+pub async fn run_provider_contract_suite_in_held_time(
+    provider: &dyn ProviderUnderTest,
+    scratch_directory: &Path,
+    silent: &Notify,
+) -> ContractReport {
+    let time = HeldTime::hold();
+    let mut suite = pin!(run_provider_contract_suite(provider, scratch_directory));
+    within_backstop("the contract suite to end", async {
+        loop {
+            tokio::select! {
+                report = &mut suite => return report,
+                () = silent.notified() => time.advance(MISSING_AFTER).await,
+            }
+        }
+    })
+    .await
+}
+
 fn bind_double(directory: &Path, hello_answer: HelloAnswer) -> DaemonDouble {
     std::fs::create_dir_all(directory)
         .unwrap_or_else(|error| panic!("cannot make {}: {error}", directory.display()));
@@ -193,7 +215,9 @@ async fn observe_welcomed(
     let double = bind_double(directory, HelloAnswer::Welcome);
     let running = tokio::spawn(provider.start(double.endpoint().clone()));
     double
-        .wait_until(SNAPSHOT_BOUND, |record| complete_snapshot(record).is_some())
+        .wait_until(MISSING_AFTER, |record| {
+            complete_snapshot(record).is_some() || record.connection_ended
+        })
         .await;
     let snapshot = complete_snapshot(&double.record());
     let can_focus = provider_hello(&double.record()).is_some_and(|hello| {
@@ -215,7 +239,12 @@ async fn observe_welcomed(
             unknown_focus = Some(double.request_focus(local_id(UNKNOWN_LOCAL_ID)).await);
         }
     }
-    tokio::time::sleep(SETTLE_BOUND).await;
+    // Whatever the provider sent unprompted comes before the end of its
+    // connection, so the record is whole once that has been read.
+    double.stop_writing().await;
+    double
+        .wait_until(MISSING_AFTER, |record| record.connection_ended)
+        .await;
     let record = double.record();
     drop(double);
     running.abort();
@@ -234,7 +263,7 @@ async fn observe_refused(provider: &dyn ProviderUnderTest, directory: &Path) -> 
     );
     let running = tokio::spawn(provider.start(double.endpoint().clone()));
     double
-        .wait_until(REFUSED_CLOSE_BOUND, |record| record.connection_ended)
+        .wait_until(MISSING_AFTER, |record| record.connection_ended)
         .await;
     let record = double.record();
     drop(double);
@@ -244,13 +273,10 @@ async fn observe_refused(provider: &dyn ProviderUnderTest, directory: &Path) -> 
 
 /// The messages that decoded, in order.
 fn messages(record: &DoubleRecord) -> impl Iterator<Item = &ProtocolMessage> {
-    record
-        .observed
-        .iter()
-        .filter_map(|observed| match &observed.line {
-            ObservedLine::Message(message) => Some(message),
-            _ => None,
-        })
+    record.observed.iter().filter_map(|line| match line {
+        ObservedLine::Message(message) => Some(message),
+        _ => None,
+    })
 }
 
 fn provider_hello(record: &DoubleRecord) -> Option<&HelloParams> {
@@ -308,12 +334,7 @@ fn breach(text: impl Into<String>) -> CheckVerdict {
 }
 
 fn judge_hello_first(observation: &WelcomedObservation) -> CheckVerdict {
-    match observation
-        .record
-        .observed
-        .first()
-        .map(|observed| &observed.line)
-    {
+    match observation.record.observed.first() {
         Some(ObservedLine::Message(ProtocolMessage::Request(Request::Hello {
             params: HelloParams::Provider { protocol, .. },
             ..
@@ -362,7 +383,7 @@ fn judge_snapshot_in_order(observation: &WelcomedObservation) -> CheckVerdict {
     if observation.snapshot.is_some() {
         CheckVerdict::Passed
     } else {
-        breach("no complete snapshot within the bound")
+        breach("no complete snapshot came")
     }
 }
 
@@ -542,8 +563,8 @@ fn judge_parents_are_live_things(observation: &WelcomedObservation) -> CheckVerd
 fn judge_provider_messages_only(observation: &WelcomedObservation) -> CheckVerdict {
     let mut hellos = 0;
     let mut said_goodbye = false;
-    for observed in &observation.record.observed {
-        let message = match &observed.line {
+    for line in &observation.record.observed {
+        let message = match line {
             ObservedLine::Message(message) => message,
             ObservedLine::Undecodable(failure) => {
                 return breach(format!("a line the codec refuses: {failure:?}"));
@@ -600,14 +621,10 @@ fn judge_unknown_focus_not_found(observation: &WelcomedObservation) -> CheckVerd
 
 fn judge_refused_hello_ends_session(observation: &RefusedObservation) -> CheckVerdict {
     let record = &observation.record;
-    let Some(answered) = record.hello_answered else {
+    let Some(lines_when_answered) = record.lines_when_hello_answered else {
         return breach("the provider never sent a hello to refuse");
     };
-    if record
-        .observed
-        .iter()
-        .any(|observed| observed.arrived > answered)
-    {
+    if record.observed.len() > lines_when_answered {
         return breach("the provider sent more after its hello was refused");
     }
     if record.connection_ended {

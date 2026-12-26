@@ -7,6 +7,7 @@
 //! double.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tfii_protocol::generated::{
@@ -15,6 +16,7 @@ use tfii_protocol::generated::{
 };
 use tfii_provider_support::change_coalescer::{ChangeCoalescer, Publication};
 
+use crate::clock::Clock;
 use crate::observability::{ProviderCounters, category};
 use crate::provider_values::{
     FOCUS_ANSWER_BUDGET, MESSAGES_TO_RAISE, ProviderBounds, ProviderTimings,
@@ -54,6 +56,8 @@ const PERMISSION_MISSING_DETAIL: &str =
 /// The provider's state over one session.
 pub struct WindowProvider<System: WindowSystem> {
     system: System,
+    /// Read by a focus, between one step and the next.
+    clock: Arc<dyn Clock>,
     timings: ProviderTimings,
     bounds: ProviderBounds,
     tracker: WindowTracker<System::Window>,
@@ -86,9 +90,15 @@ pub struct WindowProvider<System: WindowSystem> {
 
 impl<System: WindowSystem> WindowProvider<System> {
     #[must_use]
-    pub fn new(system: System, timings: ProviderTimings, bounds: ProviderBounds) -> Self {
+    pub fn new(
+        system: System,
+        clock: Arc<dyn Clock>,
+        timings: ProviderTimings,
+        bounds: ProviderBounds,
+    ) -> Self {
         Self {
             system,
+            clock,
             timings,
             bounds,
             tracker: WindowTracker::new(bounds),
@@ -107,6 +117,12 @@ impl<System: WindowSystem> WindowProvider<System> {
             past_application_bound: BTreeSet::new(),
             latest: None,
         }
+    }
+
+    /// The clock a focus is timed by, for the driver's passes.
+    #[must_use]
+    pub fn clock(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.clock)
     }
 
     /// The first status and snapshot of the session.
@@ -186,7 +202,7 @@ impl<System: WindowSystem> WindowProvider<System> {
     /// Focuses a published window, answered within [`FOCUS_ANSWER_BUDGET`]
     /// from now.
     pub fn focus(&mut self, local_id: &LocalId) -> FocusOutcome {
-        self.focus_before(local_id, Instant::now() + FOCUS_ANSWER_BUDGET)
+        self.focus_before(local_id, self.clock.now() + FOCUS_ANSWER_BUDGET)
     }
 
     /// Focuses a published window: unminimise it if needed, raise it, which
@@ -210,7 +226,7 @@ impl<System: WindowSystem> WindowProvider<System> {
         let Some((process_id, window, facts)) = self.tracker.published_window(local_id) else {
             return FocusOutcome::NotFound;
         };
-        if Instant::now() + self.timings.focus_start_margin() > deadline {
+        if self.clock.now() + self.timings.focus_start_margin() > deadline {
             self.counters.add(category::FOCUS_TIMED_OUT);
             return focus_timed_out();
         }
@@ -219,14 +235,14 @@ impl<System: WindowSystem> WindowProvider<System> {
         {
             return self.step_failed(process_id, failure);
         }
-        if Instant::now() + self.timings.messaging_timeout * MESSAGES_TO_RAISE > deadline {
+        if self.clock.now() + self.timings.messaging_timeout * MESSAGES_TO_RAISE > deadline {
             self.counters.add(category::FOCUS_TIMED_OUT);
             return focus_ran_out_of_time();
         }
         if let Err(failure) = self.system.raise(&window) {
             return self.step_failed(process_id, failure);
         }
-        if Instant::now() >= deadline {
+        if self.clock.now() >= deadline {
             self.counters.add(category::FOCUS_TIMED_OUT);
             return focus_ran_out_of_time();
         }
@@ -234,13 +250,13 @@ impl<System: WindowSystem> WindowProvider<System> {
         // The wait is bounded by what is left once the request returns: a
         // request stalled in the window server would otherwise push it past
         // the deadline.
-        let left = deadline.saturating_duration_since(Instant::now());
+        let left = deadline.saturating_duration_since(self.clock.now());
         let active = sent
             && !left.is_zero()
             && self
                 .system
                 .wait_until_active(process_id, self.timings.activation_wait.min(left));
-        if Instant::now() > deadline {
+        if self.clock.now() > deadline {
             self.counters.add(category::FOCUS_TIMED_OUT);
             return focus_unconfirmed_by_the_deadline();
         }

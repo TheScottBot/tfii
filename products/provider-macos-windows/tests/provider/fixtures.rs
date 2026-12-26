@@ -8,7 +8,8 @@ use tfii_client::{DaemonEndpoint, DaemonWait};
 use tfii_protocol::generated::{DegradedReason, ProvidedThing, ProviderChange, ProviderStatus};
 #[cfg(unix)]
 use tfii_provider_macos_windows::provider_session::{
-    SessionEnd, SessionLink, drive_provider, link_pair, serve_session_until, serve_session_waiting,
+    EngineLink, SessionEnd, SessionLink, drive_provider, link_pair, serve_session_until,
+    serve_session_waiting,
 };
 use tfii_provider_macos_windows::provider_values::{ProviderBounds, ProviderTimings};
 use tfii_provider_macos_windows::window_provider::{Outgoing, WindowProvider};
@@ -96,7 +97,12 @@ pub fn provider_with_bounds(
     double: &WindowSystemDouble,
     bounds: ProviderBounds,
 ) -> WindowProvider<WindowSystemDouble> {
-    WindowProvider::new(double.clone(), ProviderTimings::STANDARD, bounds)
+    WindowProvider::new(
+        double.clone(),
+        double.clock(),
+        ProviderTimings::STANDARD,
+        bounds,
+    )
 }
 
 // The two sessions below connect to the daemon double, which is built on
@@ -154,14 +160,43 @@ async fn beside_the_driver<Session>(
 where
     Session: std::future::Future<Output = SessionEnd>,
 {
-    let (session_link, engine_link) = link_pair(double.waker());
-    let provider = provider_over(double);
-    let engine = std::thread::spawn(move || {
-        drive_provider(provider, engine_link, &mut |_line| {});
-    });
+    let (session_link, engine_link) = link_pair(double.waker(), double.clock());
+    drive_on_its_own_thread(double, provider_over(double), engine_link);
     let session_end = session(session_link).await;
-    let _ = tokio::task::spawn_blocking(move || engine.join()).await;
+    double
+        .wait_for("the provider's driver to return", |state| {
+            state.driver_ended
+        })
+        .await;
     session_end
+}
+
+/// Drives `provider` on a thread of its own, as the executable does on its
+/// main thread, telling the double of each line it writes and of its return.
+#[cfg(unix)]
+pub fn drive_on_its_own_thread<System>(
+    double: &WindowSystemDouble,
+    provider: WindowProvider<System>,
+    link: EngineLink,
+) where
+    System: WindowSystem + Send + 'static,
+    System::Window: Send,
+{
+    /// Tells of the return even when the driver panics.
+    struct Returning(WindowSystemDouble);
+    impl Drop for Returning {
+        fn drop(&mut self) {
+            self.0.change(|state| state.driver_ended = true);
+        }
+    }
+    double.change(|state| state.driver_ended = false);
+    let returning = Returning(double.clone());
+    std::thread::spawn(move || {
+        let returning = returning;
+        drive_provider(provider, link, &mut |line| {
+            returning.0.change(|state| state.lines.push(line));
+        });
+    });
 }
 
 /// Times relative to one start, so tests read in milliseconds.

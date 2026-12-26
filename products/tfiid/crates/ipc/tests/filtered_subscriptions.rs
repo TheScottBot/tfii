@@ -9,7 +9,6 @@ mod common;
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
 
 use common::{BROWSER_LIKE, OWNED_MULTIPLE, start_daemon, start_daemon_with, test_bounds};
 use serde_json::{Value, json};
@@ -18,6 +17,7 @@ use tfii_protocol::generated::{Anchors, ProvidedThing, ProviderChange};
 use tfii_provider_contract::fixtures::{local_id, provided_thing, provider_hello};
 use tfii_provider_contract::provider_double::{ProviderDouble, ProviderDoubleScript};
 use tfii_provider_contract::raw_peer::{RawPeer, RawRead};
+use tfii_provider_contract::waits::BACKSTOP;
 use tfiid_ipc::configuration::DaemonBounds;
 use tfiid_ipc::events::RefusalCategory;
 
@@ -315,7 +315,14 @@ async fn a_session_ending_removes_only_the_matching_things_it_held() {
     let removed = peer.expect_message().await;
     assert_eq!(change_kind(&removed), "removed", "{removed}");
     assert_eq!(removed["params"]["change"]["id"], march_id.as_str());
-    assert!(matches!(peer.read().await, RawRead::Silent));
+    // The holiday's removal, had it been told, would come before this.
+    let _later = test
+        .provider(BROWSER_LIKE, "Later", &[("tab-9", "Invoice for May")])
+        .await
+        .expect("session");
+    let next = peer.expect_message().await;
+    assert_eq!(change_kind(&next), "added", "{next}");
+    assert_eq!(title_of_change(&next), "Invoice for May");
 }
 
 #[tokio::test]
@@ -538,10 +545,6 @@ async fn removals_stay_deepest_first_in_a_chain_deeper_than_search_follows() {
     assert_eq!(removals, deepest_first);
 }
 
-/// How long the cycle test waits for the daemon's events before it counts
-/// the daemon as hung.
-const CYCLE_ANSWER_BOUND: Duration = Duration::from_secs(30);
-
 /// A subscriber to quarterly holds `c` under `a` and `a` under `b`, and
 /// `b` is not held. One report retitles `a` into an unmatched root, moves
 /// `b` under `c` and removes `z`. Read from what the subscriber holds and
@@ -597,10 +600,10 @@ fn a_cycle_of_held_and_current_parents_ends_the_walk_rather_than_hang_the_daemon
         let changes = runtime.block_on(changes_after_a_report_closing_a_cycle());
         let _ = finished.send(changes);
     });
-    match outcome.recv_timeout(CYCLE_ANSWER_BOUND) {
+    match outcome.recv_timeout(BACKSTOP) {
         Ok(changes) => assert_eq!(changes.len(), 3),
         Err(RecvTimeoutError::Timeout) => {
-            panic!("no events within {CYCLE_ANSWER_BOUND:?}: the daemon hung")
+            panic!("no events within {BACKSTOP:?}: the daemon hung")
         }
         Err(RecvTimeoutError::Disconnected) => {
             panic!("the events were not the ones expected; see the panic above")
@@ -732,10 +735,15 @@ async fn a_refused_subscription_ends_the_earlier_one_on_the_connection() {
         .await
         .expect("sent");
     test.wait_for_thing_count(2).await;
-    assert!(
-        matches!(peer.read().await, RawRead::Silent),
+    // An event would wait in its subscriber's queue, or have been sent before
+    // the answer to a request the client now makes.
+    assert_eq!(
+        test.daemon.largest_subscriber_queue(),
+        0,
         "a client whose subscription was refused holds no subscription"
     );
+    let answer = common::ask_for_providers(&mut peer, 4).await;
+    assert_eq!(answer["id"], 4, "an event came instead: {answer}");
 }
 
 /// Adds `count` Things titled `title`, `tab-0` onwards, each in a report of

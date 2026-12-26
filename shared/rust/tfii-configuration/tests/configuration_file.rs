@@ -392,6 +392,11 @@ fn at_most_one_byte_past_the_size_bound_is_read() {
     assert_eq!(read_bounded(&mut small).map(|bytes| bytes.len()), Ok(10));
 }
 
+/// How long a read that should end at once may take before the test is
+/// judged broken, far past what a loaded machine needs.
+#[cfg(unix)]
+const BACKSTOP: std::time::Duration = std::time::Duration::from_secs(30);
+
 #[cfg(unix)]
 #[test]
 fn a_fifo_in_the_files_place_is_refused_without_waiting_for_a_writer() {
@@ -408,7 +413,7 @@ fn a_fifo_in_the_files_place_is_refused_without_waiting_for_a_writer() {
         let _ = sender.send(read_configuration(&reading));
     });
     let read = receiver
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(BACKSTOP)
         .expect("the read did not wait for a writer");
     assert_eq!(read, Err(ConfigurationProblem::Unreadable));
     // Unblock the reading thread had it been stuck, so nothing is left;

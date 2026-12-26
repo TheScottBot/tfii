@@ -13,8 +13,11 @@ use tfii_provider_contract::daemon_double::{
     DaemonDouble, DoubleRecord, HelloAnswer, ObservedLine,
 };
 use tfii_provider_contract::fixtures::ScratchDirectory;
+use tfii_provider_contract::waits::{HeldTime, within_backstop};
 use tfii_provider_win32_windows::provider_session::{SessionEnd, serve_session_waiting};
-use tfii_provider_win32_windows::provider_values::{DAEMON_WAIT, FOCUS_ANSWER_BUDGET};
+use tfii_provider_win32_windows::provider_values::{
+    DAEMON_WAIT, FOCUS_ANSWER_BUDGET, ProviderTimings,
+};
 use tfii_provider_win32_windows::window_system::PlatformSignal;
 use tokio::sync::mpsc::Sender;
 use tokio::task::JoinHandle;
@@ -22,11 +25,10 @@ use tokio::task::JoinHandle;
 use crate::double::{ForegroundAnswer, Win32Double};
 use crate::fixtures::{NOTES, assert_none, desk_of_three, provider_for};
 
-/// Far shorter than the resync, so only a signal explains a change.
-const PROMPTLY: Duration = Duration::from_secs(2);
-
-/// A session over the double, running on the test's runtime.
+/// A session over the double, running on the test's runtime. Its clock is
+/// held, so nothing falls due unless the test moves it.
 struct RunningSession {
+    time: HeldTime,
     signals: Sender<PlatformSignal>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     lines: Arc<Mutex<Vec<String>>>,
@@ -62,6 +64,7 @@ fn spawn_session(
         .await
     });
     RunningSession {
+        time: HeldTime::hold(),
         signals,
         stop: Some(stop),
         lines,
@@ -74,8 +77,7 @@ fn spawn_session(
 fn things_sent(record: &DoubleRecord) -> Vec<(LocalId, String)> {
     let mut things = Vec::new();
     for observed in &record.observed {
-        let ObservedLine::Message(ProtocolMessage::Notification(notification)) = &observed.line
-        else {
+        let ObservedLine::Message(ProtocolMessage::Notification(notification)) = observed else {
             continue;
         };
         match notification {
@@ -108,7 +110,7 @@ fn sent_titled(record: &DoubleRecord, title: &str) -> Option<LocalId> {
 fn said_goodbye(record: &DoubleRecord) -> bool {
     record.observed.iter().any(|observed| {
         matches!(
-            &observed.line,
+            observed,
             ObservedLine::Message(ProtocolMessage::Notification(Notification::Goodbye { .. }))
         )
     })
@@ -120,16 +122,15 @@ async fn welcomed(
 ) -> (DaemonDouble, RunningSession) {
     let daemon = DaemonDouble::listen(scratch.path(), HelloAnswer::Welcome).expect("binds");
     let session = spawn_session(double, daemon.endpoint().clone(), DAEMON_WAIT);
-    let snapshotted = daemon
-        .wait_until(PROMPTLY, |record| {
+    daemon
+        .wait_for("the snapshot", |record| {
             sent_titled(record, "Garden plan").is_some()
         })
         .await;
-    assert!(snapshotted, "the snapshot arrives");
     (daemon, session)
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_window_signalled_by_the_event_hook_reaches_the_daemon_before_any_resync() {
     let double = desk_of_three();
     let scratch = ScratchDirectory::new();
@@ -140,16 +141,25 @@ async fn a_window_signalled_by_the_event_hook_reaches_the_daemon_before_any_resy
         .send(PlatformSignal::WindowChanged(13))
         .await
         .expect("the session takes signals");
-    let added = daemon
-        .wait_until(PROMPTLY, |record| {
+    // All its room is free again once the session has taken the signal.
+    let room = session.signals.max_capacity();
+    within_backstop("the signal to be taken", session.signals.reserve_many(room))
+        .await
+        .expect("the session takes signals");
+    // The settle time and no more, so no resync explains the change.
+    session
+        .time
+        .advance(ProviderTimings::STANDARD.signal_settle)
+        .await;
+    daemon
+        .wait_for("the new window", |record| {
             sent_titled(record, "Seed order").is_some()
         })
         .await;
-    assert!(added);
     session.task.abort();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_refused_foreground_change_reaches_the_daemon_as_that_failure_within_the_budget() {
     let double = desk_of_three();
     double.desk().foreground = Some(21);
@@ -157,6 +167,10 @@ async fn a_refused_foreground_change_reaches_the_daemon_as_that_failure_within_t
     let scratch = ScratchDirectory::new();
     let (daemon, session) = welcomed(&double, &scratch).await;
     let local_id = sent_titled(&daemon.record(), "Garden plan").expect("published");
+    // Let go, the paused clock runs on through the looks for confirmation:
+    // both ends are on this runtime, so it moves only when neither has
+    // anything to do.
+    drop(session.time);
     let answer = daemon.request_focus(local_id).await;
     let Some((outcome, took)) = answer else {
         panic!("no answer within the focus timeout");
@@ -171,6 +185,7 @@ async fn a_refused_foreground_change_reaches_the_daemon_as_that_failure_within_t
         ),
         "{outcome:?}"
     );
+    assert_eq!(took, ProviderTimings::STANDARD.focus_confirmation);
     assert!(took < FOCUS_ANSWER_BUDGET, "{took:?}");
     let lines = session
         .lines
@@ -186,7 +201,7 @@ async fn a_refused_foreground_change_reaches_the_daemon_as_that_failure_within_t
     session.task.abort();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_focus_that_takes_is_answered_focused() {
     let double = desk_of_three();
     double.change(12, |reading| reading.minimised = true);
@@ -202,21 +217,20 @@ async fn a_focus_that_takes_is_answered_focused() {
     session.task.abort();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_provider_asked_to_stop_says_goodbye_and_ends_terminated() {
     let double = desk_of_three();
     let scratch = ScratchDirectory::new();
     let (daemon, mut session) = welcomed(&double, &scratch).await;
     let _ = session.stop.take().map(|stop| stop.send(()));
-    let ended = tokio::time::timeout(PROMPTLY, session.task)
+    let ended = within_backstop("the stopped session to end", session.task)
         .await
-        .expect("ends promptly")
         .expect("the task ends");
     assert_eq!(ended, SessionEnd::Terminated);
-    assert!(daemon.wait_until(PROMPTLY, said_goodbye).await);
+    daemon.wait_for("the goodbye", said_goodbye).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_daemon_that_never_listens_ends_the_session_unreachable_having_said_so_once() {
     let double = desk_of_three();
     let scratch = ScratchDirectory::new();
@@ -227,11 +241,15 @@ async fn a_daemon_that_never_listens_ends_the_session_unreachable_having_said_so
         give_up_after: Duration::from_millis(150),
     };
     let session = spawn_session(&double, endpoint, short_wait);
-    let ended = tokio::time::timeout(PROMPTLY, session.task)
+    // Nothing but the wait's own pauses can happen, so the paused clock is
+    // let go, to run straight through them.
+    drop(session.time);
+    let started = tokio::time::Instant::now();
+    let ended = within_backstop("the wait to give up", session.task)
         .await
-        .expect("ends promptly")
         .expect("the task ends");
     assert_eq!(ended, SessionEnd::DaemonUnreachable);
+    assert_eq!(started.elapsed(), short_wait.give_up_after);
     let lines = session
         .lines
         .lock()

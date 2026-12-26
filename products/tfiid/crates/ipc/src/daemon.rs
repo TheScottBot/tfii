@@ -1,6 +1,7 @@
 //! The daemon: its settings, its accept loop, and what it reports about
 //! itself.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -118,6 +119,19 @@ impl Daemon {
     #[must_use]
     pub fn live_sessions(&self) -> Vec<SessionDescription> {
         self.shared.lock().registry.sessions()
+    }
+
+    /// The connections open now, whether or not they have said hello.
+    #[must_use]
+    pub fn open_connections(&self) -> usize {
+        self.shared.lock().open_connections
+    }
+
+    /// Ends at the first change to the daemon's state after this call, so
+    /// whoever waits for a state looks again only when it may have come. Take
+    /// it before looking, or a change in between is missed.
+    pub fn changed(&self) -> impl Future<Output = ()> + '_ {
+        self.shared.changed()
     }
 
     /// The most events any subscriber holds queued now.

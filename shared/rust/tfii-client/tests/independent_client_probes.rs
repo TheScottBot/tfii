@@ -4,8 +4,6 @@
 //! that sends responses nobody asked for.
 #![cfg(unix)]
 
-use std::time::Duration;
-
 use serde_json::{Value, json};
 use tfii_client::framing::{BoundedLineReader, LineRead};
 use tfii_client::{ConsumerClient, ProviderClient, ProviderHello};
@@ -13,12 +11,10 @@ use tfii_protocol::generated::{
     ClientName, Continuity, DisplayName, FeedChange, InstanceLabel, Kind, KindDeclaration,
     ProviderId,
 };
+use tfii_provider_contract::waits::within_backstop;
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-
-/// How long a probe waits for something the client should have done.
-const PROBE_WAIT: Duration = Duration::from_secs(3);
 
 /// A small, fixed pseudo random sequence, so a failing run repeats exactly.
 struct ChunkSizes {
@@ -138,9 +134,8 @@ struct DaemonEnd {
 
 impl DaemonEnd {
     async fn next_request(&mut self) -> Value {
-        let read = tokio::time::timeout(PROBE_WAIT, self.lines.read_line())
+        let read = within_backstop("a line from the client", self.lines.read_line())
             .await
-            .expect("the client wrote in time")
             .expect("a socket pair does not fail");
         let LineRead::Line(line) = read else {
             panic!("expected a line from the client, got {read:?}");
@@ -233,9 +228,8 @@ async fn after_subscribing_again_the_first_event_is_the_fresh_snapshot_not_an_ol
             .await;
     });
     subscribed_again.expect("subscribed again");
-    let first_of_new = tokio::time::timeout(PROBE_WAIT, consumer.next_event())
+    let first_of_new = within_backstop("the first event", consumer.next_event())
         .await
-        .expect("an event")
         .expect("live");
     assert!(
         matches!(first_of_new.change, FeedChange::Snapshot { .. }),
@@ -280,9 +274,11 @@ async fn stray_responses_never_stop_a_providers_focus_requests_arriving() {
     stray.push(json!({"jsonrpc":"2.0","id":5,"method":"provider.focus",
         "params":{"local_id":"probe-1"}}));
     daemon.write_lines(&stray).await;
-    let request = tokio::time::timeout(PROBE_WAIT, provider.next_focus_request())
-        .await
-        .expect("the focus request arrives despite the stray responses")
-        .expect("the connection is live");
+    let request = within_backstop(
+        "the focus request, despite the stray responses",
+        provider.next_focus_request(),
+    )
+    .await
+    .expect("the connection is live");
     assert_eq!(request.local_id.as_str(), "probe-1");
 }

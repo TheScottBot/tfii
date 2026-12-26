@@ -406,3 +406,15 @@ async fn read_until_end<Reader: tokio::io::AsyncRead + Unpin>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The other tests measure against the constant, so its size is held
+    /// here alone.
+    #[test]
+    fn a_call_is_given_six_seconds() {
+        assert_eq!(CALL_TIMEOUT, Duration::from_secs(6));
+    }
+}

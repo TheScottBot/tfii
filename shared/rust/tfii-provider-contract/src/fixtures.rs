@@ -139,3 +139,18 @@ impl Drop for ScratchDirectory {
         let _ = std::fs::remove_dir_all(&self.path);
     }
 }
+
+/// Listens at `socket_path` as the daemon does: under another name, then
+/// renamed.
+///
+/// # Panics
+///
+/// When the socket cannot be bound there.
+#[cfg(unix)]
+#[must_use]
+pub fn listen_at(socket_path: &Path) -> std::os::unix::net::UnixListener {
+    let new_path = socket_path.with_extension("new");
+    let listener = std::os::unix::net::UnixListener::bind(&new_path).expect("binds");
+    std::fs::rename(&new_path, socket_path).expect("renamed");
+    listener
+}

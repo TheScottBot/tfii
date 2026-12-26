@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::marker::PhantomData;
+use std::ops::{Deref, DerefMut};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -26,7 +27,8 @@ use tfiid_search::{
     CollapsedAssociation, IndexInput, IndexRefusal, IndexedThing, KindLabels, ParsedQuery,
     RecencyRank, SearchIndex,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::futures::Notified;
+use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::clock::DaemonClock;
 use crate::configuration::{DaemonBounds, DaemonConfiguration, OwnedProviderTable};
@@ -130,9 +132,42 @@ pub(crate) struct DaemonState {
     pub(crate) display_names: BTreeMap<ProviderId, DisplayName>,
 }
 
+/// The state, locked. Letting go of it after a change tells whoever waits
+/// for one ([`DaemonShared::changed`]).
+pub(crate) struct LockedState<'shared> {
+    state: MutexGuard<'shared, DaemonState>,
+    changed: &'shared Notify,
+    written: bool,
+}
+
+impl Deref for LockedState<'_> {
+    type Target = DaemonState;
+
+    fn deref(&self) -> &DaemonState {
+        &self.state
+    }
+}
+
+impl DerefMut for LockedState<'_> {
+    fn deref_mut(&mut self) -> &mut DaemonState {
+        self.written = true;
+        &mut self.state
+    }
+}
+
+impl Drop for LockedState<'_> {
+    fn drop(&mut self) {
+        if self.written {
+            self.changed.notify_waiters();
+        }
+    }
+}
+
 /// Everything a connection needs.
 pub(crate) struct DaemonShared {
     state: Mutex<DaemonState>,
+    /// Told after each change to the state.
+    changed: Notify,
     pub(crate) configuration: DaemonConfiguration,
     pub(crate) owned_providers: OwnedProviderTable,
     pub(crate) bounds: DaemonBounds,
@@ -187,6 +222,7 @@ impl DaemonShared {
                 generation: 0,
                 display_names: BTreeMap::new(),
             }),
+            changed: Notify::new(),
             configuration,
             owned_providers,
             bounds,
@@ -199,8 +235,17 @@ impl DaemonShared {
     /// The state. A poisoned lock means a connection task panicked mid
     /// change; the registry's own invariants are kept by its methods, so the
     /// state is still used rather than every later connection failing.
-    pub(crate) fn lock(&self) -> MutexGuard<'_, DaemonState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(crate) fn lock(&self) -> LockedState<'_> {
+        LockedState {
+            state: self.state.lock().unwrap_or_else(PoisonError::into_inner),
+            changed: &self.changed,
+            written: false,
+        }
+    }
+
+    /// Ends at the first change to the state after this call.
+    pub(crate) fn changed(&self) -> Notified<'_> {
+        self.changed.notified()
     }
 
     /// Counts and logs an event, with the state already locked.

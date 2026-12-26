@@ -6,7 +6,7 @@
 mod common;
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
@@ -24,12 +24,14 @@ use tfii_protocol::generated::{
 use tfii_provider_contract::fixtures::{ScratchDirectory, provided_thing, provider_hello};
 use tfii_provider_contract::provider_double::FocusBehaviour;
 use tfii_provider_contract::raw_peer::RawRead;
+use tfii_provider_contract::waits::within_backstop;
 use tfiid_ipc::clock::ManualClock;
 use tfiid_ipc::configuration::{DaemonBounds, DaemonConfiguration, OwnedProviderTable};
 use tfiid_ipc::daemon::{Daemon, DaemonSettings};
 use tfiid_ipc::events::{DaemonEvent, EventLog, RefusalCategory, SessionEndReason};
 use tfiid_ipc::peer::current_user;
 use tfiid_ipc::transport::UnixSocketListener;
+use tokio::sync::mpsc;
 
 fn refusal_reason_of<Value>(outcome: &Result<Value, ClientError>) -> Option<RefusalReason> {
     match outcome {
@@ -57,9 +59,8 @@ fn as_pairs(owned: &[(String, String)]) -> Vec<(&str, &str)> {
 }
 
 async fn next_event_in_time(consumer: &mut ConsumerClient) -> ChangesEventParams {
-    tokio::time::timeout(common::WAIT_BOUND, consumer.next_event())
+    within_backstop("the next event", consumer.next_event())
         .await
-        .expect("an event in time")
         .expect("the subscription is live")
 }
 
@@ -207,9 +208,6 @@ async fn each_unexpected_end_of_an_owned_provider_is_one_restart_and_nothing_is_
     first.end_unexpectedly().await;
     second.end_unexpectedly().await;
     test.wait_for_session_count(0).await;
-    // The daemon starts nothing in its place.
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(test.daemon.live_sessions().len(), 0);
     let mut returned = Vec::new();
     for label in ["Back one", "Back two", "Brand new"] {
         returned.push(
@@ -226,6 +224,7 @@ async fn each_unexpected_end_of_an_owned_provider_is_one_restart_and_nothing_is_
         )),
         2
     );
+    // The five opened here and no other: the daemon starts nothing itself.
     assert_eq!(counters.sessions_started(), 5);
 }
 
@@ -309,9 +308,8 @@ async fn a_focus_result_after_the_timeout_is_counted_late_and_the_next_focus_sti
         .expect("a focus request");
     assert!(test.clock.wait_for_sleeper(FOCUS_TIMEOUT).await);
     test.clock.advance(FOCUS_TIMEOUT);
-    let (mut consumer, outcome) = tokio::time::timeout(common::WAIT_BOUND, focusing)
+    let (mut consumer, outcome) = within_backstop("the answer at the timeout", focusing)
         .await
-        .expect("the consumer is answered at the timeout")
         .expect("joined");
     assert!(
         matches!(
@@ -357,9 +355,8 @@ async fn a_provider_saying_goodbye_mid_focus_answers_unavailable_without_waiting
         .await
         .expect("a focus request");
     provider.goodbye().await;
-    let outcome = tokio::time::timeout(common::WAIT_BOUND, focusing)
+    let outcome = within_backstop("the answer without the clock moving", focusing)
         .await
-        .expect("answered without the clock moving")
         .expect("joined")
         .expect("answered");
     assert!(
@@ -405,21 +402,14 @@ async fn focus_requests_past_the_outstanding_bound_are_answered_unavailable_at_o
         .collect();
     test.wait_for(|daemon| daemon.counters().refusals(RefusalCategory::FocusQueueFull) == 1)
         .await;
-    let deadline = tokio::time::Instant::now() + common::WAIT_BOUND;
-    while provider.focus_requests_seen() < u64::try_from(bound).expect("small") {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "focus requests never arrived"
-        );
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    provider
+        .wait_for_focus_requests(u64::try_from(bound).expect("small"))
+        .await;
     test.clock.advance(FOCUS_TIMEOUT);
     let mut timed_out = 0;
     let mut unavailable = 0;
     for focus in waiting {
-        let answered = tokio::time::timeout(common::WAIT_BOUND, focus)
-            .await
-            .expect("every waiting consumer is answered at the timeout");
+        let answered = within_backstop("every waiting consumer's answer", focus).await;
         match answered.expect("joined").expect("answered") {
             FocusOutcome::Failed {
                 reason: FocusFailure::TimedOut,
@@ -677,19 +667,14 @@ async fn a_returning_subscriber_sees_a_snapshot_and_then_only_what_happens_after
 
 // The event log (section 21, datum 0.15).
 
-/// Every event, as the line the daemon would write.
-#[derive(Default)]
-struct WrittenEvents {
-    lines: Mutex<Vec<String>>,
-}
+/// Sends on every event, as the line the daemon would write.
+struct WrittenEvents(mpsc::UnboundedSender<String>);
 
 impl EventLog for WrittenEvents {
     fn write(&self, event: &DaemonEvent) {
         let line = serde_json::to_string(event).expect("an event serialises");
-        self.lines
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(line);
+        // The test may have ended.
+        let _ = self.0.send(line);
     }
 }
 
@@ -730,8 +715,8 @@ fn daemon_writing_to(
 /// client name or local id is ever written, whatever the session does.
 #[tokio::test]
 async fn no_event_written_carries_a_title_query_label_local_id_or_detail() {
-    let log = Arc::new(WrittenEvents::default());
-    let (daemon, endpoint, _scratch, serving) = daemon_writing_to(Arc::clone(&log));
+    let (log, mut written) = mpsc::unbounded_channel();
+    let (daemon, endpoint, _scratch, serving) = daemon_writing_to(Arc::new(WrittenEvents(log)));
     let mut provider = ProviderClient::connect(
         &endpoint,
         &provider_hello(BROWSER_LIKE, "Secretlabel Profile"),
@@ -749,20 +734,10 @@ async fn no_event_written_carries_a_title_query_label_local_id_or_detail() {
         })
         .await
         .expect("sent");
-    let deadline = tokio::time::Instant::now() + common::WAIT_BOUND;
-    while daemon
-        .live_sessions()
-        .iter()
-        .map(|session| session.thing_count)
-        .sum::<usize>()
-        != 1
-    {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the snapshot never arrived"
-        );
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    common::wait_for_state(&daemon, "the snapshot", |daemon| {
+        common::live_thing_count(daemon) == 1
+    })
+    .await;
     let mut consumer = ConsumerClient::connect(
         &endpoint,
         ClientName::try_from("secretclient").expect("short"),
@@ -805,20 +780,14 @@ async fn no_event_written_carries_a_title_query_label_local_id_or_detail() {
         .expect("answered");
     let _ = focusing.await.expect("joined");
     provider.goodbye().await;
-    let deadline = tokio::time::Instant::now() + common::WAIT_BOUND;
-    while !daemon.live_sessions().is_empty() {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the session never ended"
-        );
-        tokio::time::sleep(Duration::from_millis(5)).await;
+    // The daemon writes on a thread of its own, in order, and the session's
+    // end is the last thing to happen here.
+    let mut lines: Vec<String> = Vec::new();
+    while !lines.iter().any(|line| line.contains("session_ended")) {
+        let line = within_backstop("the session's end, written", written.recv()).await;
+        lines.push(line.expect("the daemon still writes"));
     }
     serving.abort();
-    let lines = log
-        .lines
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
     assert!(lines.len() >= 6, "too few events were written: {lines:?}");
     for line in &lines {
         assert!(

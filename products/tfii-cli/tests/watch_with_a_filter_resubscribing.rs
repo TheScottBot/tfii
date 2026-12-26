@@ -6,19 +6,15 @@
 #[path = "independent_doubles.rs"]
 mod independent_doubles;
 
-use std::time::Duration;
-
 use independent_doubles::{
-    IndependentConnector, Reply, empty_snapshot, perform, perform_slowly_within, subscribed,
+    IndependentConnector, Reply, empty_snapshot, perform, perform_behind_a_whole_feed, subscribed,
 };
 use serde_json::{Value, json};
 use tfii_cli::command_outcome::CommandOutcome;
 use tfii_protocol::generated::Request;
+use tfii_provider_contract::waits::within_backstop;
 
 const FILTER: &str = "kind:macos.window app:Notes";
-
-/// Long enough for a flood to be written and read slowly.
-const RESUBSCRIBE_BOUND: Duration = Duration::from_secs(30);
 
 /// A change line the client cannot decode: the schema forbids an empty id.
 const UNDECODABLE_LINE: &[u8] = b"{\"jsonrpc\":\"2.0\",\"method\":\"changes.event\",\
@@ -70,10 +66,9 @@ fn watch_sends_its_query_again_when_it_resubscribes_after_falling_behind() {
             std::iter::once(empty_snapshot()).chain(flood).collect(),
             false,
         )
-    })
-    .on_its_own_thread();
+    });
     let received = std::sync::Arc::clone(&connector.received);
-    let performed = perform_slowly_within(&["watch", FILTER], connector, RESUBSCRIBE_BOUND);
+    let performed = perform_behind_a_whole_feed(&["watch", FILTER], connector);
     assert!(
         performed.diagnostics.contains("fell behind"),
         "a lag must have been provoked: {}",
@@ -90,10 +85,11 @@ async fn watch_sends_its_query_again_when_it_resubscribes_after_an_unreadable_ch
         replies.push(Reply::Raw(UNDECODABLE_LINE.to_vec()));
         replies
     });
-    let performed =
-        tokio::time::timeout(RESUBSCRIBE_BOUND, perform(&["watch", FILTER], &connector))
-            .await
-            .expect("watch ends when the daemon leaves");
+    let performed = within_backstop(
+        "watch to end when the daemon leaves",
+        perform(&["watch", FILTER], &connector),
+    )
+    .await;
     assert_eq!(performed.outcome, CommandOutcome::DaemonUnavailable);
     assert!(
         performed.diagnostics.contains("could not be read"),

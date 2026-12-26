@@ -25,6 +25,8 @@ tokio.workspace = true
 jsonschema = { version = "=0.66.1", default-features = false }
 # The guard that stops a child the tests start however a test ends (T21).
 tfii-provider-contract = { path = "../../shared/rust/tfii-provider-contract" }
+# The paused clock, so the client's timeouts pass in no real time.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

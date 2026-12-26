@@ -1,6 +1,6 @@
 //! Independent probes of what wakes the wait for the daemon (test-T41),
-//! against real sockets and the real clock. No pause ends within a probe, so
-//! only a change to a directory can explain a wait that ends in time. The
+//! against real sockets. No pause ends before a probe's backstop, so only a
+//! change to a directory can explain a wait that ends. The
 //! daemon is ready at many different moments around the watch and the
 //! connect, and the directories above its socket are removed, moved and
 //! linked while the wait goes on.
@@ -11,15 +11,15 @@ mod wait_scratch;
 
 use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixStream;
+use std::pin::pin;
 use std::time::{Duration, Instant};
 
 use tfii_client::DaemonEndpoint;
 use tfii_client::daemon_wait::{DaemonWait, connect_waiting};
-use wait_by_event::{ONLY_THE_CHANGE, listen_at};
+use tfii_provider_contract::fixtures::listen_at;
+use tfii_provider_contract::waits::within_backstop;
+use wait_by_event::{ONLY_THE_CHANGE, look_once};
 use wait_scratch::Scratch;
-
-/// Long for a busy machine, and far shorter than any pause.
-const PROMPT: Duration = Duration::from_secs(10);
 
 /// Daemons started at each kind of socket path, each a little later after
 /// the wait began than the one before.
@@ -28,7 +28,8 @@ const STARTS: u32 = 100;
 /// How much later: 100 starts reach 3 ms, past the first watch and connect.
 const STEP: Duration = Duration::from_micros(30);
 
-/// Spins, as a sleep is far coarser than [`STEP`].
+/// Spins, as a sleep is far coarser than [`STEP`]. It waits for nothing: it
+/// spreads the starts over the moments of the first look, on purpose.
 fn spin_for(time: Duration) {
     let started = Instant::now();
     while started.elapsed() < time {
@@ -36,20 +37,34 @@ fn spin_for(time: Duration) {
     }
 }
 
-/// Waits at `endpoint` while `daemon` runs on a thread of its own.
+/// Waits at `endpoint` while `daemon` runs at once on a thread of its own.
 async fn assert_met<Ready: Send + 'static>(
     endpoint: &DaemonEndpoint,
     what: &str,
     daemon: impl FnOnce() -> Ready + Send + 'static,
 ) {
     let starting = std::thread::spawn(daemon);
-    let waited = tokio::time::timeout(
-        PROMPT,
+    let connected = within_backstop(
+        &format!("a change to wake the wait, {what}"),
         connect_waiting(endpoint, &ONLY_THE_CHANGE, |failed| panic!("{failed:?}")),
     )
     .await;
     let _ready = starting.join().expect("the daemon started");
-    let connected = waited.unwrap_or_else(|_| panic!("{what}: no change woke the wait"));
+    assert!(connected.is_ok(), "{what}: {:?}", connected.err());
+}
+
+/// Waits at `endpoint`, and runs `daemon` once the wait is in its pause.
+async fn assert_met_after_the_first_look<Ready>(
+    endpoint: &DaemonEndpoint,
+    what: &str,
+    daemon: impl FnOnce() -> Ready,
+) {
+    let mut waiting = pin!(connect_waiting(endpoint, &ONLY_THE_CHANGE, |failed| {
+        panic!("{failed:?}")
+    }));
+    look_once(waiting.as_mut()).await;
+    let _ready = daemon();
+    let connected = within_backstop(&format!("a change to wake the wait, {what}"), waiting).await;
     assert!(connected.is_ok(), "{what}: {:?}", connected.err());
 }
 
@@ -105,25 +120,6 @@ async fn directories_and_a_daemon_made_at_any_moment_are_met() {
 }
 
 #[tokio::test]
-async fn directories_removed_from_above_and_made_again_are_followed() {
-    let scratch = Scratch::new();
-    let endpoint = scratch.endpoint("one/two/s.sock");
-    let socket_path = endpoint.socket_path().to_owned();
-    let directory = endpoint.socket_directory().to_owned();
-    let top = scratch.path().join("one");
-    std::fs::create_dir_all(&directory).expect("made");
-    drop(listen_at(&socket_path));
-    assert_met(&endpoint, "removed from above", move || {
-        std::thread::sleep(Duration::from_millis(50));
-        std::fs::remove_dir_all(&top).expect("removed");
-        std::thread::sleep(Duration::from_millis(50));
-        std::fs::create_dir_all(&directory).expect("made");
-        listen_at(&socket_path)
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn a_socket_directory_moved_away_and_replaced_is_followed() {
     let scratch = Scratch::new();
     let endpoint = scratch.endpoint("one/s.sock");
@@ -131,8 +127,7 @@ async fn a_socket_directory_moved_away_and_replaced_is_followed() {
     let directory = endpoint.socket_directory().to_owned();
     let away = scratch.path().join("away");
     std::fs::create_dir(&directory).expect("made");
-    assert_met(&endpoint, "moved away", move || {
-        std::thread::sleep(Duration::from_millis(50));
+    assert_met_after_the_first_look(&endpoint, "moved away", move || {
         std::fs::rename(&directory, &away).expect("moved");
         std::fs::create_dir(&directory).expect("made");
         listen_at(&socket_path)
@@ -148,16 +143,16 @@ async fn a_daemon_behind_a_linked_parent_is_met() {
     symlink(scratch.path().join("real"), scratch.path().join("one")).expect("linked");
     let endpoint = scratch.endpoint("one/two/s.sock");
     let socket_path = endpoint.socket_path().to_owned();
-    assert_met(&endpoint, "a linked parent", move || {
-        std::thread::sleep(Duration::from_millis(50));
+    assert_met_after_the_first_look(&endpoint, "a linked parent", move || {
         listen_at(&socket_path)
     })
     .await;
 }
 
 /// A full listen queue changes nothing in the directory, so only the slow
-/// look meets a running daemon again once its queue has room.
-#[tokio::test]
+/// look meets a running daemon again once its queue has room. The clock is
+/// paused: nothing but that look is left to wait for.
+#[tokio::test(start_paused = true)]
 async fn a_full_listen_queue_is_met_by_the_slow_look() {
     let scratch = Scratch::new();
     let endpoint = scratch.endpoint("s.sock");
@@ -171,16 +166,15 @@ async fn a_full_listen_queue_is_met_by_the_slow_look() {
     let wait = DaemonWait {
         first_pause: slow_look,
         longest_pause: slow_look,
-        give_up_after: PROMPT,
+        give_up_after: slow_look * 10,
     };
-    let accepting = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(100));
-        listener.accept().expect("accepted");
-        listener
-    });
-    let started = Instant::now();
-    let outcome = connect_waiting(&endpoint, &wait, |failed| panic!("{failed:?}")).await;
+    let started = tokio::time::Instant::now();
+    let mut waiting = pin!(connect_waiting(&endpoint, &wait, |failed| panic!(
+        "{failed:?}"
+    )));
+    look_once(waiting.as_mut()).await;
+    let _accepted = listener.accept().expect("accepted");
+    let outcome = within_backstop("the slow look to connect", waiting).await;
     assert!(outcome.is_ok(), "{:?}", outcome.err());
-    assert!(started.elapsed() >= slow_look, "{:?}", started.elapsed());
-    drop(accepting.join().expect("accepted"));
+    assert_eq!(started.elapsed(), slow_look);
 }

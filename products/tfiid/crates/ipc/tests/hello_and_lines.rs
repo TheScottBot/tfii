@@ -83,10 +83,7 @@ async fn a_consumers_hello_result_offers_the_consumer_operations_and_filter_fiel
 async fn a_request_before_hello_is_refused_as_hello_required_and_the_connection_closed() {
     let test = start_daemon();
     let mut peer = test.raw_peer().await;
-    peer.send_json(&json!({"jsonrpc":"2.0","id":4,"method":"providers.list","params":{}}))
-        .await
-        .expect("sent");
-    let answer = peer.expect_message().await;
+    let answer = common::ask_for_providers(&mut peer, 4).await;
     assert_eq!(answer["id"], 4);
     assert_eq!(answer["error"]["data"]["reason"], "hello_required");
     assert_eq!(peer.read().await, RawRead::Closed);

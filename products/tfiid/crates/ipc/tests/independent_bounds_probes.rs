@@ -11,8 +11,7 @@ mod common;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::{BROWSER_LIKE, OWNED_MULTIPLE, raw_provider_hello, start_daemon, start_daemon_with};
@@ -23,8 +22,10 @@ use tfii_protocol::generated::{
     RefusalReason,
 };
 use tfii_provider_contract::fixtures::{ScratchDirectory, provided_thing, provider_id};
+use tfii_provider_contract::provider_double::ProviderDouble;
 use tfii_provider_contract::raw_peer::RawRead;
 use tfii_provider_contract::spawned_child::SpawnedChild;
+use tfii_provider_contract::waits::{receive_within_backstop, within_backstop};
 use tfiid_ipc::clock::ManualClock;
 use tfiid_ipc::configuration::{
     DaemonBounds, DaemonConfiguration, OwnedProviderTable, RecencyMode,
@@ -34,6 +35,7 @@ use tfiid_ipc::events::{ConnectionRole, DaemonEvent, EventLog, RefusalCategory};
 use tfiid_ipc::peer::{PeerUser, current_user};
 use tfiid_ipc::subscription::{PushOutcome, SubscriberQueue};
 use tfiid_ipc::transport::{BindError, UnixSocketListener};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// The lock file's name beside the socket, as the transport names it.
 const LOCK_FILE: &str = "tfiid.lock";
@@ -100,9 +102,9 @@ fn lock_holding_child_process_for_the_killed_daemon_probe() {
         UnixSocketListener::bind(&endpoint, current_user().expect("own user")).expect("binds")
     });
     println!("{LOCK_HELD_LINE}");
-    // Killed long before this ends; the bound only keeps a stray child from
-    // living on.
-    std::thread::sleep(Duration::from_secs(60));
+    // Killed before this ends; the end of its input, which the probe holds
+    // open, only keeps a stray child from living on.
+    let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
 }
 
 #[test]
@@ -119,14 +121,21 @@ fn a_daemon_killed_while_holding_the_lock_never_blocks_the_next_start() {
                 "--test-threads=1",
             ])
             .env(LOCK_HOLDER_HOME, scratch.path())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),
     );
     let child_output = child.stdout.take().expect("piped");
-    let holds_lock = BufReader::new(child_output)
-        .lines()
-        .map_while(Result::ok)
-        .any(|line| line.contains(LOCK_HELD_LINE));
+    let (told, holds_lock) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = told.send(
+            BufReader::new(child_output)
+                .lines()
+                .map_while(Result::ok)
+                .any(|line| line.contains(LOCK_HELD_LINE)),
+        );
+    });
+    let holds_lock = receive_within_backstop("the child to take the lock", &holds_lock);
     assert!(holds_lock, "the child never took the lock");
     let user = single_thread_runtime().block_on(async { current_user().expect("own user") });
     assert!(matches!(
@@ -193,20 +202,20 @@ fn encoded_size_of_thing(local: &str, title: &str) -> usize {
         .len()
 }
 
-fn held_things(test: &common::TestDaemon) -> usize {
-    test.daemon
-        .live_sessions()
-        .iter()
-        .map(|session| session.thing_count)
-        .sum()
+/// A daemon with `bounds`, and a browser that has sent it `things`.
+async fn firefox_sending(
+    bounds: DaemonBounds,
+    things: &[(&str, &str)],
+) -> (common::TestDaemon, ProviderDouble) {
+    let test = start_daemon_with(bounds, None);
+    let firefox = test
+        .provider(BROWSER_LIKE, "Firefox", things)
+        .await
+        .expect("session");
+    (test, firefox)
 }
 
-/// Waits a little past a report so a refusal has time to show, then gives
-/// how many Things are held.
-async fn held_things_once_settled(test: &common::TestDaemon) -> usize {
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    held_things(test)
-}
+const A_B_AND_C: [(&str, &str); 3] = [("a", "A"), ("b", "B"), ("c", "C")];
 
 #[tokio::test]
 async fn a_session_at_exactly_its_byte_budget_keeps_every_thing_and_one_byte_less_keeps_one_fewer()
@@ -214,24 +223,17 @@ async fn a_session_at_exactly_its_byte_budget_keeps_every_thing_and_one_byte_les
     let each = encoded_size_of_thing("a", "A");
     assert_eq!(each, encoded_size_of_thing("c", "C"));
     for (budget, kept) in [(3 * each, 3), (3 * each - 1, 2)] {
-        let test = start_daemon_with(
+        let (test, firefox) = firefox_sending(
             DaemonBounds {
                 session_thing_bytes: budget,
                 ..common::test_bounds()
             },
-            None,
-        );
-        let _firefox = test
-            .provider(
-                BROWSER_LIKE,
-                "Firefox",
-                &[("a", "A"), ("b", "B"), ("c", "C")],
-            )
-            .await
-            .expect("session");
-        test.wait_for_session_count(1).await;
+            &A_B_AND_C,
+        )
+        .await;
+        test.wait_until_applied(&firefox).await;
         assert_eq!(
-            held_things_once_settled(&test).await,
+            common::live_thing_count(&test.daemon),
             kept,
             "budget {budget}"
         );
@@ -266,12 +268,12 @@ async fn things_one_session_could_not_keep_never_lock_other_providers_out_of_the
         .await
         .expect("session");
     test.wait_for_thing_count(2).await;
-    let _second = test
+    let second = test
         .provider(OWNED_MULTIPLE, "Second", &[("e", "E")])
         .await
         .expect("session");
-    test.wait_for_session_count(2).await;
-    let held = held_things_once_settled(&test).await;
+    test.wait_until_applied(&second).await;
+    let held = common::live_thing_count(&test.daemon);
     assert_eq!(
         held,
         3,
@@ -357,18 +359,10 @@ async fn with_the_proposed_bounds_fifty_six_consumers_fill_their_places_and_prov
         1
     );
     // A consumer that leaves frees a consumer's place, and only that.
+    let open = test.daemon.open_connections();
     drop(consumers.pop());
-    let mut welcomed = None;
-    for _ in 0..100 {
-        match test.try_consumer().await {
-            Ok(consumer) => {
-                welcomed = Some(consumer);
-                break;
-            }
-            Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
-        }
-    }
-    assert!(welcomed.is_some(), "the freed place was never given again");
+    test.wait_for_open_connections(open - 1).await;
+    let _welcomed = test.consumer().await;
     assert_eq!(test.session_count_of(BROWSER_LIKE), 8);
 }
 
@@ -585,23 +579,8 @@ async fn a_cursor_is_refused_after_a_title_changes_and_after_a_session_ends() {
         }])
         .await
         .expect("sent");
-    // Poll until the change shows, then reuse the old cursor.
-    let mut renamed = false;
-    for _ in 0..100 {
-        let (everything, _) = consumer
-            .list(ListLimit::new_const(10), None)
-            .await
-            .expect("listed");
-        if everything
-            .iter()
-            .any(|thing| thing.details.title.as_str() == "A renamed")
-        {
-            renamed = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(renamed);
+    test.wait_until_applied(&firefox).await;
+    assert_eq!(titles_listed(&mut consumer).await, ["A renamed", "B", "C"]);
     assert!(invalid_cursor_refusal(
         &consumer.list(one(), before_title).await
     ));
@@ -620,54 +599,38 @@ async fn a_cursor_is_refused_after_a_title_changes_and_after_a_session_ends() {
     );
 }
 
-/// An event log whose first write signals and then blocks until released,
-/// as a stderr nobody reads, and that counts every write it makes.
+/// An event log whose first write says it began and then blocks until
+/// released, as a stderr nobody reads, and that tells of every write made.
 struct StuckEventLog {
-    entered: Mutex<Option<Sender<()>>>,
-    released: Mutex<bool>,
-    release: Condvar,
-    written: Mutex<usize>,
+    begun: UnboundedSender<()>,
+    gate: common::Gate,
+    made: UnboundedSender<()>,
 }
 
 impl StuckEventLog {
-    fn new() -> (Arc<Self>, Receiver<()>) {
-        let (entered, entry) = channel();
+    /// The log, with the writes begun and the writes made. Both end once the
+    /// daemon has let go of the log and the test has too.
+    fn new() -> (Arc<Self>, UnboundedReceiver<()>, UnboundedReceiver<()>) {
+        let (begun, writes_begun) = unbounded_channel();
+        let (made, writes_made) = unbounded_channel();
         let log = Arc::new(Self {
-            entered: Mutex::new(Some(entered)),
-            released: Mutex::new(false),
-            release: Condvar::new(),
-            written: Mutex::new(0),
+            begun,
+            gate: common::Gate::default(),
+            made,
         });
-        (log, entry)
+        (log, writes_begun, writes_made)
     }
 
     fn release(&self) {
-        *self.released.lock().unwrap_or_else(PoisonError::into_inner) = true;
-        self.release.notify_all();
-    }
-
-    fn written(&self) -> usize {
-        *self.written.lock().unwrap_or_else(PoisonError::into_inner)
+        self.gate.open();
     }
 }
 
 impl EventLog for StuckEventLog {
     fn write(&self, _event: &DaemonEvent) {
-        if let Some(entered) = self
-            .entered
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            let _ = entered.send(());
-        }
-        let released = self.released.lock().unwrap_or_else(PoisonError::into_inner);
-        drop(
-            self.release
-                .wait_while(released, |released| !*released)
-                .unwrap_or_else(PoisonError::into_inner),
-        );
-        *self.written.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        let _ = self.begun.send(());
+        self.gate.pass();
+        let _ = self.made.send(());
     }
 }
 
@@ -690,7 +653,7 @@ async fn behind_a_stuck_event_log_the_daemon_serves_on_and_drops_exactly_what_th
     let scratch = ScratchDirectory::new();
     let endpoint = DaemonEndpoint::for_home_directory(scratch.path()).expect("short");
     let user = current_user().expect("own user");
-    let (log, entry) = StuckEventLog::new();
+    let (log, mut writes_begun, mut writes_made) = StuckEventLog::new();
     let enabled = vec![provider_id(OWNED_MULTIPLE), provider_id(BROWSER_LIKE)];
     let settings = DaemonSettings {
         event_log: log.clone(),
@@ -710,17 +673,15 @@ async fn behind_a_stuck_event_log_the_daemon_serves_on_and_drops_exactly_what_th
     let serving = tokio::spawn(async move { serving_daemon.serve(listener).await });
     // The first consumer's event reaches the writer, which then sticks.
     connect_and_list(&endpoint).await;
-    entry
-        .recv_timeout(Duration::from_secs(5))
-        .expect("the writer took the first event");
-    let started = std::time::Instant::now();
-    for _ in 1..CONSUMERS {
-        connect_and_list(&endpoint).await;
-    }
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "the daemon stalled"
-    );
+    within_backstop("the writer to take the first event", writes_begun.recv())
+        .await
+        .expect("the log is held");
+    within_backstop("the daemon to serve on behind the stuck log", async {
+        for _ in 1..CONSUMERS {
+            connect_and_list(&endpoint).await;
+        }
+    })
+    .await;
     let counters = daemon.counters();
     assert_eq!(
         counters.connections(ConnectionRole::Consumer),
@@ -732,12 +693,17 @@ async fn behind_a_stuck_event_log_the_daemon_serves_on_and_drops_exactly_what_th
         u64::try_from(CONSUMERS - 1 - QUEUE).expect("small")
     );
     log.release();
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while log.written() < 1 + QUEUE && std::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    assert_eq!(log.written(), 1 + QUEUE);
+    // Once the daemon has gone its writer ends, and with it the writes.
     serving.abort();
+    drop((daemon, log));
+    let mut written = 0;
+    within_backstop("the log's writer to end", async {
+        while writes_made.recv().await.is_some() {
+            written += 1;
+        }
+    })
+    .await;
+    assert_eq!(written, 1 + QUEUE);
 }
 
 #[tokio::test]
@@ -823,15 +789,8 @@ async fn a_refused_consumer_never_holds_a_place_once_gone() {
         assert!(consumer_refused_for_places(&test.try_consumer().await));
     }
     drop(first);
-    let mut welcomed = false;
-    for _ in 0..100 {
-        if test.try_consumer().await.is_ok() {
-            welcomed = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(welcomed);
+    test.wait_for_open_connections(1).await;
+    let _welcomed = test.consumer().await;
 }
 
 #[tokio::test]
@@ -857,10 +816,17 @@ async fn every_enabled_provider_is_listed_with_its_own_sessions_only() {
     assert_eq!(listed.len(), 3);
 }
 
-/// Titles of the Things held, sorted, from the daemon's own listing.
-async fn held_titles(test: &common::TestDaemon) -> Vec<String> {
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let mut consumer = test.consumer().await;
+/// Titles of the Things held, sorted, from the daemon's own listing, once it
+/// has applied everything each of `reported` has sent.
+async fn held_titles(test: &common::TestDaemon, reported: &[&ProviderDouble]) -> Vec<String> {
+    for double in reported {
+        test.wait_until_applied(double).await;
+    }
+    titles_listed(&mut test.consumer().await).await
+}
+
+/// Titles of the Things `consumer` is given when it lists them, sorted.
+async fn titles_listed(consumer: &mut ConsumerClient) -> Vec<String> {
     let (things, _) = consumer
         .list(ListLimit::new_const(1000), None)
         .await
@@ -885,17 +851,8 @@ fn total_refusals(test: &common::TestDaemon, category: RefusalCategory) -> u64 {
 }
 
 /// A daemon with `bounds` and a Firefox session holding Things A and B.
-async fn firefox_holding_a_and_b(
-    bounds: DaemonBounds,
-) -> (
-    common::TestDaemon,
-    tfii_provider_contract::provider_double::ProviderDouble,
-) {
-    let test = start_daemon_with(bounds, None);
-    let firefox = test
-        .provider(BROWSER_LIKE, "Firefox", &[("a", "A"), ("b", "B")])
-        .await
-        .expect("session");
+async fn firefox_holding_a_and_b(bounds: DaemonBounds) -> (common::TestDaemon, ProviderDouble) {
+    let (test, firefox) = firefox_sending(bounds, &[("a", "A"), ("b", "B")]).await;
     test.wait_for_thing_count(2).await;
     (test, firefox)
 }
@@ -904,28 +861,21 @@ async fn firefox_holding_a_and_b(
 async fn a_snapshot_replacing_every_thing_is_held_whole_when_it_fits_the_total() {
     // The old Things leave when the snapshot ends, so the new ones must not
     // be measured against them as well.
-    let test = start_daemon_with(
+    let (test, firefox) = firefox_sending(
         DaemonBounds {
             maximum_things_total: 4,
             ..common::test_bounds()
         },
-        None,
-    );
-    let firefox = test
-        .provider(
-            BROWSER_LIKE,
-            "Firefox",
-            &[("a", "A"), ("b", "B"), ("c", "C")],
-        )
-        .await
-        .expect("session");
+        &A_B_AND_C,
+    )
+    .await;
     test.wait_for_thing_count(3).await;
     firefox
         .send_snapshot(titled_things(&[("d", "D"), ("e", "E"), ("f", "F")]))
         .await
         .expect("sent");
     assert_eq!(
-        held_titles(&test).await,
+        held_titles(&test, &[&firefox]).await,
         vec!["D", "E", "F"],
         "total bound refusals {}",
         total_refusals(&test, RefusalCategory::TotalThingBoundReached)
@@ -946,7 +896,7 @@ async fn a_snapshot_evicting_at_the_session_count_bound_still_answers_to_the_byt
         .send_snapshot(titled_things(&[("d", &long_title), ("e", &long_title)]))
         .await
         .expect("sent");
-    let titles = held_titles(&test).await;
+    let titles = held_titles(&test, &[&firefox]).await;
     let long_held = titles.iter().filter(|title| title.len() == 1_000).count();
     assert!(
         long_held <= 1,
@@ -1001,9 +951,8 @@ async fn two_sessions_racing_for_the_last_places_take_exactly_the_bound() {
             test.provider(BROWSER_LIKE, "Firefox", &[("a", "A"), ("b", "B")]),
             test.provider(OWNED_MULTIPLE, "Second", &[("c", "C"), ("d", "D")]),
         );
-        let (_first, _second) = (first.expect("session"), second.expect("session"));
-        test.wait_for_session_count(2).await;
-        assert_eq!(held_titles(&test).await.len(), 3);
+        let (first, second) = (first.expect("session"), second.expect("session"));
+        assert_eq!(held_titles(&test, &[&first, &second]).await.len(), 3);
         assert_eq!(
             total_refusals(&test, RefusalCategory::TotalThingBoundReached),
             1
@@ -1027,12 +976,15 @@ async fn the_byte_total_across_sessions_holds_exactly_its_value_and_refuses_one_
             .await
             .expect("session");
         test.wait_for_thing_count(2.min(kept)).await;
-        let _second = test
+        let second = test
             .provider(OWNED_MULTIPLE, "Second", &[("c", "C"), ("d", "D")])
             .await
             .expect("session");
-        test.wait_for_session_count(2).await;
-        assert_eq!(held_titles(&test).await.len(), kept, "budget {budget}");
+        assert_eq!(
+            held_titles(&test, &[&second]).await.len(),
+            kept,
+            "budget {budget}"
+        );
         assert_eq!(
             total_refusals(&test, RefusalCategory::TotalThingBytesReached),
             u64::try_from(4 - kept).expect("small")
@@ -1054,7 +1006,7 @@ async fn a_change_growing_a_thing_past_the_byte_total_is_refused_and_the_old_one
         }])
         .await
         .expect("sent");
-    assert_eq!(held_titles(&test).await, vec!["A", "B"]);
+    assert_eq!(held_titles(&test, &[&firefox]).await, vec!["A", "B"]);
     assert_eq!(
         total_refusals(&test, RefusalCategory::TotalThingBytesReached),
         1
@@ -1066,7 +1018,7 @@ async fn a_change_growing_a_thing_past_the_byte_total_is_refused_and_the_old_one
         }])
         .await
         .expect("sent");
-    assert_eq!(held_titles(&test).await, vec!["AAAAA", "B"]);
+    assert_eq!(held_titles(&test, &[&firefox]).await, vec!["AAAAA", "B"]);
 }
 
 #[tokio::test]
@@ -1099,7 +1051,7 @@ async fn a_change_to_an_unreported_thing_is_refused_before_and_after_a_removal()
         .send_changes(vec![removed("a"), changed("a", "A again")])
         .await
         .expect("sent");
-    assert_eq!(held_titles(&test).await, Vec::<String>::new());
+    assert_eq!(held_titles(&test, &[&firefox]).await, Vec::<String>::new());
     assert_eq!(
         total_refusals(&test, RefusalCategory::ChangedThingNeverReported),
         2
@@ -1114,7 +1066,7 @@ async fn a_change_to_an_unreported_thing_is_refused_before_and_after_a_removal()
         ])
         .await
         .expect("sent");
-    assert_eq!(held_titles(&test).await, vec!["A changed"]);
+    assert_eq!(held_titles(&test, &[&firefox]).await, vec!["A changed"]);
     assert_eq!(
         total_refusals(&test, RefusalCategory::ChangedThingNeverReported),
         2
@@ -1123,9 +1075,7 @@ async fn a_change_to_an_unreported_thing_is_refused_before_and_after_a_removal()
 
 /// Gives how many of three Things a second session is allowed once
 /// `firefox` has reported, under a total of three Things.
-async fn places_left_after(
-    report: impl AsyncFnOnce(&tfii_provider_contract::provider_double::ProviderDouble),
-) -> (usize, usize) {
+async fn places_left_after(report: impl AsyncFnOnce(&ProviderDouble)) -> (usize, usize) {
     let test = start_daemon_with(
         DaemonBounds {
             maximum_things_total: 3,
@@ -1139,8 +1089,8 @@ async fn places_left_after(
         .expect("session");
     test.wait_for_session_count(1).await;
     report(&firefox).await;
-    let held_by_firefox = held_titles(&test).await.len();
-    let _second = test
+    let held_by_firefox = held_titles(&test, &[&firefox]).await.len();
+    let second = test
         .provider(
             OWNED_MULTIPLE,
             "Second",
@@ -1148,10 +1098,9 @@ async fn places_left_after(
         )
         .await
         .expect("session");
-    test.wait_for_session_count(2).await;
     (
         held_by_firefox,
-        held_titles(&test).await.len() - held_by_firefox,
+        held_titles(&test, &[&second]).await.len() - held_by_firefox,
     )
 }
 
@@ -1223,8 +1172,8 @@ async fn a_snapshot_cut_short_by_the_session_end_gives_every_place_back() {
         },
         None,
     );
-    let firefox = raw_firefox_reporting(&test, &[("a", "A"), ("b", "B")], false).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut firefox = raw_firefox_reporting(&test, &[("a", "A"), ("b", "B")], false).await;
+    test.wait_until_raw_applied(&mut firefox).await;
     drop(firefox);
     second_session_gets_all_three_places(&test).await;
 }
@@ -1290,13 +1239,12 @@ async fn a_thing_refused_at_the_session_bound_and_then_taken_after_a_removal_hol
         ])
         .await
         .expect("sent");
-    assert_eq!(held_titles(&test).await, vec!["B", "C taken"]);
-    let _second = test
+    assert_eq!(held_titles(&test, &[&firefox]).await, vec!["B", "C taken"]);
+    let second = test
         .provider(OWNED_MULTIPLE, "Second", &[("x", "X"), ("y", "Y")])
         .await
         .expect("session");
-    test.wait_for_session_count(2).await;
-    let held = held_titles(&test).await.len();
+    let held = held_titles(&test, &[&second]).await.len();
     assert_eq!(
         held,
         3,
@@ -1309,7 +1257,7 @@ async fn a_thing_refused_at_the_session_bound_and_then_taken_after_a_removal_hol
 /// Things gets all three places under a total of three.
 async fn second_session_gets_all_three_places(test: &common::TestDaemon) {
     test.wait_for_session_count(0).await;
-    let _second = test
+    let second = test
         .provider(
             OWNED_MULTIPLE,
             "Second",
@@ -1317,7 +1265,7 @@ async fn second_session_gets_all_three_places(test: &common::TestDaemon) {
         )
         .await
         .expect("session");
-    assert_eq!(held_titles(test).await, vec!["X", "Y", "Z"]);
+    assert_eq!(held_titles(test, &[&second]).await, vec!["X", "Y", "Z"]);
 }
 
 /// Thing `e` titled "E" with a declared parent `a`: details equal to the
@@ -1331,10 +1279,7 @@ fn e_with_parent() -> tfii_protocol::generated::ProvidedThing {
 /// Whether the daemon counts `e` at exactly `expected_e_bytes` after
 /// `report`: with a byte total of A, that many bytes of `e`, and X, a second
 /// session's X fits, and with one byte less it is refused.
-async fn e_is_counted_at(
-    expected_e_bytes: usize,
-    report: impl AsyncFn(&tfii_provider_contract::provider_double::ProviderDouble),
-) {
+async fn e_is_counted_at(expected_e_bytes: usize, report: impl AsyncFn(&ProviderDouble)) {
     let fixed = encoded_size_of_thing("a", "A") + encoded_size_of_thing("x", "X");
     for (spare, x_fits) in [(0, true), (1, false)] {
         let test = start_daemon_with(
@@ -1350,6 +1295,7 @@ async fn e_is_counted_at(
             .expect("session");
         test.wait_for_thing_count(2).await;
         report(&firefox).await;
+        test.wait_until_applied(&firefox).await;
         assert_eq!(
             x_of_a_second_session_fits(&test).await,
             x_fits,
@@ -1448,6 +1394,7 @@ async fn a_change_that_only_reorders_json_keys_leaves_the_counted_bytes_alone() 
             .send_bytes(reordered.as_bytes())
             .await
             .expect("sent");
+        test.wait_until_raw_applied(&mut firefox).await;
         assert_eq!(
             x_of_a_second_session_fits(&test).await,
             x_fits,
@@ -1497,13 +1444,13 @@ async fn raw_firefox_reporting(
     firefox
 }
 
-/// With A and E held, whether a second session's X is taken.
+/// With A and E held and every report so far applied, whether a second
+/// session's X is taken.
 async fn x_of_a_second_session_fits(test: &common::TestDaemon) -> bool {
-    assert_eq!(held_titles(test).await, vec!["A", "E"]);
-    let _second = test
+    assert_eq!(held_titles(test, &[]).await, vec!["A", "E"]);
+    let second = test
         .provider(OWNED_MULTIPLE, "Second", &[("x", "X")])
         .await
         .expect("session");
-    test.wait_for_session_count(2).await;
-    held_titles(test).await.len() == 3
+    held_titles(test, &[&second]).await.len() == 3
 }

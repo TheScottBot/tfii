@@ -10,9 +10,12 @@ use std::process::ExitCode;
 
 #[cfg(target_os = "macos")]
 fn main() -> ExitCode {
+    use std::sync::Arc;
+
     use objc2::MainThreadMarker;
     use tfii_client::DaemonEndpoint;
     use tfii_provider_macos_windows::accessibility::AccessibilityWindowSystem;
+    use tfii_provider_macos_windows::clock::SystemClock;
     use tfii_provider_macos_windows::observability::{session_ended_line, start_failed_line};
     use tfii_provider_macos_windows::provider_session::{
         SessionEnd, drive_provider, link_pair, serve_session_until,
@@ -36,7 +39,7 @@ fn main() -> ExitCode {
         Ok(system) => system,
         Err(start_failure) => return failed(start_failure.category()),
     };
-    let (session_link, engine_link) = link_pair(system.waker());
+    let (session_link, engine_link) = link_pair(system.waker(), Arc::new(SystemClock));
     let session_thread = std::thread::Builder::new()
         .name("provider-session".to_owned())
         .spawn(move || {
@@ -55,7 +58,12 @@ fn main() -> ExitCode {
     let Ok(session_thread) = session_thread else {
         return failed("session_thread_unavailable");
     };
-    let provider = WindowProvider::new(system, timings, ProviderBounds::STANDARD);
+    let provider = WindowProvider::new(
+        system,
+        Arc::new(SystemClock),
+        timings,
+        ProviderBounds::STANDARD,
+    );
     drive_provider(provider, engine_link, &mut |line| eprintln!("{line}"));
     let session_end = match session_thread.join() {
         Ok(Some(session_end)) => session_end,

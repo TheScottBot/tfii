@@ -24,3 +24,15 @@ pub const FOCUS_TIMEOUT: Duration = Duration::from_secs(2);
 /// of the largest message, 4 MiB, in milliseconds, so a write still blocked
 /// after five seconds is a hung or hostile peer, never a slow one.
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The other tests measure against the constant, so its size is held
+    /// here alone.
+    #[test]
+    fn a_line_is_given_five_seconds_to_be_written() {
+        assert_eq!(WRITE_TIMEOUT, Duration::from_secs(5));
+    }
+}

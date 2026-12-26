@@ -8,6 +8,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -19,9 +20,10 @@ use tfii_provider_contract::fixtures::ScratchDirectory;
 use tfii_provider_contract::suite::{
     CheckVerdict, ContractReport, FOCUS_ANSWERED_IN_TIME, PROVIDER_MESSAGES_ONLY,
     ProviderUnderTest, REFUSED_HELLO_ENDS_SESSION, SNAPSHOT_IN_ORDER, THINGS_OF_DECLARED_KINDS,
-    run_provider_contract_suite,
+    run_provider_contract_suite_in_held_time,
 };
 use tokio::io::AsyncWriteExt;
+use tokio::sync::Notify;
 
 const PROBE_KIND: &str = "probe.thing";
 
@@ -43,9 +45,11 @@ enum Misbehaviour {
     AddedTwiceWithoutRemoval,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct HandWrittenProvider {
     misbehaviour: Misbehaviour,
+    /// Told whenever the suite is left waiting on purpose.
+    silent: Arc<Notify>,
 }
 
 fn probe_thing(local_id: &str, kind: &str) -> Value {
@@ -73,7 +77,7 @@ impl HandWrittenProvider {
     }
 
     /// What follows the welcome, before any focus request.
-    fn after_welcome(self) -> Vec<Vec<u8>> {
+    fn after_welcome(&self) -> Vec<Vec<u8>> {
         let mut snapshot_params = json!({"part":0,"last":true,
             "things":[probe_thing("probe-1", PROBE_KIND), probe_thing("probe-2", PROBE_KIND)]});
         if self.misbehaviour == Misbehaviour::SnapshotNeverMarkedLast {
@@ -109,7 +113,7 @@ impl HandWrittenProvider {
 
     /// The answer to a focus request, by local id: focused for a reported
     /// Thing, not found otherwise.
-    fn focus_answer(self, request: &Value) -> Value {
+    fn focus_answer(&self, request: &Value) -> Value {
         let local_id = request["params"]["local_id"].as_str().unwrap_or_default();
         let outcome = if local_id.starts_with("probe-") && local_id != "probe-never" {
             json!({"result":"focused"})
@@ -144,7 +148,8 @@ impl HandWrittenProvider {
         let answer: Value = serde_json::from_slice(&answer).unwrap_or_default();
         if answer.get("error").is_some() {
             if self.misbehaviour == Misbehaviour::StaysConnectedAfterRefusal {
-                tokio::time::sleep(Duration::from_secs(4)).await;
+                self.silent.notify_one();
+                std::future::pending::<()>().await;
             }
             return;
         }
@@ -152,6 +157,9 @@ impl HandWrittenProvider {
             if writer.write_all(&line).await.is_err() {
                 return;
             }
+        }
+        if self.misbehaviour == Misbehaviour::SnapshotNeverMarkedLast {
+            self.silent.notify_one();
         }
         let mut focus_requests = 0;
         while let Ok(LineRead::Line(line)) = lines.read_line().await {
@@ -161,6 +169,7 @@ impl HandWrittenProvider {
             }
             focus_requests += 1;
             if self.misbehaviour == Misbehaviour::FocusAnsweredPastTheTimeout {
+                self.silent.notify_one();
                 tokio::time::sleep(Duration::from_millis(2_300)).await;
             }
             if writer
@@ -169,6 +178,13 @@ impl HandWrittenProvider {
                 .is_err()
             {
                 return;
+            }
+            if matches!(
+                self.misbehaviour,
+                Misbehaviour::FocusAnsweredWithAnError
+                    | Misbehaviour::FocusAnsweredWithAnotherRequestId
+            ) {
+                self.silent.notify_one();
             }
             if focus_requests == 2 {
                 let goodbye = json!({"jsonrpc":"2.0","method":"goodbye","params":{}});
@@ -187,13 +203,17 @@ impl HandWrittenProvider {
 
 impl ProviderUnderTest for HandWrittenProvider {
     fn start(&self, endpoint: DaemonEndpoint) -> Pin<Box<dyn Future<Output = ()> + Send>> {
-        Box::pin(self.behave(endpoint))
+        Box::pin(self.clone().behave(endpoint))
     }
 }
 
 async fn report_for(misbehaviour: Misbehaviour) -> ContractReport {
     let scratch = ScratchDirectory::new();
-    run_provider_contract_suite(&HandWrittenProvider { misbehaviour }, scratch.path()).await
+    let provider = HandWrittenProvider {
+        misbehaviour,
+        silent: Arc::default(),
+    };
+    run_provider_contract_suite_in_held_time(&provider, scratch.path(), &provider.silent).await
 }
 
 fn breached(report: &ContractReport, check: &str) -> bool {
@@ -209,7 +229,7 @@ async fn assert_caught(misbehaviour: Misbehaviour, check: &str) {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_correct_provider_written_without_the_client_library_passes_every_check() {
     let report = report_for(Misbehaviour::None).await;
     assert!(report.breaches().is_empty(), "{:?}", report.breaches());
@@ -223,7 +243,7 @@ async fn a_correct_provider_written_without_the_client_library_passes_every_chec
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_second_hello_after_the_welcome_is_caught() {
     assert_caught(
         Misbehaviour::SecondHelloAfterWelcome,
@@ -232,7 +252,7 @@ async fn a_second_hello_after_the_welcome_is_caught() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_focus_answered_with_an_error_response_is_caught() {
     assert_caught(
         Misbehaviour::FocusAnsweredWithAnError,
@@ -241,7 +261,7 @@ async fn a_focus_answered_with_an_error_response_is_caught() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_focus_answered_past_the_timeout_is_caught() {
     assert_caught(
         Misbehaviour::FocusAnsweredPastTheTimeout,
@@ -250,7 +270,7 @@ async fn a_focus_answered_past_the_timeout_is_caught() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_focus_answered_under_another_request_id_is_caught() {
     assert_caught(
         Misbehaviour::FocusAnsweredWithAnotherRequestId,
@@ -259,12 +279,12 @@ async fn a_focus_answered_under_another_request_id_is_caught() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_snapshot_never_marked_last_is_caught() {
     assert_caught(Misbehaviour::SnapshotNeverMarkedLast, SNAPSHOT_IN_ORDER).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_oversized_line_is_caught() {
     assert_caught(
         Misbehaviour::OversizedLineAfterSnapshot,
@@ -273,12 +293,12 @@ async fn an_oversized_line_is_caught() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_status_after_goodbye_is_caught() {
     assert_caught(Misbehaviour::StatusAfterGoodbye, PROVIDER_MESSAGES_ONLY).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn staying_connected_after_a_refused_hello_is_caught() {
     assert_caught(
         Misbehaviour::StaysConnectedAfterRefusal,
@@ -287,7 +307,7 @@ async fn staying_connected_after_a_refused_hello_is_caught() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_undeclared_kind_in_a_change_is_caught() {
     assert_caught(
         Misbehaviour::UndeclaredKindInAChange,
@@ -299,7 +319,7 @@ async fn an_undeclared_kind_in_a_change_is_caught() {
 /// Section 5: changes say a Thing was added, changed or removed. A change to
 /// a Thing the provider never reported is as much a breach as removing one,
 /// which the suite already catches.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_change_to_a_thing_never_reported_is_caught() {
     let report = report_for(Misbehaviour::ChangeOfAThingNeverReported).await;
     assert!(
@@ -311,7 +331,7 @@ async fn a_change_to_a_thing_never_reported_is_caught() {
 
 /// Section 4: a parent is another Thing of the same provider. A snapshot
 /// naming a parent it never reported leaves the registry an orphan link.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_parent_never_reported_is_caught() {
     let report = report_for(Misbehaviour::ParentNeverReported).await;
     assert!(
@@ -323,7 +343,7 @@ async fn a_parent_never_reported_is_caught() {
 
 /// An addition for a local id already live, with no removal between, says
 /// the provider has lost track of its own Things.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_addition_of_a_live_local_id_is_caught() {
     let report = report_for(Misbehaviour::AddedTwiceWithoutRemoval).await;
     assert!(

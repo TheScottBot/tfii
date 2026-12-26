@@ -36,19 +36,20 @@ targets apart, since they take about fourteen minutes.
 Most tests are of plain code and take milliseconds; each layer above is
 slower, or runs in fewer places, and is kept for what the layers below it
 cannot know. Times are of the tests alone, in debug builds, measured on
-25 December 2026 on an Apple silicon Mac.
+25 December 2026 on an Apple silicon Mac, those of `tfiid-ipc`, `tfii-cli`
+and the macOS window provider a day later (T47).
 
 | Layer | What it is for | Suites | Measured |
 |---|---|---|---|
 | Pure logic | arithmetic, decisions, formats and drawing into memory: no window or socket; the few that time themselves, and the repository checks' own, which start processes, are here too | Rust: `tfiid-search`, `tfiid-registry`, `tfii-protocol`, `tfii-configuration`, `tfii-displayable-text`, `tfii-drawn-panel`, `tfii-tray-icon`, the code generators and the repository checks. Swift: `TfiiPanelCoreTests`, `TfiiProtocolTests` | `tfiid-search` 119 tests in 0.7 seconds; `TfiiPanelCoreTests` 329 in 23, of which 21 are three exhaustive tests; `PanelGeometryTests` 13 in 0.3 |
-| Components against doubles | one component with its neighbours replaced, or two joined by a real socket or process on this machine | Rust: `tfiid-ipc`, `tfiid`, `tfii-client`, `tfii-cli`, `tfii-provider-contract`, both window providers, the native host, the C ABI. Swift: `TfiiPanelModelTests`. C#: `Tfii.PanelCore.Tests`, pure logic included. The browser extension's tests, against a fake browser | `tfiid-ipc` 209 in 14 seconds; the macOS window provider 160 in 17; `tfii-cli`, which starts the real executable, 160 in 30; `TfiiPanelModelTests` 225 in 11, of which 5 are one exhaustive test; `Tfii.PanelCore.Tests` 95 in 0.1; the extension's in 0.2 |
+| Components against doubles | one component with its neighbours replaced, or two joined by a real socket or process on this machine | Rust: `tfiid-ipc`, `tfiid`, `tfii-client`, `tfii-cli`, `tfii-provider-contract`, both window providers, the native host, the C ABI. Swift: `TfiiPanelModelTests`. C#: `Tfii.PanelCore.Tests`, pure logic included. The browser extension's tests, against a fake browser | `tfiid-ipc` 219 in 3 seconds; the macOS window provider 161 in 2, and up to 40 more for its `main_thread_accessibility`, thousands of passes over the real system that show its memory stays flat; `tfii-cli`, which starts the real executable, 162 in 3; `TfiiPanelModelTests` 225 in 11, of which 5 are one exhaustive test; `Tfii.PanelCore.Tests` 95 in 0.1; the extension's in 0.2 |
 | Real platform interface | what only AppKit or Windows can answer: how it rounds, lays out, scrolls, hit tests, draws and reports to VoiceOver | `TfiiPanelInterfaceTests` on macOS; `Tfii.PanelWin32.Tests` on Windows | `TfiiPanelInterfaceTests` 96 in 2 seconds, with a Swift build before it; the Windows tests not measured |
 | Performance | what each action costs the processor, as instructions held to a budget, and how much is drawn for it, as counts that need no clock ([the panel's TESTING.md](products/tfii-panel/TESTING.md), Processor budgets) | `PanelCostTests` and `PanelWorkCountTests` in `TfiiPanelInterfaceTests` | 18 in 14 seconds, nearly all of it waiting for the screen; the budgets are skipped, with the reason, where the machine counts no instructions |
 | Packaging and install | what is shipped: assembled, signed, linked, installed and uninstalled | stages `macos-packaging`, `swift-release`, `macos-release`, `experiment-kit` | `macos-packaging` 62 seconds with its executables built; the others not measured |
 | The whole app, by hand | the parts together on a real desktop | the author gates below | as long as a person takes |
 
-The whole of `rust-tests` took 3 minutes 16 seconds, 1 minute 51 of it the
-tests, and `swift-tests` 57 seconds, 52 of it the tests.
+The whole of `rust-tests` took 1 minute 33 seconds with everything built
+(T47), and `swift-tests` 57 seconds, 52 of it the tests.
 
 Slow because they are exhaustive, not because they are at the wrong layer;
 leave them out with `--skip` while working on something else:
@@ -71,6 +72,20 @@ The rules:
   happen to suit the machine it was written on: a height no screen's pixels
   hold rather than 60.5, which a screen at 200% keeps and one at 100% rounds
   (T34, T37); either line ending; a clock the test sets.
+- A test waits for the thing itself: a process ending, a line written, a
+  double told, a file or socket changed. It never sleeps, looks again and
+  again, tries again, or passes for being quick enough (T47). Time stands
+  behind a wait only as a backstop of 30 seconds, so a broken test ends and
+  names what never came; in Rust, `tfii_provider_contract::waits` has it.
+- A test that counts on a closed socket or descriptor shares no program with
+  one that starts a process: a child holds copies of its parent's open files
+  until it has begun its own program (T47).
+- Where time is the behaviour, a timeout or a settle time, the test moves a
+  clock by hand and asserts on that clock. That nothing happens is shown by
+  moving the clock past the moment, or by something later in the same order
+  arriving first. Only a performance test measures a cost: in instructions
+  and cycles where a limit must hold on a busy machine, or else in processor
+  time.
 - A slower layer keeps only what the faster one cannot know. The table's real
   row heights are asked of a real table; what follows from them is not.
 

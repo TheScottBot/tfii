@@ -71,8 +71,10 @@ async fn a_provider_that_never_answers_a_focus_returns_failed_at_the_timeout() {
             .focus_timeout
             .saturating_sub(std::time::Duration::from_millis(1)),
     );
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    assert!(!focusing.is_finished());
+    assert!(
+        test.clock.is_sleeping(test.bounds.focus_timeout),
+        "the wait for the answer ended before the timeout"
+    );
     test.clock.advance(std::time::Duration::from_millis(1));
     match focusing.await.expect("joins").expect("answered") {
         FocusOutcome::Failed { reason, .. } => assert_eq!(reason, FocusFailure::TimedOut),

@@ -9,6 +9,7 @@
 #![allow(dead_code)]
 
 use std::ffi::OsString;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Map, Value, json};
@@ -26,6 +27,7 @@ use tfii_protocol::generated::{
     ChangesEventParams, ClientName, PROTOCOL_VERSION, RefusalReason, Request, RequestId,
     ResultBody, SessionGrant,
 };
+use tfii_provider_contract::waits::receive_within_backstop;
 use tokio::io::AsyncWriteExt;
 
 /// Room for a whole flood of change events without the client reading.
@@ -49,6 +51,8 @@ pub struct IndependentConnector {
     kinds: Value,
     pub received: Arc<Mutex<Vec<Request>>>,
     pub connections: Arc<Mutex<usize>>,
+    /// Told each time every reply to a request has been written.
+    replies_written: Option<Sender<()>>,
     /// Serves from a thread and runtime of its own, so the daemon keeps
     /// writing while the command's thread is blocked.
     own_thread: bool,
@@ -76,6 +80,7 @@ impl IndependentConnector {
             kinds,
             received: Arc::default(),
             connections: Arc::default(),
+            replies_written: None,
             own_thread: false,
             leave_after_hello: false,
             stall_writes_after_hello: false,
@@ -91,12 +96,6 @@ impl IndependentConnector {
     #[must_use]
     pub fn leaving_after_hello(mut self) -> Self {
         self.leave_after_hello = true;
-        self
-    }
-
-    #[must_use]
-    pub fn on_its_own_thread(mut self) -> Self {
-        self.own_thread = true;
         self
     }
 
@@ -122,6 +121,7 @@ impl DaemonConnector for IndependentConnector {
             Arc::clone(&self.received),
             daemon_end,
             self.leave_after_hello,
+            self.replies_written.clone(),
         );
         if self.own_thread {
             std::thread::spawn(move || {
@@ -206,6 +206,7 @@ async fn serve(
     received: Arc<Mutex<Vec<Request>>>,
     daemon_end: tokio::io::DuplexStream,
     leave_after_hello: bool,
+    replies_written: Option<Sender<()>>,
 ) {
     let (read_half, mut writer) = tokio::io::split(daemon_end);
     let mut incoming = BoundedLineReader::new(read_half);
@@ -218,6 +219,7 @@ async fn serve(
         let Ok(ProtocolMessage::Request(request)) = decoded else {
             continue;
         };
+        let is_hello = matches!(request, Request::Hello { .. });
         let replies = if let Request::Hello { id, .. } = &request {
             let welcome = Reply::Message(Box::new(result(
                 *id,
@@ -248,6 +250,10 @@ async fn serve(
             if !written {
                 return;
             }
+        }
+        if !is_hello && let Some(replies_written) = &replies_written {
+            // A test no longer waiting for them needs no telling.
+            let _ = replies_written.send(());
         }
     }
 }
@@ -461,17 +467,17 @@ pub async fn perform_os(
     }
 }
 
-/// Standard output that blocks its thread on the first write, as a
-/// terminal that cannot keep up would.
-pub struct SlowOutput {
-    pub written: Vec<u8>,
-    pub first_write_pause: std::time::Duration,
+/// Standard output that blocks its thread on the first write, as a terminal
+/// that cannot keep up would, until the daemon has written its whole feed.
+struct StuckOutput {
+    written: Vec<u8>,
+    feed_written: Receiver<()>,
 }
 
-impl std::io::Write for SlowOutput {
+impl std::io::Write for StuckOutput {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         if self.written.is_empty() {
-            std::thread::sleep(self.first_write_pause);
+            let () = receive_within_backstop("the daemon to write its feed", &self.feed_written);
         }
         self.written.extend_from_slice(bytes);
         Ok(bytes.len())
@@ -482,61 +488,50 @@ impl std::io::Write for SlowOutput {
     }
 }
 
-/// Performs `arguments` with standard output that pauses on its first write.
+/// Performs `arguments` against a daemon on its own thread, with standard
+/// output stuck until that daemon has written every reply to the first
+/// request: the client is then as far behind as it can be. It runs on a
+/// thread and runtime of its own, so a command that loops without ever
+/// yielding cannot hang the test.
 ///
 /// # Panics
 ///
-/// When the command writes anything that is not UTF-8.
-pub async fn perform_slowly(arguments: &[&str], connector: &impl DaemonConnector) -> Performed {
-    let arguments: Vec<OsString> = arguments.iter().map(OsString::from).collect();
-    let mut output = SlowOutput {
-        written: Vec::new(),
-        first_write_pause: std::time::Duration::from_millis(1500),
-    };
-    let mut diagnostics = Vec::new();
-    let outcome = perform_command_line(
-        &arguments,
-        connector,
-        &OpenerDouble::answering(Ok(())),
-        None,
-        &mut output,
-        &mut diagnostics,
-    )
-    .await;
-    Performed {
-        outcome,
-        output: String::from_utf8(output.written).expect("standard output is UTF-8"),
-        diagnostics: String::from_utf8(diagnostics).expect("standard error is UTF-8"),
-    }
-}
-
-/// Performs `arguments` slowly, as [`perform_slowly`] does, on a thread and
-/// runtime of its own, and fails unless it ends within `bound`. A command
-/// that loops without ever yielding cannot hang the test this way.
-///
-/// # Panics
-///
-/// When the command does not end within `bound`.
+/// When the command does not end, or writes anything that is not UTF-8.
 #[must_use]
-pub fn perform_slowly_within(
+pub fn perform_behind_a_whole_feed(
     arguments: &[&str],
-    connector: IndependentConnector,
-    bound: std::time::Duration,
+    mut connector: IndependentConnector,
 ) -> Performed {
-    let arguments: Vec<String> = arguments.iter().map(|word| (*word).to_owned()).collect();
-    let (sender, receiver) = std::sync::mpsc::channel();
+    let arguments: Vec<OsString> = arguments.iter().map(OsString::from).collect();
+    let (replies_written, feed_written) = channel();
+    connector.own_thread = true;
+    connector.replies_written = Some(replies_written);
+    let (sender, receiver) = channel();
     std::thread::spawn(move || {
-        let borrowed: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        let performed = tokio::runtime::Builder::new_current_thread()
+        let mut output = StuckOutput {
+            written: Vec::new(),
+            feed_written,
+        };
+        let mut diagnostics = Vec::new();
+        let outcome = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("a runtime for the command")
-            .block_on(perform_slowly(&borrowed, &connector));
-        let _ = sender.send(performed);
+            .block_on(perform_command_line(
+                &arguments,
+                &connector,
+                &OpenerDouble::answering(Ok(())),
+                None,
+                &mut output,
+                &mut diagnostics,
+            ));
+        let _ = sender.send(Performed {
+            outcome,
+            output: String::from_utf8(output.written).expect("standard output is UTF-8"),
+            diagnostics: String::from_utf8(diagnostics).expect("standard error is UTF-8"),
+        });
     });
-    receiver
-        .recv_timeout(bound)
-        .expect("the command ends within its bound")
+    receive_within_backstop("the command to end", &receiver)
 }
 
 pub async fn perform(arguments: &[&str], connector: &impl DaemonConnector) -> Performed {

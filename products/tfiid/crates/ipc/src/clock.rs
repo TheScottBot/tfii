@@ -27,9 +27,10 @@ impl DaemonClock for RuntimeClock {
     }
 }
 
-/// How long [`ManualClock::wait_for_sleeper`] waits, in real time, for the
-/// daemon to start the sleep a test expects.
-pub const SLEEPER_WAIT_BOUND: Duration = Duration::from_secs(5);
+/// How long [`ManualClock::wait_for_sleeper`] waits, in real time, for a
+/// sleep that never starts. The sleep's start is what ends the wait; this
+/// only ends a broken test, so it is far more than a loaded machine needs.
+pub const SLEEPER_BACKSTOP: Duration = Duration::from_secs(30);
 
 struct Sleeper {
     wakes_at: Duration,
@@ -72,28 +73,26 @@ impl ManualClock {
         }
     }
 
-    /// Waits, at most [`SLEEPER_WAIT_BOUND`] of real time, until something
-    /// is sleeping for exactly `requested`. Returns whether it appeared.
+    /// Waits, at most the [`SLEEPER_BACKSTOP`], until something is sleeping
+    /// for exactly `requested`. Returns whether it appeared.
     pub async fn wait_for_sleeper(&self, requested: Duration) -> bool {
-        self.wait_for_sleeper_within(requested, SLEEPER_WAIT_BOUND)
-            .await
-    }
-
-    /// As [`ManualClock::wait_for_sleeper`], waiting at most `bound`.
-    pub async fn wait_for_sleeper_within(&self, requested: Duration, bound: Duration) -> bool {
-        let deadline = tokio::time::Instant::now() + bound;
+        let deadline = tokio::time::Instant::now() + SLEEPER_BACKSTOP;
         loop {
             let added = self.sleeper_added.notified();
-            if self.has_sleeper(requested) {
+            if self.is_sleeping(requested) {
                 return true;
             }
             if tokio::time::timeout_at(deadline, added).await.is_err() {
-                return self.has_sleeper(requested);
+                return self.is_sleeping(requested);
             }
         }
     }
 
-    fn has_sleeper(&self, requested: Duration) -> bool {
+    /// Whether something is still in a sleep of exactly `requested`. A sleep
+    /// that has come due is over as soon as the clock is moved, so this tells
+    /// at once what no wait could: that a moment has not yet woken it.
+    #[must_use]
+    pub fn is_sleeping(&self, requested: Duration) -> bool {
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -138,19 +137,15 @@ mod tests {
         let sleeping = tokio::spawn(clock.sleep(Duration::from_secs(2)));
         assert!(clock.wait_for_sleeper(Duration::from_secs(2)).await);
         clock.advance(Duration::from_millis(1999));
-        tokio::task::yield_now().await;
-        assert!(!sleeping.is_finished());
+        assert!(clock.is_sleeping(Duration::from_secs(2)));
         clock.advance(Duration::from_millis(1));
+        assert!(!clock.is_sleeping(Duration::from_secs(2)));
         sleeping.await.expect("woken");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn waiting_for_a_sleeper_that_never_comes_gives_up() {
         let clock = ManualClock::new();
-        assert!(
-            !clock
-                .wait_for_sleeper_within(Duration::from_secs(1), Duration::from_millis(20))
-                .await
-        );
+        assert!(!clock.wait_for_sleeper(Duration::from_secs(1)).await);
     }
 }

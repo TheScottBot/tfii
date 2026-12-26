@@ -6,15 +6,16 @@
 mod independent_doubles;
 
 use independent_doubles::{
-    IndependentConnector, Reply, answer, empty_snapshot, event, perform, perform_slowly_within,
-    plain_thing, refuse, search_result_json, subscribed,
+    IndependentConnector, Reply, answer, empty_snapshot, event, perform,
+    perform_behind_a_whole_feed, plain_thing, refuse, search_result_json, subscribed,
 };
 use serde_json::{Value, json};
 use tfii_cli::command_outcome::CommandOutcome;
+use tfii_client::connection::CALL_TIMEOUT;
+use tfii_client::contract_values::WRITE_TIMEOUT;
 use tfii_protocol::generated::{RefusalReason, Request};
-
-/// How long a watch test may take before it is failed rather than hung.
-const WATCH_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
+use tfii_provider_contract::waits::within_backstop;
+use tokio::time::Instant;
 
 fn focused_ids(connector: &IndependentConnector) -> Vec<String> {
     let mut focused = Vec::new();
@@ -130,19 +131,17 @@ async fn a_focus_the_daemon_times_out_is_focus_failed() {
     assert!(performed.diagnostics.contains("timed_out"), "{performed:?}");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_focus_the_daemon_never_answers_ends_after_the_call_timeout_as_daemon_unavailable() {
     let connector = IndependentConnector::new(|request, _| match request {
         // Held: no answer, the connection kept open.
         Request::ThingsFocus { .. } => vec![],
         _ => refuse(request, RefusalReason::InternalError, "not scripted"),
     });
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let performed = perform(&["focus", "a"], &connector).await;
-    let waited = started.elapsed();
+    assert_eq!(started.elapsed(), CALL_TIMEOUT);
     assert_eq!(performed.outcome, CommandOutcome::DaemonUnavailable);
-    assert!(waited >= std::time::Duration::from_secs(5), "{waited:?}");
-    assert!(waited < std::time::Duration::from_secs(10), "{waited:?}");
     assert!(performed.diagnostics.contains("in time"), "{performed:?}");
 }
 
@@ -285,9 +284,9 @@ fn flooding_daemon(flood: usize) -> IndependentConnector {
 fn watch_that_falls_behind_says_so_once_and_starts_again_from_a_fresh_snapshot() {
     // Far more than the client's event queue holds, written while the
     // command's thread is held by a slow standard output.
-    let connector = flooding_daemon(20_000).on_its_own_thread();
+    let connector = flooding_daemon(20_000);
     let received = std::sync::Arc::clone(&connector.received);
-    let performed = perform_slowly_within(&["watch"], connector, WATCH_BOUND);
+    let performed = perform_behind_a_whole_feed(&["watch"], connector);
     let subscriptions = received
         .lock()
         .expect("lock")
@@ -321,9 +320,8 @@ fn watch_when_the_daemon_refuses_to_resubscribe_ends_with_a_listed_code() {
             )
         }
         _ => refuse(request, RefusalReason::TooManySessions, "no more"),
-    })
-    .on_its_own_thread();
-    let performed = perform_slowly_within(&["watch"], connector, WATCH_BOUND);
+    });
+    let performed = perform_behind_a_whole_feed(&["watch"], connector);
     assert_eq!(
         performed.outcome,
         CommandOutcome::Failure,
@@ -355,9 +353,11 @@ async fn watch_says_when_a_change_event_could_not_be_read() {
         }
         _ => refuse(request, RefusalReason::InternalError, "not scripted"),
     });
-    let performed = tokio::time::timeout(WATCH_BOUND, perform(&["watch"], &connector))
-        .await
-        .expect("watch ends when the daemon leaves");
+    let performed = within_backstop(
+        "watch to end when the daemon leaves",
+        perform(&["watch"], &connector),
+    )
+    .await;
     assert_eq!(performed.outcome, CommandOutcome::DaemonUnavailable);
     assert_eq!(
         performed.output,
@@ -407,9 +407,11 @@ async fn watch_reports_an_unreadable_change_once_shows_what_arrived_and_starts_a
         let before = round % 7;
         let after = (round / 7) % 5 + 1;
         let connector = unreadable_change_daemon(before, after);
-        let performed = tokio::time::timeout(WATCH_BOUND, perform(&["watch"], &connector))
-            .await
-            .expect("watch subscribes again and ends when the daemon leaves");
+        let performed = within_backstop(
+            "watch to subscribe again and end when the daemon leaves",
+            perform(&["watch"], &connector),
+        )
+        .await;
         let subscriptions = connector
             .received()
             .iter()
@@ -453,10 +455,11 @@ async fn watch_reports_an_unreadable_change_followed_only_by_the_daemon_leaving(
             replies.push(Reply::Leave);
             replies
         });
-        let performed =
-            tokio::time::timeout(WATCH_BOUND, perform(&["--json", "watch"], &connector))
-                .await
-                .expect("watch ends when the daemon leaves");
+        let performed = within_backstop(
+            "watch to end when the daemon leaves",
+            perform(&["--json", "watch"], &connector),
+        )
+        .await;
         assert_eq!(
             performed.outcome,
             CommandOutcome::DaemonUnavailable,
@@ -497,18 +500,16 @@ async fn a_request_that_cannot_be_written_to_a_daemon_gone_after_the_hello_is_da
 /// A request the daemon never takes, its stream full because it stopped
 /// reading, ends at the client's write timeout as daemon unavailable
 /// (`WriteError::TimedOut`, added by T5 and mapped by T6).
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_request_the_daemon_never_takes_ends_at_the_write_timeout_as_daemon_unavailable() {
     for arguments in [&["list"][..], &["--json", "focus", "a"]] {
         let connector = IndependentConnector::new(|request, _| {
             refuse(request, RefusalReason::InternalError, "never reached")
         })
         .stalling_writes_after_hello();
-        let started = std::time::Instant::now();
-        let performed = tokio::time::timeout(WATCH_BOUND, perform(arguments, &connector))
-            .await
-            .expect("the write timeout ends the command");
-        let waited = started.elapsed();
+        let started = Instant::now();
+        let performed = within_backstop("the write timeout", perform(arguments, &connector)).await;
+        assert_eq!(started.elapsed(), WRITE_TIMEOUT, "{arguments:?}");
         assert_eq!(
             performed.outcome,
             CommandOutcome::DaemonUnavailable,
@@ -516,8 +517,6 @@ async fn a_request_the_daemon_never_takes_ends_at_the_write_timeout_as_daemon_un
         );
         assert_eq!(connector.received().len(), 0, "{arguments:?}");
         assert_eq!(performed.output, "", "{arguments:?}");
-        assert!(waited >= std::time::Duration::from_secs(4), "{waited:?}");
-        assert!(waited < std::time::Duration::from_secs(12), "{waited:?}");
     }
 }
 

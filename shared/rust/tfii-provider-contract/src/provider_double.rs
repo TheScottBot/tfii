@@ -10,8 +10,8 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use tfii_client::framing::{BoundedLineReader, LineRead};
 use tfii_client::transport::connect;
 use tfii_client::{ClientError, DaemonEndpoint, ProviderClient, ProviderHello, SendError};
 use tfii_protocol::codec::{ProtocolMessage, encode_line};
@@ -21,10 +21,11 @@ use tfii_protocol::generated::{
     RequestJsonrpc, SnapshotPart,
 };
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::fixtures::{UNDECLARED_KIND, kind_declaration, local_id, provided_thing_of_kind};
+use crate::waits::within_backstop;
 
 /// How the double answers a focus request for one local id.
 #[derive(Debug, Clone)]
@@ -60,6 +61,9 @@ pub struct ProviderDoubleScript {
     /// listed is focused; any other is not found.
     pub focus_answers: BTreeMap<LocalId, FocusBehaviour>,
     pub planted_breach: Option<PlantedBreach>,
+    /// Told each time the double, as scripted, leaves something unanswered
+    /// or a connection open, so a test need not guess when it has.
+    pub silent: Arc<Notify>,
 }
 
 impl ProviderDoubleScript {
@@ -70,6 +74,7 @@ impl ProviderDoubleScript {
             snapshot,
             focus_answers: BTreeMap::new(),
             planted_breach: None,
+            silent: Arc::default(),
         }
     }
 
@@ -118,7 +123,7 @@ const DOUBLE_COMMAND_CAPACITY: usize = 8;
 pub struct ProviderDouble {
     commands: mpsc::Sender<DoubleCommand>,
     epoch: Epoch,
-    focus_requests_seen: Arc<AtomicU64>,
+    focus_requests_seen: watch::Receiver<u64>,
     session_task: JoinHandle<()>,
 }
 
@@ -149,13 +154,13 @@ impl ProviderDouble {
             .map_err(|_| ClientError::Hello(tfii_client::CallError::ConnectionEnded))?;
         plant_breach_after_snapshot(&mut client, &script).await;
         let (commands, command_receiver) = mpsc::channel(DOUBLE_COMMAND_CAPACITY);
-        let focus_requests_seen = Arc::new(AtomicU64::new(0));
+        let (count_focus_requests, focus_requests_seen) = watch::channel(0);
         let session_task = tokio::spawn(answer_until_told(
             client,
             script,
             reported,
             command_receiver,
-            Arc::clone(&focus_requests_seen),
+            count_focus_requests,
         ));
         Ok(Self {
             commands,
@@ -173,7 +178,22 @@ impl ProviderDouble {
     /// Focus requests the daemon has sent this double.
     #[must_use]
     pub fn focus_requests_seen(&self) -> u64 {
-        self.focus_requests_seen.load(Ordering::SeqCst)
+        *self.focus_requests_seen.borrow()
+    }
+
+    /// Waits until the daemon has sent this double `count` focus requests.
+    ///
+    /// # Panics
+    ///
+    /// When it has not within the backstop, or the session ended first.
+    pub async fn wait_for_focus_requests(&self, count: u64) {
+        let mut seen = self.focus_requests_seen.clone();
+        within_backstop(
+            &format!("{count} focus requests to reach the provider"),
+            seen.wait_for(|seen| *seen >= count),
+        )
+        .await
+        .expect("the session goes on until the focus requests came");
     }
 
     /// Sends a new snapshot.
@@ -268,9 +288,11 @@ async fn send_scripted_snapshot(
             }
         }
         Some(PlantedBreach::SnapshotStartsAtPartOne) => {
-            return client
+            let sent = client
                 .send_message(&snapshot_part_message(things, 1, true))
                 .await;
+            script.silent.notify_one();
+            return sent;
         }
         _ => {}
     }
@@ -320,17 +342,20 @@ async fn answer_until_told(
     script: ProviderDoubleScript,
     mut reported: Vec<LocalId>,
     mut commands: mpsc::Receiver<DoubleCommand>,
-    focus_requests_seen: Arc<AtomicU64>,
+    focus_requests_seen: watch::Sender<u64>,
 ) {
     loop {
         tokio::select! {
             request = client.next_focus_request() => {
                 let Some(request) = request else { return };
-                focus_requests_seen.fetch_add(1, Ordering::SeqCst);
-                if let FocusBehaviour::Answer(outcome) = script.behaviour_for(&request.local_id, &reported) {
-                    // A failed answer means the connection is ending; the
-                    // next read sees the end.
-                    let _ = client.answer_focus(&request, outcome).await;
+                focus_requests_seen.send_modify(|seen| *seen += 1);
+                match script.behaviour_for(&request.local_id, &reported) {
+                    FocusBehaviour::Answer(outcome) => {
+                        // A failed answer means the connection is ending; the
+                        // next read sees the end.
+                        let _ = client.answer_focus(&request, outcome).await;
+                    }
+                    FocusBehaviour::NeverAnswer => script.silent.notify_one(),
                 }
             }
             command = commands.recv() => {
@@ -373,10 +398,6 @@ async fn answer_until_told(
     }
 }
 
-/// How long a raw breach holds its connection open after misbehaving, so the
-/// daemon double can observe it. Longer than the suite's own wait.
-const RAW_BREACH_HOLD: std::time::Duration = std::time::Duration::from_secs(4);
-
 /// Runs a script whose breach happens outside a well formed session: a
 /// message before hello, or messages after a refused hello. These need exact
 /// bytes, so they bypass the client library.
@@ -405,7 +426,9 @@ pub async fn run_raw_breach(endpoint: &DaemonEndpoint, script: &ProviderDoubleSc
             return;
         }
     }
-    // Answer nothing and read nothing: the double only needs to see the
-    // lines, and then the connection ends.
-    tokio::time::sleep(RAW_BREACH_HOLD).await;
+    // Answer nothing, and hold the connection open until the daemon leaves.
+    let mut lines = BoundedLineReader::new(stream);
+    while let Ok(LineRead::Line(_)) = lines.read_line().await {
+        script.silent.notify_one();
+    }
 }

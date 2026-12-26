@@ -569,7 +569,6 @@ mod named_pipe_listener {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
 
     use tfii_client::ClientError;
     use tfii_client::connection::CallError;
@@ -731,7 +730,7 @@ mod tests {
             let mut reader = BoundedLineReader::new(&mut holder_end);
             let hello = reader.read_line().await;
             // Held open, silent, until the probe gives up.
-            tokio::time::sleep(Duration::from_secs(3600)).await;
+            std::future::pending::<()>().await;
             hello.map(|line| matches!(line, LineRead::Line(_)))
         });
         assert_eq!(

@@ -7,10 +7,14 @@
 //!
 //! A child run to completion with `Command::output` or `Command::status`
 //! needs none: the call returns only once the child has ended and been
-//! reaped.
+//! reaped. Where the child might never end, [`output_within_backstop`] ends
+//! it.
 
 use std::ops::{Deref, DerefMut};
-use std::process::{Child, Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc;
+
+use crate::waits::BACKSTOP;
 
 /// A started child process, killed and waited for when dropped unless it
 /// was already waited for. It dereferences to the [`Child`], so a test
@@ -80,6 +84,66 @@ impl Drop for SpawnedChild {
     }
 }
 
+/// Runs the command to its end and collects what it wrote, as
+/// `Command::output` does, but stops it at the [`BACKSTOP`].
+///
+/// # Panics
+///
+/// When the command cannot start, or has not ended within the [`BACKSTOP`],
+/// naming `awaited`. It is stopped first, with any process it started that
+/// is still in its group; on Windows, it alone.
+#[must_use]
+pub fn output_within_backstop(awaited: &str, command: &mut Command) -> Output {
+    let child = SpawnedChild::spawn(
+        in_a_group_of_its_own(command)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    );
+    let identifier = child.id();
+    let (send_output, output) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send_output.send(child.wait_with_output());
+    });
+    match output.recv_timeout(BACKSTOP) {
+        Ok(output) => output.expect("the child is waited for and its pipes read"),
+        Err(why) => {
+            // Not reaped yet, so the identifier is still its own.
+            kill_group(identifier);
+            panic!("waiting for {awaited}: {why}");
+        }
+    }
+}
+
+fn in_a_group_of_its_own(command: &mut Command) -> &mut Command {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    command
+}
+
+/// Kills a child started [`in_a_group_of_its_own`] and what it started.
+fn kill_group(leader: u32) {
+    #[cfg(unix)]
+    let mut kill = Command::new("/bin/kill");
+    #[cfg(unix)]
+    kill.args(["-KILL", &format!("-{leader}")]);
+    #[cfg(not(unix))]
+    let mut kill = Command::new("taskkill");
+    #[cfg(not(unix))]
+    kill.args(["/F", "/PID", &leader.to_string()]);
+    let _ = kill.stdout(Stdio::null()).stderr(Stdio::null()).status();
+}
+
+/// Kills every child of this program, for a program about to end without
+/// dropping what holds them. Asked by parent, so no other process that has
+/// since been given a child's identifier can be hit.
+#[cfg(unix)]
+pub(crate) fn stop_every_child() {
+    let _ = Command::new("/usr/bin/pkill")
+        .args(["-KILL", "-P", &std::process::id().to_string()])
+        .status();
+}
+
 /// Whether any process, a zombie not yet reaped included, has the
 /// identifier, as `kill -0` judges it. For tests that check a child they
 /// started is gone.
@@ -128,4 +192,28 @@ pub fn left_running_after_a_panic(body: impl FnOnce(&mut Option<u32>)) -> bool {
         kill_by_identifier(identifier);
     }
     left_running
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::io::Read;
+
+    use super::*;
+
+    /// The shell and the program it starts both hold the pipe, so it ends
+    /// only once both have been stopped.
+    #[test]
+    fn a_child_is_killed_with_what_it_started() {
+        let mut shell = SpawnedChild::spawn(
+            in_a_group_of_its_own(&mut Command::new("/bin/sh"))
+                .args(["-c", "/bin/sleep 3600 & echo started; wait"])
+                .stdout(Stdio::piped()),
+        );
+        let mut written = shell.stdout.take().expect("piped");
+        written.read_exact(&mut [0; 8]).expect("it starts another");
+        kill_group(shell.id());
+        let (ended, end) = mpsc::channel();
+        std::thread::spawn(move || ended.send(written.read_to_end(&mut Vec::new())));
+        crate::waits::receive_within_backstop("both to be stopped", &end).expect("the end");
+    }
 }

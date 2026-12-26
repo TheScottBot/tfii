@@ -19,8 +19,10 @@
 #[cfg(unix)]
 pub mod daemon_double;
 pub mod fixtures;
+pub mod processor_time;
 pub mod provider_double;
 pub mod raw_peer;
 pub mod spawned_child;
 #[cfg(unix)]
 pub mod suite;
+pub mod waits;

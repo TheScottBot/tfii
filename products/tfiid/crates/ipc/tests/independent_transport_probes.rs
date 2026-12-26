@@ -343,8 +343,8 @@ async fn a_consumer_that_never_reads_its_answers_is_closed_at_the_write_timeout(
         .await
         .expect("sent");
     }
-    // Let the daemon fill the socket and block on its write.
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The first answer alone is more than the socket holds, so the write the
+    // daemon is waiting on is one nobody reads.
     assert!(test.clock.wait_for_sleeper(test.bounds.write_timeout).await);
     test.clock.advance(test.bounds.write_timeout);
     test.wait_for(|daemon| daemon.counters().refusals(RefusalCategory::WriteTimedOut) == 1)
@@ -463,17 +463,8 @@ async fn connections_past_the_bound_are_closed_and_counted_and_a_freed_place_is_
     );
     drop(held.pop());
     // The freed place is given back when the daemon reads the end.
-    let deadline = tokio::time::Instant::now() + common::WAIT_BOUND;
-    loop {
-        if test.try_consumer().await.is_ok() {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the freed place was never reused"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    test.wait_for_open_connections(2).await;
+    let _reusing = test.consumer().await;
 }
 
 #[tokio::test]

@@ -14,11 +14,11 @@ mod common;
 #[path = "independent_doubles.rs"]
 mod independent_doubles;
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::channel;
 
 use independent_doubles::{OpenerDouble, perform_os, result};
 use serde_json::json;
@@ -28,6 +28,7 @@ use tfii_client::endpoint::{SOCKET_DIRECTORY_UNDER_HOME, SOCKET_FILE_NAME};
 use tfii_protocol::codec::{ProtocolMessage, decode_line, encode_line};
 use tfii_protocol::generated::{PROTOCOL_VERSION, Request, SessionGrant};
 use tfii_provider_contract::spawned_child::SpawnedChild;
+use tfii_provider_contract::waits::receive_within_backstop;
 
 /// A home directory of this test's own, short enough for a socket path.
 fn scratch_home(name: &str) -> PathBuf {
@@ -122,46 +123,20 @@ fn an_empty_relative_or_overlong_home_is_daemon_unavailable_with_a_reason() {
 }
 
 #[test]
-fn a_stale_socket_file_and_a_plain_file_are_daemon_unavailable_at_once() {
+fn a_stale_socket_file_and_a_plain_file_are_daemon_unavailable() {
     let home = scratch_home("stale");
     let socket = socket_in(&home);
     drop(UnixListener::bind(&socket).expect("bind"));
     for _ in 0..2 {
-        let started = Instant::now();
         let mut command = tfii(&["--json", "providers"]);
         command.env("HOME", &home);
         let output = finished(command);
         assert_eq!(output.status.code(), Some(6));
         assert_eq!(output.stdout, b"");
-        // Well inside the 6 second call timeout, so nothing was awaited;
-        // not tighter, since starting a freshly built executable can take
-        // seconds on a loaded machine.
-        let waited = started.elapsed();
-        assert!(waited < Duration::from_secs(5), "{waited:?}");
         // Then a plain file in the socket's place.
         let _ = std::fs::remove_file(&socket);
         std::fs::write(&socket, b"").expect("a plain file");
     }
-    let _ = std::fs::remove_dir_all(&home);
-}
-
-#[test]
-fn a_listener_that_never_answers_the_hello_is_daemon_unavailable_after_the_call_timeout() {
-    let home = scratch_home("silent");
-    let listener = UnixListener::bind(socket_in(&home)).expect("bind");
-    let holder = std::thread::spawn(move || {
-        let held = listener.accept();
-        std::thread::sleep(Duration::from_secs(8));
-        drop(held);
-    });
-    let started = Instant::now();
-    let mut command = tfii(&["kinds"]);
-    command.env("HOME", &home);
-    let output = finished(command);
-    assert_eq!(output.status.code(), Some(6));
-    let waited = started.elapsed();
-    assert!(waited < Duration::from_secs(8), "{waited:?}");
-    drop(holder);
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -178,24 +153,26 @@ fn watch_stopped_by_sigint_ends_promptly_by_that_signal_with_only_whole_lines_wr
     // Held so a failing assertion before the signal stops it too.
     let mut child = SpawnedChild::spawn(&mut command);
     let mut stdout = BufReader::new(child.stdout.take().expect("piped"));
-    let mut first_line = String::new();
-    stdout
-        .read_line(&mut first_line)
-        .expect("the snapshot arrives");
+    let (written, output) = channel();
+    std::thread::spawn(move || {
+        let mut first_line = String::new();
+        let _ = written.send(stdout.read_line(&mut first_line).map(|_| first_line));
+        let mut rest = String::new();
+        let _ = written.send(stdout.read_to_string(&mut rest).map(|_| rest));
+    });
+    let first_line = receive_within_backstop("the snapshot", &output).expect("readable");
     assert!(first_line.contains("\"snapshot\""), "{first_line}");
     let interrupted = Command::new("/bin/kill")
         .args(["-INT", &child.id().to_string()])
         .status()
         .expect("kill runs");
     assert!(interrupted.success());
-    let started = Instant::now();
+    // Its output ends when it does.
+    let rest = receive_within_backstop("watch to end on the signal", &output).expect("readable");
     let status = child.wait().expect("ends");
-    assert!(started.elapsed() < Duration::from_secs(2));
     // No handler is installed: the default action ends the process, which
     // a shell reports as 130. No listed code is given.
     assert_eq!(status.signal(), Some(2), "{status:?}");
-    let mut rest = String::new();
-    std::io::Read::read_to_string(&mut stdout, &mut rest).expect("readable");
     assert!(rest.is_empty() || rest.ends_with('\n'), "{rest:?}");
     drop(server);
     let _ = std::fs::remove_dir_all(&home);

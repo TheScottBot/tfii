@@ -6,10 +6,11 @@
 //! crate's own tests are edited with it.
 
 use std::ops::RangeInclusive;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use proptest::prelude::*;
 use tfii_displayable_text::{displayable, is_always_removed, may_be_removed, shows_anything};
+use tfii_provider_contract::processor_time::with_its_processor_time;
 
 /// Unicode 17's `Default_Ignorable_Code_Point`, apart from the joiners and
 /// the variation selectors, plus the separators, the interlinear annotation
@@ -693,15 +694,18 @@ fn repeated(unit: &str, repeats: usize) -> String {
     unit.repeat(repeats)
 }
 
-fn fastest_of_three(text: &str) -> Duration {
-    (0..3)
-        .map(|_| {
-            let started = Instant::now();
-            let shown = displayable(text);
-            let elapsed = started.elapsed();
-            assert!(shown.len() <= text.len());
-            elapsed
-        })
+/// What showing `text` costs, in this thread's processor time.
+fn cost_of_showing(text: &str) -> Duration {
+    let (shown, cost) = with_its_processor_time(|| displayable(text));
+    assert!(shown.len() <= text.len());
+    cost
+}
+
+/// The least of three, since the first run also pays for cold memory.
+fn least_cost_of_showing(text: &str) -> Duration {
+    [(); 3]
+        .map(|()| cost_of_showing(text))
+        .into_iter()
         .min()
         .expect("three runs")
 }
@@ -724,8 +728,8 @@ fn long_adversarial_text_is_shown_in_linear_time() {
     for unit in units {
         let small = repeated(unit, 25_000);
         let large = repeated(unit, 100_000);
-        let small_time = fastest_of_three(&small).max(Duration::from_micros(200));
-        let large_time = fastest_of_three(&large);
+        let small_time = least_cost_of_showing(&small).max(Duration::from_micros(200));
+        let large_time = least_cost_of_showing(&large);
         assert!(
             large_time < small_time * 10,
             "{:?}: {small_time:?} for 25,000 and {large_time:?} for 100,000",

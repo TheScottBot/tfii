@@ -5,9 +5,14 @@
 //! provider read them. Every name is invented (datum 0.17 item 17).
 
 use std::collections::BTreeSet;
+use std::future::Future;
+use std::pin::{Pin, pin};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+use tfii_provider_contract::waits::within_backstop;
+use tfii_provider_macos_windows::clock::Clock;
 use tfii_provider_macos_windows::provider_values::STANDARD_WINDOW_SUBROLE;
 use tfii_provider_macos_windows::window_system::{
     PlatformSignal, ProcessIdentifier, ProviderWaker, ReadFailure, RunningApplication, StepFailure,
@@ -82,11 +87,25 @@ pub struct DoubleState {
     pub failures: Vec<&'static str>,
     /// Applications whose observers were dropped, in order.
     pub forgotten: Vec<ProcessIdentifier>,
-    /// How long every read takes, as a slow application's many messages do.
-    pub read_delay: Duration,
-    /// Reads begun, counted before each read's delay, so a test can wait
-    /// until a slow read is under way.
+    /// While set, every read waits once begun, as on an application that has
+    /// not answered yet, but for so many let go on.
+    pub reads_held_but_for: Option<usize>,
+    /// Reads begun, counted before a read waits.
     pub reads_begun: usize,
+    /// Every wake of the provider's thread: the session wakes it once for
+    /// each focus request it hands over.
+    pub wakes: usize,
+    /// How far the clock has been moved. It moves only by hand, or by a step
+    /// that takes time.
+    pub elapsed: Duration,
+    /// Until when the provider's thread waits for signals, while it does.
+    pub waiting_until: Option<Duration>,
+    /// Every line the provider's driver wrote.
+    #[cfg(unix)]
+    pub lines: Vec<String>,
+    /// The provider's driver has returned.
+    #[cfg(unix)]
+    pub driver_ended: bool,
 }
 
 impl DoubleState {
@@ -110,6 +129,17 @@ impl DoubleState {
             .find(|candidate| candidate.window == window)
     }
 
+    /// The provider's thread waits, having taken every signal and wake.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn idle(&self) -> bool {
+        self.signals.is_empty()
+            && !self.woken
+            && self
+                .waiting_until
+                .is_some_and(|deadline| deadline > self.elapsed)
+    }
+
     fn read_refused(&self) -> bool {
         self.permission != DoublePermission::Granted
     }
@@ -117,7 +147,50 @@ impl DoubleState {
 
 struct DoubleShared {
     state: Mutex<DoubleState>,
-    woken: Condvar,
+    /// When the double's clock reads zero.
+    started: Instant,
+    /// Tells threads of each change.
+    changed: Condvar,
+    /// Tells tasks of each change.
+    told: tokio::sync::Notify,
+}
+
+impl DoubleShared {
+    fn change<Answer>(&self, change: impl FnOnce(&mut DoubleState) -> Answer) -> Answer {
+        let answer = change(&mut lock(self));
+        self.tell();
+        answer
+    }
+
+    fn tell(&self) {
+        self.changed.notify_all();
+        self.told.notify_waiters();
+    }
+
+    /// Completes once `condition` holds.
+    async fn reach(&self, condition: impl Fn(&DoubleState) -> bool) {
+        loop {
+            // Enabled before the look, so no change between the look and the
+            // wait is missed.
+            let mut told = pin!(self.told.notified());
+            told.as_mut().enable();
+            if condition(&lock(self)) {
+                return;
+            }
+            told.await;
+        }
+    }
+}
+
+/// The double's clock, moved by [`WindowSystemDouble::advance`].
+impl Clock for DoubleShared {
+    fn now(&self) -> Instant {
+        self.started + lock(self).elapsed
+    }
+
+    fn sleep_until(&self, deadline: Instant) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(self.reach(move |state| self.started + state.elapsed >= deadline))
+    }
 }
 
 /// The double. Clones share one state, so a test keeps a clone to change the
@@ -133,8 +206,10 @@ struct DoubleWaker {
 
 impl ProviderWaker for DoubleWaker {
     fn wake(&self) {
-        lock(&self.shared).woken = true;
-        self.shared.woken.notify_all();
+        self.shared.change(|state| {
+            state.woken = true;
+            state.wakes += 1;
+        });
     }
 }
 
@@ -160,19 +235,105 @@ impl WindowSystemDouble {
         Self {
             shared: Arc::new(DoubleShared {
                 state: Mutex::new(DoubleState::default()),
-                woken: Condvar::new(),
+                started: Instant::now(),
+                changed: Condvar::new(),
+                told: tokio::sync::Notify::new(),
             }),
         }
     }
 
     /// Changes the double's state.
     pub fn change<Answer>(&self, change: impl FnOnce(&mut DoubleState) -> Answer) -> Answer {
-        change(&mut lock(&self.shared))
+        self.shared.change(change)
     }
 
     /// Reads the double's state.
     pub fn inspect<Answer>(&self, inspect: impl FnOnce(&DoubleState) -> Answer) -> Answer {
         inspect(&lock(&self.shared))
+    }
+
+    /// The clock the provider and its session read.
+    #[must_use]
+    pub fn clock(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.shared) as Arc<dyn Clock>
+    }
+
+    #[must_use]
+    pub fn now(&self) -> Instant {
+        self.shared.now()
+    }
+
+    /// Moves the clock on, as a step that takes `by` does.
+    #[cfg(unix)]
+    pub fn advance(&self, by: Duration) {
+        self.change(|state| state.elapsed += by);
+    }
+
+    /// Waits until `condition` holds of the double.
+    #[cfg(unix)]
+    pub async fn wait_for(&self, awaited: &str, condition: impl Fn(&DoubleState) -> bool) {
+        within_backstop(awaited, self.shared.reach(condition)).await;
+    }
+
+    /// Waits until the provider's thread has done all it can at this time,
+    /// or its driver has returned. True while it is still driven.
+    #[cfg(unix)]
+    pub async fn wait_until_idle(&self) -> bool {
+        self.wait_for("the provider's thread to come back and wait", |state| {
+            state.idle() || state.driver_ended
+        })
+        .await;
+        !self.inspect(|state| state.driver_ended)
+    }
+
+    /// As [`Self::wait_until_idle`], then moves the clock to the moment the
+    /// provider waits for, so what is due then is done.
+    #[cfg(unix)]
+    pub async fn run_to_next_deadline(&self) -> bool {
+        let driven = self.wait_until_idle().await;
+        self.change(|state| {
+            if let Some(deadline) = state.waiting_until {
+                state.elapsed = state.elapsed.max(deadline);
+            }
+        });
+        driven
+    }
+
+    /// Reports `signal`, moves the clock on to the read it makes due, and
+    /// waits until that read has begun; it is held there.
+    #[cfg(unix)]
+    pub async fn hold_the_read_after(&self, signal: PlatformSignal) {
+        let begun = self.change(|state| {
+            state.reads_held_but_for = Some(0);
+            state.reads_begun
+        });
+        self.signal(signal);
+        self.run_to_next_deadline().await;
+        self.wait_for("the read to begin", |state| state.reads_begun > begun)
+            .await;
+    }
+
+    /// Lets the held read go on, and every later one.
+    #[cfg(unix)]
+    pub fn let_reads_go(&self) {
+        self.change(|state| state.reads_held_but_for = None);
+    }
+
+    /// Counts a read begun, and waits while reads are held.
+    pub fn begin_read(&self) {
+        self.change(|state| state.reads_begun += 1);
+        let mut state = lock(&self.shared);
+        while let Some(let_go) = state.reads_held_but_for {
+            if let_go > 0 {
+                state.reads_held_but_for = Some(let_go - 1);
+                return;
+            }
+            state = self
+                .shared
+                .changed
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
     }
 
     /// Launches an application with no windows. Each launch has its own
@@ -264,7 +425,6 @@ impl WindowSystemDouble {
     #[cfg(unix)]
     pub fn signal(&self, signal: PlatformSignal) {
         self.change(|state| state.signals.push(signal));
-        self.shared.woken.notify_all();
     }
 
     #[must_use]
@@ -311,11 +471,7 @@ impl WindowSystem for WindowSystemDouble {
         process_id: ProcessIdentifier,
         limit: usize,
     ) -> Result<Vec<WindowReading<DoubleWindow>>, ReadFailure> {
-        let delay = self.change(|state| {
-            state.reads_begun += 1;
-            state.read_delay
-        });
-        std::thread::sleep(delay);
+        self.begin_read();
         self.change(|state| {
             state.reads.push(process_id);
             state.largest_read_limit = state.largest_read_limit.max(limit);
@@ -432,20 +588,20 @@ impl WindowSystem for WindowSystemDouble {
     }
 
     fn wait_for_signals(&mut self, timeout: Duration) -> Vec<PlatformSignal> {
-        let deadline = Instant::now() + timeout;
         let mut state = lock(&self.shared);
-        while state.signals.is_empty() && !state.woken {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                break;
+        let deadline = state.elapsed + timeout;
+        while state.signals.is_empty() && !state.woken && state.elapsed < deadline {
+            if state.waiting_until != Some(deadline) {
+                state.waiting_until = Some(deadline);
+                self.shared.told.notify_waiters();
             }
             state = self
                 .shared
-                .woken
-                .wait_timeout(state, remaining)
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+                .changed
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
+        state.waiting_until = None;
         state.woken = false;
         std::mem::take(&mut state.signals)
     }

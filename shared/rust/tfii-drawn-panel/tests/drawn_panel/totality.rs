@@ -1,7 +1,7 @@
 //! The renderer is total (WE14): any panel state within the bounds and any
 //! valid theme draws, at any scale drawn, in bounded time and memory.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use proptest::prelude::*;
 use tfii_drawn_panel::{
@@ -10,6 +10,9 @@ use tfii_drawn_panel::{
     MAXIMUM_ROWS, MAXIMUM_SCALE, MAXIMUM_TITLE_BYTES, MINIMUM_SCALE, NUMERIC_TOKEN_BOUNDS,
     PanelColour, PanelFonts, PanelRenderer, PanelTheme,
 };
+
+use tfii_provider_contract::processor_time::with_its_processor_time;
+use tfii_provider_contract::spawned_child::output_within_backstop;
 
 use crate::support::{FrameFixture, RowFixture, thyme_theme, vendored_fonts};
 
@@ -28,72 +31,32 @@ const BUILT_IN_THEME_FRAME_LIMIT: Duration = Duration::from_millis(100);
 const ANY_THEME_FIRST_FRAME_LIMIT: Duration = Duration::from_secs(2);
 const ANY_THEME_LATER_FRAME_LIMIT: Duration = Duration::from_millis(250);
 
-/// The limit a timed test holds on the machine running it. The README's
-/// limits are stated for an Apple silicon Mac and are asserted there by the
-/// pre-push checks, which run on the author's Mac before every push. CI's
-/// runners are shared virtual machines: its Windows runner drew piled
-/// combining marks in 103 ms and its macOS runner in 122 ms at the fastest,
-/// where the Mac takes about 30 ms. So under CI (the `CI` variable set),
-/// and on any host that is not an Apple silicon Mac, a frame is held to
-/// `FRAME_TIME_BOUND`, which still shows the renderer finishes in bounded
-/// time without measuring another machine against the Mac's numbers.
-fn limit_on_this_host(stated_limit: Duration) -> Duration {
+/// What the Mac the README's limits are stated for does in a millisecond of
+/// drawing the slowest frames, with nothing else running. The limits are
+/// checked in this in place of time (T47), which on a busy Mac was up to
+/// three times as long.
+///
+/// A frame takes the same number of instructions, to a thousandth, however
+/// busy the Mac is. Work that waits on its own last result takes far more
+/// time than its instructions show, so the cycles are held too.
+const INSTRUCTIONS_A_MILLISECOND: u64 = 28_800_000;
+const CYCLES_A_MILLISECOND: u64 = 4_700_000;
+
+/// A busy Mac moves a program to a slower core, where the same frame took up
+/// to 1.4 times the cycles; so they may pass the limit by half.
+const CYCLES_ALLOWED: u64 = CYCLES_A_MILLISECOND * 3 / 2;
+
+/// Whether the README's limits are checked here. They are stated for an
+/// Apple silicon Mac and are asserted there by the pre-push checks, which
+/// run on the author's Mac before every push. CI's runners are shared
+/// virtual machines, which may not count instructions. So under CI (the `CI`
+/// variable set), and on any host that is not an Apple silicon Mac, a frame
+/// is held to `FRAME_TIME_BOUND`, which still shows the renderer finishes in
+/// bounded time without measuring another machine against the Mac's numbers.
+fn stated_limits_hold_here() -> bool {
     let reference_machine = cfg!(all(target_os = "macos", target_arch = "aarch64"));
     let running_under_continuous_integration = std::env::var_os("CI").is_some();
-    if reference_machine && !running_under_continuous_integration {
-        stated_limit
-    } else {
-        FRAME_TIME_BOUND
-    }
-}
-
-/// How many times a timed draw is measured at most before its fastest run
-/// is compared with its limit.
-const TIMED_RUNS: usize = 5;
-
-/// The pause before a timed draw is measured again. A thread that has
-/// just slept is favoured by the scheduler over threads that keep running,
-/// so a run after a pause is less likely to wait behind other work.
-const PAUSE_BEFORE_TIMING_AGAIN: Duration = Duration::from_millis(50);
-
-/// The fastest of a run already measured and up to `TIMED_RUNS` more,
-/// measured only while none is within `limit`. The fastest run is what the
-/// renderer costs; slower runs are the machine's noise, as on a loaded or
-/// shared CI runner, where a single run once measured 109 ms against a
-/// 100 ms limit at a load average of 22 on 12 cores. Stopping at the first
-/// run within the limit gives the verdict measuring them all would, since
-/// the fastest is then within it too, and keeps a usual run to one
-/// measurement. The limits themselves are not loosened.
-fn fastest_run_after(
-    first_run: Duration,
-    limit: Duration,
-    mut measure: impl FnMut() -> Duration,
-) -> Duration {
-    let mut fastest = first_run;
-    for _ in 0..TIMED_RUNS {
-        if fastest < limit {
-            break;
-        }
-        std::thread::sleep(PAUSE_BEFORE_TIMING_AGAIN);
-        fastest = fastest.min(measure());
-    }
-    fastest
-}
-
-/// How long the frame takes to draw with a fresh renderer, holding
-/// nothing, whether or not it draws: whether it does is asserted apart.
-fn timed_draw_with_nothing_held(
-    fixture: &FrameFixture,
-    theme: &PanelTheme,
-    fonts: &PanelFonts,
-    scale: f64,
-) -> Duration {
-    let mut fresh_renderer = PanelRenderer::new();
-    let started = Instant::now();
-    let drawn = fixture.draw(&mut fresh_renderer, theme, fonts, scale);
-    let elapsed = started.elapsed();
-    drop(drawn);
-    elapsed
+    reference_machine && !running_under_continuous_integration
 }
 
 fn any_colour() -> impl Strategy<Value = PanelColour> {
@@ -273,17 +236,12 @@ proptest! {
         scale in MINIMUM_SCALE..=MAXIMUM_SCALE,
     ) {
         let mut renderer = PanelRenderer::new();
-        let started = Instant::now();
-        let drawn_frame = fixture.draw(&mut renderer, &theme, &vendored_fonts(), scale);
-        let elapsed = started.elapsed();
+        let (drawn_frame, cost) =
+            with_its_processor_time(|| fixture.draw(&mut renderer, &theme, &vendored_fonts(), scale));
         let drawn_frame = drawn_frame.map_err(|refusal| {
             TestCaseError::fail(format!("a valid state was refused: {refusal}"))
         })?;
-        // Past the bound, timed again with nothing held, as the first was.
-        let fastest = fastest_run_after(elapsed, FRAME_TIME_BOUND, || {
-            timed_draw_with_nothing_held(&fixture, &theme, &vendored_fonts(), scale)
-        });
-        prop_assert!(fastest < FRAME_TIME_BOUND, "took {fastest:?} at the fastest");
+        prop_assert!(cost < FRAME_TIME_BOUND, "took {cost:?}");
         prop_assert_eq!(drawn_frame.pixels.len(), drawn_frame.report.size.buffer_length());
         prop_assert!(drawn_frame.pixels.len() <= PanelRenderer::maximum_frame_bytes());
         prop_assert!(renderer.held_bytes() + drawn_frame.pixels.len() <= memory_bound());
@@ -324,19 +282,10 @@ fn the_largest_frame_of_the_largest_valid_theme_draws_within_the_bounds() {
         fallbacks: &fallbacks,
     };
     let mut renderer = PanelRenderer::new();
-    let started = Instant::now();
-    let drawn_frame = fixture
-        .draw(&mut renderer, &theme, &fonts, MAXIMUM_SCALE)
-        .expect("the largest valid frame draws");
-    let elapsed = started.elapsed();
-    // Past the bound, timed again with nothing held, as the first was.
-    let fastest = fastest_run_after(elapsed, FRAME_TIME_BOUND, || {
-        timed_draw_with_nothing_held(&fixture, &theme, &fonts, MAXIMUM_SCALE)
-    });
-    assert!(
-        fastest < FRAME_TIME_BOUND,
-        "took {fastest:?} at the fastest"
-    );
+    let (drawn_frame, cost) =
+        with_its_processor_time(|| fixture.draw(&mut renderer, &theme, &fonts, MAXIMUM_SCALE));
+    let drawn_frame = drawn_frame.expect("the largest valid frame draws");
+    assert!(cost < FRAME_TIME_BOUND, "took {cost:?}");
     assert!(drawn_frame.pixels.len() <= PanelRenderer::maximum_frame_bytes());
     assert!(renderer.held_bytes() + drawn_frame.pixels.len() <= memory_bound());
 }
@@ -397,119 +346,172 @@ fn adversarial_frame(text: &str) -> FrameFixture {
     }
 }
 
-/// How long the first draw of the frame took, with nothing held, and the
-/// next.
-fn first_and_later_draw(theme: &PanelTheme, fixture: &FrameFixture, scale: f64) -> [Duration; 2] {
-    let mut renderer = PanelRenderer::new();
-    [0, 1].map(|_| {
-        let started = Instant::now();
+/// The frames built to be slow, by the limits each is held to.
+#[derive(Clone, Copy, Debug)]
+enum SlowFrames {
+    /// Any frame of Thyme, at 100% and at 200%.
+    BuiltInTheme { scale: f64 },
+    /// The largest theme at the largest scale, with the most notices.
+    LargestTheme,
+    /// The list has room for `visible_rows` rows of three lines, so a theme
+    /// with the lowest `row_pitch` and the tallest detail line, whose lines
+    /// overlap, shows 180 rows of two (T37). Each of its frames has the limit
+    /// of a first frame, which the README states apart.
+    MostRows,
+}
+
+impl SlowFrames {
+    const ALL: [Self; 4] = [
+        Self::BuiltInTheme { scale: 1.0 },
+        Self::BuiltInTheme { scale: 2.0 },
+        Self::LargestTheme,
+        Self::MostRows,
+    ];
+
+    /// The limits the README states for a first frame and a later one.
+    fn limits(self) -> [Duration; 2] {
+        match self {
+            Self::BuiltInTheme { .. } => [BUILT_IN_THEME_FRAME_LIMIT; 2],
+            Self::LargestTheme => [ANY_THEME_FIRST_FRAME_LIMIT, ANY_THEME_LATER_FRAME_LIMIT],
+            Self::MostRows => [ANY_THEME_FIRST_FRAME_LIMIT; 2],
+        }
+    }
+
+    fn theme_and_scale(self) -> (PanelTheme, f64) {
+        let mut theme = thyme_theme();
+        if let Self::BuiltInTheme { scale } = self {
+            return (theme, scale);
+        }
+        for token_bound in NUMERIC_TOKEN_BOUNDS {
+            let lowest = matches!(self, Self::MostRows) && token_bound.token == "row_pitch";
+            let value = if lowest {
+                token_bound.minimum
+            } else {
+                token_bound.maximum
+            };
+            set_numeric_token(&mut theme, token_bound.token, value);
+        }
+        (theme, MAXIMUM_SCALE)
+    }
+
+    fn frame(self, text: &str) -> FrameFixture {
+        let mut fixture = adversarial_frame(text);
+        if matches!(self, Self::MostRows) {
+            fixture.notices.clear();
+            for row in &mut fixture.rows {
+                row.neighbours.clear();
+            }
+        }
         fixture
-            .draw(&mut renderer, theme, &vendored_fonts(), scale)
-            .expect("an adversarial frame within the bounds draws");
-        started.elapsed()
+    }
+
+    /// Draws the frame of `text` `times` over with one renderer, and gives
+    /// what each drawing cost.
+    fn draw(self, text: &str, times: usize) -> Vec<Duration> {
+        let (theme, scale) = self.theme_and_scale();
+        let fixture = self.frame(text);
+        let mut renderer = PanelRenderer::new();
+        (0..times)
+            .map(|_| {
+                let (drawn, cost) = with_its_processor_time(|| {
+                    fixture.draw(&mut renderer, &theme, &vendored_fonts(), scale)
+                });
+                drawn.expect("an adversarial frame within the bounds draws");
+                cost
+            })
+            .collect()
+    }
+}
+
+/// Names one frame and how often to draw it, for `draw_one_slow_frame`.
+const DRAWING: &str = "TFII_DRAWN_PANEL_DRAWING";
+
+/// Draws what `DRAWING` names, in a program of its own, whose instructions
+/// are then counted.
+#[test]
+#[ignore = "started by the tests of the stated limits"]
+fn draw_one_slow_frame() {
+    let drawing = std::env::var(DRAWING).expect("started by a test of the stated limits");
+    let mut numbers = drawing
+        .split(' ')
+        .map(|number| number.parse::<usize>().expect("a number"));
+    let mut next = || numbers.next().expect("three numbers");
+    let (frames, text, times) = (next(), next(), next());
+    SlowFrames::ALL[frames].draw(&adversarial_texts()[text].1, times);
+}
+
+/// The instructions and the cycles of a program that draws a slow frame
+/// `times` over, all else about it being the same whatever `times` is.
+fn work_to_draw(frames: usize, text: usize, times: usize) -> [u64; 2] {
+    let ended = output_within_backstop(
+        "a slow frame to be drawn",
+        std::process::Command::new("/usr/bin/time")
+            .arg("-l")
+            .arg(std::env::current_exe().expect("this program"))
+            .args(["--ignored", "--exact", "totality::draw_one_slow_frame"])
+            .env(DRAWING, format!("{frames} {text} {times}")),
+    );
+    let said = String::from_utf8_lossy(&ended.stderr);
+    assert!(ended.status.success(), "{said}");
+    ["instructions retired", "cycles elapsed"].map(|counted| {
+        said.lines()
+            .find_map(|line| line.trim().strip_suffix(counted))
+            .and_then(|count| count.trim().parse().ok())
+            .filter(|count| *count > 0)
+            .unwrap_or_else(|| panic!("no count of {counted}: {said}"))
     })
 }
 
-/// The fastest first and later draws of the frame, each pair measured with
-/// a fresh renderer, up to `TIMED_RUNS` pairs until both are within their
-/// limits (`fastest_run_after` says why the fastest run is compared).
-fn fastest_first_and_later_draw(
-    theme: &PanelTheme,
-    fixture: &FrameFixture,
-    scale: f64,
-    [first_limit, later_limit]: [Duration; 2],
-) -> [Duration; 2] {
-    let mut fastest = [Duration::MAX; 2];
-    for timed_run in 0..TIMED_RUNS {
-        if timed_run > 0 {
-            std::thread::sleep(PAUSE_BEFORE_TIMING_AGAIN);
+/// Holds the first and a later drawing of each slow frame chosen to the
+/// README's limits, however its text was built.
+fn assert_drawn_within_the_stated_limits(chosen: impl Fn(SlowFrames) -> bool) {
+    for (frames, slow) in SlowFrames::ALL.into_iter().enumerate() {
+        if !chosen(slow) {
+            continue;
         }
-        let [first, later] = first_and_later_draw(theme, fixture, scale);
-        fastest = [fastest[0].min(first), fastest[1].min(later)];
-        if fastest[0] < first_limit && fastest[1] < later_limit {
-            break;
+        for (text, (name, built)) in adversarial_texts().iter().enumerate() {
+            if !stated_limits_hold_here() {
+                let costs = slow.draw(built, 2);
+                assert!(
+                    costs.iter().all(|cost| *cost < FRAME_TIME_BOUND),
+                    "{name}, {slow:?}, took {costs:?}"
+                );
+                continue;
+            }
+            let [none, one, two] = [0, 1, 2].map(|times| work_to_draw(frames, text, times));
+            for (drawing, before, after, limit) in [
+                ("first", none, one, slow.limits()[0]),
+                ("later", one, two, slow.limits()[1]),
+            ] {
+                let instructions = after[0].saturating_sub(before[0]);
+                let cycles = after[1].saturating_sub(before[1]);
+                let limit = u64::try_from(limit.as_millis()).expect("a small limit");
+                assert!(
+                    instructions > INSTRUCTIONS_A_MILLISECOND,
+                    "{name}, {slow:?}, {drawing}: nothing was drawn"
+                );
+                assert!(
+                    instructions < limit * INSTRUCTIONS_A_MILLISECOND
+                        && cycles < limit * CYCLES_ALLOWED,
+                    "{name}, {slow:?}, {drawing} took {instructions} instructions and \
+                     {cycles} cycles, past what the Mac does in {limit} ms"
+                );
+            }
         }
     }
-    fastest
 }
 
-/// The stated limit for the built in themes (README): any frame of Thyme,
-/// at 100% and 200%, is drawn in under this, however its text was built,
-/// on an Apple silicon Mac outside CI (`limit_on_this_host`).
 #[test]
 fn adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme() {
-    for (name, text) in adversarial_texts() {
-        let fixture = adversarial_frame(&text);
-        for scale in [1.0, 2.0] {
-            let [first, later] = fastest_first_and_later_draw(
-                &thyme_theme(),
-                &fixture,
-                scale,
-                [limit_on_this_host(BUILT_IN_THEME_FRAME_LIMIT); 2],
-            );
-            let slowest = first.max(later);
-            assert!(
-                slowest < limit_on_this_host(BUILT_IN_THEME_FRAME_LIMIT),
-                "{name} at {scale}x took {slowest:?} at the fastest"
-            );
-        }
-    }
+    assert_drawn_within_the_stated_limits(|slow| matches!(slow, SlowFrames::BuiltInTheme { .. }));
 }
 
-/// The stated limits for any valid theme (README): the largest theme at the
-/// largest scale, with the most notices, is drawn in under these.
 #[test]
 fn adversarial_text_draws_within_the_stated_limit_for_the_largest_theme() {
-    let mut theme = thyme_theme();
-    for token_bound in NUMERIC_TOKEN_BOUNDS {
-        set_numeric_token(&mut theme, token_bound.token, token_bound.maximum);
-    }
-    for (name, text) in adversarial_texts() {
-        let [first, later] = fastest_first_and_later_draw(
-            &theme,
-            &adversarial_frame(&text),
-            MAXIMUM_SCALE,
-            [
-                limit_on_this_host(ANY_THEME_FIRST_FRAME_LIMIT),
-                limit_on_this_host(ANY_THEME_LATER_FRAME_LIMIT),
-            ],
-        );
-        assert!(
-            first < limit_on_this_host(ANY_THEME_FIRST_FRAME_LIMIT),
-            "{name} first took {first:?} at the fastest"
-        );
-        assert!(
-            later < limit_on_this_host(ANY_THEME_LATER_FRAME_LIMIT),
-            "{name} later took {later:?} at the fastest"
-        );
-    }
+    assert_drawn_within_the_stated_limits(|slow| matches!(slow, SlowFrames::LargestTheme));
 }
 
-/// The list has room for `visible_rows` rows of three lines, so a theme with
-/// the lowest `row_pitch` and the tallest detail line, whose lines overlap,
-/// shows 180 rows of two (T37). Each of its frames has the limit of a first
-/// frame, which the README states apart.
 #[test]
 fn the_theme_that_shows_the_most_rows_draws_within_the_stated_limit() {
-    let mut theme = thyme_theme();
-    for token_bound in NUMERIC_TOKEN_BOUNDS {
-        let value = if token_bound.token == "row_pitch" {
-            token_bound.minimum
-        } else {
-            token_bound.maximum
-        };
-        set_numeric_token(&mut theme, token_bound.token, value);
-    }
-    let limit = limit_on_this_host(ANY_THEME_FIRST_FRAME_LIMIT);
-    for (name, text) in adversarial_texts() {
-        let mut fixture = adversarial_frame(&text);
-        fixture.notices.clear();
-        for row in &mut fixture.rows {
-            row.neighbours.clear();
-        }
-        let [first, later] =
-            fastest_first_and_later_draw(&theme, &fixture, MAXIMUM_SCALE, [limit; 2]);
-        assert!(first < limit, "{name} first took {first:?} at the fastest");
-        assert!(later < limit, "{name} later took {later:?} at the fastest");
-    }
+    assert_drawn_within_the_stated_limits(|slow| matches!(slow, SlowFrames::MostRows));
 }

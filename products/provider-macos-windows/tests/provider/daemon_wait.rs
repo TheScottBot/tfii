@@ -1,12 +1,16 @@
 //! The provider waits for a daemon that is not yet listening at its start,
 //! as both `LaunchAgent`s start together at login (TRANSPORT.md, section 3):
 //! a daemon that starts late is met and nothing is said of it, a wait that
-//! fails is said once and never per attempt, a refused hello is never tried again, a request to stop or the
-//! logic stopping ends the wait at once, and the wait gives up at its bound.
+//! fails is said once and never per attempt, a refused hello is never tried
+//! again, a request to stop or the logic stopping ends the wait at once, and
+//! the wait gives up at its bound.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use tfii_client::DaemonEndpoint;
 use tfii_client::DaemonWait;
 use tfii_protocol::codec::ProtocolMessage;
 use tfii_protocol::generated::{Notification, RefusalReason};
@@ -14,11 +18,13 @@ use tfii_provider_contract::daemon_double::{
     DaemonDouble, DoubleRecord, HelloAnswer, ObservedLine,
 };
 use tfii_provider_contract::fixtures::ScratchDirectory;
+use tfii_provider_contract::waits::{HeldTime, within_backstop};
 use tfii_provider_macos_windows::provider_session::{SessionEnd, link_pair, serve_session_waiting};
 use tfii_provider_macos_windows::provider_values::DAEMON_WAIT;
 use tfii_provider_macos_windows::window_system::WindowSystem;
 
 use crate::fixtures::{desk_with_three_windows, provider_session_waiting};
+use crate::window_system_double::WindowSystemDouble;
 
 /// Short pauses, for many attempts within a test, and a bound far past
 /// anything a test waits for unless it means to.
@@ -28,13 +34,15 @@ const QUICK_WAIT: DaemonWait = DaemonWait {
     give_up_after: Duration::from_secs(10),
 };
 
-/// Far longer than any prompt end takes on a local socket, far shorter than
-/// the standard wait's bound, so ending within it shows the wait was cut
-/// short rather than run out.
-const PROMPT: Duration = Duration::from_secs(2);
+/// No look but the first and those a change on the disk brings.
+const ONLY_THE_CHANGE: DaemonWait = DaemonWait {
+    first_pause: Duration::from_secs(3_600),
+    longest_pause: Duration::from_secs(3_600),
+    give_up_after: Duration::from_secs(7_200),
+};
 
-/// How long the provider is left waiting before something changes.
-const WAITING_A_WHILE: Duration = Duration::from_millis(300);
+/// The bound of a wait that is meant to run out.
+const SHORT_BOUND: Duration = Duration::from_millis(300);
 
 const WAITING_EVENT: &str = "provider_waiting_for_daemon";
 const WAIT_ENDED_EVENT: &str = "provider_daemon_wait_ended";
@@ -81,16 +89,10 @@ fn the_end(wait_lines: &WaitLines, outcome: &str) -> serde_json::Value {
     ended
 }
 
-fn waited_at_least_a_while(ended: &serde_json::Value) -> bool {
-    ended["waited_ms"]
-        .as_u64()
-        .is_some_and(|waited| u128::from(waited) >= WAITING_A_WHILE.as_millis())
-}
-
 fn snapshot_seen(record: &DoubleRecord) -> bool {
     record.observed.iter().any(|observed| {
         matches!(
-            observed.line,
+            observed,
             ObservedLine::Message(ProtocolMessage::Notification(
                 Notification::ProviderSnapshot { .. }
             ))
@@ -98,32 +100,45 @@ fn snapshot_seen(record: &DoubleRecord) -> bool {
     })
 }
 
-/// The standard wait: its first look without a change is long after
-/// [`PROMPT`], so only the daemon's own readiness can explain a snapshot
-/// within that.
+/// Looks at `session` once. Connecting to a socket nobody serves fails at
+/// once, so that one look leaves it waiting for the daemon.
+async fn left_waiting(session: Pin<&mut impl Future<Output = SessionEnd>>) {
+    tokio::select! {
+        biased;
+        ended = session => panic!("the provider gave up at once: {ended:?}"),
+        () = std::future::ready(()) => {}
+    }
+}
+
+/// The next look for the time alone is an hour away, so only the daemon's own
+/// readiness can explain a snapshot.
 #[tokio::test]
 async fn a_daemon_that_starts_late_is_met_at_once_and_no_line_says_it_was_waited_for() {
-    assert!(DAEMON_WAIT.first_pause > WAITING_A_WHILE + PROMPT);
     let scratch = ScratchDirectory::new();
     let endpoint = DaemonDouble::endpoint_in(scratch.path()).expect("a short path");
     let (line_sender, lines) = channel();
-    let running = tokio::spawn(provider_session_waiting(
+    let mut running = Box::pin(provider_session_waiting(
         desk_with_three_windows(),
         endpoint,
         std::future::pending(),
-        DAEMON_WAIT,
+        ONLY_THE_CHANGE,
         line_sender,
     ));
-    tokio::time::sleep(WAITING_A_WHILE).await;
-    assert!(!running.is_finished(), "the provider gave up at once");
+    left_waiting(running.as_mut()).await;
     let daemon = DaemonDouble::listen(scratch.path(), HelloAnswer::Welcome).expect("binds");
-    assert!(daemon.wait_until(PROMPT, snapshot_seen).await);
-    running.abort();
+    tokio::select! {
+        ended = &mut running => panic!("the session ended: {ended:?}"),
+        () = daemon.wait_for("a snapshot, the daemon now listening", snapshot_seen) => {}
+    }
+    drop(running);
     assert_no_wait_line(&lines);
 }
 
-#[tokio::test]
+/// The clock is held: a retried hello would find the double gone and wait
+/// for good.
+#[tokio::test(start_paused = true)]
 async fn a_refused_hello_ends_the_session_at_once_and_is_never_tried_again() {
+    let _time = HeldTime::hold();
     let double = desk_with_three_windows();
     let scratch = ScratchDirectory::new();
     let daemon = DaemonDouble::listen(
@@ -132,10 +147,8 @@ async fn a_refused_hello_ends_the_session_at_once_and_is_never_tried_again() {
     )
     .expect("binds");
     let (line_sender, lines) = channel();
-    // The standard wait: a retried hello would find the double gone and wait
-    // out its whole bound.
-    let session_end = tokio::time::timeout(
-        PROMPT,
+    let session_end = within_backstop(
+        "the refused session to end",
         provider_session_waiting(
             double,
             daemon.endpoint().clone(),
@@ -144,61 +157,65 @@ async fn a_refused_hello_ends_the_session_at_once_and_is_never_tried_again() {
             line_sender,
         ),
     )
-    .await
-    .expect("the session ends promptly");
+    .await;
     assert_eq!(session_end, SessionEnd::HelloRefused);
     assert_no_wait_line(&lines);
 }
 
-#[tokio::test]
-async fn asked_to_stop_while_waiting_for_the_daemon_the_session_ends_at_once() {
-    let double = desk_with_three_windows();
+/// A desk, held time, and an address no daemon listens at.
+fn no_daemon_yet() -> (
+    HeldTime,
+    WindowSystemDouble,
+    ScratchDirectory,
+    DaemonEndpoint,
+) {
     let scratch = ScratchDirectory::new();
     let endpoint = DaemonDouble::endpoint_in(scratch.path()).expect("a short path");
+    let time = HeldTime::hold();
+    (time, desk_with_three_windows(), scratch, endpoint)
+}
+
+#[tokio::test(start_paused = true)]
+async fn asked_to_stop_while_waiting_for_the_daemon_the_session_ends_at_once() {
+    let (_time, double, _scratch, endpoint) = no_daemon_yet();
     let (line_sender, lines) = channel();
-    let session_end = tokio::time::timeout(
-        PROMPT,
-        provider_session_waiting(
-            double,
-            endpoint,
-            tokio::time::sleep(WAITING_A_WHILE),
-            DAEMON_WAIT,
-            line_sender,
-        ),
-    )
-    .await
-    .expect("the session ends promptly");
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let mut running = Box::pin(provider_session_waiting(
+        double,
+        endpoint,
+        async move {
+            let _ = stopped.await;
+        },
+        DAEMON_WAIT,
+        line_sender,
+    ));
+    left_waiting(running.as_mut()).await;
+    stop.send(()).expect("the session listens for a stop");
+    let session_end = within_backstop("the stopped session to end", running).await;
     assert_eq!(session_end, SessionEnd::Terminated);
     assert_no_wait_line(&lines);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_logic_stopping_while_waiting_for_the_daemon_ends_the_session_at_once() {
-    let double = desk_with_three_windows();
-    let scratch = ScratchDirectory::new();
-    let endpoint = DaemonDouble::endpoint_in(scratch.path()).expect("a short path");
-    let (session_link, engine_link) = link_pair(double.waker());
-    let stopping = tokio::spawn(async move {
-        tokio::time::sleep(WAITING_A_WHILE).await;
-        drop(engine_link);
-    });
-    let session_end = tokio::time::timeout(
-        PROMPT,
-        serve_session_waiting(
-            &endpoint,
-            session_link,
-            std::future::pending(),
-            &DAEMON_WAIT,
-            |_line| {},
-        ),
-    )
-    .await
-    .expect("the session ends promptly");
+    let (_time, double, _scratch, endpoint) = no_daemon_yet();
+    let (session_link, engine_link) = link_pair(double.waker(), double.clock());
+    let mut running = Box::pin(serve_session_waiting(
+        &endpoint,
+        session_link,
+        std::future::pending(),
+        &DAEMON_WAIT,
+        |_line| {},
+    ));
+    left_waiting(running.as_mut()).await;
+    drop(engine_link);
+    let session_end = within_backstop("the session to end with the logic", running).await;
     assert_eq!(session_end, SessionEnd::EngineStopped);
-    stopping.await.expect("the logic's stand in stops");
 }
 
-#[tokio::test]
+/// Nothing but the wait's own pauses can happen, so the paused clock runs
+/// straight through them.
+#[tokio::test(start_paused = true)]
 async fn a_daemon_still_not_listening_at_the_bound_ends_the_session_unreachable() {
     let double = desk_with_three_windows();
     let scratch = ScratchDirectory::new();
@@ -206,23 +223,18 @@ async fn a_daemon_still_not_listening_at_the_bound_ends_the_session_unreachable(
     // A socket left by a daemon that ended: connects are refused.
     drop(std::os::unix::net::UnixListener::bind(endpoint.socket_path()).expect("binds"));
     let wait = DaemonWait {
-        give_up_after: WAITING_A_WHILE,
+        give_up_after: SHORT_BOUND,
         ..QUICK_WAIT
     };
     let (line_sender, lines) = channel();
-    let started = Instant::now();
-    let session_end = tokio::time::timeout(
-        PROMPT,
+    let started = tokio::time::Instant::now();
+    let session_end = within_backstop(
+        "the wait to give up",
         provider_session_waiting(double, endpoint, std::future::pending(), wait, line_sender),
     )
-    .await
-    .expect("the wait gives up at its bound");
+    .await;
     assert_eq!(session_end, SessionEnd::DaemonUnreachable);
-    assert!(
-        started.elapsed() >= WAITING_A_WHILE,
-        "{:?}",
-        started.elapsed()
-    );
+    assert_eq!(started.elapsed(), SHORT_BOUND);
     let wait_lines = wait_lines(&lines);
     let waiting = &wait_lines.waiting;
     assert_eq!(waiting.len(), 1, "{waiting:?}");
@@ -235,7 +247,7 @@ async fn a_daemon_still_not_listening_at_the_bound_ends_the_session_unreachable(
     );
     let ended = the_end(&wait_lines, "gave_up");
     assert!(ended["attempts"].as_u64() > Some(1), "{ended}");
-    assert!(waited_at_least_a_while(&ended), "{ended}");
+    assert_eq!(ended["waited_ms"], 300, "{ended}");
 }
 
 #[test]

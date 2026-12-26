@@ -16,6 +16,9 @@ CHANGELOG.md says what applies to every product.
   it is listening, so its name never refuses a client while the daemon
   starts, and a stale socket is replaced in one step (T41). Anything but the
   user's own socket at either name stops the daemon, as `socket_path_taken`.
+- The library tells whoever asks of each change to its state, and how many
+  connections are open, so tests wait for a change in place of looking every
+  few milliseconds (T47). The daemon behaves as before.
 
 ## v0.1.0, 25 December 2026
 

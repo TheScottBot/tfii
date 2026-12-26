@@ -14,6 +14,8 @@ CHANGELOG.md says what applies to every product.
   line. A wait that ends with no daemon writes `provider_waiting_for_daemon`
   and `provider_daemon_wait_ended` together, at its end; the outcomes
   `connected` and `cancelled` are gone.
+- The logic and the session read one clock, given to both, so tests move it
+  by hand (T47). The provider behaves as before.
 - Shared code: `tfii-client`, which now depends on `nix`, and
   `tfii-provider-support`.
 

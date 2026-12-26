@@ -3,7 +3,8 @@
 //! degraded status reaches it, and a focus result goes back exactly as the
 //! provider's logic decided it.
 
-use std::time::{Duration, Instant};
+use std::pin::pin;
+use std::time::Duration;
 
 use tfii_protocol::codec::ProtocolMessage;
 use tfii_protocol::generated::{
@@ -11,29 +12,29 @@ use tfii_protocol::generated::{
     ProviderStatus,
 };
 use tfii_provider_contract::daemon_double::{
-    DaemonDouble, DoubleRecord, HelloAnswer, ObservedLine,
+    DaemonDouble, DoubleRecord, HelloAnswer, ObservedLine, timed_out,
 };
 use tfii_provider_contract::fixtures::ScratchDirectory;
+use tfii_provider_contract::waits::{HeldTime, within_backstop};
 use tfii_provider_macos_windows::{
     observability::category,
-    provider_session::{SessionEnd, drive_provider, link_pair},
-    provider_values::{FOCUS_ANSWER_BUDGET, ProviderBounds, ProviderTimings},
+    provider_session::{SessionEnd, link_pair},
+    provider_values::{FOCUS_ANSWER_BUDGET, OUTGOING_QUEUE_BOUND, ProviderBounds, ProviderTimings},
     window_provider::WindowProvider,
     window_system::{PlatformSignal, WindowSystem},
 };
 
-use crate::fixtures::{EDITOR, desk_with_three_windows, provider_session, provider_session_until};
+use crate::fixtures::{
+    EDITOR, desk_with_three_windows, drive_on_its_own_thread, provider_session,
+    provider_session_until,
+};
 use crate::window_system_double::{DoublePermission, WindowSystemDouble};
-
-/// Long enough for a signal's settle time and a local socket, far shorter
-/// than the resync interval, so only the signal can explain a change.
-const PROMPT: Duration = Duration::from_secs(2);
 
 fn notifications(record: &DoubleRecord) -> impl Iterator<Item = &Notification> {
     record
         .observed
         .iter()
-        .filter_map(|observed| match &observed.line {
+        .filter_map(|observed| match observed {
             ObservedLine::Message(ProtocolMessage::Notification(notification)) => {
                 Some(notification)
             }
@@ -76,53 +77,67 @@ fn degraded_for_permission(record: &DoubleRecord) -> bool {
     })
 }
 
+/// A session the daemon double has welcomed. The daemon's clock is held, so
+/// none of its timeouts decides anything; the provider's is the window
+/// system double's.
 async fn welcomed_session(
     double: &WindowSystemDouble,
     scratch: &ScratchDirectory,
-) -> (DaemonDouble, tokio::task::JoinHandle<()>) {
+) -> (DaemonDouble, tokio::task::JoinHandle<()>, HeldTime) {
+    let time = HeldTime::hold();
     let daemon = DaemonDouble::listen(scratch.path(), HelloAnswer::Welcome).expect("binds");
     let running = tokio::spawn(provider_session(double.clone(), daemon.endpoint().clone()));
     daemon
-        .wait_until(PROMPT, |record| {
+        .wait_for("the first snapshot or status", |record| {
             snapshot_local_id_titled(record, "Plan of the week").is_some()
                 || degraded_for_permission(record)
         })
         .await;
-    (daemon, running)
+    (daemon, running, time)
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_window_opened_during_the_session_reaches_the_daemon_through_its_observer_signal() {
     let double = desk_with_three_windows();
     let scratch = ScratchDirectory::new();
-    let (daemon, running) = welcomed_session(&double, &scratch).await;
+    let (daemon, running, _time) = welcomed_session(&double, &scratch).await;
     double.open(EDITOR, 4, "New note");
     double.signal(PlatformSignal::WindowsChanged(EDITOR));
+    // The clock goes no further than the read the signal makes due, so no
+    // resync explains the change.
+    double.run_to_next_deadline().await;
     daemon
-        .wait_until(PROMPT, |record| added_titled(record, "New note"))
+        .wait_for("the new window", |record| added_titled(record, "New note"))
         .await;
-    assert!(added_titled(&daemon.record(), "New note"));
+    assert_eq!(
+        double.inspect(|state| state.elapsed),
+        ProviderTimings::STANDARD.signal_settle
+    );
     running.abort();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_missing_permission_reaches_the_daemon_as_degraded_status() {
     let double = desk_with_three_windows();
     double.change(|state| state.permission = DoublePermission::Missing);
     let scratch = ScratchDirectory::new();
-    let (daemon, running) = welcomed_session(&double, &scratch).await;
+    let (daemon, running, _time) = welcomed_session(&double, &scratch).await;
     assert!(degraded_for_permission(&daemon.record()));
     running.abort();
 }
 
-#[tokio::test]
+/// The local id published for the window titled Plan of the week.
+fn the_plan(daemon: &DaemonDouble) -> LocalId {
+    snapshot_local_id_titled(&daemon.record(), "Plan of the week").expect("published")
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_focus_result_reaches_the_daemon_exactly_as_the_provider_decided_it() {
     let double = desk_with_three_windows();
     double.change(|state| state.never_activate.insert(EDITOR));
     let scratch = ScratchDirectory::new();
-    let (daemon, running) = welcomed_session(&double, &scratch).await;
-    let local_id =
-        snapshot_local_id_titled(&daemon.record(), "Plan of the week").expect("published");
+    let (daemon, running, _time) = welcomed_session(&double, &scratch).await;
+    let local_id = the_plan(&daemon);
     let answer = daemon.request_focus(local_id).await;
     assert!(
         matches!(
@@ -140,76 +155,63 @@ async fn a_focus_result_reaches_the_daemon_exactly_as_the_provider_decided_it() 
     running.abort();
 }
 
-#[tokio::test]
+/// One read takes longer than the whole focus budget and cannot be given up
+/// part way, as one message stuck in a slow application. The session answers
+/// at its own deadline, the budget from the request, which leaves the line
+/// time to travel inside the daemon's focus timeout.
+///
+/// The provider's clock is moved by hand, so a busy machine makes nothing
+/// late.
+#[tokio::test(start_paused = true)]
 async fn a_focus_held_up_by_one_long_read_is_answered_timed_out_by_its_deadline_and_never_performed()
  {
     let double = desk_with_three_windows();
     let scratch = ScratchDirectory::new();
-    let (daemon, running) = welcomed_session(&double, &scratch).await;
-    let local_id =
-        snapshot_local_id_titled(&daemon.record(), "Plan of the week").expect("published");
-    // A machine busy with other work can hold up one answer past the bound, so
-    // the bound may be met on any of three tries. An answer that is late by the
-    // provider's own doing is late on all of them.
-    let mut answers = Vec::new();
-    for _ in 0..3 {
-        let answer = focus_behind_a_long_read(&double, &daemon, local_id.clone()).await;
-        // Past the read, the focus answered for it is not performed late.
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        assert_eq!(double.focus_steps(), vec![], "{answer:?}");
-        // The session answers at its own deadline, the budget from the
-        // request, and the answer reaches the daemon inside its focus
-        // timeout, which is the bound the contract sets; the budget leaves
-        // the difference for the line to travel.
-        let in_time = matches!(
-            answer,
-            Some((
-                FocusOutcome::Failed {
-                    reason: FocusFailure::TimedOut,
-                    ..
-                },
-                elapsed
-            )) if (FOCUS_ANSWER_BUDGET..tfii_client::contract_values::FOCUS_TIMEOUT)
-                .contains(&elapsed)
-        );
-        if in_time {
-            running.abort();
-            return;
-        }
-        answers.push(answer);
-    }
-    panic!("no answer in time: {answers:?}");
-}
-
-/// Asks for a focus while one read takes longer than the whole focus budget,
-/// and that the platform cannot give up part way, as one message stuck in a
-/// slow application.
-async fn focus_behind_a_long_read(
-    double: &WindowSystemDouble,
-    daemon: &DaemonDouble,
-    local_id: LocalId,
-) -> Option<(FocusOutcome, Duration)> {
-    let begun = double.change(|state| {
-        state.read_delay = Duration::from_millis(2_500);
-        state.reads_begun
+    let (daemon, running, _time) = welcomed_session(&double, &scratch).await;
+    let local_id = the_plan(&daemon);
+    double
+        .hold_the_read_after(PlatformSignal::WindowsChanged(EDITOR))
+        .await;
+    let wakes = double.inspect(|state| state.wakes);
+    let mut asked = pin!(daemon.request_focus(local_id.clone()));
+    let handed_over = double.wait_for("the focus to be handed to the provider", |state| {
+        state.wakes > wakes
     });
-    double.signal(PlatformSignal::WindowsChanged(EDITOR));
-    // Wait until the slow read is under way, however busy the machine is, so
-    // the focus request below is the one held up behind it.
-    let started = Instant::now();
-    while double.inspect(|state| state.reads_begun) == begun {
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "the slow read never began"
-        );
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    let answer = daemon.request_focus(local_id).await;
-    double.change(|state| state.read_delay = Duration::ZERO);
-    answer
+    let early = tokio::select! {
+        biased;
+        answer = &mut asked => Some(answer),
+        () = handed_over => None,
+    };
+    assert!(early.is_none(), "answered with no time passed: {early:?}");
+    // A millisecond short of the budget the session still leaves it to the
+    // provider: it is awake, since it hands over a second focus.
+    let last_moment = Duration::from_millis(1);
+    double.advance(FOCUS_ANSWER_BUDGET.saturating_sub(last_moment));
+    let mut asked_later = pin!(daemon.request_focus(local_id));
+    let handed_over = double.wait_for("the second focus to be handed over", |state| {
+        state.wakes > wakes + 1
+    });
+    let early = tokio::select! {
+        biased;
+        answer = &mut asked => Some(answer),
+        answer = &mut asked_later => Some(answer),
+        () = handed_over => None,
+    };
+    assert!(early.is_none(), "answered before its deadline: {early:?}");
+    double.advance(last_moment);
+    let answer = within_backstop("the answer due at the deadline", asked).await;
+    assert!(timed_out(answer.as_ref()), "{answer:?}");
+    double.advance(FOCUS_ANSWER_BUDGET);
+    let answer = within_backstop("the second answer", asked_later).await;
+    assert!(timed_out(answer.as_ref()), "{answer:?}");
+    // Past the read, the provider has taken both and performed neither.
+    double.let_reads_go();
+    assert!(double.wait_until_idle().await, "the provider goes on");
+    assert_eq!(double.focus_steps(), vec![]);
+    running.abort();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_provider_asked_to_stop_says_goodbye_and_ends_its_session() {
     let double = desk_with_three_windows();
     let scratch = ScratchDirectory::new();
@@ -223,55 +225,56 @@ async fn a_provider_asked_to_stop_says_goodbye_and_ends_its_session() {
         },
     ));
     daemon
-        .wait_until(PROMPT, |record| {
+        .wait_for("the first snapshot", |record| {
             snapshot_local_id_titled(record, "Plan of the week").is_some()
         })
         .await;
     let _ = stop.send(());
-    let session_end = tokio::time::timeout(PROMPT, running)
+    let session_end = within_backstop("the session to end", running)
         .await
-        .expect("the session ends promptly")
         .expect("the session task ends");
     assert_eq!(session_end, SessionEnd::Terminated);
     daemon
-        .wait_until(PROMPT, |record| {
+        .wait_for("the goodbye", |record| {
             notifications(record)
                 .any(|notification| matches!(notification, Notification::Goodbye { .. }))
         })
         .await;
-    assert!(
-        notifications(&daemon.record())
-            .any(|notification| matches!(notification, Notification::Goodbye { .. }))
-    );
 }
 
-#[test]
-fn a_session_that_stops_taking_messages_ends_the_provider_with_a_counted_line() {
+#[tokio::test(start_paused = true)]
+async fn a_session_that_stops_taking_messages_ends_the_provider_with_a_counted_line() {
     let double = desk_with_three_windows();
-    let (session_link, engine_link) = link_pair(double.waker());
+    let (session_link, engine_link) = link_pair(double.waker(), double.clock());
     let timings = ProviderTimings {
         coalescing_interval: Duration::ZERO,
         signal_settle: Duration::from_millis(1),
         ..ProviderTimings::STANDARD
     };
-    let provider = WindowProvider::new(double.clone(), timings, ProviderBounds::STANDARD);
-    let (line_sender, written_lines) = std::sync::mpsc::channel::<String>();
-    let engine = std::thread::spawn(move || {
-        drive_provider(provider, engine_link, &mut |line| {
-            let _ = line_sender.send(line);
-        });
-    });
-    let started = Instant::now();
-    let mut round = 0_u64;
-    while !engine.is_finished() && started.elapsed() < Duration::from_secs(10) {
-        round += 1;
+    let provider = WindowProvider::new(
+        double.clone(),
+        double.clock(),
+        timings,
+        ProviderBounds::STANDARD,
+    );
+    drive_on_its_own_thread(&double, provider, engine_link);
+    // The start's status and snapshot are in the queue; each round adds one
+    // change, so the last finds it full.
+    for round in 0..=OUTGOING_QUEUE_BOUND - 2 {
+        assert!(
+            double.wait_until_idle().await,
+            "ended with room left in the queue, before round {round}"
+        );
         double.retitle(1, Some(&format!("Draft {round}")));
         double.signal(PlatformSignal::WindowsChanged(EDITOR));
-        std::thread::sleep(Duration::from_millis(5));
+        double.run_to_next_deadline().await;
     }
-    assert!(engine.is_finished(), "the provider still waits for room");
+    assert!(
+        !double.wait_until_idle().await,
+        "the provider still waits for room"
+    );
     drop(session_link);
-    let lines: Vec<String> = written_lines.try_iter().collect();
+    let lines = double.inspect(|state| state.lines.clone());
     assert!(
         lines
             .iter()

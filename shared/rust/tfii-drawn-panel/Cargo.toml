@@ -20,6 +20,7 @@ unicode-bidi.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 serde_json.workspace = true
+tfii-provider-contract = { path = "../tfii-provider-contract" }
 
 [lints]
 workspace = true

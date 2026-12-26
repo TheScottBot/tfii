@@ -97,7 +97,7 @@ pub async fn serve_session_waiting<System: WindowSystem>(
         counts_written: Counts::default(),
         write_line: &mut write_line,
     };
-    let opening = provider.start(Instant::now());
+    let opening = provider.start(now());
     (session.write_line)(started_line(&provider.limitation_categories()));
     if session.send_all(&mut client, opening).await.is_err() {
         return SessionEnd::SendFailed;
@@ -115,7 +115,7 @@ pub async fn serve_session_waiting<System: WindowSystem>(
                 let Some(request) = request else {
                     return SessionEnd::ConnectionEnded;
                 };
-                let deadline = Instant::now() + FOCUS_ANSWER_BUDGET;
+                let deadline = now() + FOCUS_ANSWER_BUDGET;
                 let outcome = focus(&mut provider, &request.local_id, deadline).await;
                 (session.write_line)(focus_line(&outcome));
                 if client.answer_focus(&request, outcome).await.is_err() {
@@ -126,7 +126,7 @@ pub async fn serve_session_waiting<System: WindowSystem>(
             // back reads, updates or the resync: each turn that finds work
             // due does it first.
             () = sleep_until(wake) => {
-                let due = provider.due_work(Instant::now());
+                let due = provider.due_work(now());
                 if session.send_all(&mut client, due).await.is_err() {
                     return SessionEnd::SendFailed;
                 }
@@ -145,7 +145,7 @@ async fn focus<System: WindowSystem>(
     local_id: &LocalId,
     deadline: Instant,
 ) -> FocusOutcome {
-    let mut progress = provider.begin_focus(local_id, Instant::now(), deadline);
+    let mut progress = provider.begin_focus(local_id, now(), deadline);
     loop {
         match progress {
             FocusProgress::Answered(outcome) => return outcome,
@@ -155,7 +155,7 @@ async fn focus<System: WindowSystem>(
                     return timed_out();
                 }
                 sleep_until(Some(when)).await;
-                progress = provider.continue_focus(Instant::now());
+                progress = provider.continue_focus(now());
             }
         }
     }
@@ -182,8 +182,8 @@ impl<WriteLine: FnMut(String)> Session<'_, WriteLine> {
             self.signals = None;
             return;
         };
-        let now = Instant::now();
-        provider.note_signal(first, now);
+        let noted = now();
+        provider.note_signal(first, noted);
         for _ in 1..SIGNAL_CHANNEL_BOUND {
             let Some(signal) = self
                 .signals
@@ -192,7 +192,7 @@ impl<WriteLine: FnMut(String)> Session<'_, WriteLine> {
             else {
                 break;
             };
-            provider.note_signal(signal, now);
+            provider.note_signal(signal, noted);
         }
     }
 
@@ -230,6 +230,12 @@ async fn next_signal(signals: &mut Option<Receiver<PlatformSignal>>) -> Option<P
         Some(receiver) => receiver.recv().await,
         None => std::future::pending().await,
     }
+}
+
+/// The time on the runtime's own clock, which its sleeps go by too, so the
+/// two never disagree; it is the system's clock unless a test holds it.
+fn now() -> Instant {
+    tokio::time::Instant::now().into_std()
 }
 
 /// Completes at `when`, or never when there is nothing to wait for.

@@ -43,6 +43,17 @@ CHANGELOG.md says what applies to every product.
   provider waits on each platform.
 - `tfii-client` and `tfii-foreground-lending`: `windows-sys` 0.101.0, from
   0.61.2, on Windows only; every binding they use is unchanged (T45).
+- `tfii-provider-contract`: `waits` holds the 30 second backstop most Rust
+  tests wait behind, and `HeldTime`, a clock that stands still until it is moved;
+  the suite runs on it with `run_provider_contract_suite_in_held_time` (T47).
+  The daemon double tells of each change in place of being looked at.
+  `RawRead::Silent` is gone.
+- `tfii-provider-contract`: `processor_time` gives what a piece of work cost
+  its thread, for tests of a cost (T47). On macOS it uses `nix` with its
+  `time` feature. No product contains this crate.
+- `tfii-drawn-panel`: the tests of the README's limits count instructions
+  and cycles in place of time, so a busy Mac does not fail them (T47). The limits are
+  unchanged.
 
 ## v0.1.0, 25 December 2026
 

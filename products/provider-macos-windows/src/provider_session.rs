@@ -32,6 +32,7 @@ use tfii_client::{
 use tfii_protocol::generated::{FocusFailure, FocusOutcome};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::clock::Clock;
 use crate::observability::{
     ProviderCounters, category, focus_line, started_line, status_line, write_failed_daemon_wait,
 };
@@ -94,6 +95,7 @@ pub struct SessionLink {
     /// Completes when the logic's thread stops.
     engine_stopped: oneshot::Receiver<()>,
     waker: Arc<dyn ProviderWaker>,
+    clock: Arc<dyn Clock>,
 }
 
 impl SessionLink {
@@ -106,7 +108,7 @@ impl SessionLink {
             return Err(request);
         };
         self.unclaimed.retain(|kept| !kept.claim.taken());
-        let deadline = Instant::now() + FOCUS_ANSWER_BUDGET;
+        let deadline = self.clock.now() + FOCUS_ANSWER_BUDGET;
         let claim = FocusClaim::default();
         let received = ReceivedFocus {
             request: request.clone(),
@@ -211,9 +213,13 @@ pub struct EngineLink {
     _running: oneshot::Sender<()>,
 }
 
-/// Both links, joined by bounded queues.
+/// Both links, joined by bounded queues. `clock` is the one the logic reads
+/// too, since each focus's deadline is judged on both sides.
 #[must_use]
-pub fn link_pair(waker: Arc<dyn ProviderWaker>) -> (SessionLink, EngineLink) {
+pub fn link_pair(
+    waker: Arc<dyn ProviderWaker>,
+    clock: Arc<dyn Clock>,
+) -> (SessionLink, EngineLink) {
     let (outgoing_sender, outgoing_receiver) = mpsc::channel(OUTGOING_QUEUE_BOUND);
     let (focus_sender, focus_receiver) = sync_channel(FOCUS_QUEUE_BOUND);
     let (running, engine_stopped) = oneshot::channel();
@@ -227,6 +233,7 @@ pub fn link_pair(waker: Arc<dyn ProviderWaker>) -> (SessionLink, EngineLink) {
             dropped_seen: 0,
             engine_stopped,
             waker,
+            clock,
         },
         EngineLink {
             outgoing: outgoing_sender,
@@ -282,6 +289,7 @@ pub async fn serve_session_waiting(
     wait: &DaemonWait,
     write_line: impl FnMut(String),
 ) -> SessionEnd {
+    let clock = Arc::clone(&link.clock);
     let mut shutdown = std::pin::pin!(shutdown);
     let hello = provider_hello();
     let on_failed = write_failed_daemon_wait(wait.give_up_after, write_line);
@@ -303,7 +311,7 @@ pub async fn serve_session_waiting(
                 return SessionEnd::Terminated;
             }
             _ = &mut link.engine_stopped => return SessionEnd::EngineStopped,
-            () = reached(next_deadline) => link.expire(Instant::now()),
+            () = reached(&*clock, next_deadline) => link.expire(clock.now()),
             message = link.outgoing.recv() => {
                 let Some(message) = message else {
                     return SessionEnd::EngineStopped;
@@ -341,9 +349,9 @@ pub async fn serve_session_waiting(
 }
 
 /// Completes at `deadline`, or never when there is none.
-async fn reached(deadline: Option<Instant>) {
+async fn reached(clock: &dyn Clock, deadline: Option<Instant>) {
     match deadline {
-        Some(deadline) => tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await,
+        Some(deadline) => clock.sleep_until(deadline).await,
         None => std::future::pending().await,
     }
 }
@@ -500,14 +508,15 @@ fn serve_engine<System: WindowSystem>(
     provider: &mut WindowProvider<System>,
     side: &mut EngineSide<'_>,
 ) -> Result<(), SessionGone> {
-    let started = provider.start(Instant::now());
+    let clock = provider.clock();
+    let started = provider.start(clock.now());
     side.deliver(provider, started)?;
     loop {
-        let timeout = provider.next_wake(Instant::now());
+        let timeout = provider.next_wake(clock.now());
         let signals = provider.system_mut().wait_for_signals(timeout);
-        provider.note_signals(signals, Instant::now());
+        provider.note_signals(signals, clock.now());
         side.answer_focuses(provider)?;
-        let due = provider.due_work_until(Instant::now(), &mut || side.focus_waiting());
+        let due = provider.due_work_until(clock.now(), &mut || side.focus_waiting());
         side.deliver(provider, due)?;
         side.report_counts(provider);
         if side.session_closed && side.in_hand.is_none() {
@@ -519,6 +528,7 @@ fn serve_engine<System: WindowSystem>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::SystemClock;
 
     struct NoWaker;
 
@@ -528,7 +538,7 @@ mod tests {
 
     #[test]
     fn only_a_rise_in_the_client_s_dropped_requests_is_handed_on_once() {
-        let (mut session_link, engine_link) = link_pair(Arc::new(NoWaker));
+        let (mut session_link, engine_link) = link_pair(Arc::new(NoWaker), Arc::new(SystemClock));
         for total in [0, 3, 3, 5] {
             session_link.note_dropped(total);
         }

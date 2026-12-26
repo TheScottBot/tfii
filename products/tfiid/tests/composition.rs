@@ -8,6 +8,7 @@ use tfii_client::{CallError, ClientError, ConsumerClient, DaemonEndpoint};
 use tfii_protocol::generated::{ClientName, ListLimit, RefusalReason};
 use tfii_provider_contract::fixtures::{ScratchDirectory, provided_thing, provider_hello};
 use tfii_provider_contract::provider_double::{ProviderDouble, ProviderDoubleScript};
+use tfii_provider_contract::waits::within_backstop;
 use tfiid::{
     BROWSER_BRIDGE_PROVIDER_ID, OWNED_PROVIDERS, compose, in_memory_configuration,
     owned_provider_table,
@@ -40,22 +41,26 @@ async fn the_composed_daemon_serves_an_enabled_provider_and_a_consumer_over_its_
         ConsumerClient::connect(&endpoint, ClientName::try_from("test").expect("short"))
             .await
             .expect("a consumer");
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        let (things, _) = consumer
-            .list(ListLimit::new_const(10), None)
-            .await
-            .expect("listed");
-        if things.len() == 1 {
-            assert_eq!(things[0].details.title.as_str(), "A tab");
-            break;
+    within_backstop("the provider's snapshot", async {
+        loop {
+            let changed = daemon.changed();
+            if daemon
+                .live_sessions()
+                .iter()
+                .any(|live| live.thing_count == 1)
+            {
+                return;
+            }
+            changed.await;
         }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the snapshot never arrived"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
+    })
+    .await;
+    let (things, _) = consumer
+        .list(ListLimit::new_const(10), None)
+        .await
+        .expect("listed");
+    assert_eq!(things.len(), 1);
+    assert_eq!(things[0].details.title.as_str(), "A tab");
     let refused = ProviderDouble::start(
         &endpoint,
         ProviderDoubleScript::new(provider_hello("not-enabled", "Anything"), Vec::new()),

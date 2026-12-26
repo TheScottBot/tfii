@@ -1,13 +1,13 @@
 //! The daemon double every provider runs against (section 5). It listens on a
 //! real Unix socket, accepts one provider, welcomes or refuses its hello as
-//! told, records every line the provider sends with when it arrived, and
+//! told, records every line the provider sends, in order, and
 //! sends focus requests on demand. It is deliberately lenient: it never
 //! refuses what the real daemon would, so the suite can see a breach rather
 //! than a closed connection.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tfii_client::DaemonEndpoint;
 use tfii_client::contract_values::FOCUS_TIMEOUT;
@@ -15,7 +15,7 @@ use tfii_client::envelope::{refusal_response, success_response};
 use tfii_client::framing::{BoundedLineReader, LineRead, write_message};
 use tfii_protocol::codec::{DecodeFailure, ProtocolMessage, decode_line};
 use tfii_protocol::generated::{
-    Epoch, FilterFieldList, FocusOutcome, HelloParams, KindDeclarationList, LocalId,
+    Epoch, FilterFieldList, FocusFailure, FocusOutcome, HelloParams, KindDeclarationList, LocalId,
     MethodNameList, PROTOCOL_VERSION, ProviderFocusParams, RefusalReason, Request, RequestId,
     RequestJsonrpc, Response, ResultBody, SessionGrant,
 };
@@ -23,6 +23,9 @@ use tokio::io::{AsyncWriteExt, WriteHalf};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+use crate::waits::within_backstop;
 
 /// The socket file the double listens on inside its directory.
 const DOUBLE_SOCKET_FILE_NAME: &str = "double.sock";
@@ -34,8 +37,8 @@ const NEW_DOUBLE_SOCKET_FILE_NAME: &str = "double.new";
 /// first.
 const DOUBLE_EPOCH: i64 = 1;
 
-/// Focus requests a test may have in flight at once.
-const FOCUS_COMMAND_CAPACITY: usize = 4;
+/// Commands waiting for the double at once.
+const COMMAND_CAPACITY: usize = 4;
 
 /// How the double answers the provider's hello.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,25 +59,22 @@ pub enum ObservedLine {
     Oversized,
 }
 
-/// A line and when it arrived.
-#[derive(Debug, Clone)]
-pub struct Observed {
-    pub arrived: Instant,
-    pub line: ObservedLine,
-}
-
 /// Everything the double saw of one provider connection.
 #[derive(Debug, Clone, Default)]
 pub struct DoubleRecord {
-    pub observed: Vec<Observed>,
-    /// When the double answered the hello.
-    pub hello_answered: Option<Instant>,
+    pub observed: Vec<ObservedLine>,
+    /// How many lines had been read when the double answered the hello, once
+    /// it has.
+    pub lines_when_hello_answered: Option<usize>,
     pub connection_ended: bool,
 }
 
-struct FocusCommand {
-    local_id: LocalId,
-    reply: oneshot::Sender<FocusOutcome>,
+enum DoubleCommand {
+    Focus {
+        local_id: LocalId,
+        reply: oneshot::Sender<FocusOutcome>,
+    },
+    StopWriting,
 }
 
 /// A listening daemon double.
@@ -82,7 +82,7 @@ pub struct DaemonDouble {
     endpoint: DaemonEndpoint,
     record: Arc<Mutex<DoubleRecord>>,
     changed: Arc<Notify>,
-    focus_commands: mpsc::Sender<FocusCommand>,
+    commands: mpsc::Sender<DoubleCommand>,
     session_task: JoinHandle<()>,
 }
 
@@ -90,6 +90,21 @@ impl Drop for DaemonDouble {
     fn drop(&mut self) {
         self.session_task.abort();
     }
+}
+
+/// Whether what `request_focus` gave is the provider's own timed out answer.
+#[must_use]
+pub fn timed_out(answer: Option<&(FocusOutcome, Duration)>) -> bool {
+    matches!(
+        answer,
+        Some((
+            FocusOutcome::Failed {
+                reason: FocusFailure::TimedOut,
+                ..
+            },
+            _
+        ))
+    )
 }
 
 impl DaemonDouble {
@@ -107,19 +122,19 @@ impl DaemonDouble {
         std::fs::rename(&new_path, endpoint.socket_path())?;
         let record = Arc::new(Mutex::new(DoubleRecord::default()));
         let changed = Arc::new(Notify::new());
-        let (focus_commands, focus_receiver) = mpsc::channel(FOCUS_COMMAND_CAPACITY);
+        let (commands, command_receiver) = mpsc::channel(COMMAND_CAPACITY);
         let session_task = tokio::spawn(serve_one_provider(
             listener,
             hello_answer,
             Arc::clone(&record),
             Arc::clone(&changed),
-            focus_receiver,
+            command_receiver,
         ));
         Ok(Self {
             endpoint,
             record,
             changed,
-            focus_commands,
+            commands,
             session_task,
         })
     }
@@ -149,38 +164,65 @@ impl DaemonDouble {
             .clone()
     }
 
-    /// Waits, at most `bound`, until the record satisfies `condition`.
-    pub async fn wait_until(
+    /// Waits until the record satisfies `condition`.
+    ///
+    /// # Panics
+    ///
+    /// When it does not within the backstop, naming `awaited`.
+    pub async fn wait_for(&self, awaited: &str, condition: impl Fn(&DoubleRecord) -> bool) {
+        within_backstop(awaited, self.satisfied(condition)).await;
+    }
+
+    /// Waits, at most `bound` of tokio's clock, until the record satisfies
+    /// `condition`, and says whether it does.
+    pub(crate) async fn wait_until(
         &self,
         bound: Duration,
         condition: impl Fn(&DoubleRecord) -> bool,
     ) -> bool {
-        let deadline = tokio::time::Instant::now() + bound;
+        tokio::time::timeout(bound, self.satisfied(condition))
+            .await
+            .is_ok()
+    }
+
+    async fn satisfied(&self, condition: impl Fn(&DoubleRecord) -> bool) {
         loop {
             let notified = self.changed.notified();
             if condition(&self.record()) {
-                return true;
+                return;
             }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                return condition(&self.record());
-            }
+            notified.await;
         }
     }
 
     /// Sends a focus request and waits, at most the contract's focus timeout,
-    /// for the provider's outcome and how long it took.
+    /// for the provider's outcome and how long it took, both on tokio's clock.
+    ///
+    /// # Panics
+    ///
+    /// When neither the outcome nor the timeout comes within the backstop,
+    /// as on a clock that is held and never moved.
     pub async fn request_focus(&self, local_id: LocalId) -> Option<(FocusOutcome, Duration)> {
         let (reply, answer) = oneshot::channel();
         let started = Instant::now();
-        self.focus_commands
-            .send(FocusCommand { local_id, reply })
+        self.commands
+            .send(DoubleCommand::Focus { local_id, reply })
             .await
             .ok()?;
-        let outcome = tokio::time::timeout(FOCUS_TIMEOUT, answer)
+        let answered = tokio::time::timeout_at(started + FOCUS_TIMEOUT, answer);
+        let outcome = within_backstop("a focus to be answered", answered)
             .await
             .ok()?
             .ok()?;
         Some((outcome, started.elapsed()))
+    }
+
+    /// Closes the double's own side, as a daemon that goes does, and reads
+    /// on. A provider ends when it sees that, so once the record says the
+    /// connection ended, everything the provider sent is in it.
+    pub async fn stop_writing(&self) {
+        // A session that has ended already has nothing to close.
+        let _ = self.commands.send(DoubleCommand::StopWriting).await;
     }
 }
 
@@ -189,7 +231,7 @@ async fn serve_one_provider(
     hello_answer: HelloAnswer,
     record: Arc<Mutex<DoubleRecord>>,
     changed: Arc<Notify>,
-    mut focus_commands: mpsc::Receiver<FocusCommand>,
+    mut commands: mpsc::Receiver<DoubleCommand>,
 ) {
     let Ok((stream, _)) = listener.accept().await else {
         return;
@@ -204,10 +246,7 @@ async fn serve_one_provider(
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .observed
-            .push(Observed {
-                arrived: Instant::now(),
-                line,
-            });
+            .push(line);
         changed.notify_waiters();
     };
     loop {
@@ -233,7 +272,10 @@ async fn serve_one_provider(
                         note(ObservedLine::Message(message));
                         if let Some((reply, then_close)) = answer && writing_open {
                             writing_open = write_message(&mut writer, &reply).await.is_ok();
-                            record.lock().unwrap_or_else(PoisonError::into_inner).hello_answered = Some(Instant::now());
+                            {
+                                let mut record = record.lock().unwrap_or_else(PoisonError::into_inner);
+                                record.lines_when_hello_answered = Some(record.observed.len());
+                            }
                             if then_close {
                                 // As the real daemon does after a refusal:
                                 // nothing more is sent, but the double keeps
@@ -246,8 +288,12 @@ async fn serve_one_provider(
                     Err(refusal) => note(ObservedLine::Undecodable(refusal.failure)),
                 }
             }
-            command = focus_commands.recv(), if writing_open => {
-                let Some(FocusCommand { local_id, reply }) = command else { continue };
+            Some(command) = commands.recv(), if writing_open => {
+                let DoubleCommand::Focus { local_id, reply } = command else {
+                    close_writing(&mut writer).await;
+                    writing_open = false;
+                    continue;
+                };
                 last_request_id += 1;
                 let Some(request_id) = RequestId::new(last_request_id) else { continue };
                 let request = ProtocolMessage::Request(Request::ProviderFocus {
@@ -286,7 +332,7 @@ fn answer_for(
     if record
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .hello_answered
+        .lines_when_hello_answered
         .is_some()
     {
         return None;

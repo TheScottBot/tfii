@@ -7,10 +7,12 @@
 mod wait_by_event;
 mod wait_scratch;
 
-use std::time::Duration;
+use std::pin::pin;
 
 use tfii_client::daemon_wait::connect_waiting;
-use wait_by_event::{ONLY_THE_CHANGE, listen_at};
+use tfii_provider_contract::fixtures::listen_at;
+use tfii_provider_contract::waits::within_backstop;
+use wait_by_event::{ONLY_THE_CHANGE, look_once};
 use wait_scratch::Scratch;
 
 fn open_descriptors() -> usize {
@@ -26,15 +28,17 @@ async fn a_wait_that_connects_leaves_only_its_connection_open() {
     for round in 0..20 {
         // Even rounds find a daemon listening; odd ones meet it late.
         let late = round % 2 == 1;
-        let listen = || listen_at(&socket_path);
-        let already = (!late).then(listen);
-        let (stream, listener) = tokio::join!(
-            connect_waiting(&endpoint, &ONLY_THE_CHANGE, |failed| panic!("{failed:?}")),
-            async {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-                already.unwrap_or_else(listen)
+        let (stream, listener) = {
+            let mut waiting = pin!(connect_waiting(&endpoint, &ONLY_THE_CHANGE, |failed| {
+                panic!("{failed:?}")
+            }));
+            if late {
+                look_once(waiting.as_mut()).await;
             }
-        );
+            let listener = listen_at(&socket_path);
+            let stream = within_backstop("the wait to connect", waiting).await;
+            (stream, listener)
+        };
         let stream = stream.unwrap_or_else(|error| panic!("round {round}: {error}"));
         assert_eq!(open_descriptors(), before + 2, "connected, round {round}");
         drop(stream);

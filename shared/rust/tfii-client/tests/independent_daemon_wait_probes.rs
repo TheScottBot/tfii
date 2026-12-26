@@ -1,7 +1,9 @@
 //! Independent probes of waiting for the daemon (test-T10a), against real
-//! Unix sockets and the real clock: what is at the socket path decides
+//! Unix sockets: what is at the socket path decides
 //! whether the wait goes on, a daemon met just before the bound is
-//! connected to, and nothing is tried past the bound.
+//! connected to, and nothing is tried past the bound. Tokio's clock is
+//! paused, so it moves only while the wait is in a pause, and every time here
+//! is exact.
 #![cfg(unix)]
 
 mod wait_scratch;
@@ -10,41 +12,26 @@ use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tfii_client::DaemonEndpoint;
 use tfii_client::daemon_wait::{
     DaemonWait, FailedWait, NotYetListening, WaitOutcome, connect_waiting, wait_for_daemon,
 };
 use tfii_client::transport::ConnectError;
+use tfii_provider_contract::waits::within_backstop;
+use tokio::time::Instant;
 use wait_scratch::Scratch;
 
-/// A bound long enough that a failure ending the wait at once is plainly
-/// shorter than it, short enough to run out in a test.
 const PROBE_WAIT: DaemonWait = DaemonWait {
     first_pause: Duration::from_millis(5),
     longest_pause: Duration::from_millis(40),
     give_up_after: Duration::from_millis(600),
 };
 
-/// Well under the bound: a wait ended at once ends within it.
-const AT_ONCE: Duration = Duration::from_millis(200);
-
-/// Far past any bound a probe sets: a wait still going then never ends.
-const NEVER_ENDS: Duration = Duration::from_secs(5);
-
-/// A wait for a daemon that starts late, the probe's pauses with a longer
-/// bound, so a loaded machine that wakes the binding thread late still has
-/// it listening before the bound.
-const LATE_START_WAIT: DaemonWait = DaemonWait {
-    give_up_after: Duration::from_millis(2_000),
-    ..PROBE_WAIT
-};
-
-/// When a daemon that starts late starts listening: 500 ms before
-/// [`LATE_START_WAIT`]'s bound, well past the probe's first pauses, with
-/// room for a late wake on a busy CI runner (80 ms was not enough).
-const JUST_BEFORE_THE_BOUND: Duration = Duration::from_millis(1_500);
+/// When a daemon that starts late starts listening: a millisecond, the least
+/// the clock tells apart, before the bound.
+const JUST_BEFORE_THE_BOUND: Duration = Duration::from_millis(599);
 
 /// What a wait at `endpoint` did: its error, the failed wait it reported, if
 /// any, and how long it took.
@@ -57,12 +44,11 @@ struct Waited {
 async fn wait_at(endpoint: &DaemonEndpoint, wait: &DaemonWait) -> Waited {
     let started = Instant::now();
     let mut reported = None;
-    let outcome = tokio::time::timeout(
-        NEVER_ENDS,
+    let outcome = within_backstop(
+        "the wait to end",
         connect_waiting(endpoint, wait, |failed| reported = Some(failed)),
     )
-    .await
-    .expect("the wait never ends");
+    .await;
     let took = started.elapsed();
     let error = match outcome {
         Ok(_) => None,
@@ -78,11 +64,11 @@ async fn wait_at(endpoint: &DaemonEndpoint, wait: &DaemonWait) -> Waited {
 
 fn assert_ended_at_once(waited: &Waited, what: &str) {
     assert!(waited.error.is_some(), "{what}: connected");
-    assert!(waited.took < AT_ONCE, "{what}: waited {:?}", waited.took);
+    assert_eq!(waited.took, Duration::ZERO, "{what}: waited");
     assert_eq!(waited.reported, None, "{what}: said it had waited");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_directory_at_the_socket_path_is_not_waited_for() {
     let scratch = Scratch::new();
     std::fs::create_dir(scratch.path().join("d")).expect("a directory");
@@ -90,7 +76,7 @@ async fn a_directory_at_the_socket_path_is_not_waited_for() {
     assert_ended_at_once(&waited, "a directory");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_regular_file_at_the_socket_path_is_not_waited_for() {
     let scratch = Scratch::new();
     std::fs::write(scratch.path().join("f"), b"").expect("a file");
@@ -98,7 +84,7 @@ async fn a_regular_file_at_the_socket_path_is_not_waited_for() {
     assert_ended_at_once(&waited, "a regular file");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_file_where_the_socket_directory_should_be_is_not_waited_for() {
     let scratch = Scratch::new();
     std::fs::write(scratch.path().join("f"), b"").expect("a file");
@@ -107,7 +93,7 @@ async fn a_file_where_the_socket_directory_should_be_is_not_waited_for() {
     assert_eq!(waited.error, Some(ErrorKind::NotADirectory));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_socket_directory_the_user_may_not_search_is_not_waited_for() {
     let scratch = Scratch::new();
     let locked = scratch.path().join("locked");
@@ -120,7 +106,7 @@ async fn a_socket_directory_the_user_may_not_search_is_not_waited_for() {
     assert_eq!(waited.error, Some(ErrorKind::PermissionDenied));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_stale_socket_is_waited_for_to_the_bound_and_no_further() {
     let scratch = Scratch::new();
     drop(UnixListener::bind(scratch.path().join("s")).expect("binds"));
@@ -129,98 +115,88 @@ async fn a_stale_socket_is_waited_for_to_the_bound_and_no_further() {
     let reported = waited.reported.expect("a failed wait is reported");
     assert_eq!(reported.reason, NotYetListening::ConnectRefused);
     assert_eq!(reported.outcome, WaitOutcome::GaveUp);
-    assert!(reported.attempts >= 2, "{reported:?}");
-    assert!(reported.waited >= PROBE_WAIT.give_up_after, "{reported:?}");
-    assert!(waited.took >= PROBE_WAIT.give_up_after, "{:?}", waited.took);
-    // At most one cut short pause and an attempt past the bound.
-    assert!(
-        waited.took < PROBE_WAIT.give_up_after + Duration::from_millis(100),
-        "{:?}",
-        waited.took
-    );
+    // At 0, 5, 15 and 35 ms, then every 40 ms, and last at the bound.
+    assert_eq!(reported.attempts, 19);
+    assert_eq!(reported.waited, PROBE_WAIT.give_up_after);
+    assert_eq!(waited.took, PROBE_WAIT.give_up_after);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_daemon_that_starts_listening_just_before_the_bound_is_met() {
     let scratch = Scratch::new();
     let endpoint = scratch.endpoint("s");
     let socket_path = endpoint.socket_path().to_owned();
-    let binding = std::thread::spawn(move || {
-        std::thread::sleep(JUST_BEFORE_THE_BOUND);
+    let binding = async {
+        tokio::time::sleep(JUST_BEFORE_THE_BOUND).await;
         UnixListener::bind(socket_path).expect("binds")
-    });
-    let waited = wait_at(&endpoint, &LATE_START_WAIT).await;
-    let _listener = binding.join().expect("bound");
+    };
+    let (waited, _listener) = tokio::join!(wait_at(&endpoint, &PROBE_WAIT), binding);
     assert_eq!(waited.error, None, "took {:?}", waited.took);
     assert_eq!(waited.reported, None);
     assert!(waited.took >= JUST_BEFORE_THE_BOUND, "{:?}", waited.took);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_daemon_that_goes_away_during_the_wait_is_waited_for_again() {
     // Bound, then unbound and removed: the socket appears and goes again
     // before the daemon is ready, and the wait goes on to the bound.
     let scratch = Scratch::new();
     let endpoint = scratch.endpoint("s");
     let socket_path = endpoint.socket_path().to_owned();
-    let flapping = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(100));
+    let flapping = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
         drop(UnixListener::bind(&socket_path).expect("binds"));
-        std::thread::sleep(Duration::from_millis(100));
+        tokio::time::sleep(Duration::from_millis(100)).await;
         std::fs::remove_file(&socket_path).expect("removed");
-    });
-    let waited = wait_at(&endpoint, &PROBE_WAIT).await;
-    flapping.join().expect("flapped");
+    };
+    let (waited, ()) = tokio::join!(wait_at(&endpoint, &PROBE_WAIT), flapping);
     assert_eq!(waited.error, Some(ErrorKind::NotFound));
     assert_eq!(
         waited.reported.map(|failed| failed.reason),
         Some(NotYetListening::SocketMissing)
     );
-    assert!(waited.took >= PROBE_WAIT.give_up_after, "{:?}", waited.took);
+    assert_eq!(waited.took, PROBE_WAIT.give_up_after);
 }
 
 /// The helper's own document says the first pause is "not zero, or the
-/// attempts would follow each other with no pause"; nothing enforces it,
-/// but the timer's millisecond resolution still keeps a zero pause from
-/// spinning.
-#[tokio::test]
+/// attempts would follow each other with no pause". A zero pause is taken as
+/// the least one, which keeps it from spinning.
+#[tokio::test(start_paused = true)]
 async fn a_zero_first_pause_does_not_spin() {
     let wait = DaemonWait {
         first_pause: Duration::ZERO,
         longest_pause: Duration::from_millis(40),
         give_up_after: Duration::from_millis(200),
     };
-    let attempts = AtomicUsize::new(0);
-    let outcome: Result<(), ConnectError> = tokio::time::timeout(
-        NEVER_ENDS,
-        wait_for_daemon(
-            &wait,
-            |_failed| {},
-            || {
-                attempts.fetch_add(1, Ordering::Relaxed);
-                async { Err(ConnectError::Io(ErrorKind::NotFound.into())) }
-            },
-        ),
+    let mut attempts = 0;
+    let outcome: Result<(), ConnectError> = wait_for_daemon(
+        &wait,
+        |_failed| {},
+        || {
+            attempts += 1;
+            // The clock is paused: a wait that never pauses never ends.
+            assert!(attempts <= 100, "the wait spins");
+            async { Err(ConnectError::Io(ErrorKind::NotFound.into())) }
+        },
     )
-    .await
-    .expect("the wait never ends");
+    .await;
     assert!(outcome.is_err());
-    let attempts = attempts.load(Ordering::Relaxed);
-    assert!(attempts < 1_000, "{attempts} attempts in 200 ms");
+    // At 0, 1, 3, 7, 15, 31 and 63 ms, then every 40 ms, and at the bound.
+    assert_eq!(attempts, 11);
 }
 
 /// A bound past what the clock can hold is a value a product may choose
 /// (`Duration::MAX` for "wait forever"); the wait should not panic on it.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_bound_past_the_clock_does_not_panic() {
     let wait = DaemonWait {
         give_up_after: Duration::MAX,
         ..PROBE_WAIT
     };
-    // Under a time limit: with no bound, a permission denied retried by
-    // mistake would wait for ever rather than fail.
-    let outcome = tokio::time::timeout(
-        AT_ONCE,
+    // With no bound, a permission denied retried by mistake would wait for
+    // ever rather than fail.
+    let outcome = within_backstop(
+        "a permission denied to end the wait",
         tokio::spawn(async move {
             wait_for_daemon(
                 &wait,
@@ -231,12 +207,11 @@ async fn a_bound_past_the_clock_does_not_panic() {
             .map_err(|error| error.to_string())
         }),
     )
-    .await
-    .expect("a permission denied ends the wait at once");
+    .await;
     assert!(outcome.is_ok(), "the wait panicked: {outcome:?}");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn with_no_bound_the_wait_tries_no_faster_than_its_longest_pause_until_stopped() {
     let wait = DaemonWait {
         give_up_after: Duration::MAX,
@@ -258,9 +233,8 @@ async fn with_no_bound_the_wait_tries_no_faster_than_its_longest_pause_until_sto
     .await;
     assert!(stopped.is_err(), "the wait ended with no bound");
     assert_eq!(reported, None, "a wait that was stopped is not a failure");
-    // 5, 10, 20, 40 ms, then every 40 ms: about 13 in 400 ms.
-    let attempts = attempts.load(Ordering::Relaxed);
-    assert!(attempts <= 16, "{attempts}");
+    // At 0, 5, 15 and 35 ms, then every 40 ms: the last at 395 ms.
+    assert_eq!(attempts.load(Ordering::Relaxed), 13);
 }
 
 #[tokio::test(start_paused = true)]

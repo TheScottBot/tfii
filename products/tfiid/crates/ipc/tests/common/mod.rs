@@ -4,16 +4,16 @@
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use tfii_client::{ClientError, ConsumerClient, DaemonEndpoint};
-use tfii_protocol::generated::{ClientName, ProviderId};
+use tfii_protocol::generated::{ClientName, ProviderId, ProviderStatus};
 use tfii_provider_contract::fixtures::{
     ScratchDirectory, provided_thing, provider_hello, provider_id,
 };
 use tfii_provider_contract::provider_double::{ProviderDouble, ProviderDoubleScript};
 use tfii_provider_contract::raw_peer::RawPeer;
+use tfii_provider_contract::waits::{BACKSTOP, within_backstop};
 use tfiid_ipc::clock::ManualClock;
 use tfiid_ipc::configuration::{
     DaemonBounds, DaemonConfiguration, OwnedProvider, OwnedProviderTable,
@@ -290,32 +290,71 @@ impl TestDaemon {
     /// Waits until the daemon holds exactly `count` live Things, so a test
     /// reads after the provider's reports have been applied.
     pub async fn wait_for_thing_count(&self, count: usize) {
-        self.wait_for(|daemon| {
-            daemon
-                .live_sessions()
-                .iter()
-                .map(|session| session.thing_count)
-                .sum::<usize>()
-                == count
+        wait_for_state(&self.daemon, &format!("{count} live Things"), |daemon| {
+            live_thing_count(daemon) == count
         })
         .await;
     }
 
     pub async fn wait_for_session_count(&self, count: usize) {
-        self.wait_for(|daemon| daemon.live_sessions().len() == count)
-            .await;
+        wait_for_state(&self.daemon, &format!("{count} live sessions"), |daemon| {
+            daemon.live_sessions().len() == count
+        })
+        .await;
     }
 
-    /// Polls the daemon's state, at most `WAIT_BOUND`, for a condition that
-    /// follows a message already sent on another connection.
-    pub async fn wait_for(&self, condition: impl Fn(&Daemon) -> bool) {
-        let deadline = tokio::time::Instant::now() + WAIT_BOUND;
-        while !condition(&self.daemon) {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the daemon did not reach the expected state in time"
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
+    /// Waits until exactly `count` connections are open, so a place given
+    /// back is free before a test takes it again.
+    pub async fn wait_for_open_connections(&self, count: usize) {
+        wait_for_state(
+            &self.daemon,
+            &format!("{count} open connections"),
+            |daemon| daemon.open_connections() == count,
+        )
+        .await;
+    }
+
+    /// Waits until the daemon has applied everything `double` has sent it. A
+    /// status is sent last, and the daemon takes a connection's messages in
+    /// order, so once it is counted nothing sent before is still to come.
+    pub async fn wait_until_applied(&self, double: &ProviderDouble) {
+        let before = self.daemon.counters().status_changes();
+        double
+            .send_status(ProviderStatus::Healthy)
+            .await
+            .expect("the session is live");
+        self.wait_for_status_after(before).await;
+    }
+
+    /// As [`TestDaemon::wait_until_applied`], for a raw provider peer.
+    pub async fn wait_until_raw_applied(&self, peer: &mut RawPeer) {
+        let before = self.daemon.counters().status_changes();
+        peer.send_json(
+            &serde_json::json!({"jsonrpc":"2.0","method":"provider.status",
+            "params":{"status":{"state":"healthy"}}}),
+        )
+        .await
+        .expect("the session is live");
+        self.wait_for_status_after(before).await;
+    }
+
+    async fn wait_for_status_after(&self, before: u64) {
+        wait_for_state(
+            &self.daemon,
+            "the status sent after the provider's reports",
+            |daemon| daemon.counters().status_changes() > before,
+        )
+        .await;
+    }
+
+    /// Waits until the daemon's state meets a condition that follows a
+    /// message already sent on another connection.
+    #[track_caller]
+    pub fn wait_for(&self, condition: impl Fn(&Daemon) -> bool) -> impl Future<Output = ()> {
+        let caller = std::panic::Location::caller();
+        async move {
+            let awaited = format!("the daemon's state awaited at {caller}");
+            wait_for_state(&self.daemon, &awaited, condition).await;
         }
     }
 
@@ -329,8 +368,28 @@ impl TestDaemon {
     }
 }
 
-/// Real time a test waits for the daemon to act on a message.
-pub const WAIT_BOUND: Duration = Duration::from_secs(5);
+/// Waits until `daemon` meets `condition`, looking again at each change to
+/// its state.
+pub async fn wait_for_state(daemon: &Daemon, awaited: &str, condition: impl Fn(&Daemon) -> bool) {
+    within_backstop(awaited, async {
+        loop {
+            let changed = daemon.changed();
+            if condition(daemon) {
+                return;
+            }
+            changed.await;
+        }
+    })
+    .await;
+}
+
+pub fn live_thing_count(daemon: &Daemon) -> usize {
+    daemon
+        .live_sessions()
+        .iter()
+        .map(|session| session.thing_count)
+        .sum()
+}
 
 pub fn script(
     provider: &str,
@@ -360,4 +419,41 @@ pub async fn id_of_title(
         .find(|thing| thing.details.title.as_str() == title)
         .unwrap_or_else(|| panic!("no Thing titled {title}"))
         .id
+}
+
+/// Asks for the providers as request `id`, and gives the next message.
+pub async fn ask_for_providers(peer: &mut RawPeer, id: u32) -> serde_json::Value {
+    peer.send_json(&serde_json::json!({
+        "jsonrpc": "2.0", "id": id, "method": "providers.list", "params": {}
+    }))
+    .await
+    .expect("sent");
+    peer.expect_message().await
+}
+
+/// Where an event log that is stuck, as on a stderr nobody reads, waits
+/// until the test opens it.
+#[derive(Default)]
+pub struct Gate {
+    open: Mutex<bool>,
+    opened: Condvar,
+}
+
+impl Gate {
+    pub fn open(&self) {
+        *self.open.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        self.opened.notify_all();
+    }
+
+    /// Were the daemon to write its log itself, this would hold the test's
+    /// own thread, which no backstop there could end. So the gate opens at
+    /// the backstop, for good, and the counts then show what went wrong.
+    pub fn pass(&self) {
+        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut open, _) = self
+            .opened
+            .wait_timeout_while(open, BACKSTOP, |open| !*open)
+            .unwrap_or_else(PoisonError::into_inner);
+        *open = true;
+    }
 }

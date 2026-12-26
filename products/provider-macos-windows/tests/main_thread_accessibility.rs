@@ -13,6 +13,8 @@
 fn main() {
     use std::time::{Duration, Instant};
 
+    use tfii_provider_contract::waits::BACKSTOP;
+
     use objc2::MainThreadMarker;
     use tfii_provider_macos_windows::accessibility::{
         AccessibilityWindowSystem, process_launch_identity,
@@ -26,6 +28,9 @@ fn main() {
     const WARM_UP_PASSES: usize = 200;
     const MEASURED_PASSES: usize = 5_000;
     const GROWTH_ALLOWED_KILOBYTES: i64 = 1_024;
+
+    /// Waits each ended by a wake from another thread.
+    const WAKES: usize = 100;
 
     let main_thread = MainThreadMarker::new().expect("a harness free test runs on the main thread");
     let mut system = AccessibilityWindowSystem::new(main_thread, &ProviderTimings::STANDARD)
@@ -69,19 +74,28 @@ fn main() {
         "a process id past the platform's range names no application"
     );
 
+    // A wake from another thread ends a wait. The wait turns the run loop
+    // for up to 250 ms at a time and looks for a wake at each turn, so this
+    // shows that no wake is lost, not that one ends the turn in progress.
+    // Where in the wait each wake falls is left to chance.
     let waker = system.waker();
+    let (about_to_wait, told) = std::sync::mpsc::channel::<()>();
     let waking = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(100));
-        waker.wake();
+        while told.recv().is_ok() {
+            waker.wake();
+        }
     });
-    let waited = Instant::now();
-    let _ = system.wait_for_signals(Duration::from_secs(5));
+    for round in 0..WAKES {
+        about_to_wait.send(()).expect("the waking thread listens");
+        let waited = Instant::now();
+        let _ = system.wait_for_signals(BACKSTOP);
+        assert!(
+            waited.elapsed() < BACKSTOP,
+            "wake {round} from another thread did not end the wait"
+        );
+    }
+    drop(about_to_wait);
     waking.join().expect("the waking thread ends");
-    assert!(
-        waited.elapsed() < Duration::from_secs(2),
-        "a wake from another thread ends the wait: {:?}",
-        waited.elapsed()
-    );
 
     let pass = |system: &mut AccessibilityWindowSystem| {
         let _ = system.accessibility_trusted();

@@ -174,10 +174,11 @@ async fn a_user_typed_id_with_escapes_is_shown_stripped_when_it_names_nothing() 
     assert_eq!(controls_in(&performed.diagnostics), Vec::<String>::new());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_lone_surrogate_from_the_daemon_is_never_printed_and_ends_in_a_listed_code() {
     // JSON can spell a lone surrogate; no Rust string can hold one, so the
-    // codec refuses the line. The client then waits out its call timeout.
+    // codec refuses the line. The client then waits out its call timeout,
+    // on a paused clock.
     let connector = IndependentConnector::new(|request, _| {
         let line = format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"method\":\"things.list\",\

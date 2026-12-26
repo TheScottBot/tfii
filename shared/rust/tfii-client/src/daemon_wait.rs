@@ -321,35 +321,147 @@ pub async fn connect_waiting(
     wait_retrying(wait, retried, on_failed, next_change, || connect(endpoint)).await
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use std::io::ErrorKind;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+
+    use tokio::time::Instant;
+
+    use super::{DaemonWait, FailedWait, NotYetListening, WaitOutcome, wait_retrying};
+    use crate::transport::ConnectError;
+
+    /// Changes all the time must neither spin the wait nor put off its end.
+    #[tokio::test(start_paused = true)]
+    async fn changes_all_the_time_are_acted_on_at_a_bounded_rate_until_the_bound() {
+        let wait = DaemonWait {
+            first_pause: Duration::from_secs(60),
+            longest_pause: Duration::from_secs(60),
+            give_up_after: Duration::from_millis(55),
+        };
+        let started = Instant::now();
+        let mut looked_at = Vec::new();
+        let mut reported = None;
+        let outcome = wait_retrying(
+            &wait,
+            NotYetListening::from_error,
+            |failed| reported = Some(failed),
+            || std::future::ready(()),
+            || {
+                looked_at.push(started.elapsed());
+                // The clock stands still for a wait that never pauses.
+                assert!(looked_at.len() <= 100, "the wait spins");
+                std::future::ready(Err::<(), _>(ConnectError::Io(ErrorKind::NotFound.into())))
+            },
+        )
+        .await;
+        assert!(outcome.is_err());
+        assert_eq!(
+            looked_at,
+            [0, 10, 20, 30, 40, 50, 55].map(Duration::from_millis)
+        );
+        assert_eq!(
+            reported,
+            Some(FailedWait {
+                reason: NotYetListening::SocketMissing,
+                outcome: WaitOutcome::GaveUp,
+                attempts: 7,
+                waited: wait.give_up_after,
+            })
+        );
+    }
+}
+
+/// The wait and the directory's changes, one step at a time: each step is
+/// taken only once the wait has looked again after the one before.
+#[cfg(all(test, target_os = "macos"))]
+mod directory_change_tests {
+    use std::io::ErrorKind;
+    use std::os::unix::net::UnixListener;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    use tfii_provider_contract::fixtures::listen_at;
+    use tfii_provider_contract::waits::within_backstop;
+    use tokio::sync::watch;
 
     use super::{DaemonWait, NotYetListening, wait_retrying};
     use crate::directory_watch::next_change;
-    use crate::transport::ConnectError;
+    use crate::endpoint::DaemonEndpoint;
+    use crate::transport::{ConnectError, connect};
 
-    /// No pause ends within the test, so only the change can wake it.
+    /// No pause ends before a test's backstop, so only a change can wake it.
     const ONLY_THE_CHANGE: DaemonWait = DaemonWait {
-        first_pause: Duration::from_secs(20),
-        longest_pause: Duration::from_secs(20),
-        give_up_after: Duration::from_secs(60),
+        first_pause: Duration::from_secs(3600),
+        longest_pause: Duration::from_secs(3600),
+        give_up_after: Duration::from_secs(7200),
     };
+
+    /// A directory of the test's own, removed when dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let directory = std::env::temp_dir().join(format!("t47-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&directory).expect("a scratch directory");
+            Self(directory)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The looks a wait has taken so far.
+    struct Looks(watch::Receiver<u32>);
+
+    impl Looks {
+        /// Waits for look `count`, by when the next change is watched for.
+        async fn reach(&mut self, count: u32) {
+            within_backstop(
+                &format!("a change to wake the wait for look {count}"),
+                self.0.wait_for(|taken| *taken >= count),
+            )
+            .await
+            .expect("the wait goes on");
+        }
+    }
+
+    /// Waits at `socket_path` while `daemon` acts between the looks; the
+    /// wait must connect and report nothing.
+    async fn assert_met(socket_path: PathBuf, daemon: impl AsyncFnOnce(Looks) -> UnixListener) {
+        let endpoint = DaemonEndpoint::at_socket_path(socket_path).expect("a short path");
+        let (taken, looks) = watch::channel(0);
+        let waiting = wait_retrying(
+            &ONLY_THE_CHANGE,
+            NotYetListening::from_error,
+            |failed| panic!("{failed:?}"),
+            || next_change(endpoint.socket_directory()),
+            || {
+                taken.send_modify(|taken| *taken += 1);
+                connect(&endpoint)
+            },
+        );
+        let (connected, _listener) = within_backstop("the wait to connect", async {
+            tokio::join!(waiting, daemon(Looks(looks)))
+        })
+        .await;
+        assert!(connected.is_ok(), "{:?}", connected.err());
+    }
 
     /// The daemon is made ready inside the attempt that finds none, after
     /// that attempt has settled on its answer and before the pause begins.
     #[tokio::test]
     async fn a_daemon_ready_between_the_attempt_and_the_pause_is_not_missed() {
-        let directory = std::env::temp_dir().join(format!("t41-between-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("a scratch directory");
-        let ready = directory.join("ready");
-        let started = Instant::now();
-        let outcome = wait_retrying(
+        let scratch = Scratch::new("between");
+        let ready = scratch.0.join("ready");
+        let waiting = wait_retrying(
             &ONLY_THE_CHANGE,
             NotYetListening::from_error,
             |failed| panic!("{failed:?}"),
-            || next_change(&directory),
+            || next_change(&scratch.0),
             || {
                 std::future::ready(if ready.exists() {
                     Ok(())
@@ -358,13 +470,61 @@ mod tests {
                     Err(ConnectError::Io(ErrorKind::NotFound.into()))
                 })
             },
-        )
-        .await;
-        std::fs::remove_dir_all(&directory).expect("removed");
-        assert!(outcome.is_ok(), "{outcome:?}");
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "the pause ended the wait"
         );
+        let outcome = within_backstop("the change to wake the wait", waiting).await;
+        assert!(outcome.is_ok(), "{outcome:?}");
+    }
+
+    /// The first start ever: neither the socket's directory nor those above
+    /// it, each made once the wait has seen the one before.
+    #[tokio::test]
+    async fn directories_made_one_by_one_are_followed_to_the_socket() {
+        let scratch = Scratch::new("made");
+        let first = scratch.0.join("one");
+        let second = first.join("two");
+        let socket_path = second.join("s");
+        assert_met(socket_path.clone(), async |mut looks| {
+            looks.reach(1).await;
+            std::fs::create_dir(&first).expect("made");
+            looks.reach(2).await;
+            std::fs::create_dir(&second).expect("made");
+            looks.reach(3).await;
+            listen_at(&socket_path)
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_socket_directory_removed_and_made_again_is_followed() {
+        let scratch = Scratch::new("again");
+        let directory = scratch.0.join("one");
+        let socket_path = directory.join("s");
+        std::fs::create_dir(&directory).expect("made");
+        assert_met(socket_path.clone(), async |mut looks| {
+            looks.reach(1).await;
+            std::fs::remove_dir(&directory).expect("removed");
+            looks.reach(2).await;
+            std::fs::create_dir(&directory).expect("made");
+            listen_at(&socket_path)
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn directories_removed_from_above_and_made_again_are_followed() {
+        let scratch = Scratch::new("above");
+        let top = scratch.0.join("one");
+        let directory = top.join("two");
+        let socket_path = directory.join("s");
+        std::fs::create_dir_all(&directory).expect("made");
+        drop(listen_at(&socket_path));
+        assert_met(socket_path.clone(), async |mut looks| {
+            looks.reach(1).await;
+            std::fs::remove_dir_all(&top).expect("removed");
+            looks.reach(2).await;
+            std::fs::create_dir_all(&directory).expect("made");
+            listen_at(&socket_path)
+        })
+        .await;
     }
 }

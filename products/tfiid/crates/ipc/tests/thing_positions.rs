@@ -9,7 +9,7 @@
 
 mod common;
 
-use common::{BROWSER_LIKE, TestDaemon, WAIT_BOUND, start_daemon};
+use common::{BROWSER_LIKE, TestDaemon, start_daemon};
 use serde_json::{Value, json};
 use tfii_client::ConsumerClient;
 use tfii_protocol::bounded::BoundedInteger;
@@ -64,23 +64,6 @@ async fn context_of(consumer: &mut ConsumerClient, title: &str) -> Option<String
         .map(|result| result.context.to_string())
 }
 
-/// Searches until the line of `title` is `expected`, at most `WAIT_BOUND`,
-/// since a change applies after the provider's message is read.
-async fn wait_for_context(consumer: &mut ConsumerClient, title: &str, expected: &str) {
-    let deadline = tokio::time::Instant::now() + WAIT_BOUND;
-    loop {
-        let line = context_of(consumer, title).await;
-        if line.as_deref() == Some(expected) {
-            return;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the line of {title} stayed {line:?}, not {expected}"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
-}
-
 #[tokio::test]
 async fn a_positioned_things_line_names_its_nearest_held_siblings() {
     let test = start_daemon();
@@ -105,48 +88,44 @@ async fn the_line_follows_a_neighbour_renamed_added_moved_or_removed() {
     let mut consumer = test.consumer().await;
     let send = |change: ProviderChange| {
         let double = &double;
-        async move { double.send_changes(vec![change]).await.expect("sent") }
+        let test = &test;
+        async move {
+            double.send_changes(vec![change]).await.expect("sent");
+            test.wait_until_applied(double).await;
+        }
     };
     send(ProviderChange::Changed {
         thing: tab("tab-4", "Renamed", 3),
     })
     .await;
-    wait_for_context(
-        &mut consumer,
-        "Middle",
-        "Double · Double thing 2 of 3 · ← Inbox · → Renamed",
-    )
-    .await;
+    assert_eq!(
+        context_of(&mut consumer, "Middle").await.as_deref(),
+        Some("Double · Double thing 2 of 3 · ← Inbox · → Renamed")
+    );
     send(ProviderChange::Added {
         thing: tab("tab-3", "Newcomer", 2),
     })
     .await;
-    wait_for_context(
-        &mut consumer,
-        "Middle",
-        "Double · Double thing 2 of 4 · ← Inbox · → Newcomer",
-    )
-    .await;
+    assert_eq!(
+        context_of(&mut consumer, "Middle").await.as_deref(),
+        Some("Double · Double thing 2 of 4 · ← Inbox · → Newcomer")
+    );
     send(ProviderChange::Changed {
         thing: tab("tab-1", "Inbox", 5),
     })
     .await;
-    wait_for_context(
-        &mut consumer,
-        "Middle",
-        "Double · Double thing 1 of 4 · → Newcomer",
-    )
-    .await;
+    assert_eq!(
+        context_of(&mut consumer, "Middle").await.as_deref(),
+        Some("Double · Double thing 1 of 4 · → Newcomer")
+    );
     send(ProviderChange::Removed {
         local_id: local_id("tab-3"),
     })
     .await;
-    wait_for_context(
-        &mut consumer,
-        "Middle",
-        "Double · Double thing 1 of 3 · → Renamed",
-    )
-    .await;
+    assert_eq!(
+        context_of(&mut consumer, "Middle").await.as_deref(),
+        Some("Double · Double thing 1 of 3 · → Renamed")
+    );
 }
 
 /// What a raw consumer at minor version `minor` is sent for the tab `Middle`

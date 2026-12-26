@@ -6,7 +6,7 @@
 
 mod common;
 
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::Arc;
 
 use common::{
     BROWSER_LIKE, OWNED_MULTIPLE, OWNED_SINGLE, raw_provider_hello, start_daemon,
@@ -458,25 +458,11 @@ fn the_byte_and_place_bounds_are_validated() {
 
 /// An event log whose writes block until released, as a stderr nobody reads.
 #[derive(Default)]
-struct BlockedEventLog {
-    released: Mutex<bool>,
-    release: Condvar,
-}
-
-impl BlockedEventLog {
-    fn release(&self) {
-        *self.released.lock().unwrap_or_else(PoisonError::into_inner) = true;
-        self.release.notify_all();
-    }
-}
+struct BlockedEventLog(common::Gate);
 
 impl EventLog for BlockedEventLog {
     fn write(&self, _event: &DaemonEvent) {
-        let released = self.released.lock().unwrap_or_else(PoisonError::into_inner);
-        let _released = self
-            .release
-            .wait_while(released, |released| !*released)
-            .unwrap_or_else(PoisonError::into_inner);
+        self.0.pass();
     }
 }
 
@@ -518,6 +504,6 @@ async fn a_blocked_event_log_never_stalls_the_daemon_and_its_drops_are_counted()
         consumer.providers().await.expect("answered");
     }
     assert!(daemon.counters().events_dropped() >= 1);
-    log.release();
+    log.0.open();
     serving.abort();
 }

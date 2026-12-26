@@ -36,15 +36,15 @@ use tfii_protocol::generated::{
     FocusFailure, FocusOutcome, LocalId, Notification, ProvidedThing, ProviderSnapshotParams,
 };
 use tfii_provider_contract::daemon_double::{
-    DaemonDouble, DoubleRecord, HelloAnswer, ObservedLine,
+    DaemonDouble, DoubleRecord, HelloAnswer, ObservedLine, timed_out,
 };
 use tfii_provider_contract::fixtures::ScratchDirectory;
+use tfii_provider_contract::waits::{HeldTime, within_backstop};
 use tfii_provider_macos_windows::observability::category;
-use tfii_provider_macos_windows::provider_session::{
-    SessionEnd, drive_provider, link_pair, serve_session_until,
-};
+use tfii_provider_macos_windows::provider_session::{SessionEnd, link_pair, serve_session_until};
 use tfii_provider_macos_windows::provider_values::{
-    FOCUS_QUEUE_BOUND, ProviderBounds, ProviderTimings, READS_GIVEN_UP_BEFORE_FINISHING,
+    FOCUS_ANSWER_BUDGET, FOCUS_QUEUE_BOUND, ProviderBounds, ProviderTimings,
+    READS_GIVEN_UP_BEFORE_FINISHING,
 };
 use tfii_provider_macos_windows::publishing_rule::Unpublishable;
 use tfii_provider_macos_windows::window_provider::{Outgoing, WindowProvider};
@@ -56,8 +56,8 @@ use tokio::net::UnixListener;
 
 use fixtures::{
     CHAT_BUNDLE, CHAT_NAME, ChangeSummary, EDITOR, EDITOR_BUNDLE, EDITOR_NAME, TestClock,
-    changes_in, desk_with_three_windows, local_id_titled, snapshot_in, started_with_snapshot,
-    statuses_in, titles_of,
+    changes_in, desk_with_three_windows, drive_on_its_own_thread, local_id_titled, snapshot_in,
+    started_with_snapshot, statuses_in, titles_of,
 };
 use window_system_double::{DoubleWindow, FocusStep, WindowSystemDouble};
 
@@ -148,7 +148,8 @@ impl WindowSystem for HazardousSystem {
             )
         };
         if is_hung {
-            std::thread::sleep(hang_length);
+            self.double.begin_read();
+            self.double.advance(hang_length);
             return Err(ReadFailure::ApplicationUnresponsive);
         }
         if is_gone {
@@ -173,7 +174,7 @@ impl WindowSystem for HazardousSystem {
                     self.hazards().given_up.push(process_id);
                     return None;
                 }
-                std::thread::sleep(each);
+                self.double.advance(each);
             }
         }
         Some(read)
@@ -191,24 +192,24 @@ impl WindowSystem for HazardousSystem {
 
     fn unminimise(&mut self, window: &DoubleWindow) -> Result<(), StepFailure> {
         let takes = self.hazards().unminimise_takes;
-        std::thread::sleep(takes);
-        self.hazards().unminimisations.push(Instant::now());
+        self.double.advance(takes);
+        self.hazards().unminimisations.push(self.double.now());
         self.double.unminimise(window)
     }
 
     fn activate(&mut self, process_id: ProcessIdentifier) -> bool {
-        self.hazards().activations.push(Instant::now());
+        self.hazards().activations.push(self.double.now());
         let takes = self.hazards().activation_takes;
-        std::thread::sleep(takes);
+        self.double.advance(takes);
         let sent = self.double.activate(process_id);
-        self.hazards().activations_ended.push(Instant::now());
+        self.hazards().activations_ended.push(self.double.now());
         sent
     }
 
     fn raise(&mut self, window: &DoubleWindow) -> Result<(), StepFailure> {
         let takes = self.hazards().raise_takes;
-        std::thread::sleep(takes);
-        self.hazards().raises.push(Instant::now());
+        self.double.advance(takes);
+        self.hazards().raises.push(self.double.now());
         self.double.raise(window)
     }
 
@@ -222,11 +223,11 @@ impl WindowSystem for HazardousSystem {
             )
         };
         if never_comes {
-            std::thread::sleep(within);
+            self.double.advance(within);
             return false;
         }
         if !overshoot.is_zero() {
-            std::thread::sleep(within + overshoot);
+            self.double.advance(within + overshoot);
         }
         self.double.wait_until_active(process_id, within)
     }
@@ -243,6 +244,7 @@ impl WindowSystem for HazardousSystem {
 fn hazardous_provider(system: &HazardousSystem) -> WindowProvider<HazardousSystem> {
     WindowProvider::new(
         system.clone(),
+        system.double.clock(),
         ProviderTimings::STANDARD,
         ProviderBounds::STANDARD,
     )
@@ -701,10 +703,13 @@ fn a_grant_revoked_mid_run_is_degraded_within_one_resync_with_signals_still_arri
 // The session: focus timing and the bounded queues.
 
 /// One session of the hazardous provider over a real socket, with the same
-/// session code and driver as the executable, keeping the lines it writes.
+/// session code and driver as the executable. The double keeps the lines the
+/// driver writes and is told when it returns.
 struct RunningSession {
-    lines: Arc<Mutex<Vec<String>>>,
-    engine: std::thread::JoinHandle<()>,
+    /// The daemon's and the client's timeouts never pass while a test runs,
+    /// unless it says so; the provider's time is the double's. So the test
+    /// must start with its clock paused.
+    daemon_time: HeldTime,
     session: tokio::task::JoinHandle<SessionEnd>,
 }
 
@@ -724,23 +729,19 @@ fn start_session_until(
     timings: ProviderTimings,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> RunningSession {
-    let (session_link, engine_link) = link_pair(system.waker());
-    let provider = WindowProvider::new(system.clone(), timings, ProviderBounds::STANDARD);
-    let lines = Arc::new(Mutex::new(Vec::new()));
-    let engine_lines = Arc::clone(&lines);
-    let engine = std::thread::spawn(move || {
-        drive_provider(provider, engine_link, &mut |line| {
-            engine_lines
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(line);
-        });
-    });
+    let daemon_time = HeldTime::hold();
+    let (session_link, engine_link) = link_pair(system.waker(), system.double.clock());
+    let provider = WindowProvider::new(
+        system.clone(),
+        system.double.clock(),
+        timings,
+        ProviderBounds::STANDARD,
+    );
+    drive_on_its_own_thread(&system.double, provider, engine_link);
     let session =
         tokio::spawn(async move { serve_session_until(&endpoint, session_link, shutdown).await });
     RunningSession {
-        lines,
-        engine,
+        daemon_time,
         session,
     }
 }
@@ -760,7 +761,7 @@ fn from_snapshots<Value>(
     record
         .observed
         .iter()
-        .filter_map(|observed| match &observed.line {
+        .filter_map(|observed| match observed {
             ObservedLine::Message(ProtocolMessage::Notification(
                 Notification::ProviderSnapshot { params, .. },
             )) => Some(pick(params)),
@@ -777,7 +778,7 @@ async fn welcomed(
     let daemon = DaemonDouble::listen(scratch.path(), HelloAnswer::Welcome).expect("binds");
     let running = start_session(system, daemon.endpoint().clone(), timings);
     daemon
-        .wait_until(Duration::from_secs(2), |record| {
+        .wait_for("the first snapshot", |record| {
             !snapshot_things(record).is_empty()
         })
         .await;
@@ -785,139 +786,194 @@ async fn welcomed(
     (daemon, running, snapshot)
 }
 
-/// Asks for several focuses at once, each answered or not within the
-/// contract's focus timeout.
-async fn focus_many(
+type FocusAnswer = Option<(FocusOutcome, Duration)>;
+
+/// Asks for several focuses at once.
+fn ask_many(
     daemon: &Arc<DaemonDouble>,
     target: &LocalId,
     count: usize,
-) -> Vec<Option<(FocusOutcome, Duration)>> {
-    let requests: Vec<_> = (0..count)
+) -> Vec<tokio::task::JoinHandle<FocusAnswer>> {
+    (0..count)
         .map(|_| {
             let daemon = Arc::clone(daemon);
             let target = target.clone();
             tokio::spawn(async move { daemon.request_focus(target).await })
         })
-        .collect();
-    let mut answers = Vec::with_capacity(count);
-    for request in requests {
-        answers.push(request.await.expect("the request task ends"));
+        .collect()
+}
+
+/// As [`ask_many`], returning once the session has handed each to the
+/// provider's thread or found the queue full.
+async fn ask_many_and_see_them_handed_over(
+    double: &WindowSystemDouble,
+    daemon: &Arc<DaemonDouble>,
+    target: &LocalId,
+    count: usize,
+) -> Vec<tokio::task::JoinHandle<FocusAnswer>> {
+    let wakes = double.inspect(|state| state.wakes);
+    let asked = ask_many(daemon, target, count);
+    double
+        .wait_for("every focus to be handed over", |state| {
+            state.wakes >= wakes + count
+        })
+        .await;
+    asked
+}
+
+async fn answers_to(asked: Vec<tokio::task::JoinHandle<FocusAnswer>>) -> Vec<FocusAnswer> {
+    let mut answers = Vec::with_capacity(asked.len());
+    for request in asked {
+        answers.push(
+            within_backstop("an answer to each focus", request)
+                .await
+                .expect("the request task ends"),
+        );
     }
     answers
 }
 
-/// A welcomed session in which `count` applications launch whose reads each
-/// take `read_takes` and cannot be given up, a quarter second into their
-/// reads, with the local id of the window titled Plan of the week.
-struct LaunchingDesk {
+/// A welcomed session over a hazardous desk, with the local id of the window
+/// titled Plan of the week.
+struct FocusDesk {
     double: WindowSystemDouble,
     system: HazardousSystem,
-    daemon: DaemonDouble,
+    daemon: Arc<DaemonDouble>,
     running: RunningSession,
     target: LocalId,
     _scratch: ScratchDirectory,
 }
 
-async fn launching_desk(count: u32, read_takes: Duration) -> LaunchingDesk {
+async fn focus_desk() -> FocusDesk {
     let double = desk_with_three_windows();
     let system = HazardousSystem::over(&double);
     let scratch = ScratchDirectory::new();
     let (daemon, running, snapshot) = welcomed(&system, &scratch, ProviderTimings::STANDARD).await;
     let target = local_id(&local_id_titled(&snapshot, "Plan of the week"));
-    {
-        let mut hazards = system.hazards();
-        hazards.hang = read_takes;
-        for index in 0..count {
-            let process_id = 5_000 + index;
-            double.launch(process_id, &bundle_for(index), &format!("Starting {index}"));
-            hazards.hung.insert(process_id);
-        }
-    }
-    double.signal(PlatformSignal::ApplicationsChanged);
-    tokio::time::sleep(Duration::from_millis(250)).await;
-    LaunchingDesk {
+    FocusDesk {
         double,
         system,
-        daemon,
+        daemon: Arc::new(daemon),
         running,
         target,
         _scratch: scratch,
     }
 }
 
-/// Launches `count` applications whose reads each take `read_takes`, then
-/// asks to focus a published window while they are read.
-async fn focus_while_launching(
-    count: u32,
-    read_takes: Duration,
-) -> Option<(FocusOutcome, Duration)> {
-    let LaunchingDesk {
+/// A focus desk on which `count` applications launch whose reads each take
+/// `read_takes` and cannot be given up, the first read begun and held there.
+async fn launching_desk(count: u32, read_takes: Duration) -> FocusDesk {
+    let desk = focus_desk().await;
+    {
+        let mut hazards = desk.system.hazards();
+        hazards.hang = read_takes;
+        for index in 0..count {
+            let process_id = 5_000 + index;
+            desk.double
+                .launch(process_id, &bundle_for(index), &format!("Starting {index}"));
+            hazards.hung.insert(process_id);
+        }
+    }
+    desk.double
+        .hold_the_read_after(PlatformSignal::ApplicationsChanged)
+        .await;
+    desk
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_focus_requested_while_launched_applications_are_read_is_answered_within_the_focus_timeout()
+ {
+    // Six applications launch together, as at login, and each is still busy
+    // starting: every read takes the messaging timeout, 2.4 seconds in all.
+    let messaging_timeout = ProviderTimings::STANDARD.messaging_timeout;
+    let desk = launching_desk(6, messaging_timeout).await;
+    let asked_at = desk.double.now();
+    let asked =
+        ask_many_and_see_them_handed_over(&desk.double, &desk.daemon, &desk.target, 1).await;
+    desk.double.let_reads_go();
+    let answers = answers_to(asked).await;
+    desk.running.session.abort();
+    assert!(
+        matches!(answers[..], [Some((FocusOutcome::Focused, _))]),
+        "{answers:?}"
+    );
+    assert_eq!(
+        desk.system.hazards().raises,
+        vec![asked_at + messaging_timeout],
+        "the focus is performed after the read in hand, before the others"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_focus_requests_are_each_answered_within_the_focus_timeout_and_none_is_performed_after_it()
+ {
+    let FocusDesk {
+        double,
+        system,
+        daemon,
+        running,
+        target,
+        _scratch,
+    } = focus_desk().await;
+    system.hazards().activation_never_comes = true;
+    // The provider's thread is held until all six are asked.
+    double
+        .hold_the_read_after(PlatformSignal::WindowsChanged(EDITOR))
+        .await;
+    let asked_at = double.now();
+    let asked = ask_many_and_see_them_handed_over(&double, &daemon, &target, 6).await;
+    double.let_reads_go();
+    let answers = answers_to(asked).await;
+    assert!(double.wait_until_idle().await, "the provider goes on");
+    running.session.abort();
+    let activation_wait = ProviderTimings::STANDARD.activation_wait;
+    // Each waits out the activation. The third would start 1 second in, with
+    // less than the start margin left of its 1.8.
+    assert_eq!(
+        system.hazards().raises,
+        vec![asked_at, asked_at + activation_wait],
+        "a window was raised with too little time left to answer"
+    );
+    let timed = answers
+        .iter()
+        .filter(|answer| timed_out(answer.as_ref()))
+        .count();
+    assert_eq!(
+        (answers.iter().flatten().count(), timed),
+        (6, 4),
+        "{answers:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_full_focus_queue_is_answered_busy_at_once_and_counted() {
+    let FocusDesk {
+        double,
         daemon,
         running,
         target,
         _scratch,
         ..
-    } = launching_desk(count, read_takes).await;
-    let answer = daemon.request_focus(target).await;
-    running.session.abort();
-    answer
-}
-
-#[tokio::test]
-async fn a_focus_requested_while_launched_applications_are_read_is_answered_within_the_focus_timeout()
- {
-    // Six applications launch together, as at login, and each is still busy
-    // starting: every read takes the messaging timeout.
-    let answer = focus_while_launching(6, ProviderTimings::STANDARD.messaging_timeout).await;
-    assert!(
-        matches!(answer, Some((FocusOutcome::Focused, elapsed)) if elapsed <= FOCUS_TIMEOUT),
-        "no focus answer within {FOCUS_TIMEOUT:?}: {answer:?}"
-    );
-}
-
-#[tokio::test]
-async fn queued_focus_requests_are_each_answered_within_the_focus_timeout_and_none_is_performed_after_it()
- {
-    let double = desk_with_three_windows();
-    let system = HazardousSystem::over(&double);
-    system.hazards().activation_never_comes = true;
-    let scratch = ScratchDirectory::new();
-    let (daemon, running, snapshot) = welcomed(&system, &scratch, ProviderTimings::STANDARD).await;
-    let target = local_id(&local_id_titled(&snapshot, "Plan of the week"));
-    let daemon = Arc::new(daemon);
-    let asked = Instant::now();
-    let answers = focus_many(&daemon, &target, 6).await;
-    // Let anything still queued in the provider run.
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    running.session.abort();
-    let unanswered = answers.iter().filter(|answer| answer.is_none()).count();
-    let late_raises = system
-        .hazards()
-        .raises
-        .iter()
-        .filter(|raised| raised.duration_since(asked) > FOCUS_TIMEOUT)
-        .count();
-    assert_eq!(
-        (unanswered, late_raises),
-        (0, 0),
-        "of 6 focus requests asked together, {unanswered} were not answered within {FOCUS_TIMEOUT:?}, and {late_raises} windows were raised after the daemon had given up"
-    );
-}
-
-#[tokio::test]
-async fn a_full_focus_queue_is_answered_busy_at_once_and_counted() {
-    let double = desk_with_three_windows();
-    let system = HazardousSystem::over(&double);
-    system.hazards().activation_never_comes = true;
-    let scratch = ScratchDirectory::new();
-    let timings = ProviderTimings {
-        activation_wait: Duration::from_millis(50),
-        ..ProviderTimings::STANDARD
-    };
-    let (daemon, running, snapshot) = welcomed(&system, &scratch, timings).await;
-    let target = local_id(&local_id_titled(&snapshot, "Plan of the week"));
-    let daemon = Arc::new(daemon);
-    let answers = focus_many(&daemon, &target, FOCUS_QUEUE_BOUND + 8).await;
+    } = focus_desk().await;
+    // Held in a read, the provider takes nothing from the queue.
+    double
+        .hold_the_read_after(PlatformSignal::WindowsChanged(EDITOR))
+        .await;
+    let past_the_bound = 8;
+    let asked = ask_many_and_see_them_handed_over(
+        &double,
+        &daemon,
+        &target,
+        FOCUS_QUEUE_BOUND + past_the_bound,
+    )
+    .await;
+    daemon
+        .wait_for("the busy answers, the queue still full", |record| {
+            focus_responses(record) >= past_the_bound
+        })
+        .await;
+    double.let_reads_go();
+    let answers = answers_to(asked).await;
     let busy = answers
         .iter()
         .filter(|answer| {
@@ -933,14 +989,10 @@ async fn a_full_focus_queue_is_answered_busy_at_once_and_counted() {
             )
         })
         .count();
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(double.wait_until_idle().await, "the provider goes on");
     running.session.abort();
-    assert!(busy >= 1, "the queue never filled: {answers:?}");
-    let lines = running
-        .lines
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    assert_eq!(busy, past_the_bound, "{answers:?}");
+    let lines = double.inspect(|state| state.lines.clone());
     assert!(
         lines
             .iter()
@@ -954,15 +1006,16 @@ async fn a_full_focus_queue_is_answered_busy_at_once_and_counted() {
 /// daemon wedged in a deadlock would, keeping the connection open. It speaks
 /// the wire form directly, since the daemon double always reads.
 async fn welcome_then_stop_reading(listener: UnixListener) {
-    welcome_then_pause_reading(listener, None, Arc::default()).await;
+    let (lines_read, _) = tokio::sync::mpsc::unbounded_channel();
+    welcome_then_pause_reading(listener, std::future::pending(), lines_read).await;
 }
 
-/// As [`welcome_then_stop_reading`], reading again after `pause` when one is
-/// given, counting the lines read into `lines_read`.
+/// As [`welcome_then_stop_reading`], reading again once `resumed` completes,
+/// sending each line read to `lines_read`.
 async fn welcome_then_pause_reading(
     listener: UnixListener,
-    pause: Option<Duration>,
-    lines_read: Arc<std::sync::atomic::AtomicUsize>,
+    resumed: impl std::future::Future<Output = ()>,
+    lines_read: tokio::sync::mpsc::UnboundedSender<String>,
 ) {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
     let Ok((stream, _)) = listener.accept().await else {
@@ -993,19 +1046,15 @@ async fn welcome_then_pause_reading(
     if stream.get_mut().write_all(line.as_bytes()).await.is_err() {
         return;
     }
-    let Some(pause) = pause else {
-        std::future::pending::<()>().await;
-        return;
-    };
-    tokio::time::sleep(pause).await;
+    resumed.await;
     let mut read = String::new();
     while stream
         .read_line(&mut read)
         .await
         .is_ok_and(|bytes| bytes > 0)
     {
-        lines_read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        read.clear();
+        // A test that has seen enough no longer listens.
+        let _ = lines_read.send(std::mem::take(&mut read));
     }
 }
 
@@ -1037,29 +1086,44 @@ fn session_with_a_stalled_daemon(
     (double, system, running)
 }
 
-#[tokio::test]
+/// Changes window after window, each read as soon as it is reported, until
+/// the provider's driver returns or `rounds` have passed. True when it
+/// returned. That the provider's thread comes back between two changes is
+/// itself checked: a thread that blocks fails at the backstop.
+async fn retitle_until_the_driver_returns(double: &WindowSystemDouble, rounds: u64) -> bool {
+    for round in 0..rounds {
+        if !double.wait_until_idle().await {
+            return true;
+        }
+        double.retitle(1 + round % 200, Some(&format!("Retitled {round}")));
+        double.signal(PlatformSignal::WindowsChanged(EDITOR));
+        double.run_to_next_deadline().await;
+    }
+    !double.wait_until_idle().await
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_daemon_that_stops_reading_does_not_hold_the_provider_s_thread_forever() {
     let scratch = ScratchDirectory::new();
     let (double, _, running) = session_with_a_stalled_daemon(&scratch);
-    // Far more change messages than the outgoing queue holds.
-    for round in 0..200_u64 {
-        double.retitle(1 + round % 200, Some(&format!("Retitled {round}")));
-        double.signal(PlatformSignal::WindowsChanged(EDITOR));
-        tokio::time::sleep(Duration::from_millis(5)).await;
+    // Far more change messages than the outgoing queue holds. Either the
+    // provider ends its session, so launchd starts it afresh, or it still
+    // reads what its observers report.
+    if retitle_until_the_driver_returns(&double, 200).await {
+        within_backstop("the session to end with the logic", running.session)
+            .await
+            .expect("the session task ends");
+        return;
     }
-    tokio::time::sleep(Duration::from_secs(10)).await;
-    // Ten seconds on, the provider has either ended its session, so launchd
-    // starts it afresh, or it still reads what its observers report.
     let reads_before = double.reads().len();
     double.signal(PlatformSignal::WindowsChanged(EDITOR));
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let still_reading = double.reads().len() > reads_before;
-    let ended = running.engine.is_finished() && running.session.is_finished();
+    double.run_to_next_deadline().await;
+    double
+        .wait_for("the provider to read again", |state| {
+            state.reads.len() > reads_before
+        })
+        .await;
     running.session.abort();
-    assert!(
-        ended || still_reading,
-        "ten seconds after the daemon stopped reading, the provider neither ended its session nor reads any more: its thread is blocked, the run loop no longer turns, and nothing restarts it"
-    );
 }
 
 // Retest of the fixes (test-T7, 13 December 2026).
@@ -1101,7 +1165,7 @@ fn assert_timed_out_and_untouched(double: &WindowSystemDouble, outcome: &FocusOu
 fn a_focus_with_just_more_than_its_start_margin_left_is_performed() {
     let double = desk_with_three_windows();
     let (_, mut provider, target) = focus_target(&double);
-    let deadline = Instant::now() + focus_start_margin() + Duration::from_millis(100);
+    let deadline = double.now() + focus_start_margin() + Duration::from_millis(100);
     let outcome = provider.focus_before(&target, deadline);
     assert!(matches!(outcome, FocusOutcome::Focused), "{outcome:?}");
 }
@@ -1111,7 +1175,7 @@ fn a_focus_with_just_less_than_its_start_margin_left_is_timed_out_counted_and_ne
     let double = desk_with_three_windows();
     double.set_minimised(1, true);
     let (_, mut provider, target) = focus_target(&double);
-    let deadline = Instant::now() + focus_start_margin().saturating_sub(Duration::from_millis(100));
+    let deadline = double.now() + focus_start_margin().saturating_sub(Duration::from_millis(100));
     let outcome = provider.focus_before(&target, deadline);
     assert_timed_out_and_untouched(&double, &outcome);
     assert!(double.minimised(1));
@@ -1122,8 +1186,8 @@ fn a_focus_with_just_less_than_its_start_margin_left_is_timed_out_counted_and_ne
 fn a_focus_whose_deadline_has_passed_is_timed_out_and_touches_nothing() {
     let double = desk_with_three_windows();
     let (_, mut provider, target) = focus_target(&double);
-    let deadline = Instant::now();
-    std::thread::sleep(Duration::from_millis(5));
+    let deadline = double.now();
+    double.advance(Duration::from_millis(5));
     let outcome = provider.focus_before(&target, deadline);
     assert_timed_out_and_untouched(&double, &outcome);
 }
@@ -1133,7 +1197,7 @@ fn an_unknown_window_is_not_found_even_after_its_deadline() {
     let double = desk_with_three_windows();
     let system = HazardousSystem::over(&double);
     let (mut provider, _, _) = started_hazardous(&system);
-    let outcome = provider.focus_before(&local_id("window-999"), Instant::now());
+    let outcome = provider.focus_before(&local_id("window-999"), double.now());
     assert!(matches!(outcome, FocusOutcome::NotFound), "{outcome:?}");
 }
 
@@ -1155,59 +1219,36 @@ fn a_minimised_window_of_a_slow_application_focused_at_its_start_margin_is_answe
         hazards.unminimise_takes = message;
         hazards.raise_takes = message * 2;
     }
-    let deadline = Instant::now() + focus_start_margin() + Duration::from_millis(20);
+    let deadline = double.now() + focus_start_margin() + Duration::from_millis(20);
     let outcome = provider.focus_before(&target, deadline);
-    let answered = Instant::now();
+    let answered = double.now();
     let hazards = system.hazards();
-    let activated_late = hazards
-        .activations
-        .iter()
-        .filter(|activated| **activated > deadline)
-        .count();
-    assert_eq!(
-        activated_late, 0,
+    assert!(
+        hazards
+            .activations
+            .iter()
+            .all(|activated| *activated <= deadline),
         "an activation was sent after the deadline ({outcome:?})"
     );
-    // A busy machine can stretch a step's sleep past the deadline, which no
-    // provider can answer before. The provider's part is then to perform
-    // nothing more and answer timed out, never focused; a late answer with
-    // every step ended by the deadline is its own fault.
-    let a_step_ended_past_the_deadline = hazards
-        .unminimisations
-        .iter()
-        .chain(&hazards.raises)
-        .any(|ended| *ended > deadline);
-    if answered > deadline {
-        assert!(
-            a_step_ended_past_the_deadline,
-            "answered {:?} past its deadline ({outcome:?}) though every step ended by it",
-            answered.saturating_duration_since(deadline)
-        );
-        assert!(
-            matches!(
-                outcome,
-                FocusOutcome::Failed {
-                    reason: FocusFailure::TimedOut,
-                    ..
-                }
-            ),
-            "a step overran the deadline, yet the focus was answered {outcome:?}"
-        );
-    }
+    assert!(
+        answered <= deadline,
+        "answered {:?} past its deadline ({outcome:?})",
+        answered.saturating_duration_since(deadline)
+    );
+    assert!(matches!(outcome, FocusOutcome::Focused), "{outcome:?}");
 }
 
 #[test]
 fn a_raise_that_ends_past_the_deadline_is_answered_timed_out_and_its_application_is_never_activated()
  {
     // The raise answers only after the deadline, as a busy machine's
-    // scheduling can make it. It ends at least the overrun past the
-    // deadline however fast the machine, so nothing here depends on speed.
+    // scheduling can make it.
     let double = desk_with_three_windows();
     let (system, mut provider, target) = focus_target(&double);
     let left_at_start = focus_start_margin() + Duration::from_millis(20);
     let overrun = Duration::from_millis(100);
     system.hazards().raise_takes = left_at_start + overrun;
-    let deadline = Instant::now() + left_at_start;
+    let deadline = double.now() + left_at_start;
     let outcome = provider.focus_before(&target, deadline);
     assert!(
         matches!(
@@ -1240,9 +1281,7 @@ fn a_minimised_window_whose_unminimising_leaves_too_little_time_to_raise_is_answ
     // Unminimising is slow but ends well before the deadline, leaving less
     // than the two messages of the raise may take: the provider answers at
     // once rather than raise and activate past its deadline. The time left
-    // after unminimising is at most 700 ms, short of the raise's 800 ms by
-    // 100 ms however fast the machine; the answer is before the deadline
-    // unless the machine stalls for a further 700 ms.
+    // after unminimising is 700 ms, short of the raise's 800 ms by 100 ms.
     let double = desk_with_three_windows();
     double.set_minimised(1, true);
     let (system, mut provider, target) = focus_target(&double);
@@ -1251,9 +1290,10 @@ fn a_minimised_window_whose_unminimising_leaves_too_little_time_to_raise_is_answ
     let left_after_unminimising =
         (messaging_timeout * 2).saturating_sub(Duration::from_millis(100));
     system.hazards().unminimise_takes = left_at_start.saturating_sub(left_after_unminimising);
-    let deadline = Instant::now() + left_at_start;
+    let deadline = double.now() + left_at_start;
     let outcome = provider.focus_before(&target, deadline);
-    let answered = Instant::now();
+    let answered = double.now();
+    assert_eq!(answered + left_after_unminimising, deadline, "waited");
     assert!(
         matches!(
             outcome,
@@ -1269,11 +1309,6 @@ fn a_minimised_window_whose_unminimising_leaves_too_little_time_to_raise_is_answ
     assert!(
         hazards.activations.is_empty(),
         "the application was activated"
-    );
-    assert!(
-        answered < deadline,
-        "answered {:?} past its deadline",
-        answered.saturating_duration_since(deadline)
     );
     assert_eq!(provider.counters().count(category::FOCUS_TIMED_OUT), 1);
 }
@@ -1301,7 +1336,7 @@ fn a_slow_activation_never_confirmed_is_waited_for_only_in_the_time_left_after_i
         hazards.activation_never_comes = true;
         hazards.activation_takes = Duration::from_secs(1);
     }
-    let deadline = Instant::now() + focus_start_margin() + Duration::from_millis(20);
+    let deadline = double.now() + focus_start_margin() + Duration::from_millis(20);
     let outcome = provider.focus_before(&target, deadline);
     assert!(
         !matches!(outcome, FocusOutcome::Focused),
@@ -1313,19 +1348,12 @@ fn a_slow_activation_never_confirmed_is_waited_for_only_in_the_time_left_after_i
         .first()
         .expect("the application was asked to activate");
     let left_after_activation = deadline.saturating_duration_since(activation_ended);
-    // Whatever the machine's speed: a wait, if any, fits in what was left
-    // when the activation request returned, and none follows a request that
-    // returned past the deadline.
-    for within in &hazards.activation_waits {
-        assert!(
-            *within <= left_after_activation,
-            "waited up to {within:?} for activation with {left_after_activation:?} left after asking"
-        );
-    }
-    if activation_ended >= deadline {
-        assert_eq!(hazards.activation_waits, Vec::<Duration>::new());
-        assert!(is_timed_out(&outcome), "{outcome:?}");
-    }
+    assert_eq!(left_after_activation, Duration::from_millis(220));
+    assert_eq!(
+        hazards.activation_waits,
+        vec![left_after_activation],
+        "the wait for activation is what was left once the request returned"
+    );
 }
 
 #[test]
@@ -1333,10 +1361,10 @@ fn an_activation_request_returning_past_the_deadline_is_answered_timed_out_and_n
     let double = desk_with_three_windows();
     let (system, mut provider, target) = focus_target(&double);
     let left_at_start = focus_start_margin() + Duration::from_millis(20);
-    // However fast the machine, the request returns at least 100 ms past the
-    // deadline; the activation itself comes.
+    // The request returns 100 ms past the deadline; the activation itself
+    // comes.
     system.hazards().activation_takes = left_at_start + Duration::from_millis(100);
-    let deadline = Instant::now() + left_at_start;
+    let deadline = double.now() + left_at_start;
     let outcome = provider.focus_before(&target, deadline);
     assert!(
         is_timed_out(&outcome),
@@ -1354,8 +1382,7 @@ fn an_activation_confirmed_only_after_the_deadline_is_answered_timed_out_not_foc
     // The request takes 900 ms, leaving about 320 ms, less than the 500 ms
     // activation wait, so the wait is bounded by the deadline; it then runs
     // 100 ms past its bound before the activation is seen, as a run loop turn
-    // returning late can. The confirmation comes after the deadline however
-    // fast the machine.
+    // returning late can.
     let double = desk_with_three_windows();
     let (system, mut provider, target) = focus_target(&double);
     {
@@ -1363,7 +1390,7 @@ fn an_activation_confirmed_only_after_the_deadline_is_answered_timed_out_not_foc
         hazards.activation_takes = Duration::from_millis(900);
         hazards.activation_wait_overshoot = Duration::from_millis(100);
     }
-    let deadline = Instant::now() + focus_start_margin() + Duration::from_millis(20);
+    let deadline = double.now() + focus_start_margin() + Duration::from_millis(20);
     let outcome = provider.focus_before(&target, deadline);
     assert!(
         is_timed_out(&outcome),
@@ -1372,15 +1399,15 @@ fn an_activation_confirmed_only_after_the_deadline_is_answered_timed_out_not_foc
     assert_eq!(provider.counters().count(category::FOCUS_TIMED_OUT), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_focus_requested_while_one_slow_application_is_read_is_answered_within_the_focus_timeout()
 {
     // One application with many windows that answers every message, slowly:
     // its one read is a message per attribute of every window, each within
     // the messaging timeout, so the read as a whole has no such bound.
-    let answer = focus_while_launching(1, Duration::from_millis(2_500)).await;
+    let (answers, ..) = focuses_behind_an_unstoppable_read(1).await;
     assert!(
-        answer.is_some(),
+        answers[0].is_some() && FOCUS_ANSWER_BUDGET < FOCUS_TIMEOUT,
         "no focus answer within {FOCUS_TIMEOUT:?} while one application was read"
     );
 }
@@ -1590,7 +1617,7 @@ fn snapshot_parts(record: &DoubleRecord) -> Vec<bool> {
     from_snapshots(record, |params| params.last)
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_stop_requested_during_a_snapshot_finishes_the_snapshot_then_says_goodbye() {
     let double = desk_of_2000_long_titles();
     let system = HazardousSystem::over(&double);
@@ -1606,24 +1633,23 @@ async fn a_stop_requested_during_a_snapshot_finishes_the_snapshot_then_says_good
         },
     );
     daemon
-        .wait_until(Duration::from_secs(10), |record| {
+        .wait_for("the snapshot's first part", |record| {
             !snapshot_parts(record).is_empty()
         })
         .await;
     let parts_when_stopped = snapshot_parts(&daemon.record());
     let _ = stop.send(());
-    let session_end = tokio::time::timeout(Duration::from_secs(10), running.session)
+    let session_end = within_backstop("the session to end", running.session)
         .await
-        .expect("the session ends")
         .expect("the session task ends");
     daemon
-        .wait_until(Duration::from_secs(2), |record| record.connection_ended)
+        .wait_for("the connection to end", |record| record.connection_ended)
         .await;
     let record = daemon.record();
     let lines: Vec<String> = record
         .observed
         .iter()
-        .map(|observed| match &observed.line {
+        .map(|observed| match observed {
             ObservedLine::Message(ProtocolMessage::Notification(Notification::Goodbye {
                 ..
             })) => "goodbye".to_owned(),
@@ -1645,38 +1671,29 @@ async fn a_stop_requested_during_a_snapshot_finishes_the_snapshot_then_says_good
         matches!((last_part, goodbye), (Some(last), Some(bye)) if last < bye),
         "{lines:?}"
     );
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while !running.engine.is_finished() && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert!(
-        running.engine.is_finished(),
-        "the logic stops with the session"
-    );
+    double
+        .wait_for("the logic to stop with the session", |state| {
+            state.driver_ended
+        })
+        .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_full_outgoing_queue_ends_the_session_counted_and_a_new_session_starts_clean() {
     let scratch = ScratchDirectory::new();
     let (double, system, running) = session_with_a_stalled_daemon(&scratch);
-    let started = Instant::now();
-    let mut round = 0_u64;
-    while !running.engine.is_finished() && started.elapsed() < Duration::from_secs(10) {
-        double.retitle(1 + round % 200, Some(&format!("Retitled {round}")));
-        double.signal(PlatformSignal::WindowsChanged(EDITOR));
-        round += 1;
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    let session_end = tokio::time::timeout(Duration::from_secs(2), running.session)
-        .await
-        .expect("the session ends with the logic, even mid write")
-        .expect("the session task ends");
+    assert!(
+        retitle_until_the_driver_returns(&double, 200).await,
+        "the provider still waits for room"
+    );
+    let session_end = within_backstop(
+        "the session to end with the logic, even mid write",
+        running.session,
+    )
+    .await
+    .expect("the session task ends");
     assert_eq!(session_end, SessionEnd::EngineStopped);
-    let lines = running
-        .lines
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    let lines = double.inspect(|state| state.lines.clone());
     assert!(
         lines
             .iter()
@@ -1693,39 +1710,64 @@ async fn a_full_outgoing_queue_ends_the_session_counted_and_a_new_session_starts
     assert_eq!(snapshot.len(), 200);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_daemon_that_pauses_reading_for_three_seconds_does_not_end_the_session() {
     let double = desk_with_three_windows();
     let system = HazardousSystem::over(&double);
     let scratch = ScratchDirectory::new();
     let socket_path = scratch.path().join("paused.sock");
     let listener = UnixListener::bind(&socket_path).expect("binds");
-    let lines_read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (resume, resumed) = tokio::sync::oneshot::channel::<()>();
+    let (line_sender, mut lines_read) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(welcome_then_pause_reading(
         listener,
-        Some(Duration::from_secs(3)),
-        Arc::clone(&lines_read),
+        async move {
+            let _ = resumed.await;
+        },
+        line_sender,
     ));
     let endpoint = DaemonEndpoint::at_socket_path(socket_path).expect("a short path");
     let running = start_session(&system, endpoint, ProviderTimings::STANDARD);
-    // Retitles as fast as the provider reads them, through the pause.
+    // A retitle each 50 ms of the provider's time, through the pause and a
+    // second past it.
+    let mut resume = Some(resume);
     for round in 0..80_u64 {
+        assert!(
+            double.wait_until_idle().await,
+            "the session ended {} ms into the pause",
+            round * 50
+        );
+        if round == 60 {
+            running.daemon_time.advance(Duration::from_secs(3)).await;
+            let _ = resume.take().map(|resume| resume.send(()));
+        }
         double.retitle(1 + round % 3, Some(&format!("Retitled {round}")));
         double.signal(PlatformSignal::WindowsChanged(if round % 3 == 2 {
             fixtures::CHAT
         } else {
             EDITOR
         }));
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(double.wait_until_idle().await, "the provider goes on");
+        double.advance(Duration::from_millis(50));
     }
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let ended = running.engine.is_finished() || running.session.is_finished();
-    running.session.abort();
+    // The last read, then what the coalescing interval still holds.
+    for _ in 0..3 {
+        assert!(double.run_to_next_deadline().await, "the provider goes on");
+    }
+    within_backstop("the last title to be read by the daemon", async {
+        while let Some(line) = lines_read.recv().await {
+            if line.contains("Retitled 79") {
+                return;
+            }
+        }
+        panic!("the connection ended before the last title");
+    })
+    .await;
     assert!(
-        !ended,
-        "a three second pause ended the session; the daemon read {} lines",
-        lines_read.load(std::sync::atomic::Ordering::Relaxed)
+        double.wait_until_idle().await && !running.session.is_finished(),
+        "a three second pause ended the session"
     );
+    running.session.abort();
 }
 
 // Third retest (test-T7, 13 December 2026): the claim between session and
@@ -1739,7 +1781,7 @@ fn focus_responses(record: &DoubleRecord) -> usize {
         .iter()
         .filter(|observed| {
             matches!(
-                observed.line,
+                observed,
                 ObservedLine::Message(ProtocolMessage::Response(_))
             )
         })
@@ -1747,63 +1789,44 @@ fn focus_responses(record: &DoubleRecord) -> usize {
 }
 
 /// A welcomed session in which one application launches whose read takes
-/// `hang` and cannot be given up, then `count` focuses of a published window
-/// asked together while it is read. Returns the answers, the daemon's
-/// record after everything settled, the system and the logic's lines.
+/// longer than a focus may and cannot be given up, then `count` focuses of a
+/// published window asked together while it is read. Returns the answers,
+/// the daemon's record after the provider has come back from the read and
+/// gone through every request, the system and the logic's lines.
 async fn focuses_behind_an_unstoppable_read(
     count: usize,
-    hang: Duration,
-) -> (
-    Vec<Option<(FocusOutcome, Duration)>>,
-    DoubleRecord,
-    HazardousSystem,
-    Vec<String>,
-) {
-    let LaunchingDesk {
-        system,
-        daemon,
-        running,
-        target,
-        _scratch,
-        ..
-    } = launching_desk(1, hang).await;
-    let daemon = Arc::new(daemon);
-    let answers = focus_many(&daemon, &target, count).await;
-    // The logic comes back from the read, and finds each request claimed.
-    tokio::time::sleep(hang + Duration::from_secs(1)).await;
-    let record = daemon.record();
-    running.session.abort();
-    let lines = running
-        .lines
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    (answers, record, system, lines)
+) -> (Vec<FocusAnswer>, DoubleRecord, HazardousSystem, Vec<String>) {
+    let desk = launching_desk(1, Duration::from_millis(800)).await;
+    let asked =
+        ask_many_and_see_them_handed_over(&desk.double, &desk.daemon, &desk.target, count).await;
+    // The read is still held when each request falls due.
+    desk.double.advance(FOCUS_ANSWER_BUDGET);
+    let answers = answers_to(asked).await;
+    desk.double.let_reads_go();
+    assert!(desk.double.wait_until_idle().await, "the provider goes on");
+    // A last focus, answered after anything more said of the others.
+    let last = ask_many(&desk.daemon, &desk.target, 1);
+    assert!(
+        matches!(
+            answers_to(last).await[..],
+            [Some((FocusOutcome::Focused, _))]
+        ),
+        "the provider takes focuses again"
+    );
+    desk.running.session.abort();
+    let lines = desk.double.inspect(|state| state.lines.clone());
+    (answers, desk.daemon.record(), desk.system, lines)
 }
 
-fn timed_out(answer: Option<&(FocusOutcome, Duration)>) -> bool {
-    matches!(
-        answer,
-        Some((
-            FocusOutcome::Failed {
-                reason: FocusFailure::TimedOut,
-                ..
-            },
-            _
-        ))
-    )
-}
-
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_focus_the_session_answered_timed_out_is_answered_once_and_never_performed() {
-    let (answers, record, system, lines) =
-        focuses_behind_an_unstoppable_read(1, Duration::from_millis(2_600)).await;
+    let (answers, record, system, lines) = focuses_behind_an_unstoppable_read(1).await;
     let raises = system.hazards().raises.len();
     assert!(timed_out(answers[0].as_ref()), "{answers:?}");
     assert_eq!(
         (focus_responses(&record), raises),
-        (1, 0),
-        "a focus answered timed_out at its deadline was answered again or performed"
+        (2, 1),
+        "a focus answered timed_out at its deadline was answered again or performed, beside the one asked last"
     );
     assert!(
         lines
@@ -1813,50 +1836,49 @@ async fn a_focus_the_session_answered_timed_out_is_answered_once_and_never_perfo
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn many_focuses_behind_an_unstoppable_read_are_each_answered_once_by_the_deadline() {
     // As many as the daemon keeps outstanding for one session (16, section
-    // 8): the claimed list holds no more than the queue and the one in hand.
-    // A burst past what the client's reader holds (32) is dropped there,
-    // counted only in the client's own counters.
-    let asked = 16;
-    let (answers, record, system, _) =
-        focuses_behind_an_unstoppable_read(asked, Duration::from_millis(2_600)).await;
-    let unanswered = answers.iter().filter(|answer| answer.is_none()).count();
+    // 8), which is as many as the queue holds.
+    let asked = FOCUS_QUEUE_BOUND;
+    assert_eq!(asked, 16);
+    let (answers, record, system, _) = focuses_behind_an_unstoppable_read(asked).await;
     let timed = answers
         .iter()
         .filter(|answer| timed_out(answer.as_ref()))
         .count();
     let raises = system.hazards().raises.len();
     assert_eq!(
-        (unanswered, focus_responses(&record), raises),
-        (0, asked, 0),
-        "{timed} timed out"
-    );
-    assert!(
-        timed <= FOCUS_QUEUE_BOUND + 1,
-        "{timed} answered timed_out, more than the queue and the one in hand"
+        (timed, focus_responses(&record), raises),
+        (asked, asked + 1, 1),
+        "(timed out, responses, raises), the last two with the one asked last: {answers:?}"
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_focus_the_logic_claimed_and_took_past_the_deadline_is_answered_once() {
     // The logic claims at once and its steps run long: the session must not
     // also answer it timed_out at the deadline.
-    let double = desk_with_three_windows();
-    let system = HazardousSystem::over(&double);
-    let scratch = ScratchDirectory::new();
-    let (daemon, running, snapshot) = welcomed(&system, &scratch, ProviderTimings::STANDARD).await;
-    let target = local_id(&local_id_titled(&snapshot, "Plan of the week"));
+    let FocusDesk {
+        system,
+        daemon,
+        running,
+        target,
+        _scratch,
+        ..
+    } = focus_desk().await;
     system.hazards().raise_takes = Duration::from_millis(1_900);
-    let answer = daemon.request_focus(target).await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let record = daemon.record();
+    let first = answers_to(ask_many(&daemon, &target, 1)).await;
+    assert!(timed_out(first[0].as_ref()), "{first:?}");
+    // The session answers in order, so a second answer to the first would
+    // come before the answer to another focus.
+    system.hazards().raise_takes = Duration::ZERO;
+    let second = answers_to(ask_many(&daemon, &target, 1)).await;
     running.session.abort();
     assert_eq!(
-        focus_responses(&record),
-        1,
-        "a claimed focus was answered twice; first answer {answer:?}"
+        focus_responses(&daemon.record()),
+        2,
+        "a claimed focus was answered twice: {first:?}, then {second:?}"
     );
 }
 
@@ -2200,17 +2222,17 @@ fn an_application_that_falls_due_again_while_queued_is_read_once() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn focuses_waiting_behind_a_read_that_runs_to_its_end_are_answered_timed_out_once_and_never_performed()
  {
-    let LaunchingDesk {
+    let FocusDesk {
         double,
         system,
         daemon,
         running,
         target,
         _scratch,
-    } = launching_desk(0, Duration::ZERO).await;
+    } = focus_desk().await;
     // Thirty windows at 100 ms each: three seconds a read.
     system
         .hazards()
@@ -2224,17 +2246,28 @@ async fn focuses_waiting_behind_a_read_that_runs_to_its_end_are_answered_timed_o
             &format!("Slow window {window}"),
         );
     }
-    double.signal(PlatformSignal::ApplicationsChanged);
+    double
+        .hold_the_read_after(PlatformSignal::ApplicationsChanged)
+        .await;
     let mut answers = Vec::new();
     // Two focuses each give the read up; the third read runs to its end.
     for _ in 0..2 {
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        answers.push(daemon.request_focus(target.clone()).await);
+        let begun = double.inspect(|state| state.reads_begun);
+        let asked = ask_many_and_see_them_handed_over(&double, &daemon, &target, 1).await;
+        double.change(|state| state.reads_held_but_for = Some(1));
+        answers.extend(answers_to(asked).await);
+        double
+            .wait_for("the read given up to begin again", |state| {
+                state.reads_begun > begun
+            })
+            .await;
     }
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    let daemon = Arc::new(daemon);
-    answers.extend(focus_many(&daemon, &target, 3).await);
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    let asked = ask_many_and_see_them_handed_over(&double, &daemon, &target, 3).await;
+    // The third read is under way when the three fall due.
+    double.advance(FOCUS_ANSWER_BUDGET);
+    answers.extend(answers_to(asked).await);
+    double.let_reads_go();
+    assert!(double.wait_until_idle().await, "the provider goes on");
     let record = daemon.record();
     running.session.abort();
     let hazards = system.hazards();
@@ -2259,23 +2292,45 @@ async fn focuses_waiting_behind_a_read_that_runs_to_its_end_are_answered_timed_o
     );
 }
 
-#[tokio::test]
-async fn a_burst_dropped_by_the_client_is_logged_with_its_count_and_no_text() {
-    let asked = 120;
-    let (_, record, _, lines) =
-        focuses_behind_an_unstoppable_read(asked, Duration::from_millis(2_600)).await;
-    let unanswered = asked - focus_responses(&record);
-    let dropped = lines
+/// The dropped focus requests as last counted in the lines.
+fn dropped_in(lines: &[String]) -> Option<usize> {
+    lines
         .iter()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter_map(|line| line["counts"][category::FOCUS_REQUESTS_DROPPED].as_u64())
-        .max();
+        .filter_map(|dropped| usize::try_from(dropped).ok())
+        .max()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_burst_dropped_by_the_client_is_logged_with_its_count_and_no_text() {
+    let asked = 120;
+    let desk = launching_desk(1, Duration::from_millis(2_600)).await;
+    let requests = ask_many(&desk.daemon, &desk.target, asked);
+    // Every request is either answered or counted as dropped, in the end.
+    // Whichever is told last, the daemon or the double, sees them all.
+    let accounted_for = |record: &DoubleRecord, lines: &[String]| {
+        focus_responses(record) + dropped_in(lines).unwrap_or(0) >= asked
+    };
+    desk.double.let_reads_go();
+    tokio::select! {
+        () = desk.daemon.wait_for("each request to be answered or dropped", |record| {
+            let lines = desk.double.inspect(|state| state.lines.clone());
+            accounted_for(record, &lines)
+        }) => {}
+        () = desk.double.wait_for("each request to be answered or dropped", |state| {
+            accounted_for(&desk.daemon.record(), &state.lines)
+        }) => {}
+    }
+    for request in requests {
+        request.abort();
+    }
+    desk.running.session.abort();
+    let record = desk.daemon.record();
+    let lines = desk.double.inspect(|state| state.lines.clone());
+    let unanswered = asked - focus_responses(&record);
     assert!(unanswered > 0, "nothing was dropped");
-    assert_eq!(
-        dropped,
-        Some(u64::try_from(unanswered).expect("small")),
-        "{lines:?}"
-    );
+    assert_eq!(dropped_in(&lines), Some(unanswered), "{lines:?}");
     let snapshot = snapshot_things(&record);
     let leaked: Vec<&String> = lines
         .iter()

@@ -5,15 +5,17 @@
 //! session (section 22: held in memory only, never written to disk).
 #![cfg(target_os = "macos")]
 
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::mpsc;
 
 use tfii_client::{ConsumerClient, DaemonEndpoint};
-use tfii_protocol::generated::{ClientName, ListLimit, Query, SearchLimit};
+use tfii_protocol::generated::{ClientName, FeedChange, Query, SearchLimit};
 use tfii_provider_contract::fixtures::{ScratchDirectory, provided_thing, provider_hello};
 use tfii_provider_contract::provider_double::{ProviderDouble, ProviderDoubleScript};
 use tfii_provider_contract::spawned_child::{SpawnedChild, left_running_after_a_panic};
+use tfii_provider_contract::waits::{receive_within_backstop, within_backstop};
 use tfiid::BROWSER_BRIDGE_PROVIDER_ID;
 
 /// Text no file or log line may hold once the session is over. Each is
@@ -26,6 +28,8 @@ const PLANTED_QUERY: &str = "planted-query-k9w4";
 /// `SpawnedChild`, so a failing assertion stops it too.
 struct RunningDaemon {
     daemon: SpawnedChild,
+    /// Given everything the daemon wrote to standard error once it ends.
+    log: mpsc::Receiver<String>,
     endpoint: DaemonEndpoint,
 }
 
@@ -33,7 +37,7 @@ impl RunningDaemon {
     fn start(home: &Path) -> Self {
         let temporary_folder = home.join("tmp");
         std::fs::create_dir_all(&temporary_folder).expect("a temporary folder");
-        let daemon = SpawnedChild::spawn(
+        let mut daemon = SpawnedChild::spawn(
             Command::new(env!("CARGO_BIN_EXE_tfiid"))
                 .env("HOME", home)
                 .env("TMPDIR", &temporary_folder)
@@ -42,15 +46,24 @@ impl RunningDaemon {
                 .stderr(Stdio::piped()),
         );
         let endpoint = DaemonEndpoint::for_home_directory(home).expect("a short socket path");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !endpoint.socket_path().exists() {
-            assert!(
-                Instant::now() < deadline,
-                "the daemon never made its socket"
-            );
-            std::thread::sleep(Duration::from_millis(10));
+        let mut written = BufReader::new(daemon.stderr.take().expect("piped"));
+        let (first_line, started) = mpsc::channel();
+        let (whole_log, log_when_ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut log = String::new();
+            written.read_line(&mut log).expect("readable");
+            let _ = first_line.send(log.clone());
+            written.read_to_string(&mut log).expect("readable");
+            let _ = whole_log.send(log);
+        });
+        // The daemon says it has started once its socket is listening.
+        let started = receive_within_backstop("the daemon's first line", &started);
+        assert!(started.contains("daemon_started"), "it wrote: {started}");
+        Self {
+            daemon,
+            log: log_when_ended,
+            endpoint,
         }
-        Self { daemon, endpoint }
     }
 
     fn identifier(&self) -> u32 {
@@ -60,14 +73,15 @@ impl RunningDaemon {
     /// Stops the daemon as launchd does, with SIGTERM, waits until it has
     /// ended, and returns everything it wrote to standard error. Whatever it
     /// does as it ends is then on disk for the checks to see.
-    fn stop(self) -> String {
+    fn stop(mut self) -> String {
         let signalled = Command::new("kill")
             .args(["-TERM", &self.daemon.id().to_string()])
             .status()
             .expect("kill runs");
         assert!(signalled.success(), "the daemon could not be signalled");
-        let output = self.daemon.wait_with_output().expect("the daemon's output");
-        String::from_utf8_lossy(&output.stderr).into_owned()
+        let log = receive_within_backstop("the daemon to end", &self.log);
+        self.daemon.wait().expect("the daemon ends");
+        log
     }
 }
 
@@ -192,24 +206,24 @@ fn nothing_under_the_users_folders_gains_thing_data_after_a_session() {
         )
         .await
         .expect("a consumer");
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            let (things, _) = consumer
-                .list(ListLimit::new_const(10), None)
-                .await
-                .expect("listed");
-            if things
-                .iter()
-                .any(|thing| thing.details.title.as_str() == PLANTED_TITLE)
-            {
-                break;
+        consumer.subscribe().await.expect("subscribed");
+        within_backstop("the planted Thing", async {
+            loop {
+                let event = consumer.next_event().await.expect("subscribed");
+                let things = match event.change {
+                    FeedChange::Snapshot { things, .. } => things.to_vec(),
+                    FeedChange::Added { thing } => vec![thing],
+                    _ => Vec::new(),
+                };
+                if things
+                    .iter()
+                    .any(|thing| thing.details.title.as_str() == PLANTED_TITLE)
+                {
+                    return;
+                }
             }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the Thing never arrived"
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        })
+        .await;
         let _ = consumer
             .search(
                 Query::try_from(PLANTED_QUERY).expect("a valid query"),

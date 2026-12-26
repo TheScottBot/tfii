@@ -12,7 +12,13 @@ publish.workspace = true
 serde_json.workspace = true
 tfii-client = { path = "../tfii-client" }
 tfii-protocol = { path = "../tfii-protocol" }
-tokio.workspace = true
+# The clock tests move by hand (`src/waits.rs`). This crate is only ever a
+# development dependency, so the feature reaches no shipped build.
+tokio = { workspace = true, features = ["test-util"] }
+
+# This thread's processor time (`src/processor_time.rs`).
+[target.'cfg(target_os = "macos")'.dependencies]
+nix = { version = "=0.32.0", default-features = false, features = ["time"] }
 
 [lints]
 workspace = true

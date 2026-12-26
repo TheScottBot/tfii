@@ -377,8 +377,10 @@ impl DaemonConnector for DaemonThatStopsReading {
     }
 }
 
-#[tokio::test]
+/// All in memory, so the paused clock runs straight to the write timeout.
+#[tokio::test(start_paused = true)]
 async fn a_daemon_that_stops_reading_is_daemon_unavailable_at_the_write_timeout() {
+    let started = tokio::time::Instant::now();
     let long_query = "q".repeat(512);
     let performed = perform_with(
         &["search", &long_query],
@@ -386,6 +388,10 @@ async fn a_daemon_that_stops_reading_is_daemon_unavailable_at_the_write_timeout(
         &RecordingLinkOpener::answering(),
     )
     .await;
+    assert_eq!(
+        started.elapsed(),
+        tfii_client::contract_values::WRITE_TIMEOUT
+    );
     assert_eq!(
         performed.outcome,
         CommandOutcome::DaemonUnavailable,

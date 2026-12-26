@@ -2,7 +2,7 @@
 //! raise the window, and report a failure, with its reason, whenever the
 //! application does not become active. Never a substitute (WR11).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tfii_client::contract_values::FOCUS_TIMEOUT;
 use tfii_protocol::generated::{
@@ -65,7 +65,7 @@ fn a_focus_with_too_little_time_left_is_answered_timed_out_touching_nothing_and_
     let double = desk_with_three_windows();
     let (mut provider, _, snapshot) = started_with_snapshot(&double);
     let target = local_id(&local_id_titled(&snapshot, "Plan of the week"));
-    let too_soon = Instant::now() + ProviderTimings::STANDARD.focus_start_margin() / 2;
+    let too_soon = double.now() + ProviderTimings::STANDARD.focus_start_margin() / 2;
     let outcome = provider.focus_before(&target, too_soon);
     assert_eq!(
         failure_reason(&outcome),
@@ -85,7 +85,7 @@ fn a_focus_given_its_whole_budget_is_performed() {
     let double = desk_with_three_windows();
     let (mut provider, _, snapshot) = started_with_snapshot(&double);
     let target = local_id(&local_id_titled(&snapshot, "Plan of the week"));
-    let outcome = provider.focus_before(&target, Instant::now() + FOCUS_ANSWER_BUDGET);
+    let outcome = provider.focus_before(&target, double.now() + FOCUS_ANSWER_BUDGET);
     assert!(matches!(outcome, FocusOutcome::Focused), "{outcome:?}");
 }
 

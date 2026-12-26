@@ -50,6 +50,10 @@ CHANGELOG.md says what applies to every product.
 - A daemon that will not list its providers is shown as connected, with its
   providers unread, in place of unreachable, and a connection that ends while
   the panel subscribes is shown with its own reason (T46).
+- The double tap's Accessibility permission is read again when macOS tells,
+  by a notification that is not documented, that some application's entry has
+  changed, in place of every 5 seconds. A look every 30 seconds stands behind
+  that, for a change macOS does not tell of (T51).
 
 ## v0.1.0, 25 December 2026
 

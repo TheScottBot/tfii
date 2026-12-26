@@ -143,10 +143,12 @@ public final class DaemonSession: Sendable {
   public static func open(
     over stream: any DaemonByteStream, clientName: ClientName,
     callTimeout: Duration = DaemonContract.callTimeout,
-    eventCapacity: Int = DaemonContract.eventQueueCapacity, log: PanelLog = .standardError
+    eventCapacity: Int = DaemonContract.eventQueueCapacity,
+    sleep: @escaping PanelSleep = sleepInRealTime, log: PanelLog = .standardError
   ) async throws(DaemonCallFailure) -> DaemonSession {
     let core = DaemonSessionCore(
-      stream: stream, callTimeout: callTimeout, eventCapacity: eventCapacity, log: log)
+      stream: stream, callTimeout: callTimeout, eventCapacity: eventCapacity, sleep: sleep,
+      log: log)
     await core.startReading()
     let answer = await core.call { requestId in
       .hello(id: requestId, params: .consumer(protocol: protocolVersion, clientName: clientName))
@@ -247,6 +249,7 @@ actor DaemonSessionCore {
   private let stream: any DaemonByteStream
   private let callTimeout: Duration
   private let eventCapacity: Int
+  private let sleep: PanelSleep
   private let log: PanelLog
 
   private(set) var ended = false
@@ -273,10 +276,14 @@ actor DaemonSessionCore {
     CheckedContinuation<Result<ChangesEventParams, SubscriptionFailure>, Never>?
   private var readerTask: Task<Void, Never>?
 
-  init(stream: any DaemonByteStream, callTimeout: Duration, eventCapacity: Int, log: PanelLog) {
+  init(
+    stream: any DaemonByteStream, callTimeout: Duration, eventCapacity: Int,
+    sleep: @escaping PanelSleep, log: PanelLog
+  ) {
     self.stream = stream
     self.callTimeout = callTimeout
     self.eventCapacity = eventCapacity
+    self.sleep = sleep
     self.log = log
   }
 
@@ -308,9 +315,11 @@ actor DaemonSessionCore {
     // is awaited, and its timer running, before the send.
     awaitedRequestId = requestId.value
     answerBeforeItWasAwaited = nil
+    // Only time can say that an answer is not coming.
     let timeout = callTimeout
+    let sleep = self.sleep
     callTimer = Task {
-      try? await Task.sleep(for: timeout)
+      await sleep(timeout)
       guard !Task.isCancelled else { return }
       self.expireCall(requestId.value)
     }

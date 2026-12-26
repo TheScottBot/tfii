@@ -60,7 +60,8 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
   /// How often the providers' states are read while connected. Providers'
   /// status changes reach a consumer only through the providers operation,
   /// so the tray reads it on connecting, when its menu opens, and this often
-  /// in between: one small local request each time.
+  /// in between: one small local request each time. The protocol has no
+  /// event for it, so nothing but time can bring the next reading.
   public static let providerRefreshInterval = Duration.seconds(30)
   /// Rows asked for per search: the theme shows eight, and the rest are
   /// reached by moving the selection.
@@ -78,9 +79,10 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
 
   private let connector: any DaemonConnector
   private let clientName: ClientName
-  private let sleep: @Sendable (Duration) async -> Void
+  private let sleep: PanelSleep
   private let log: PanelLog
   private let callTimeout: Duration
+  private let sessionSleep: PanelSleep
   private let providerRefreshInterval: Duration?
   private let now: @Sendable () -> ContinuousClock.Instant
 
@@ -100,10 +102,13 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
   public private(set) var reconnections = 0
   public private(set) var linkState = DaemonLinkState.connecting
 
+  /// `sleep` is the time between attempts, and `sessionSleep` that of each
+  /// session's calls.
   public init(
     connector: any DaemonConnector, clientName: ClientName,
-    sleep: @escaping @Sendable (Duration) async -> Void, log: PanelLog,
+    sleep: @escaping PanelSleep, log: PanelLog,
     callTimeout: Duration = DaemonContract.callTimeout,
+    sessionSleep: @escaping PanelSleep = sleepInRealTime,
     providerRefreshInterval: Duration? = ReconnectingDaemonClient.providerRefreshInterval,
     now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
   ) {
@@ -112,6 +117,7 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
     self.sleep = sleep
     self.log = log
     self.callTimeout = callTimeout
+    self.sessionSleep = sessionSleep
     self.providerRefreshInterval = providerRefreshInterval
     self.now = now
   }
@@ -428,7 +434,8 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
     do {
       return .success(
         try await DaemonSession.open(
-          over: stream, clientName: clientName, callTimeout: callTimeout, log: log)
+          over: stream, clientName: clientName, callTimeout: callTimeout, sleep: sessionSleep,
+          log: log)
       )
     } catch {
       return .failure(error)

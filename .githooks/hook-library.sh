@@ -136,6 +136,10 @@ take_lock() {
         if [ "$waited_seconds" -eq 0 ]; then
             say "waiting for the hook lock held by process ${owner_id:-unknown}"
         fi
+        # Looked at again each second, since nothing in plain shell tells of a
+        # folder's end. The commands that wait for a lock differ: macOS has
+        # lockf, Linux has flock and Git for Windows has neither, while mkdir
+        # is the same on all three. A hook starts at most a second late.
         sleep 1
         waited_seconds=$((waited_seconds + 1))
     done

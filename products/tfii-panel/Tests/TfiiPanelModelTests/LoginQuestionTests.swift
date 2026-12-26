@@ -22,6 +22,8 @@ final class LoginQuestionDouble: LoginQuestionPresenter {
 /// A presenter that holds its question open until the test answers it.
 @MainActor
 final class HeldLoginQuestion: LoginQuestionPresenter {
+  /// Counts the question once it can be answered.
+  let opened = Counter()
   var asked = 0
   private var pending: CheckedContinuation<LoginQuestionAnswer, Never>?
 
@@ -33,10 +35,11 @@ final class HeldLoginQuestion: LoginQuestionPresenter {
       XCTFail("asked a second time while the question was open")
       return .dismissed
     }
-    return await withCheckedContinuation { continuation in pending = continuation }
+    return await withCheckedContinuation { continuation in
+      pending = continuation
+      _ = opened.increment()
+    }
   }
-
-  var isOpen: Bool { pending != nil }
 
   func answer(_ answer: LoginQuestionAnswer) {
     pending?.resume(returning: answer)
@@ -69,13 +72,9 @@ final class LoginQuestionTests: XCTestCase {
   /// Waits for the held question to open, failing rather than waiting for
   /// ever when it is never asked.
   private func waitUntilOpen(_ held: HeldLoginQuestion) async throws {
-    for _ in 0..<1_000 where !held.isOpen {
-      await Task.yield()
-    }
-    guard held.isOpen else {
-      XCTFail("the question was never asked")
-      throw CancellationError()
-    }
+    let opened = held.opened
+    await until("the question is asked") { opened.value == 1 }
+    if opened.value == 0 { throw CancellationError() }
   }
 
   func testTheQuestionIsWordedInThePanelsVoice() {

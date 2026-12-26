@@ -41,7 +41,7 @@ final class DaemonContractTests: XCTestCase {
       try rustSource("contract_values.rs").contains(
         "pub const FOCUS_TIMEOUT: Duration = Duration::from_secs(2);"))
     let connection = try rustSource("connection.rs")
-    XCTAssertEqual(DaemonContract.callTimeout, DaemonContract.focusTimeout * 3)
+    XCTAssertEqual(DaemonContract.callTimeout, .seconds(6))
     XCTAssertTrue(
       connection.contains(
         "pub const CALL_TIMEOUT: Duration = Duration::from_secs(FOCUS_TIMEOUT.as_secs() * 3);"))

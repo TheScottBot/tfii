@@ -18,12 +18,26 @@ final class InMemoryByteStream: DaemonByteStream, @unchecked Sendable {
   private var ended = false
   private var sentLines: [Data] = []
   private var pendingSentBytes = Data()
-  private(set) var closeCount = 0
+  private var closes = 0
   /// Called with every whole line the session sends, without its line feed.
   var answerSentLine: @Sendable (Data, InMemoryByteStream) -> Void = { _, _ in }
 
   var linesSent: [Data] {
     lock.withLock { sentLines }
+  }
+
+  var closeCount: Int { lock.withLock { closes } }
+
+  /// Whether the session has sent a request, which has then been answered.
+  func wasSent(where isWanted: (Request) -> Bool) -> Bool {
+    linesSent.contains { line in DaemonReplies.decodedRequest(line).map(isWanted) ?? false }
+  }
+
+  var isSubscribed: Bool {
+    wasSent { request in
+      if case .changesSubscribe = request { return true }
+      return false
+    }
   }
 
   func send(_ bytes: Data) async throws(TransportFailure) {
@@ -70,8 +84,9 @@ final class InMemoryByteStream: DaemonByteStream, @unchecked Sendable {
   }
 
   func close() {
-    lock.withLock { closeCount += 1 }
+    lock.withLock { closes += 1 }
     endStream()
+    Happenings.tell()
   }
 
   /// Delivers bytes to the session as one chunk.
@@ -225,6 +240,17 @@ final class ManualSleeper: @unchecked Sendable {
     }
   }
 
+  /// As `sleep`, for a call's timeout, which ends a test whose call is never
+  /// answered even when the test never wakes it.
+  func sleepAtMostTheBackstop(_ delay: Duration) async {
+    let givingUp = Task {
+      try await Task.sleep(for: backstop)
+      wake(askedFor: delay)
+    }
+    await sleep(delay)
+    givingUp.cancel()
+  }
+
   /// Wakes every sleeper.
   func wakeAll() {
     wake { _ in true }
@@ -365,21 +391,9 @@ func daemonStream(
   return stream
 }
 
-/// Waits until a condition holds, polling, so an asynchronous effect can be
-/// awaited without a fixed sleep; fails the test after two seconds.
-func eventually(
-  _ description: String, file: StaticString = #filePath, line: UInt = #line,
-  _ condition: @escaping @Sendable () async -> Bool
-) async {
-  let deadline = ContinuousClock.now + .seconds(2)
-  while ContinuousClock.now < deadline {
-    if await condition() {
-      return
-    }
-    try? await Task.sleep(for: .milliseconds(5))
-  }
-  XCTFail("never became true: \(description)", file: file, line: line)
-}
+/// What stands behind a wait, only to end a test that would otherwise never
+/// end and say what never came. It is never how a test passes.
+let backstop = Duration.seconds(30)
 
 /// Told by every double each time something has happened to it.
 enum Happenings {
@@ -396,8 +410,7 @@ enum Happenings {
 }
 
 /// Waits until a condition on the doubles holds, looking again only when one
-/// of them says that something happened. The minute ends a test that would
-/// otherwise wait for ever; it is never how a test passes.
+/// of them says that something happened.
 func until(
   _ description: String, file: StaticString = #filePath, line: UInt = #line,
   _ condition: @escaping @Sendable () -> Bool
@@ -406,12 +419,12 @@ func until(
   let (happened, listener) = AsyncStream.makeStream(
     of: Void.self, bufferingPolicy: .bufferingNewest(1))
   Happenings.listen(listener, as: id)
-  let backstop = Task {
-    try await Task.sleep(for: .seconds(60))
+  let givingUp = Task {
+    try await Task.sleep(for: backstop)
     listener.finish()
   }
   defer {
-    backstop.cancel()
+    givingUp.cancel()
     Happenings.listen(nil, as: id)
   }
   if condition() { return }
@@ -419,9 +432,20 @@ func until(
   XCTFail("never became true: \(description)", file: file, line: line)
 }
 
+/// Closes the session at the backstop, for a test of a timeout that never
+/// comes: the call then fails for another reason, and the test ends.
+func closeAtTheBackstop(_ session: DaemonSession) -> Task<Void, any Error> {
+  Task {
+    try await Task.sleep(for: backstop)
+    await session.close()
+  }
+}
+
 /// Counts its own release, which comes once everything given it has ended:
-/// held by a client's clock, it shows that no task of the client is left.
+/// as a client's clock, which stands still, it shows that no task of the
+/// client is left.
 final class ReleaseMarker: Sendable {
+  let time = ContinuousClock.now
   private let released: Counter
 
   init(_ released: Counter) {

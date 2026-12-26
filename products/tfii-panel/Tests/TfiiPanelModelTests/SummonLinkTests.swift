@@ -88,5 +88,8 @@ final class LogRecorder: @unchecked Sendable {
   private let lock = NSLock()
   private var recorded: [PanelLogLine] = []
   var lines: [PanelLogLine] { lock.withLock { recorded } }
-  func append(_ line: PanelLogLine) { lock.withLock { recorded.append(line) } }
+  func append(_ line: PanelLogLine) {
+    lock.withLock { recorded.append(line) }
+    Happenings.tell()
+  }
 }

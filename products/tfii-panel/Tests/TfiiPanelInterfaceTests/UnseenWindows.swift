@@ -2,6 +2,10 @@ import AppKit
 import TfiiPanelInterface
 import XCTest
 
+/// In seconds, what stands behind a wait, only to end a test that would
+/// otherwise never end. It is never how a test passes.
+let interfaceBackstop = 30.0
+
 /// The interface tests show real panels and a real status item, which must
 /// never reach the screen of whoever runs the tests (T21): they once left a
 /// block of search panels down the author's screen on every push.
@@ -64,6 +68,19 @@ enum UnseenWindows {
     LoginQuestionWindow(prepareWindow: makeUnseen, bringToFront: bringToFront)
   }
 
+  /// A window with nothing in it, for what is drawn while a panel is hidden.
+  /// Every interface test case orders it out at the end of the test.
+  static func emptyWindow() -> NSWindow {
+    let window = EmptyWindow(
+      contentRect: NSRect(origin: sharpestScreenMiddle(), size: NSSize(width: 1, height: 1)),
+      styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    makeUnseen(window)
+    return window
+  }
+
+  final class EmptyWindow: NSWindow {}
+
   private static func makeUnseen(_ window: NSWindow) {
     window.alphaValue = 0
     window.ignoresMouseEvents = true
@@ -109,7 +126,8 @@ class UnseenWindowsTestCase: XCTestCase {
     for window in UnseenWindows.seenNow() {
       XCTFail("a window could be seen on the screen: \(type(of: window)) at \(window.frame)")
     }
-    for window in NSApp?.windows ?? [] where window is PanelWindow && window.isVisible {
+    for window in NSApp?.windows ?? []
+    where (window is PanelWindow || window is UnseenWindows.EmptyWindow) && window.isVisible {
       window.orderOut(nil)
     }
     try await super.tearDown()

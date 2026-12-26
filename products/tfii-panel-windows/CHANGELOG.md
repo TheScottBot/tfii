@@ -16,6 +16,8 @@ CHANGELOG.md says what applies to every product.
   spoken label is still one text.
 - The built in themes have room for 5 rows of three lines in place of 8 of two
   (T37, specification revision 33).
+- The tests hold the write and call timeouts to their exact times, on a clock
+  moved by hand. The panel itself is unchanged (T51).
 
 ## v0.1.0, 25 December 2026
 

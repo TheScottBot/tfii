@@ -59,14 +59,15 @@ final class DirectoryWatchTests: XCTestCase {
     let observations = ClientObservations()
     let (clock, sleeper) = (self.clock, self.sleeper)
     let client = ReconnectingDaemonClient(
-      connector: connector ?? UnixSocketConnector(socketPath: folder + "/d.sock"),
+      connector: connector ?? UnixSocketConnector.patient(folder + "/d.sock"),
       clientName: try! ClientName("directory watch tests"),
       sleep: { delay in
         if restsBetweenLooks || delay != ReconnectingDaemonClient.leastBetweenAttempts {
           await sleeper.sleep(delay)
         }
       },
-      log: PanelLog { line in observations.record(line) }, providerRefreshInterval: nil,
+      log: PanelLog { line in observations.record(line) }, callTimeout: backstop,
+      providerRefreshInterval: nil,
       now: { clock.now })
     await client.start(
       onLinkStateChange: { state in observations.record(state) }, onThingsChanged: {})
@@ -178,7 +179,7 @@ final class DirectoryWatchTests: XCTestCase {
   /// least time between attempts has passed.
   func testUnrelatedChangesDoNotKeepTheClientBusy() async throws {
     try makeFolder()
-    let connector = CountingConnector(UnixSocketConnector(socketPath: folder + "/d.sock"))
+    let connector = CountingConnector(.patient(folder + "/d.sock"))
     let (client, observations) = await startedClient(connector, restsBetweenLooks: true)
     let least = ReconnectingDaemonClient.leastBetweenAttempts
     let sleeper = self.sleeper

@@ -96,7 +96,7 @@ public sealed class DaemonConnectorTests
     [TestMethod]
     public async Task ABusyPipeIsWaitedOutWithDoublingPausesForAtMostHalfASecond()
     {
-        ManualClock clock = new();
+        ManualClock clock = new(jumps: true);
         RecordingOpener opener = new(() => new PipeOpening(PipeOpenStatus.Busy, null, 231));
         DaemonAnswer<DaemonSession> answer = await new DaemonConnector(new FixedIdentity(OwnUser, 3), opener, clock)
             .ConnectAsync(CancellationToken.None);
@@ -153,7 +153,7 @@ public sealed class DaemonConnectorTests
     }
 
     private static DaemonConnector Connector(IPipeOpener opener) =>
-        new(new FixedIdentity(OwnUser, 3), opener, new ManualClock());
+        new(new FixedIdentity(OwnUser, 3), opener, new ManualClock(jumps: true));
 
     private sealed class FixedIdentity(string? user, uint? session) : IAccountIdentity
     {
@@ -217,12 +217,21 @@ public sealed class DaemonSessionTests
     public async Task ACallWithNoAnswerTimesOutAndEndsTheSession()
     {
         ScriptedDaemonPipe pipe = new(request => DaemonLines.Method(request) == "hello" ? DaemonLines.Healthy(request) : []);
-        DaemonSession session = await Open(pipe);
-        DaemonAnswer<ProviderSummaryList> answer = await session.ProvidersAsync(CancellationToken.None);
-        Assert.IsInstanceOfType(answer.Failure, typeof(DaemonCallFailure.TimedOut));
-        Assert.IsTrue(session.HasEnded);
+        ManualClock clock = new();
+        DaemonSession session = await Open(pipe, clock);
+        await TimesOutAfter(DaemonContract.CallTimeout, delaysAskedFor: 4, session, clock);
         DaemonAnswer<ProviderSummaryList> after = await session.ProvidersAsync(CancellationToken.None);
         Assert.IsInstanceOfType(after.Failure, typeof(DaemonCallFailure.ConnectionEnded));
+    }
+
+    [TestMethod]
+    public async Task ARequestTheDaemonNeverReadsTimesOutAndEndsTheSession()
+    {
+        ScriptedDaemonPipe pipe = new(DaemonLines.Healthy);
+        ManualClock clock = new();
+        DaemonSession session = await Open(pipe, clock);
+        pipe.NeverReads = true;
+        await TimesOutAfter(DaemonContract.WriteTimeout, delaysAskedFor: 3, session, clock);
     }
 
     [TestMethod]
@@ -236,9 +245,26 @@ public sealed class DaemonSessionTests
         Assert.IsTrue(session.HasEnded);
     }
 
-    private static async Task<DaemonSession> Open(ScriptedDaemonPipe pipe)
+    /// <summary>
+    /// A call that nothing but the clock can end fails once the clock has
+    /// reached the timeout, and nothing waits for a moment before it. Each
+    /// call asks for two delays, one to write and one for the answer, and the
+    /// hello was the first.
+    /// </summary>
+    private static async Task TimesOutAfter(TimeSpan timeout, int delaysAskedFor, DaemonSession session, ManualClock clock)
     {
-        DaemonAnswer<DaemonSession> answer = await DaemonSession.OpenAsync(pipe, new ClientName("tfii-panel"), new ManualClock(), CancellationToken.None);
+        Task<DaemonAnswer<ProviderSummaryList>> call = session.ProvidersAsync(CancellationToken.None);
+        await clock.IsAskedFor(timeout, delaysAskedFor);
+        Assert.IsFalse(clock.Advance(timeout - TimeSpan.FromTicks(1)), "a timeout before its time");
+        Assert.IsTrue(clock.Advance(TimeSpan.FromTicks(1)), "nothing waits for the timeout");
+        DaemonAnswer<ProviderSummaryList> answer = await call.WaitAsync(Backstop.Time);
+        Assert.IsInstanceOfType(answer.Failure, typeof(DaemonCallFailure.TimedOut));
+        Assert.IsTrue(session.HasEnded);
+    }
+
+    private static async Task<DaemonSession> Open(ScriptedDaemonPipe pipe, ManualClock? clock = null)
+    {
+        DaemonAnswer<DaemonSession> answer = await DaemonSession.OpenAsync(pipe, new ClientName("tfii-panel"), clock ?? new ManualClock(), CancellationToken.None);
         return answer.Value!;
     }
 }

@@ -60,7 +60,7 @@ final class IndependentViewModelTests: XCTestCase {
     let viewModel = await shownWith(three)
     client.holdFocus()
     let first = Task { await viewModel.confirm() }
-    await eventually("the first focus is in flight") { [client] in client.isHoldingFocus }
+    await until("the first focus is in flight") { [client] in client.isHoldingFocus }
     await viewModel.confirm()
     client.releaseFocus()
     await first.value
@@ -105,7 +105,7 @@ final class IndependentViewModelTests: XCTestCase {
     client.focusAnswer = .success(.failed(reason: .applicationNotActivated, detail: nil))
     client.holdFocus()
     let confirming = Task { await viewModel.confirm() }
-    await eventually("in flight") { [client] in client.isHoldingFocus }
+    await until("in flight") { [client] in client.isHoldingFocus }
     viewModel.dismiss(.lostFocus)
     client.releaseFocus()
     await confirming.value

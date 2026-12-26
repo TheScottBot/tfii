@@ -49,6 +49,9 @@ public sealed class PanelWin32Tests
         Assert.AreEqual("Café ✓", rules.Displayable("Café ✓"));
     }
 
+    /// <summary>What stands behind a wait, only to end a test that would otherwise never end.</summary>
+    private static readonly TimeSpan Backstop = TimeSpan.FromSeconds(30);
+
     [TestMethod]
     public void TheOwnUserAndSessionAreRead()
     {
@@ -74,7 +77,7 @@ public sealed class PanelWin32Tests
         PipeOpening opening = new Win32PipeOpener().Open(pipePath);
         Assert.AreEqual(PipeOpenStatus.Opened, opening.Status, opening.SystemErrorCode.ToString(CultureInfo.InvariantCulture));
         using IDaemonPipe pipe = opening.Pipe!;
-        await connected.WaitAsync(TimeSpan.FromSeconds(10));
+        await connected.WaitAsync(Backstop);
 
         using WindowsIdentity current = WindowsIdentity.GetCurrent();
         Assert.IsNotNull(current.User);
@@ -85,8 +88,8 @@ public sealed class PanelWin32Tests
         // first.
         byte[] sent = [0x7B, 0x7D, 0x0A];
         Task<byte[]> reading = ReadExactly(server, sent.Length);
-        await pipe.WriteAsync(sent, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
-        CollectionAssert.AreEqual(sent, await reading.WaitAsync(TimeSpan.FromSeconds(10)));
+        await pipe.WriteAsync(sent, CancellationToken.None).WaitAsync(Backstop);
+        CollectionAssert.AreEqual(sent, await reading.WaitAsync(Backstop));
     }
 
     [TestMethod]
@@ -97,7 +100,7 @@ public sealed class PanelWin32Tests
         Win32PipeOpener opener = new();
         PipeOpening first = opener.Open(pipePath);
         using IDaemonPipe firstPipe = first.Pipe!;
-        await connected.WaitAsync(TimeSpan.FromSeconds(10));
+        await connected.WaitAsync(Backstop);
 
         PipeOpening second = opener.Open(pipePath);
         Assert.AreEqual(PipeOpenStatus.Busy, second.Status);

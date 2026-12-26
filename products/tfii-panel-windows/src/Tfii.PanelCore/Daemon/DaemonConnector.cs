@@ -74,7 +74,9 @@ public sealed class DaemonConnector(IAccountIdentity identity, IPipeOpener opene
             }
 
             // The last pause is cut short, so the last attempt falls on the
-            // bound rather than up to a whole pause past it.
+            // bound rather than up to a whole pause past it. A timer, as in
+            // tfii-client: .NET tells of no free instance, and one is free
+            // again as soon as the daemon has made it.
             await clock.Delay(pause < left ? pause : left, cancellation).ConfigureAwait(false);
             pause = TimeSpan.FromTicks(Math.Max(
                 Math.Min(pause.Ticks * 2, DaemonContract.BusyPipeLongestPause.Ticks),

@@ -51,6 +51,7 @@ final class PanelClientDouble: PanelDaemonClient, @unchecked Sendable {
     if mustHold {
       await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
         lock.withLock { heldSearches[queryText] = continuation }
+        Happenings.tell()
       }
     }
     return lock.withLock {
@@ -87,6 +88,7 @@ final class PanelClientDouble: PanelDaemonClient, @unchecked Sendable {
     if mustHold {
       await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
         lock.withLock { heldFocus = continuation }
+        Happenings.tell()
       }
     }
     return lock.withLock { focusAnswer }
@@ -168,7 +170,7 @@ final class PanelViewModelTests: XCTestCase {
     client.hold("r")
     let heldClient = client
     async let older: Void = viewModel.queryChanged(to: "r")
-    await eventually("the older search is held") { heldClient.isHolding("r") }
+    await until("the older search is held") { heldClient.isHolding("r") }
     await viewModel.queryChanged(to: "re")
     client.release("r")
     await older
@@ -345,7 +347,7 @@ final class PanelViewModelTests: XCTestCase {
     let focusing = client
     focusing.holdFocus()
     async let confirming: Void = viewModel.confirm()
-    await eventually("the focus is in flight") { focusing.isHoldingFocus }
+    await until("the focus is in flight") { focusing.isHoldingFocus }
     // Focusing another application takes key focus from the panel.
     viewModel.dismiss(.lostFocus)
     XCTAssertTrue(viewModel.isShown)
@@ -396,7 +398,7 @@ final class PanelViewModelTests: XCTestCase {
     client.hold("late")
     let heldClient = client
     async let pending: Void = viewModel.queryChanged(to: "late")
-    await eventually("the search is held") { heldClient.isHolding("late") }
+    await until("the search is held") { heldClient.isHolding("late") }
     viewModel.dismiss(.escape)
     client.release("late")
     await pending
@@ -616,7 +618,7 @@ final class PanelViewModelTests: XCTestCase {
     await viewModel.summon(by: .link)
     client.holdFocus()
     let first = Task { await viewModel.confirm() }
-    await eventually("focus in flight") { [client] in client.isHoldingFocus }
+    await until("focus in flight") { [client] in client.isHoldingFocus }
     await viewModel.confirm()
     client.releaseFocus()
     await first.value

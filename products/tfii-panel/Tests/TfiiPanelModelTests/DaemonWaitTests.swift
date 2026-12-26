@@ -277,7 +277,7 @@ final class DaemonWaitTests: XCTestCase {
         let marker = ReleaseMarker(released)
         let client = IndependentDaemonClientTests.makeClient(
           connector, sleeper: sleeper, observations: observations,
-          now: { withExtendedLifetime(marker) { ContinuousClock.now } })
+          now: { marker.time })
         await client.start(
           onLinkStateChange: { state in observations.record(state) }, onThingsChanged: {})
         if connects {

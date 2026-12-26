@@ -123,6 +123,7 @@ require() {
 run_with_time_limit() {
     time_limit_seconds=$1
     shift
+    hold_signals
     set -m
     "$@" </dev/null &
     limited_job=$!
@@ -131,27 +132,120 @@ run_with_time_limit() {
     # check, and stopped on the way out if the job still runs then.
     stage_process_groups="$stage_process_groups $limited_job"
     running_process_group=$limited_job
-    (
-        waited_seconds=0
-        while kill -0 "$limited_job" 2>/dev/null; do
-            if [ "$waited_seconds" -ge "$time_limit_seconds" ]; then
-                printf 'checks: stopped after %s seconds: %s\n' "$time_limit_seconds" "$*" >&2
-                kill -TERM -- "-$limited_job" 2>/dev/null || true
-                sleep 2
-                kill -KILL -- "-$limited_job" 2>/dev/null || true
-                exit 0
-            fi
-            sleep 1
-            waited_seconds=$((waited_seconds + 1))
-        done
-    ) &
-    watchdog_job=$!
+    limited_start=$(start_of "$limited_job")
+    # The command's end is waited for below, and stops the watchdog, whose
+    # only time is the limit itself.
+    start_watchdog "$time_limit_seconds" stop_at_limit "$time_limit_seconds" "$@"
+    heed_signals
     limited_status=0
     wait "$limited_job" || limited_status=$?
     running_process_group=
-    kill "$watchdog_job" 2>/dev/null || true
-    wait "$watchdog_job" 2>/dev/null || true
+    stop_watchdog
     return "$limited_status"
+}
+
+# When a process started, or nothing once it has ended.
+start_of() {
+    ps -o lstart= -p "$1" 2>/dev/null || true
+}
+
+# Whether the command under the limit still runs. The number of an ended one
+# can be used again, so it must still be this script's child or, should this
+# script have been killed outright, have started when the command did.
+limited_job_runs() {
+    if [ "$(ps -o ppid= -p "$limited_job" 2>/dev/null | tr -d ' ')" = "$$" ]; then
+        return 0
+    fi
+    [ -n "$limited_start" ] && [ "$(start_of "$limited_job")" = "$limited_start" ]
+}
+
+# Sends a signal to the group of the command under the limit, or to the
+# command alone where the shell could not give it a group, as dash before
+# 0.5.11 without a terminal cannot.
+signal_limited_job() {
+    kill -s "$1" -- "-$limited_job" 2>/dev/null ||
+        { limited_job_runs && kill -s "$1" "$limited_job" 2>/dev/null; } || true
+}
+
+# What the watchdog does at the limit, given in seconds before the command.
+stop_at_limit() {
+    limited_job_runs || return 0
+    passed_seconds=$1
+    shift
+    printf 'checks: stopped after %s seconds: %s\n' "$passed_seconds" "$*" >&2
+    signal_limited_job TERM
+    # What does not end by itself in this time is killed.
+    sleep 2
+    signal_limited_job KILL
+}
+
+# Each signal ends the script with its own status, through the EXIT trap,
+# since sh carries on after a trap handler that does not exit.
+heed_signals() {
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    [ -z "$held_status" ] || exit "$held_status"
+}
+
+# Keeps a signal until `heed_signals`, while a process is started and its
+# number not yet known.
+held_status=
+hold_signals() {
+    trap 'held_status=129' HUP
+    trap 'held_status=130' INT
+    trap 'held_status=143' TERM
+}
+
+# Starts a watchdog, which runs a command once the seconds given have passed,
+# unless `stop_watchdog` comes first. Its own process group keeps a Ctrl-C
+# from ending it before what it watches. It says, by a pipe, which process its
+# sleep is, for `stop_watchdog`. The pipe is open at both ends before the
+# start, so neither side can be left waiting for the other to open it. Signals
+# to this script must be held, by `hold_signals`, or one could end it before
+# it knows the watchdog.
+start_watchdog() {
+    pipe_folder=$(mktemp -d "${TMPDIR:-/tmp}/tfii-checks.XXXXXX")
+    mkfifo "$pipe_folder/sleep"
+    exec 8<>"$pipe_folder/sleep"
+    rm -rf "$pipe_folder"
+    set -m
+    (
+        sleep "$1" 8>&- &
+        printf '%s\n' "$!" >&8
+        exec 8>&-
+        # Not zero for a sleep that was stopped.
+        wait "$!" 2>/dev/null || exit 0
+        shift
+        "$@"
+    ) &
+    watchdog_job=$!
+    set +m
+    # A signal that is held can cut a read short.
+    until read -r watchdog_sleep <&8; do :; done
+    exec 8>&-
+}
+
+# Stops the watchdog, if any, by stopping its sleep, so that none is left in
+# any shell. One whose time has passed has no sleep any more, and is waited
+# for, so that what it has begun is done whole. The watchdog is not sent a
+# signal to trap: a shell can miss one that comes just before its `wait`, and
+# would then wait the whole time out.
+stop_watchdog() {
+    if [ -n "$watchdog_job" ]; then
+        if [ "$(ps -o ppid= -p "$watchdog_sleep" 2>/dev/null | tr -d ' ')" = "$watchdog_job" ]; then
+            kill -s KILL "$watchdog_sleep" 2>/dev/null || true
+        fi
+        # A signal that is held can cut a wait short. 127 is the answer for
+        # one that has been waited for to its end.
+        watchdog_status=0
+        while [ "$watchdog_status" -ne 127 ]; do
+            watchdog_status=0
+            wait "$watchdog_job" 2>/dev/null || watchdog_status=$?
+            kill -s 0 "$watchdog_job" 2>/dev/null || break
+        done
+        watchdog_job=
+    fi
 }
 
 with_git_pointers() {
@@ -233,10 +327,12 @@ leftovers_are_checked() {
 }
 
 # The stage whose leftovers are checked when it ends, empty outside one, the
-# process groups its tests ran in, and the group running now, if any.
+# process groups its tests ran in, and the group and the watchdog running
+# now, if any.
 watched_stage=
 stage_process_groups=
 running_process_group=
+watchdog_job=
 
 # Runs one test command of a watched stage in a process group of its own,
 # with a limit in seconds that TFII_TEST_TIME_LIMIT_SECONDS may change, so a
@@ -276,6 +372,9 @@ stop_processes_left_by_stage() {
         kill -TERM "$left_number" 2>/dev/null || true
     done
     left_numbers=$(printf '%s\n' "$left_processes" | cut -d ' ' -f 1)
+    # They are not this script's children, so it cannot `wait` for them, and
+    # macOS has no command that waits for another's process. So it looks, for
+    # at most two seconds, and only once a stage has failed by leaving them.
     stop_wait_tenths=0
     while [ "$stop_wait_tenths" -lt 20 ]; do
         still_running=no
@@ -303,22 +402,25 @@ stop_processes_left_by_stage() {
 # stopped whole. The exit status stays what it was.
 clean_up_on_exit() {
     exit_status=$?
+    hold_signals
     if [ -n "$watched_stage" ]; then
         stop_processes_left_by_stage || true
     fi
+    # Also when the command has just ended and its watchdog not yet.
+    stop_watchdog
     if [ -n "$running_process_group" ]; then
-        kill -TERM -- "-$running_process_group" 2>/dev/null || true
-        sleep 1
-        kill -KILL -- "-$running_process_group" 2>/dev/null || true
+        signal_limited_job TERM
+        # Its first process is this script's child, so its end is waited for.
+        # The time is only for one that ignores TERM.
+        start_watchdog 10 signal_limited_job KILL
+        wait "$running_process_group" 2>/dev/null || true
+        stop_watchdog
+        kill -s KILL -- "-$running_process_group" 2>/dev/null || true
     fi
     exit "$exit_status"
 }
 trap clean_up_on_exit EXIT
-# sh carries on after a trap handler that does not exit, so each signal
-# exits, with its own status, through the EXIT trap.
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+heed_signals
 
 swift_is_installed() {
     command -v swift >/dev/null 2>&1

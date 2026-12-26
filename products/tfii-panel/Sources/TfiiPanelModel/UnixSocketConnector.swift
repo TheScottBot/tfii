@@ -8,16 +8,18 @@ import Network
 
 public struct UnixSocketConnector: DaemonConnector {
   /// How long a connection may take before it is given up. The socket is
-  /// local, so it is ready at once or not listening at all; a connection
-  /// still waiting after this is treated as unreachable.
+  /// local, so macOS says at once that it is ready or refused; this is only
+  /// for a connection of which it says neither.
   public static let connectTimeout = Duration.seconds(2)
   /// The most bytes one receive asks for.
   static let receiveChunkBytes = 65_536
 
   public let socketPath: String
+  private let sleep: PanelSleep
 
-  public init(socketPath: String) {
+  public init(socketPath: String, sleep: @escaping PanelSleep = sleepInRealTime) {
     self.socketPath = socketPath
+    self.sleep = sleep
   }
 
   public func connect() async throws(TransportFailure) -> any DaemonByteStream {
@@ -31,7 +33,7 @@ public struct UnixSocketConnector: DaemonConnector {
     }
     let connection = NWConnection(to: .unix(path: socketPath), using: .tcp)
     let stream = NetworkByteStream(connection: connection)
-    try await stream.waitUntilReady(timeout: Self.connectTimeout)
+    try await stream.waitUntilReady(timeout: Self.connectTimeout, sleep: sleep)
     return stream
   }
 
@@ -56,13 +58,15 @@ final class NetworkByteStream: DaemonByteStream, @unchecked Sendable {
     self.connection = connection
   }
 
-  func waitUntilReady(timeout: Duration) async throws(TransportFailure) {
+  func waitUntilReady(timeout: Duration, sleep: @escaping PanelSleep)
+    async throws(TransportFailure)
+  {
     connection.stateUpdateHandler = { [weak self] state in
       self?.connectionStateChanged(state)
     }
     connection.start(queue: queue)
     let timer = Task { [weak self] in
-      try? await Task.sleep(for: timeout)
+      await sleep(timeout)
       guard !Task.isCancelled else { return }
       self?.settle(.failure(TransportFailure(explanation: "the daemon did not accept in time")))
     }

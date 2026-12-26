@@ -10,65 +10,65 @@ import TfiiProtocol
 import XCTest
 
 extension IndependentDaemonClientTests {
-  private static func helloWasSent(_ stream: InMemoryByteStream) -> Bool {
-    stream.linesSent.contains { line in
-      if case .hello? = DaemonReplies.decodedRequest(line) { return true }
+  /// Runs `use` with a client started on one daemon, stops the client, and
+  /// waits until every task of the client has ended, after which nothing is
+  /// left that could still close the session. Whether it, or a task, was left.
+  private static func leftOpenAfterStop(
+    _ use: (ReconnectingDaemonClient) async -> Task<Void, Never>?
+  ) async -> Bool {
+    let stream = subscribingDaemon()
+    let released = Counter()
+    do {
+      let marker = ReleaseMarker(released)
+      let (client, _, _) = await started(
+        ScriptedConnector([.stream(stream)]), now: { marker.time })
+      let call = await use(client)
+      await client.stop()
+      await call?.value
+    }
+    await until("every task of the client has ended") { released.value == 1 }
+    guard released.value == 1 else { return true }
+    let saidHello = stream.wasSent { request in
+      if case .hello = request { return true }
       return false
     }
-  }
-
-  /// Whether a stream that said hello is still open half a second after
-  /// stop, long past any close the client still had to make.
-  private static func leftOpen(_ stream: InMemoryByteStream) async -> Bool {
-    guard helloWasSent(stream) else { return false }
-    for _ in 0..<50 where stream.closeCount == 0 {
-      try? await Task.sleep(for: .milliseconds(10))
-    }
-    return stream.closeCount == 0
+    return saidHello && stream.closeCount == 0
   }
 
   // MARK: The stop() race
 
   /// Stops at every point of a connection being made, many times over: any
-  /// stream that said hello must be closed afterwards.
+  /// stream that said hello must be closed afterwards. The yields only vary
+  /// where the stop falls; nothing is waited for with them.
   func testStopRacingAConnectionNeverLeavesASessionOpen() async {
-    var leaks: [Int] = []
-    for iteration in 0..<1500 {
-      let stream = Self.subscribingDaemon()
-      let (client, _, _) = await Self.started(ScriptedConnector([.stream(stream)]))
-      for _ in 0..<(iteration % 12) {
-        await Task.yield()
+    var firstLeak: Int?
+    for iteration in 0..<1500 where firstLeak == nil {
+      let isLeft = await Self.leftOpenAfterStop { _ in
+        for _ in 0..<(iteration % 12) { await Task.yield() }
+        return nil
       }
-      await client.stop()
-      if await Self.leftOpen(stream) {
-        leaks.append(iteration)
-      }
+      if isLeft { firstLeak = iteration }
     }
-    XCTAssertEqual(leaks, [], "iterations whose session stayed open after stop")
+    XCTAssertNil(firstLeak, "the pass whose session stayed open after stop")
   }
 
-  func testACallRacingStopNeverLeavesASessionOpen() async throws {
-    var leaks: [Int] = []
-    for iteration in 0..<1500 {
-      let stream = Self.subscribingDaemon()
-      let (client, _, _) = await Self.started(ScriptedConnector([.stream(stream)]))
-      let searching = Task { await client.search(try! Query("x")) }
-      for _ in 0..<(iteration % 8) {
-        await Task.yield()
+  func testACallRacingStopNeverLeavesASessionOpen() async {
+    var firstLeak: Int?
+    for iteration in 0..<1500 where firstLeak == nil {
+      let isLeft = await Self.leftOpenAfterStop { client in
+        let searching = Task { _ = await client.search(try! Query("x")) }
+        for _ in 0..<(iteration % 8) { await Task.yield() }
+        return searching
       }
-      await client.stop()
-      _ = await searching.value
-      if await Self.leftOpen(stream) {
-        leaks.append(iteration)
-      }
+      if isLeft { firstLeak = iteration }
     }
-    XCTAssertEqual(leaks, [], "iterations whose session stayed open after stop")
+    XCTAssertNil(firstLeak, "the pass whose session stayed open after stop")
   }
 
   func testACallAfterStopSaysSoAndConnectsNothing() async throws {
     let connector = ScriptedConnector([.failure("refused")])
     let (client, sleeper, _) = await Self.started(connector)
-    await eventually("waiting to retry") { sleeper.requestedDelays.count == 1 }
+    await until("waiting to retry") { sleeper.requestedDelays.count == 1 }
     await client.stop()
     let answer = await client.search(try Query("x"))
     XCTAssertEqual(
@@ -88,12 +88,7 @@ extension IndependentDaemonClientTests {
     let connector = ScriptedConnector(streams.map { stream in .stream(stream) })
     let (client, sleeper, _) = await Self.started(connector, now: { clock.now })
     for (index, stream) in streams.prefix(2).enumerated() {
-      await until("connection \(index + 1) subscribed") {
-        stream.linesSent.contains { line in
-          if case .changesSubscribe? = DaemonReplies.decodedRequest(line) { return true }
-          return false
-        }
-      }
+      await until("connection \(index + 1) subscribed") { stream.isSubscribed }
       clock.advance(by: lasted)
       stream.endStream()
       if waits {
@@ -143,14 +138,8 @@ extension IndependentDaemonClientTests {
   func testTheFirstConnectionAloneAsksForNoRefresh() async {
     let stream = Self.subscribingDaemon()
     let (client, _, observations) = await Self.started(ScriptedConnector([.stream(stream)]))
-    await eventually("subscribed") {
-      stream.linesSent.contains { line in
-        if case .changesSubscribe? = DaemonReplies.decodedRequest(line) { return true }
-        return false
-      }
-    }
-    try? await Task.sleep(for: .milliseconds(150))
-    XCTAssertEqual(observations.thingsChangedCount, 0)
+    let told = await Self.timesToldBeforeOneMoreChange(stream, observations)
+    XCTAssertEqual(told, 0)
     await client.stop()
   }
 
@@ -162,10 +151,10 @@ extension IndependentDaemonClientTests {
     let stream = Self.subscribingDaemon()
     let connector = ScriptedConnector([.failure("not running"), .stream(stream)])
     let (client, sleeper, observations) = await Self.started(connector)
-    await eventually("waiting to retry") { sleeper.requestedDelays.count == 1 }
+    await until("waiting to retry") { sleeper.requestedDelays.count == 1 }
     sleeper.wakeAll()
     await Self.waitUntilConnected(observations)
-    await eventually("the panel is told to search again once the daemon is reachable") {
+    await until("the panel is told to search again once the daemon is reachable") {
       observations.thingsChangedCount > 0
     }
     await client.stop()
@@ -178,13 +167,12 @@ extension IndependentDaemonClientTests {
     ])
     let (client, sleeper, observations) = await Self.started(connector)
     for attempt in 1...2 {
-      await eventually("retry \(attempt)") { sleeper.requestedDelays.count == attempt }
+      await until("retry \(attempt)") { sleeper.requestedDelays.count == attempt }
       sleeper.wakeAll()
     }
     await Self.waitUntilConnected(observations)
-    await eventually("refreshed") { observations.thingsChangedCount == 1 }
-    try? await Task.sleep(for: .milliseconds(100))
-    XCTAssertEqual(observations.thingsChangedCount, 1)
+    let told = await Self.timesToldBeforeOneMoreChange(stream, observations)
+    XCTAssertEqual(told, 1)
     await client.stop()
   }
 
@@ -197,13 +185,11 @@ extension IndependentDaemonClientTests {
     XCTAssertEqual(observations.thingsChangedCount, 0)
     first.endStream()
     for attempt in 1...2 {
-      await eventually("retry \(attempt)") { sleeper.requestedDelays.count == attempt }
+      await until("retry \(attempt)") { sleeper.requestedDelays.count == attempt }
       sleeper.wakeAll()
     }
-    await eventually("connected again") { connector.attemptsMade == 3 }
-    await eventually("refreshed") { observations.thingsChangedCount == 1 }
-    try? await Task.sleep(for: .milliseconds(100))
-    XCTAssertEqual(observations.thingsChangedCount, 1)
+    let told = await Self.timesToldBeforeOneMoreChange(second, observations)
+    XCTAssertEqual(told, 1)
     await client.stop()
   }
 
@@ -264,7 +250,7 @@ extension IndependentDaemonClientTests {
       let marker = ReleaseMarker(released)
       _ = await Self.started(
         UnixSocketConnector(socketPath: overLimit), observations: observations,
-        now: { withExtendedLifetime(marker) { ContinuousClock.now } })
+        now: { marker.time })
     }
     // Never stopped, yet nothing of it is left: no wait can mend the path.
     await until("the client has ended by itself") { released.value == 1 }
@@ -285,7 +271,7 @@ final class IndependentConfirmationGuardTests: XCTestCase {
     await viewModel.queryChanged(to: "q")
     client.holdFocus()
     let first = Task { await viewModel.confirm() }
-    await eventually("in flight") { [client] in client.isHoldingFocus }
+    await until("in flight") { [client] in client.isHoldingFocus }
     await viewModel.confirm()
     client.releaseFocus()
     await first.value

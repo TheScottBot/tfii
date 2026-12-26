@@ -14,18 +14,92 @@ using Tfii.Protocol;
 
 namespace Tfii.PanelCore.Tests;
 
-/// <summary>A clock whose delays end at once, recording how long each was.</summary>
-internal sealed class ManualClock : IPanelClock
+/// <summary>What stands behind a wait in a test, only to end one that would otherwise never end.</summary>
+internal static class Backstop
 {
-    public List<TimeSpan> Delays { get; } = [];
+    public static readonly TimeSpan Time = TimeSpan.FromSeconds(30);
+}
 
-    public TimeSpan Elapsed { get; private set; }
+/// <summary>
+/// A clock moved by hand, recording each delay asked for. A delay ends when
+/// the clock is moved to its end, or, when <paramref name="jumps"/>, at
+/// once, the clock then jumping to its end.
+/// </summary>
+internal sealed class ManualClock(bool jumps = false) : IPanelClock
+{
+    private readonly Lock guard = new();
+    private readonly List<(TimeSpan End, TaskCompletionSource Ended)> waiting = [];
+    private readonly List<TimeSpan> delays = [];
+    private readonly SemaphoreSlim asked = new(0);
+    private TimeSpan elapsed;
+
+    public IReadOnlyList<TimeSpan> Delays
+    {
+        get
+        {
+            lock (guard)
+            {
+                return [.. delays];
+            }
+        }
+    }
+
+    public TimeSpan Elapsed
+    {
+        get
+        {
+            lock (guard)
+            {
+                return elapsed;
+            }
+        }
+    }
 
     public Task Delay(TimeSpan duration, CancellationToken cancellation)
     {
-        Delays.Add(duration);
-        Elapsed += duration;
-        return Task.CompletedTask;
+        TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (guard)
+        {
+            delays.Add(duration);
+            if (jumps)
+            {
+                elapsed += duration;
+                ended.SetResult();
+            }
+            else
+            {
+                waiting.Add((elapsed + duration, ended));
+            }
+        }
+
+        cancellation.Register(() => ended.TrySetCanceled(cancellation));
+        asked.Release();
+        return ended.Task;
+    }
+
+    /// <summary>Waits until <paramref name="duration"/> is the last delay of <paramref name="count"/> asked for.</summary>
+    public async Task IsAskedFor(TimeSpan duration, int count)
+    {
+        while (Delays.Count < count)
+        {
+            Assert.IsTrue(await asked.WaitAsync(Backstop.Time), $"delay {count} was never asked for");
+        }
+
+        Assert.AreEqual(duration, Delays[^1]);
+    }
+
+    /// <summary>Moves the clock on; false when that ended no delay still waited for.</summary>
+    public bool Advance(TimeSpan by)
+    {
+        List<TaskCompletionSource> due;
+        lock (guard)
+        {
+            elapsed += by;
+            due = waiting.Where(delay => delay.End <= elapsed).Select(delay => delay.Ended).ToList();
+            waiting.RemoveAll(delay => delay.End <= elapsed);
+        }
+
+        return due.Count(ended => ended.TrySetResult()) > 0;
     }
 }
 
@@ -46,6 +120,9 @@ internal sealed class ScriptedDaemonPipe(Func<JsonElement, IEnumerable<string>> 
 
     public bool ClosedByDaemon { get; set; }
 
+    /// <summary>Set for a daemon that stops reading, so that a write never ends.</summary>
+    public bool NeverReads { get; set; }
+
     public string? ServerUserSecurityIdentifier() => serverUser;
 
     public List<string> WrittenMethods => WrittenLines
@@ -54,6 +131,11 @@ internal sealed class ScriptedDaemonPipe(Func<JsonElement, IEnumerable<string>> 
 
     public Task WriteAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellation)
     {
+        if (NeverReads)
+        {
+            return Never<int>(cancellation);
+        }
+
         string line = Encoding.UTF8.GetString(bytes.Span).TrimEnd('\n');
         WrittenLines.Add(line);
         using JsonDocument request = JsonDocument.Parse(line);
@@ -72,7 +154,7 @@ internal sealed class ScriptedDaemonPipe(Func<JsonElement, IEnumerable<string>> 
     {
         if (incoming.Count == 0)
         {
-            return ClosedByDaemon ? Task.FromResult(0) : Task.Delay(Timeout.Infinite, cancellation).ContinueWith(_ => 0, TaskScheduler.Default);
+            return ClosedByDaemon ? Task.FromResult(0) : Never<int>(cancellation);
         }
 
         int count = Math.Min(destination.Length, incoming.Count);
@@ -88,6 +170,14 @@ internal sealed class ScriptedDaemonPipe(Func<JsonElement, IEnumerable<string>> 
     public void Dispose()
     {
         IsDisposed = true;
+    }
+
+    /// <summary>A task that ends only by being cancelled.</summary>
+    private static Task<T> Never<T>(CancellationToken cancellation)
+    {
+        TaskCompletionSource<T> never = new();
+        cancellation.Register(() => never.TrySetCanceled(cancellation));
+        return never.Task;
     }
 }
 

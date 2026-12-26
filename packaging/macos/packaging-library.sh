@@ -207,8 +207,10 @@ launch_agent_is_loaded() {
 }
 
 # bootout returns before launchd has removed the service, and a bootstrap
-# straight after it fails, so this waits up to ten seconds for it to go, as
-# The Front Buttons' installer does.
+# straight after it fails, so this looks for up to ten seconds for it to go,
+# as The Front Buttons' installer does. The service is launchd's process and
+# not a child of this script, so `wait` cannot be used, and `launchctl bootout
+# --wait` may, by its own help, block for ever.
 stop_launch_agent() {
     stopped_label=$1
     launch_control bootout "$launch_domain/$stopped_label" || return 1

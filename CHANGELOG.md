@@ -37,6 +37,10 @@ its own entries.
   on macOS is told when the configuration file changes (T48, specification
   revision 37). Shared code: `tfii-client`. The browser extension is
   unchanged.
+- The macOS panel reads its Accessibility permission when macOS tells that
+  some application's entry in that list has changed, in place of every 5
+  seconds. The notification is not documented, so a look every 30 seconds
+  stands behind it (T51). No shared code changes.
 
 ## v0.1.0, 25 December 2026
 

@@ -41,32 +41,32 @@ final class UnixSocketConnectorTests: XCTestCase {
     }
     listener.start(queue: queue)
     self.listener = listener
-    wait(for: [ready], timeout: 2)
+    wait(for: [ready], timeout: backstop.timeInterval)
   }
 
   func testAConsumerSessionOpensOverTheSocket() async throws {
     try listenAndWelcome()
-    let stream = try await UnixSocketConnector(socketPath: socketPath).connect()
+    let stream = try await UnixSocketConnector.patient(socketPath).connect()
     let session = try await DaemonSession.open(
-      over: stream, clientName: try ClientName("tfii-panel tests"))
+      over: stream, clientName: try ClientName("tfii-panel tests"), callTimeout: backstop)
     XCTAssertEqual(session.welcome.kinds, DaemonReplies.kinds)
     await session.close()
   }
 
   func testNoListenerIsUnreachableWithTheSystemsReasonAndNoWait() async {
-    let started = ContinuousClock.now
     do {
-      _ = try await UnixSocketConnector(socketPath: socketPath).connect()
+      _ = try await UnixSocketConnector.patient(socketPath).connect()
       XCTFail("connected with nothing listening")
     } catch {
       XCTAssertFalse(error.explanation.isEmpty)
+      // Refused by the system, not given up on once the timeout had passed.
+      XCTAssertNotEqual(error.explanation, "the daemon did not accept in time")
     }
-    // A missing socket is refused at once, not after the connect timeout.
-    XCTAssertLessThan(ContinuousClock.now - started, .seconds(1))
   }
 
   func testAPathPastTheLimitIsRefusedByNameBeforeAnyConnection() async {
-    let overlong = "/tmp/" + String(repeating: "p", count: DaemonContract.maximumSocketPathBytes - 4)
+    let overlong =
+      "/tmp/" + String(repeating: "p", count: DaemonContract.maximumSocketPathBytes - 4)
     XCTAssertEqual(overlong.utf8.count, DaemonContract.maximumSocketPathBytes + 1)
     do {
       _ = try await UnixSocketConnector(socketPath: overlong).connect()

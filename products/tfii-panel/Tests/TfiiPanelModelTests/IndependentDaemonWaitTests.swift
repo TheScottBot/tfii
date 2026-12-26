@@ -46,7 +46,7 @@ final class IndependentDaemonWaitTests: XCTestCase {
       let marker = ReleaseMarker(released)
       let client = Support.makeClient(
         connector, sleeper: sleeper, observations: observations,
-        now: { withExtendedLifetime(marker) { ContinuousClock.now } })
+        now: { marker.time })
       await client.start(
         onLinkStateChange: { state in observations.record(state) }, onThingsChanged: {})
       await until("held") { gate.isReached }

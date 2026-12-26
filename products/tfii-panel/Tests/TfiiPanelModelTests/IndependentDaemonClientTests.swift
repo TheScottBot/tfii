@@ -202,12 +202,48 @@ final class IndependentDaemonClientTests: XCTestCase {
     return daemon
   }
 
+  /// Without a sleeper a call has the backstop's time, so one that times out
+  /// fails its test, which expects another end.
   private func openSession(
-    _ daemon: FakeUnixDaemon, callTimeout: Duration = .seconds(5)
+    _ daemon: FakeUnixDaemon, sleeper: ManualSleeper? = nil,
+    received: @escaping @Sendable () -> Void = {}
   ) async throws -> DaemonSession {
-    let stream = try await UnixSocketConnector(socketPath: daemon.socketPath).connect()
+    let stream = try await UnixSocketConnector.patient(daemon.socketPath).connect()
+    let telling = TellingStream(inner: stream, received: received)
+    let clientName = try ClientName("independent tests")
+    guard let sleeper else {
+      return try await DaemonSession.open(
+        over: telling, clientName: clientName, callTimeout: backstop)
+    }
     return try await DaemonSession.open(
-      over: stream, clientName: try ClientName("independent tests"), callTimeout: callTimeout)
+      over: telling, clientName: clientName,
+      sleep: { duration in await sleeper.sleepAtMostTheBackstop(duration) })
+  }
+
+  /// Opens a session and makes its first call, which the daemon reads and
+  /// never answers; lets the call timeout pass once it has read it.
+  private func sessionAfterATimeout(
+    _ daemon: FakeUnixDaemon, read: Counter,
+    _ call: @Sendable (DaemonSession) async throws -> Void
+  ) async throws -> (DaemonSession, ManualSleeper) {
+    let sleeper = ManualSleeper()
+    let session = try await openSession(daemon, sleeper: sleeper)
+    let givingUp = closeAtTheBackstop(session)
+    defer { givingUp.cancel() }
+    async let timingOut: Void = {
+      await until("the daemon has read the call") { read.value == 1 }
+      await until("the call has its timeout") { sleeper.requestedDelays.count == 2 }
+      // The hello's own, long answered, is woken too and does nothing.
+      sleeper.wake(askedFor: DaemonContract.callTimeout)
+    }()
+    do {
+      try await call(session)
+      XCTFail("an unanswered call returned")
+    } catch {
+      XCTAssertEqual(error as? DaemonCallFailure, .timedOut)
+    }
+    await timingOut
+    return (session, sleeper)
   }
 
   private static func searchAnswer(_ requestId: RequestId, titles: [String]) -> ProtocolMessage {
@@ -237,24 +273,34 @@ final class IndependentDaemonClientTests: XCTestCase {
   // MARK: Framing over the socket
 
   func testAWelcomeSplitAcrossManyWritesIsReassembled() async throws {
+    let received = DispatchSemaphore(value: 0)
+    let receipts = Counter()
     let daemon = try listen { peer in
       guard case .hello(let requestId, _)? = peer.readRequest(),
         let welcome = try? encodeMessageLine(DaemonReplies.welcome(to: requestId))
       else { return }
-      // Byte by byte for the first part, with pauses so each is its own
-      // receive, then the rest in two halves.
-      for byte in welcome.prefix(24) {
-        peer.write(Data([byte]))
-        usleep(1_000)
-      }
+      // Byte by byte for the first part, then the rest in two halves, each
+      // written once the panel has received the one before.
       let rest = welcome.dropFirst(24)
-      peer.write(Data(rest.prefix(rest.count / 2)))
-      usleep(20_000)
-      peer.write(Data(rest.dropFirst(rest.count / 2)))
+      let parts =
+        welcome.prefix(24).map { byte in Data([byte]) }
+        + [Data(rest.prefix(rest.count / 2)), Data(rest.dropFirst(rest.count / 2))]
+      for part in parts {
+        peer.write(part)
+        guard received.wait(timeout: .now() + backstop.timeInterval) == .success else {
+          XCTFail("a part was never received")
+          peer.hangUp()
+          return
+        }
+      }
       _ = peer.readLine()
     }
-    let session = try await openSession(daemon)
+    let session = try await openSession(daemon) {
+      _ = receipts.increment()
+      received.signal()
+    }
     XCTAssertEqual(session.welcome.kinds, DaemonReplies.kinds)
+    XCTAssertEqual(receipts.value, 26, "receives")
     await session.close()
   }
 
@@ -281,14 +327,12 @@ final class IndependentDaemonClientTests: XCTestCase {
       _ = peer.readLine()
     }
     let session = try await openSession(daemon)
-    let started = ContinuousClock.now
     do {
       _ = try await session.search(try Query("x"), limit: try SearchLimit(5))
       XCTFail("an oversized answer was accepted")
     } catch {
       XCTAssertEqual(error as? DaemonCallFailure, .connectionEnded)
     }
-    XCTAssertLessThan(ContinuousClock.now - started, .seconds(4), "ended at once, not timed out")
     let counters = await session.counters
     XCTAssertEqual(counters.oversizedLines, 1)
     let ended = await session.hasEnded
@@ -333,9 +377,11 @@ final class IndependentDaemonClientTests: XCTestCase {
   }
 
   func testALateAnswerToATimedOutCallNeverAnswersTheNextCall() async throws {
+    let read = Counter()
     let daemon = try listen { peer in
       peer.welcome()
       guard case .thingsSearch(let firstId, _)? = peer.readRequest() else { return }
+      _ = read.increment()
       // No answer until the second call arrives: then the first's answer,
       // out of order, and only then the second's.
       guard case .thingsSearch(let secondId, _)? = peer.readRequest() else { return }
@@ -343,18 +389,15 @@ final class IndependentDaemonClientTests: XCTestCase {
       peer.write(Self.searchAnswer(secondId, titles: ["Fresh"]))
       _ = peer.readLine()
     }
-    let session = try await openSession(daemon, callTimeout: .milliseconds(300))
-    do {
+    let (session, sleeper) = try await sessionAfterATimeout(daemon, read: read) { session in
       _ = try await session.search(try Query("first"), limit: try SearchLimit(5))
-      XCTFail("the first call was answered")
-    } catch {
-      XCTAssertEqual(error as? DaemonCallFailure, .timedOut)
     }
     let results = try await session.search(try Query("second"), limit: try SearchLimit(5))
     XCTAssertEqual(results.map(\.thing.details.title.value), ["Fresh"])
     let counters = await session.counters
     XCTAssertEqual(counters.unexpectedResponses, 1)
     await session.close()
+    sleeper.wakeAll()
   }
 
   func testTheDaemonClosingMidCallEndsTheCallAtOnce() async throws {
@@ -363,15 +406,13 @@ final class IndependentDaemonClientTests: XCTestCase {
       _ = peer.readRequest()
       peer.close()
     }
-    let session = try await openSession(daemon, callTimeout: .seconds(5))
-    let started = ContinuousClock.now
+    let session = try await openSession(daemon)
     do {
       _ = try await session.focus(try ThingId("thing-1"))
       XCTFail("a closed connection answered")
     } catch {
       XCTAssertEqual(error as? DaemonCallFailure, .connectionEnded)
     }
-    XCTAssertLessThan(ContinuousClock.now - started, .seconds(2))
     do {
       _ = try await session.search(try Query("x"), limit: try SearchLimit(5))
       XCTFail("a later call on an ended session was made")
@@ -381,27 +422,25 @@ final class IndependentDaemonClientTests: XCTestCase {
   }
 
   func testAFocusWithNoAnswerTimesOutAtTheCallDeadlineAndTheSessionGoesOn() async throws {
+    let read = Counter()
     let daemon = try listen { peer in
       peer.welcome()
       _ = peer.readRequest()
+      _ = read.increment()
       guard case .thingsSearch(let requestId, _)? = peer.readRequest() else { return }
       peer.write(Self.searchAnswer(requestId, titles: ["After"]))
       _ = peer.readLine()
     }
-    let session = try await openSession(daemon, callTimeout: .milliseconds(400))
-    let started = ContinuousClock.now
-    do {
+    let (session, sleeper) = try await sessionAfterATimeout(daemon, read: read) { session in
       _ = try await session.focus(try ThingId("thing-1"))
-      XCTFail("an unanswered focus returned an outcome")
-    } catch {
-      XCTAssertEqual(error as? DaemonCallFailure, .timedOut)
     }
-    let waited = ContinuousClock.now - started
-    XCTAssertGreaterThanOrEqual(waited, .milliseconds(380))
-    XCTAssertLessThan(waited, .seconds(2))
+    XCTAssertEqual(
+      sleeper.requestedDelays, [DaemonContract.callTimeout, DaemonContract.callTimeout],
+      "the hello's and the focus's")
     let results = try await session.search(try Query("x"), limit: try SearchLimit(5))
     XCTAssertEqual(results.map(\.thing.details.title.value), ["After"])
     await session.close()
+    sleeper.wakeAll()
   }
 
   func testTheCallDeadlineLeavesTheDaemonsFocusTimeoutAFullMargin() {
@@ -449,7 +488,10 @@ final class IndependentDaemonClientTests: XCTestCase {
     }
     child.standardOutput = FileHandle.nullDevice
     child.standardError = FileHandle.nullDevice
+    child.terminationHandler = { _ in Happenings.tell() }
     try child.run()
+    await until("the child has ended") { !child.isRunning }
+    if child.isRunning { child.terminate() }
     child.waitUntilExit()
     XCTAssertEqual(
       child.terminationReason, .exit,
@@ -474,21 +516,26 @@ final class IndependentDaemonClientTests: XCTestCase {
 
   // MARK: The reconnecting client
 
+  static let timeStandingStill: @Sendable () -> ContinuousClock.Instant = {
+    let start = ContinuousClock.now
+    return { start }
+  }()
+
   static func makeClient(
     _ connector: any DaemonConnector, sleeper: ManualSleeper, observations: ClientObservations,
-    now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+    now: @escaping @Sendable () -> ContinuousClock.Instant = timeStandingStill
   ) -> ReconnectingDaemonClient {
     ReconnectingDaemonClient(
       connector: connector, clientName: try! ClientName("independent tests"),
       sleep: { delay in await sleeper.sleep(delay) },
       log: PanelLog { line in observations.record(line) },
-      callTimeout: .seconds(2), providerRefreshInterval: nil, now: now)
+      callTimeout: backstop, providerRefreshInterval: nil, now: now)
   }
 
   /// A client started on the connector, with its sleeper and observations.
   static func started(
     _ connector: any DaemonConnector, observations: ClientObservations = ClientObservations(),
-    now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+    now: @escaping @Sendable () -> ContinuousClock.Instant = timeStandingStill
   ) async -> (
     client: ReconnectingDaemonClient, sleeper: ManualSleeper, observations: ClientObservations
   ) {
@@ -505,6 +552,23 @@ final class IndependentDaemonClientTests: XCTestCase {
       if case .connected = observations.latestLinkState { return true }
       return false
     }
+  }
+
+  /// How often the client has told of changes since it subscribed on
+  /// `stream`, found by sending one change more and then ending the stream:
+  /// the client tells of all it has to before it reads the change, and of the
+  /// change before it shows the end, so nothing is still to come.
+  static func timesToldBeforeOneMoreChange(
+    _ stream: InMemoryByteStream, _ observations: ClientObservations
+  ) async -> Int {
+    await until("subscribed") { stream.isSubscribed }
+    stream.feed(DaemonReplies.changeEvent(sequence: 1))
+    stream.endStream()
+    await until("the end is shown") {
+      observations.latestLinkState
+        == .unreachable(explanation: SessionEndReason.closedByDaemon.explanation)
+    }
+    return observations.thingsChangedCount - 1
   }
 
   private static func emptySearchReply(_ requestId: RequestId, _ query: Query) -> ProtocolMessage {
@@ -601,7 +665,7 @@ final class IndependentDaemonClientTests: XCTestCase {
     let connector = ScriptedConnector(streams.map { stream in .stream(stream) })
     let (client, sleeper, _) = await Self.started(connector)
     for attempt in 1...4 {
-      await eventually("retry \(attempt)") { sleeper.requestedDelays.count == attempt }
+      await until("retry \(attempt)") { sleeper.requestedDelays.count == attempt }
       sleeper.wakeAll()
     }
     XCTAssertNotEqual(
@@ -612,11 +676,17 @@ final class IndependentDaemonClientTests: XCTestCase {
 
   func testStoppingEndsTheRetriesForGood() async {
     let connector = ScriptedConnector(Array(repeating: .failure("refused"), count: 4))
-    let (client, sleeper, _) = await Self.started(connector)
-    await eventually("waiting to retry") { sleeper.requestedDelays.count == 1 }
-    await client.stop()
-    sleeper.wakeAll()
-    try? await Task.sleep(for: .milliseconds(200))
+    let released = Counter()
+    let sleeper: ManualSleeper
+    do {
+      let marker = ReleaseMarker(released)
+      let started = await Self.started(connector, now: { marker.time })
+      sleeper = started.sleeper
+      await until("waiting to retry") { sleeper.requestedDelays.count == 1 }
+      await started.client.stop()
+      sleeper.wakeAll()
+    }
+    await until("every task of the client has ended") { released.value == 1 }
     XCTAssertEqual(connector.attemptsMade, 1, "no attempt after stopping")
     XCTAssertEqual(sleeper.requestedDelays.count, 1, "no retry scheduled after stopping")
   }
@@ -625,12 +695,10 @@ final class IndependentDaemonClientTests: XCTestCase {
     let stream = Self.subscribingDaemon()
     let connector = GatedConnector(stream: stream)
     let (client, _, _) = await Self.started(connector)
-    await eventually("connecting") { connector.isWaiting }
+    await until("connecting") { connector.isWaiting }
     await client.stop()
     connector.open()
-    try await Task.sleep(for: .milliseconds(300))
-    XCTAssertGreaterThan(
-      stream.closeCount, 0, "a session opened after stop is left open with the daemon")
+    await until("the session opened after stop is closed") { stream.closeCount > 0 }
     let afterStop = await client.search(try Query("x"))
     XCTAssertNotNil(afterStop.failure, "a call after stop reconnects")
   }
@@ -653,10 +721,10 @@ final class IndependentDaemonClientTests: XCTestCase {
     }
     let (client, _, _) = await Self.started(
       ScriptedConnector([.stream(stream)]), observations: observations)
-    await eventually("the lag is said") {
+    await until("the lag is said") {
       observations.logLines.contains { line in line.event == "subscription_lagged" }
     }
-    await eventually("subscribed again") {
+    await until("subscribed again") {
       stream.linesSent.filter { line in
         if case .changesSubscribe? = DaemonReplies.decodedRequest(line) { return true }
         return false
@@ -664,7 +732,7 @@ final class IndependentDaemonClientTests: XCTestCase {
     }
     // Events were dropped, so what the panel shows may be stale: it must be
     // told to search again once the new subscription stands.
-    await eventually("the panel is told to refresh after the gap") {
+    await until("the panel is told to refresh after the gap") {
       observations.thingsChangedCount > changesAtResubscription.value
     }
     await client.stop()
@@ -678,14 +746,10 @@ final class IndependentDaemonClientTests: XCTestCase {
     await Self.waitUntilConnected(observations)
     let before = observations.thingsChangedCount
     first.endStream()
-    await eventually("waiting to reconnect") { sleeper.requestedDelays.count == 1 }
+    await until("waiting to reconnect") { sleeper.requestedDelays.count == 1 }
     sleeper.wakeAll()
-    await eventually("connected again") { connector.attemptsMade == 2 }
-    await eventually("the panel is told the Things may have changed across the reconnection") {
-      observations.thingsChangedCount > before
-    }
-    try? await Task.sleep(for: .milliseconds(100))
-    XCTAssertEqual(observations.thingsChangedCount, before + 1, "one refresh per reconnection")
+    let told = await Self.timesToldBeforeOneMoreChange(second, observations)
+    XCTAssertEqual(told, before + 1, "one refresh per reconnection")
     await client.stop()
   }
 
@@ -697,7 +761,7 @@ final class IndependentDaemonClientTests: XCTestCase {
     let (client, _, observations) = await Self.started(ScriptedConnector([.stream(stream)]))
     await Self.waitUntilConnected(observations)
     // Datum 0.15: rejected input is counted and surfaced by reason category.
-    await eventually("the refused lines reach the log by category") {
+    await until("the refused lines reach the log by category") {
       observations.logLines.contains { line in
         line.fields.values.contains { value in value.contains("undecodable") }
           || line.event.contains("undecodable")
@@ -774,7 +838,42 @@ final class Counter: @unchecked Sendable {
 
   func set(_ newValue: Int) {
     lock.withLock { current = newValue }
+    Happenings.tell()
   }
+}
+
+extension UnixSocketConnector {
+  /// A connector for which only the backstop ends a connection that macOS
+  /// says nothing of, so that a busy machine cannot fail a test.
+  static func patient(_ socketPath: String) -> UnixSocketConnector {
+    UnixSocketConnector(socketPath: socketPath) { _ in await sleepInRealTime(backstop) }
+  }
+}
+
+extension Duration {
+  /// In seconds, for the interfaces that take no `Duration`.
+  var timeInterval: Double { self / .seconds(1) }
+}
+
+/// A stream that tells of each chunk as the session receives it.
+private final class TellingStream: DaemonByteStream {
+  private let inner: any DaemonByteStream
+  private let received: @Sendable () -> Void
+
+  init(inner: any DaemonByteStream, received: @escaping @Sendable () -> Void) {
+    self.inner = inner
+    self.received = received
+  }
+
+  func send(_ bytes: Data) async throws(TransportFailure) { try await inner.send(bytes) }
+
+  func receive() async throws(TransportFailure) -> Data? {
+    let chunk = try await inner.receive()
+    if chunk != nil { received() }
+    return chunk
+  }
+
+  func close() { inner.close() }
 }
 
 /// A connector whose one connection waits until the test opens it.

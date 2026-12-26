@@ -194,7 +194,7 @@ public sealed class DaemonSession : IDisposable
         }
     }
 
-    /// <summary>Whether the task finished within the bound; a write or read past it is abandoned with the session.</summary>
+    /// <summary>Whether the task finished within the bound; a write or read past it is abandoned with the session. Only time can say that an answer is not coming.</summary>
     private async Task<bool> WithinAsync(Task work, TimeSpan bound, CancellationToken cancellation)
     {
         using CancellationTokenSource stopTimer = CancellationTokenSource.CreateLinkedTokenSource(cancellation);

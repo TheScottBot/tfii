@@ -222,25 +222,32 @@ final class IndependentThemeSurfaceProbeTests: XCTestCase {
 
   /// Loads on another thread, so a read that blocks fails the test instead
   /// of hanging the suite; `unblock` then releases it.
-  private func loadWithin(
-    seconds: Double, _ fileURL: URL, unblock: () -> Void = {}
+  private func load(
+    _ fileURL: URL, unblock: () -> Void = {}
   ) -> Result<LoadedTheme, ThemeRefusal>? {
     let finished = DispatchSemaphore(value: 0)
     let outcome = OutcomeBox()
     DispatchQueue.global().async {
+      let before = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
       outcome.result = ThemeLoader.loadUserTheme(at: fileURL)
+      outcome.processorNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - before
       finished.signal()
     }
-    if finished.wait(timeout: .now() + seconds) == .timedOut {
+    if finished.wait(timeout: .now() + themeLoadBackstop) == .timedOut {
       unblock()
-      _ = finished.wait(timeout: .now() + 5)
+      _ = finished.wait(timeout: .now() + themeLoadBackstop)
       return nil
     }
+    lastLoadProcessorNanoseconds = outcome.processorNanoseconds
     return outcome.result
   }
 
+  /// What the last load cost, whatever else the machine was doing.
+  private var lastLoadProcessorNanoseconds: UInt64 = 0
+
   private final class OutcomeBox: @unchecked Sendable {
     var result: Result<LoadedTheme, ThemeRefusal>?
+    var processorNanoseconds: UInt64 = 0
   }
 
   private func category(_ result: Result<LoadedTheme, ThemeRefusal>?) -> ThemeRefusalCategory? {
@@ -269,24 +276,26 @@ final class IndependentThemeSurfaceProbeTests: XCTestCase {
     let writer = try FileHandle(forWritingTo: fileURL)
     try writer.truncate(atOffset: 4 << 30)
     try writer.close()
-    let started = Date()
-    XCTAssertEqual(
-      category(loadWithin(seconds: 5, fileURL)), .fileTooLarge)
-    XCTAssertLessThan(Date().timeIntervalSince(started), 1)
+    guard case .failure(let refusal)? = load(fileURL) else {
+      return XCTFail("a file of 4 GiB must be refused")
+    }
+    XCTAssertEqual(refusal.reason, .fileTooLarge(byteCount: 16_385), "the bytes read")
+    // Copying 4 GiB out of the system takes a good part of a second.
+    XCTAssertLessThan(lastLoadProcessorNanoseconds, 100_000_000)
   }
 
   func testMissingDirectoryLoopingAndDanglingPathsAreUnreadable() throws {
     let missing = scratchDirectory.appendingPathComponent("missing.json")
-    XCTAssertEqual(category(loadWithin(seconds: 3, missing)), .unreadableFile)
-    XCTAssertEqual(category(loadWithin(seconds: 3, scratchDirectory)), .unreadableFile)
+    XCTAssertEqual(category(load(missing)), .unreadableFile)
+    XCTAssertEqual(category(load(scratchDirectory)), .unreadableFile)
     let first = scratchDirectory.appendingPathComponent("loop-a.json")
     let second = scratchDirectory.appendingPathComponent("loop-b.json")
     try FileManager.default.createSymbolicLink(at: first, withDestinationURL: second)
     try FileManager.default.createSymbolicLink(at: second, withDestinationURL: first)
-    XCTAssertEqual(category(loadWithin(seconds: 3, first)), .unreadableFile)
+    XCTAssertEqual(category(load(first)), .unreadableFile)
     let dangling = scratchDirectory.appendingPathComponent("dangling.json")
     try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: missing)
-    XCTAssertEqual(category(loadWithin(seconds: 3, dangling)), .unreadableFile)
+    XCTAssertEqual(category(load(dangling)), .unreadableFile)
   }
 
   func testAFileWithoutReadPermissionIsUnreadable() throws {
@@ -297,27 +306,27 @@ final class IndependentThemeSurfaceProbeTests: XCTestCase {
       try? FileManager.default.setAttributes(
         [.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
     }
-    XCTAssertEqual(category(loadWithin(seconds: 3, fileURL)), .unreadableFile)
+    XCTAssertEqual(category(load(fileURL)), .unreadableFile)
   }
 
   func testSymbolicLinksAreFollowedAndSpecialFilesAreUnreadable() throws {
     let target = try themeFile(named: "target.json", holding: Self.userThemeData())
     let link = scratchDirectory.appendingPathComponent("link.json")
     try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
-    XCTAssertNoThrow(try loadWithin(seconds: 3, link)?.get())
+    XCTAssertNoThrow(try load(link)?.get())
     let zeroLink = scratchDirectory.appendingPathComponent("zero.json")
     try FileManager.default.createSymbolicLink(
       at: zeroLink, withDestinationURL: URL(fileURLWithPath: "/dev/zero"))
-    XCTAssertEqual(category(loadWithin(seconds: 3, zeroLink)), .unreadableFile)
+    XCTAssertEqual(category(load(zeroLink)), .unreadableFile)
     for devicePath in ["/dev/urandom", "/dev/null", "/dev/zero", "/dev/tty"] {
       XCTAssertEqual(
-        category(loadWithin(seconds: 3, URL(fileURLWithPath: devicePath))), .unreadableFile,
+        category(load(URL(fileURLWithPath: devicePath))), .unreadableFile,
         devicePath)
     }
     let directoryLink = scratchDirectory.appendingPathComponent("folder.json")
     try FileManager.default.createSymbolicLink(
       at: directoryLink, withDestinationURL: scratchDirectory)
-    XCTAssertEqual(category(loadWithin(seconds: 3, directoryLink)), .unreadableFile)
+    XCTAssertEqual(category(load(directoryLink)), .unreadableFile)
   }
 
   /// A FIFO in the configuration folder, with nothing writing to it, must
@@ -327,7 +336,7 @@ final class IndependentThemeSurfaceProbeTests: XCTestCase {
   func testAFifoWithNoWriterIsRefusedPromptly() throws {
     let fifoURL = scratchDirectory.appendingPathComponent("fifo.json")
     XCTAssertEqual(mkfifo(fifoURL.path, 0o600), 0)
-    let result = loadWithin(seconds: 3, fifoURL) {
+    let result = load(fifoURL) {
       // Opening the write end releases a reader blocked in open; closing it
       // then gives the reader end of file.
       let writeEnd = open(fifoURL.path, O_WRONLY | O_NONBLOCK)
@@ -342,7 +351,7 @@ final class IndependentThemeSurfaceProbeTests: XCTestCase {
     XCTAssertEqual(mkfifo(fifoURL.path, 0o600), 0)
     let link = scratchDirectory.appendingPathComponent("theme.json")
     try FileManager.default.createSymbolicLink(at: link, withDestinationURL: fifoURL)
-    let result = loadWithin(seconds: 3, link) {
+    let result = load(link) {
       let writeEnd = open(fifoURL.path, O_WRONLY | O_NONBLOCK)
       if writeEnd >= 0 { close(writeEnd) }
     }
@@ -361,7 +370,7 @@ final class IndependentThemeSurfaceProbeTests: XCTestCase {
       close(holdingReader)
     }
     XCTAssertGreaterThanOrEqual(writeEnd, 0)
-    XCTAssertEqual(category(loadWithin(seconds: 3, fifoURL)), .unreadableFile)
+    XCTAssertEqual(category(load(fifoURL)), .unreadableFile)
   }
 
   func testOfferingAnUnreadableFileKeepsTheLastGoodTheme() throws {

@@ -60,7 +60,7 @@ final class ReconnectingDaemonClientTests: XCTestCase {
       connector: connector, clientName: try! ClientName("tfii-panel tests"),
       sleep: { delay in await sleeper.sleep(delay) },
       log: PanelLog { line in observations.record(line) },
-      callTimeout: .seconds(2), providerRefreshInterval: providerRefreshInterval,
+      callTimeout: backstop, providerRefreshInterval: providerRefreshInterval,
       now: { clock.now })
   }
 
@@ -134,7 +134,7 @@ final class ReconnectingDaemonClientTests: XCTestCase {
     let observations = ClientObservations()
     let client = makeClient(connector, sleeper: sleeper, observations: observations)
     await start(client, observations)
-    await eventually("connected") {
+    await until("connected") {
       observations.latestLinkState == .connected(providers: providers)
     }
     await client.stop()
@@ -165,13 +165,13 @@ final class ReconnectingDaemonClientTests: XCTestCase {
       ScriptedConnector([.stream(stream)]), sleeper: sleeper, observations: observations,
       providerRefreshInterval: .seconds(30))
     await start(client, observations)
-    await eventually("connected") { observations.latestLinkState == .connected(providers: first) }
+    await until("connected") { observations.latestLinkState == .connected(providers: first) }
     // The refresh runs on its own task, which may reach its wait after the
     // connection is made.
-    await eventually("the refresh waits") { sleeper.requestedDelays.count == 1 }
+    await until("the refresh waits") { sleeper.requestedDelays.count == 1 }
     XCTAssertEqual(sleeper.requestedDelays, [.seconds(30)])
     sleeper.wakeAll()
-    await eventually("read again") { observations.latestLinkState == .connected(providers: later) }
+    await until("read again") { observations.latestLinkState == .connected(providers: later) }
     await client.stop()
   }
 
@@ -193,7 +193,7 @@ final class ReconnectingDaemonClientTests: XCTestCase {
     let observations = ClientObservations()
     let client = makeClient(connector, sleeper: sleeper, observations: observations)
     await start(client, observations)
-    await eventually("waiting to retry") { sleeper.requestedDelays.count == 1 }
+    await until("waiting to retry") { sleeper.requestedDelays.count == 1 }
     let answer = await client.search(try Query("x"))
     XCTAssertEqual(answer.failure, .unreachable(explanation: "still refused"))
     XCTAssertEqual(connector.attemptsMade, 2)
@@ -208,20 +208,18 @@ final class ReconnectingDaemonClientTests: XCTestCase {
     let observations = ClientObservations()
     let client = makeClient(connector, sleeper: sleeper, observations: observations)
     await start(client, observations)
-    await eventually("connected") {
-      if case .connected = observations.latestLinkState { return true }
-      return false
-    }
+    // Ended earlier, the subscription would find it gone and say so instead.
+    await until("subscribed") { first.isSubscribed }
     first.endStream()
-    await eventually("waiting to reconnect") {
+    await until("waiting to reconnect") {
       sleeper.requestedDelays.contains(.seconds(1))
     }
     XCTAssertTrue(
       observations.linkStates.contains(
         .unreachable(explanation: "the connection to the daemon ended")))
     sleeper.wakeAll()
-    await eventually("reconnected") { connector.attemptsMade == 2 }
-    await eventually("connected again") {
+    await until("reconnected") { connector.attemptsMade == 2 }
+    await until("connected again") {
       if case .connected = observations.latestLinkState { return true }
       return false
     }
@@ -232,21 +230,16 @@ final class ReconnectingDaemonClientTests: XCTestCase {
 
   func testEveryChangeEventTellsThePanelThingsChanged() async {
     let (stream, client, observations) = await startedOnOneAnsweringDaemon()
-    await eventually("subscribed") {
-      stream.linesSent.contains { line in
-        if case .changesSubscribe? = DaemonReplies.decodedRequest(line) { return true }
-        return false
-      }
-    }
+    await until("subscribed") { stream.isSubscribed }
     stream.feed(DaemonReplies.changeEvent(sequence: 1))
     stream.feed(DaemonReplies.changeEvent(sequence: 2))
-    await eventually("both changes seen") { observations.thingsChangedCount == 2 }
+    await until("both changes seen") { observations.thingsChangedCount == 2 }
     await client.stop()
   }
 
   func testStoppingClosesTheConnection() async {
     let (stream, client, observations) = await startedOnOneAnsweringDaemon()
-    await eventually("connected") {
+    await until("connected") {
       if case .connected = observations.latestLinkState { return true }
       return false
     }

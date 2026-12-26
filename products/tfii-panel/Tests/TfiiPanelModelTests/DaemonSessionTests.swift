@@ -7,11 +7,11 @@ final class DaemonSessionTests: XCTestCase {
   private let clientName = try! ClientName("tfii-panel tests")
 
   private func openSession(
-    on stream: InMemoryByteStream, callTimeout: Duration = .seconds(2), eventCapacity: Int = 8
+    on stream: InMemoryByteStream, eventCapacity: Int = 8, log: LogRecorder = LogRecorder()
   ) async throws(DaemonCallFailure) -> DaemonSession {
     try await DaemonSession.open(
-      over: stream, clientName: clientName, callTimeout: callTimeout,
-      eventCapacity: eventCapacity)
+      over: stream, clientName: clientName, callTimeout: backstop, eventCapacity: eventCapacity,
+      log: PanelLog { line in log.append(line) })
   }
 
   /// A daemon that answers only the subscription.
@@ -134,13 +134,27 @@ final class DaemonSessionTests: XCTestCase {
 
   func testACallWithNoAnswerTimesOutAndTheLateAnswerIsCountedNotUsed() async throws {
     let stream = daemonStream { _ in nil }
-    let session = try await openSession(on: stream, callTimeout: .milliseconds(50))
+    let sleeper = ManualSleeper()
+    let logged = LogRecorder()
+    let session = try await DaemonSession.open(
+      over: stream, clientName: clientName,
+      sleep: { duration in await sleeper.sleepAtMostTheBackstop(duration) },
+      log: PanelLog { line in logged.append(line) })
+    let givingUp = closeAtTheBackstop(session)
+    defer { givingUp.cancel() }
+    async let timingOut: Void = {
+      await until("asked, with a timeout") {
+        stream.linesSent.count == 2 && sleeper.requestedDelays.count == 2
+      }
+      sleeper.wake(askedFor: DaemonContract.callTimeout)
+    }()
     do {
       _ = try await session.providers()
       XCTFail("an unanswered call returned")
     } catch {
       XCTAssertEqual(error, .timedOut)
     }
+    await timingOut
     // The answer to the request that timed out arrives late.
     let lateRequest = try XCTUnwrap(stream.linesSent.last.flatMap(DaemonReplies.decodedRequest))
     guard case .providersList(let lateId, _) = lateRequest else {
@@ -148,9 +162,11 @@ final class DaemonSessionTests: XCTestCase {
     }
     stream.feed(
       DaemonReplies.success(lateId, .providersList(providers: try ProviderSummaryList([]))))
-    await eventually("the late answer is counted") {
-      await session.counters.unexpectedResponses == 1
+    await until("the late answer is refused") {
+      logged.lines.map { line in line.fields["category"] } == ["unexpected_response"]
     }
+    let unexpected = await session.counters.unexpectedResponses
+    XCTAssertEqual(unexpected, 1)
   }
 
   func testTheEndOfTheStreamEndsAWaitingCallAndEveryLaterOne() async throws {
@@ -165,7 +181,7 @@ final class DaemonSessionTests: XCTestCase {
         return .failure(error)
       }
     }()
-    await eventually("the providers request is sent") { stream.linesSent.count == 2 }
+    await until("the providers request is sent") { stream.linesSent.count == 2 }
     stream.endStream()
     let outcome = await waiting
     XCTAssertEqual(outcome.failure, .connectionEnded)
@@ -184,8 +200,9 @@ final class DaemonSessionTests: XCTestCase {
     let stream = daemonStream { _ in nil }
     let session = try await openSession(on: stream)
     stream.feed(Data(repeating: UInt8(ascii: "z"), count: maximumMessageBytes + 1))
-    await eventually("the session ends") { await session.hasEnded }
-    XCTAssertGreaterThanOrEqual(stream.closeCount, 1)
+    await until("the stream is closed") { stream.closeCount > 0 }
+    let ended = await session.hasEnded
+    XCTAssertTrue(ended)
     let oversized = await session.counters.oversizedLines
     XCTAssertEqual(oversized, 1)
   }
@@ -217,12 +234,17 @@ final class DaemonSessionTests: XCTestCase {
 
   func testEventsBeyondTheQueueAreDroppedAndTheNextReadReportsTheLag() async throws {
     let stream = subscribingDaemon()
-    let session = try await openSession(on: stream, eventCapacity: 2)
+    let logged = LogRecorder()
+    let session = try await openSession(on: stream, eventCapacity: 2, log: logged)
     try await session.subscribe()
     for sequence in 1...3 {
       stream.feed(DaemonReplies.changeEvent(sequence: sequence))
     }
-    await eventually("the third event is dropped") { await session.counters.droppedEvents >= 1 }
+    // Read after the events, and said when it is refused.
+    stream.feedLine("not json")
+    await until("all three events are read") { !logged.lines.isEmpty }
+    let dropped = await session.counters.droppedEvents
+    XCTAssertGreaterThanOrEqual(dropped, 1)
     do {
       _ = try await session.nextEvent()
       XCTFail("a lagging subscription read an event")
@@ -273,14 +295,13 @@ final class DaemonSessionTests: XCTestCase {
   func testEveryRefusedLineIsLoggedByCategoryAndNeverItsText() async throws {
     let stream = daemonStream { _ in nil }
     let logged = LogRecorder()
-    let session = try await DaemonSession.open(
-      over: stream, clientName: clientName, log: PanelLog { line in logged.append(line) })
+    let session = try await openSession(on: stream, log: logged)
     stream.feedLine("PRIVATEMARK not json")
     stream.feedLine(
       "{\"jsonrpc\":\"2.0\",\"id\":999,\"result\":{\"method\":\"providers.list\",\"providers\":[]}}"
     )
     stream.feedLine("{\"jsonrpc\":\"2.0\",\"method\":\"goodbye\",\"params\":{}}")
-    await eventually("three refusals logged") {
+    await until("three refusals logged") {
       logged.lines.filter { line in line.event == "daemon_line_refused" }.count == 3
     }
     let refused = logged.lines.filter { line in line.event == "daemon_line_refused" }

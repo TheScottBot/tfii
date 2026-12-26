@@ -10,6 +10,7 @@ import XCTest
 @MainActor
 final class LoginQuestionWindowTests: UnseenWindowsTestCase {
   private var broughtToFront: [NSWindow] = []
+  private var toldOfFront: XCTestExpectation?
 
   override func setUp() async throws {
     try await super.setUp()
@@ -21,6 +22,7 @@ final class LoginQuestionWindowTests: UnseenWindowsTestCase {
     UnseenWindows.loginQuestion { [unowned self] window in
       self.broughtToFront.append(window)
       window.orderFrontRegardless()
+      self.toldOfFront?.fulfill()
     }
   }
 
@@ -29,10 +31,10 @@ final class LoginQuestionWindowTests: UnseenWindowsTestCase {
   private func answer(
     _ question: LoginQuestionWindow, by act: (LoginQuestionWindow) -> Void
   ) async throws -> LoginQuestionAnswer {
+    let inFront = expectation(description: "the question is in front")
+    toldOfFront = inFront
     let asking = Task { await question.ask(.standard) }
-    for _ in 0..<1_000 where !question.window.isVisible {
-      await Task.yield()
-    }
+    await fulfillment(of: [inFront], timeout: interfaceBackstop)
     XCTAssertTrue(question.window.isVisible, "the question was never shown")
     act(question)
     let answer = await asking.value

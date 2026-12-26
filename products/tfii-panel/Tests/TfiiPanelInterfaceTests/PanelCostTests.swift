@@ -14,6 +14,8 @@ private struct FullPanel {
   let client: FixedClient
   let controller: PanelWindowController
   let viewModel: PanelViewModel
+  private let marker = DrawnMarker()
+  private let markerElsewhere = DrawnMarker()
 
   init() async throws {
     _ = NSApplication.shared
@@ -30,7 +32,8 @@ private struct FullPanel {
             pointerLocation: UnseenWindows.sharpestScreenMiddle))
       })
     await viewModel.summon(by: .link)
-    await Self.settle()
+    controller.panel.contentView?.addSubview(marker)
+    await settle()
   }
 
   static func results(titled title: String) throws -> [SearchResult] {
@@ -41,9 +44,44 @@ private struct FullPanel {
     }
   }
 
-  /// Lets everything asked for be laid out and drawn.
-  static func settle() async {
-    try? await Task.sleep(for: .milliseconds(100))
+  /// Waits until everything asked for so far has been laid out and drawn: the
+  /// marker, asked for last, is drawn in the same pass over the window or in
+  /// a later one. A hidden window is not drawn, so while the panel is hidden
+  /// the marker stands in another window, drawn when AppKit next draws any.
+  func settle() async {
+    if controller.panel.isVisible {
+      await marker.isDrawn()
+      return
+    }
+    if markerElsewhere.window == nil {
+      let other = UnseenWindows.emptyWindow()
+      other.contentView?.addSubview(markerElsewhere)
+      other.orderFrontRegardless()
+    }
+    await markerElsewhere.isDrawn()
+  }
+
+  /// How long a panel is left alone to show that it does nothing by itself.
+  /// Time is what is measured here: whatever comes later than what was asked
+  /// for, or again and again at least every 300 ms, falls in it. The panel
+  /// ships no timer that draws or places the window, so nothing is excepted.
+  static let quietTime = Duration.milliseconds(400)
+
+  /// Fails when the panel, after what was done to it last, draws a row or
+  /// gives the window a frame by itself.
+  func assertLeavesItselfAlone(
+    after action: String, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    let rowsBefore = ResultRowView.drawnCount
+    let framesBefore = controller.panel.framesGiven
+    try await Task.sleep(for: Self.quietTime)
+    await settle()
+    XCTAssertEqual(
+      ResultRowView.drawnCount - rowsBefore, 0, "rows drawn by themselves after \(action)",
+      file: file, line: line)
+    XCTAssertEqual(
+      controller.panel.framesGiven - framesBefore, 0, "frames given after \(action)",
+      file: file, line: line)
   }
 
   /// Moves the selection down until the list scrolls with every move.
@@ -51,7 +89,7 @@ private struct FullPanel {
     for _ in 0..<10 {
       viewModel.moveSelection(.down)
     }
-    await Self.settle()
+    await settle()
   }
 
   func closeAndOpen() async {
@@ -59,6 +97,32 @@ private struct FullPanel {
     // As the router does after every dismissal.
     controller.releaseWhileHidden()
     await viewModel.summon(by: .link)
+  }
+}
+
+/// A view of one point, over the panel's others, that says when it is drawn.
+@MainActor
+private final class DrawnMarker: NSView {
+  private var toldOfDrawing: XCTestExpectation?
+
+  init() {
+    super.init(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+    wantsLayer = true
+  }
+
+  required init?(coder: NSCoder) { fatalError("made in code only") }
+
+  func isDrawn() async {
+    let drawn = XCTestExpectation(description: "the marker is drawn")
+    toldOfDrawing = drawn
+    needsDisplay = true
+    let outcome = await XCTWaiter().fulfillment(of: [drawn], timeout: interfaceBackstop)
+    XCTAssertEqual(outcome, .completed, "the window was never drawn")
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    toldOfDrawing?.fulfill()
+    toldOfDrawing = nil
   }
 }
 
@@ -77,7 +141,7 @@ final class PanelWorkCountTests: UnseenWindowsTestCase {
     let rowsBefore = ResultRowView.drawnCount
     let framesBefore = panel.controller.panel.framesGiven
     try await action()
-    await FullPanel.settle()
+    await panel.settle()
     return Work(
       rowsDrawn: ResultRowView.drawnCount - rowsBefore,
       framesGiven: panel.controller.panel.framesGiven - framesBefore)
@@ -91,6 +155,7 @@ final class PanelWorkCountTests: UnseenWindowsTestCase {
     let scrolling = try await work(of: panel) { panel.viewModel.moveSelection(.down) }
     // The row left, and the row scrolled into view, already selected.
     XCTAssertEqual(scrolling, Work(rowsDrawn: 2, framesGiven: 0))
+    try await panel.assertLeavesItselfAlone(after: "an arrow key")
   }
 
   func testNothingIsDrawnWhenNothingChanged() async throws {
@@ -98,10 +163,12 @@ final class PanelWorkCountTests: UnseenWindowsTestCase {
     let nothing = Work(rowsDrawn: 0, framesGiven: 0)
     let renderedAgain = try await work(of: panel) { panel.controller.render() }
     XCTAssertEqual(renderedAgain, nothing, "a render with nothing new")
+    try await panel.assertLeavesItselfAlone(after: "opening and a render")
     let sameResults = try await work(of: panel) { await panel.viewModel.queryChanged(to: "p") }
     XCTAssertEqual(sameResults, nothing, "typing that finds the same results")
     let thingsChanged = try await work(of: panel) { await panel.viewModel.thingsChanged() }
     XCTAssertEqual(thingsChanged, nothing, "a change of the Things that finds the same results")
+    try await panel.assertLeavesItselfAlone(after: "a change of the Things")
   }
 
   func testOtherResultsDrawTheRowsInViewOnceAndLeaveTheWindowAlone() async throws {
@@ -112,17 +179,19 @@ final class PanelWorkCountTests: UnseenWindowsTestCase {
     panel.client.results = try FullPanel.results(titled: "Other")
     let otherResults = try await work(of: panel) { await panel.viewModel.queryChanged(to: "o") }
     XCTAssertEqual(otherResults, Work(rowsDrawn: rowsInView, framesGiven: 0))
+    try await panel.assertLeavesItselfAlone(after: "typing")
   }
 
   func testAHiddenPanelDrawsNothing() async throws {
     let panel = try await FullPanel()
     panel.viewModel.dismiss(.escape)
-    await FullPanel.settle()
+    await panel.settle()
     let hidden = try await work(of: panel) {
       await panel.viewModel.thingsChanged()
       panel.controller.render()
     }
     XCTAssertEqual(hidden, Work(rowsDrawn: 0, framesGiven: 0))
+    try await panel.assertLeavesItselfAlone(after: "it was hidden")
   }
 
   func testAnApplicationsIconIsMadeOnceForAllItsRows() async throws {
@@ -202,7 +271,10 @@ final class PanelWorkCountTests: UnseenWindowsTestCase {
     panel.viewModel.setStandingNotices(["A problem"])
     let system = PanelStyleSheet(
       theme: try PanelResources.loadBuiltInTheme(.system).get().theme, preferences: .none)
-    let notice = { try XCTUnwrap(panel.controller.noticeStack.arrangedSubviews.first as? NoticeLineView).label.font }
+    let notice = {
+      try XCTUnwrap(panel.controller.noticeStack.arrangedSubviews.first as? NoticeLineView).label
+        .font
+    }
     XCTAssertNotEqual(try notice(), system.detailFont)
     panel.controller.apply(system)
     XCTAssertEqual(try notice(), system.detailFont)
@@ -218,7 +290,7 @@ final class PanelWorkCountTests: UnseenWindowsTestCase {
     let panel = try await FullPanel()
     for move in [SelectionMove.down, .down, .last, .up, .first] {
       panel.viewModel.moveSelection(move)
-      await FullPanel.settle()
+      await panel.settle()
       var highlighted: [Int] = []
       panel.controller.resultsTable.enumerateAvailableRowViews { rowView, row in
         if (rowView as? SelectionRowView)?.highlightColour != nil {
@@ -234,7 +306,7 @@ final class PanelWorkCountTests: UnseenWindowsTestCase {
     let thymes = try highlight(ofFirstRowIn: panel).highlightColour
     let system = try PanelResources.loadBuiltInTheme(.system).get().theme
     panel.controller.apply(PanelStyleSheet(theme: system, preferences: .none))
-    await FullPanel.settle()
+    await panel.settle()
     let systems = try highlight(ofFirstRowIn: panel).highlightColour
     XCTAssertNotNil(systems)
     XCTAssertNotEqual(systems, thymes)
@@ -245,7 +317,7 @@ final class PanelWorkCountTests: UnseenWindowsTestCase {
   func testEveryRowIsDrawnAgainWhenTheAppearanceChanges() async throws {
     let panel = try await FullPanel()
     panel.controller.panel.appearance = NSAppearance(named: .aqua)
-    await FullPanel.settle()
+    await panel.settle()
     let rowsInView = panel.controller.resultsTable.rows(
       in: panel.controller.resultsTable.visibleRect
     ).length
@@ -288,6 +360,10 @@ final class PanelCostTests: UnseenWindowsTestCase {
     }
   }
 
+  /// What drawing the marker costs, in millions of instructions and in either
+  /// build, beyond the wait of 20 ms the budgets were measured with.
+  private static let markersCost = 0.35
+
   /// The instructions this process has retired, or nil where they are not
   /// counted, as on a virtual machine.
   private static func instructionsRetired() -> UInt64? {
@@ -303,15 +379,21 @@ final class PanelCostTests: UnseenWindowsTestCase {
 
   /// Fails when the action costs more than its budget. The cost is the median
   /// of several short series, so that one interruption does not decide it, and
-  /// each action is given the time to be drawn.
+  /// what each action asks of `panel` is drawn before the next; what the
+  /// marker costs is taken off. When `isLeftAlone`, the cheapest series counts,
+  /// as AppKit's own work after the start falls in some of them only. That
+  /// shows only what a panel does by itself in every series, each 120 ms long.
+  /// What it draws later or less often is counted, not costed:
+  /// `assertLeavesItselfAlone`.
   private func assertCost(
-    of actionName: String, within budget: Budget, line: UInt = #line,
+    of actionName: String, on panel: FullPanel?, within budget: Budget,
+    isLeftAlone: Bool = false, line: UInt = #line,
     _ action: () async throws -> Void
   ) async throws {
     let seriesCount = 5
     let actionsInSeries = 6
     try await action()
-    await FullPanel.settle()
+    await panel?.settle()
     var costs: [Double] = []
     for _ in 0..<seriesCount {
       guard let before = Self.instructionsRetired() else {
@@ -319,12 +401,14 @@ final class PanelCostTests: UnseenWindowsTestCase {
       }
       for _ in 0..<actionsInSeries {
         try await action()
-        try await Task.sleep(for: .milliseconds(20))
+        await panel?.settle()
       }
       let after = try XCTUnwrap(Self.instructionsRetired())
       costs.append(Double(after - before) / Double(actionsInSeries) / 1_000_000)
     }
-    let cost = costs.sorted()[seriesCount / 2]
+    let sorted = costs.sorted()
+    let cost =
+      (isLeftAlone ? sorted[0] : sorted[seriesCount / 2]) - (panel == nil ? 0 : Self.markersCost)
     let figures = String(format: "%.2f million instructions, budget %.2f", cost, budget.limit)
     print("cost of \(actionName): \(figures)")
     XCTAssertLessThanOrEqual(
@@ -339,7 +423,8 @@ final class PanelCostTests: UnseenWindowsTestCase {
     let panel = try await FullPanel()
     var movesDown = false
     try await assertCost(
-      of: "an arrow key between two rows in view", within: Budget(debug: 4.2, release: 3.9)
+      of: "an arrow key between two rows in view", on: panel,
+      within: Budget(debug: 4.2, release: 3.9)
     ) {
       movesDown.toggle()
       panel.viewModel.moveSelection(movesDown ? .down : .up)
@@ -350,7 +435,7 @@ final class PanelCostTests: UnseenWindowsTestCase {
     let panel = try await FullPanel()
     await panel.selectWhereTheListScrolls()
     try await assertCost(
-      of: "an arrow key that scrolls the list", within: Budget(debug: 5.8, release: 5.3)
+      of: "an arrow key that scrolls the list", on: panel, within: Budget(debug: 5.8, release: 5.3)
     ) {
       panel.viewModel.moveSelection(.down)
     }
@@ -362,7 +447,7 @@ final class PanelCostTests: UnseenWindowsTestCase {
   func testARenderWithNothingChanged() async throws {
     let panel = try await FullPanel()
     try await assertCost(
-      of: "a render with nothing changed", within: .nearlyNothing
+      of: "a render with nothing changed", on: panel, within: Budget(debug: 1.3, release: 1)
     ) {
       panel.controller.render()
     }
@@ -371,7 +456,7 @@ final class PanelCostTests: UnseenWindowsTestCase {
   func testThingsChangedWithTheSameResults() async throws {
     let panel = try await FullPanel()
     try await assertCost(
-      of: "things changed, same results", within: .nearlyNothing
+      of: "things changed, same results", on: panel, within: .nearlyNothing
     ) {
       await panel.viewModel.thingsChanged()
     }
@@ -381,7 +466,7 @@ final class PanelCostTests: UnseenWindowsTestCase {
     let panel = try await FullPanel()
     var typedCount = 0
     try await assertCost(
-      of: "typing, same results", within: Budget(debug: 6.5, release: 6.4)
+      of: "typing, same results", on: panel, within: Budget(debug: 6.5, release: 6.4)
     ) {
       typedCount += 1
       await panel.viewModel.queryChanged(to: "p\(typedCount % 7)")
@@ -394,7 +479,7 @@ final class PanelCostTests: UnseenWindowsTestCase {
     // Titles never seen before, so that no line laid out before serves.
     let answers = try (0..<40).map { index in try FullPanel.results(titled: "Search \(index)") }
     try await assertCost(
-      of: "typing, other results", within: Budget(debug: 50, release: 19)
+      of: "typing, other results", on: panel, within: Budget(debug: 50, release: 19)
     ) {
       typedCount += 1
       panel.client.results = answers[typedCount]
@@ -409,7 +494,7 @@ final class PanelCostTests: UnseenWindowsTestCase {
     let line = Data(try encodeMessageLine(answer).dropLast())
     XCTAssertEqual(try decodeMessageLine(line), answer)
     try await assertCost(
-      of: "decoding the daemon's answer", within: Budget(debug: 50, release: 20)
+      of: "decoding the daemon's answer", on: nil, within: Budget(debug: 50, release: 20)
     ) {
       _ = try decodeMessageLine(line)
     }
@@ -418,7 +503,7 @@ final class PanelCostTests: UnseenWindowsTestCase {
   func testClosingAndOpening() async throws {
     let panel = try await FullPanel()
     try await assertCost(
-      of: "closing and opening", within: Budget(debug: 85, release: 54)
+      of: "closing and opening", on: panel, within: Budget(debug: 85, release: 54)
     ) {
       await panel.closeAndOpen()
     }
@@ -427,8 +512,12 @@ final class PanelCostTests: UnseenWindowsTestCase {
   func testAnOpenPanelLeftAlone() async throws {
     let panel = try await FullPanel()
     try await assertCost(
-      of: "20 ms of an open panel left alone", within: .nearlyNothing
-    ) {}
+      of: "20 ms of an open panel left alone", on: nil, within: .nearlyNothing,
+      isLeftAlone: true
+    ) {
+      // The time is what is measured: nothing should happen in it.
+      try await Task.sleep(for: .milliseconds(20))
+    }
     withExtendedLifetime(panel) {}
   }
 
@@ -436,7 +525,7 @@ final class PanelCostTests: UnseenWindowsTestCase {
     let panel = try await FullPanel()
     panel.viewModel.dismiss(.escape)
     try await assertCost(
-      of: "things changed while hidden", within: .nearlyNothing
+      of: "things changed while hidden", on: panel, within: .nearlyNothing
     ) {
       await panel.viewModel.thingsChanged()
       panel.controller.render()

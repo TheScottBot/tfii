@@ -41,15 +41,15 @@ and the macOS window provider a day later (T47).
 
 | Layer | What it is for | Suites | Measured |
 |---|---|---|---|
-| Pure logic | arithmetic, decisions, formats and drawing into memory: no window or socket; the few that time themselves, and the repository checks' own, which start processes, are here too | Rust: `tfiid-search`, `tfiid-registry`, `tfii-protocol`, `tfii-configuration`, `tfii-displayable-text`, `tfii-drawn-panel`, `tfii-tray-icon`, the code generators and the repository checks. Swift: `TfiiPanelCoreTests`, `TfiiProtocolTests` | `tfiid-search` 119 tests in 0.7 seconds; `TfiiPanelCoreTests` 329 in 23, of which 21 are three exhaustive tests; `PanelGeometryTests` 13 in 0.3 |
-| Components against doubles | one component with its neighbours replaced, or two joined by a real socket or process on this machine | Rust: `tfiid-ipc`, `tfiid`, `tfii-client`, `tfii-cli`, `tfii-provider-contract`, both window providers, the native host, the C ABI. Swift: `TfiiPanelModelTests`. C#: `Tfii.PanelCore.Tests`, pure logic included. The browser extension's tests, against a fake browser | `tfiid-ipc` 219 in 3 seconds; the macOS window provider 161 in 2, and up to 40 more for its `main_thread_accessibility`, thousands of passes over the real system that show its memory stays flat; `tfii-cli`, which starts the real executable, 162 in 3; `TfiiPanelModelTests` 225 in 11, of which 5 are one exhaustive test; `Tfii.PanelCore.Tests` 95 in 0.1; the extension's in 0.2 |
-| Real platform interface | what only AppKit or Windows can answer: how it rounds, lays out, scrolls, hit tests, draws and reports to VoiceOver | `TfiiPanelInterfaceTests` on macOS; `Tfii.PanelWin32.Tests` on Windows | `TfiiPanelInterfaceTests` 96 in 2 seconds, with a Swift build before it; the Windows tests not measured |
-| Performance | what each action costs the processor, as instructions held to a budget, and how much is drawn for it, as counts that need no clock ([the panel's TESTING.md](products/tfii-panel/TESTING.md), Processor budgets) | `PanelCostTests` and `PanelWorkCountTests` in `TfiiPanelInterfaceTests` | 18 in 14 seconds, nearly all of it waiting for the screen; the budgets are skipped, with the reason, where the machine counts no instructions |
-| Packaging and install | what is shipped: assembled, signed, linked, installed and uninstalled | stages `macos-packaging`, `swift-release`, `macos-release`, `experiment-kit` | `macos-packaging` 62 seconds with its executables built; the others not measured |
+| Pure logic | arithmetic, decisions, formats and drawing into memory: no window or socket; the few that time themselves, and the repository checks' own, which start processes, are here too | Rust: `tfiid-search`, `tfiid-registry`, `tfii-protocol`, `tfii-configuration`, `tfii-displayable-text`, `tfii-drawn-panel`, `tfii-tray-icon`, the code generators and the repository checks. Swift: `TfiiPanelCoreTests`, `TfiiProtocolTests` | `tfiid-search` 119 tests in 0.7 seconds; `TfiiPanelCoreTests` 330 in 22, of which 20 are three exhaustive tests; `PanelGeometryTests` 13 in 0.3 |
+| Components against doubles | one component with its neighbours replaced, or two joined by a real socket or process on this machine | Rust: `tfiid-ipc`, `tfiid`, `tfii-client`, `tfii-cli`, `tfii-provider-contract`, both window providers, the native host, the C ABI. Swift: `TfiiPanelModelTests`. C#: `Tfii.PanelCore.Tests`, pure logic included. The browser extension's tests, against a fake browser | `tfiid-ipc` 219 in 3 seconds; the macOS window provider 161 in 2, and up to 40 more for its `main_thread_accessibility`, thousands of passes over the real system that show its memory stays flat; `tfii-cli`, which starts the real executable, 162 in 3; `TfiiPanelModelTests` 265 in 7, of which 5 are one exhaustive test; `Tfii.PanelCore.Tests` 96 in 0.1; the extension's in 0.2 |
+| Real platform interface | what only AppKit or Windows can answer: how it rounds, lays out, scrolls, hit tests, draws and reports to VoiceOver | `TfiiPanelInterfaceTests` on macOS; `Tfii.PanelWin32.Tests` on Windows | `TfiiPanelInterfaceTests` 99 in 2 seconds, with a Swift build before it; the Windows tests not measured |
+| Performance | what each action costs the processor, as instructions held to a budget, and how much is drawn for it, as counts that need no clock ([the panel's TESTING.md](products/tfii-panel/TESTING.md), Processor budgets) | `PanelCostTests` and `PanelWorkCountTests` in `TfiiPanelInterfaceTests` | 23 in 4 seconds, most of it panels left alone; the budgets are skipped, with the reason, where the machine counts no instructions |
+| Packaging and install | what is shipped: assembled, signed, linked, installed and uninstalled | stages `macos-packaging`, `swift-release`, `macos-release`, `experiment-kit` | `macos-packaging` 55 seconds with its executables built; the others not measured |
 | The whole app, by hand | the parts together on a real desktop | the author gates below | as long as a person takes |
 
 The whole of `rust-tests` took 1 minute 33 seconds with everything built
-(T47), and `swift-tests` 57 seconds, 52 of it the tests.
+(T47), and `swift-tests` 39 seconds, 37 of it the tests (T51).
 
 Slow because they are exhaustive, not because they are at the wrong layer;
 leave them out with `--skip` while working on something else:
@@ -76,7 +76,9 @@ The rules:
   double told, a file or socket changed. It never sleeps, looks again and
   again, tries again, or passes for being quick enough (T47). Time stands
   behind a wait only as a backstop of 30 seconds, so a broken test ends and
-  names what never came; in Rust, `tfii_provider_contract::waits` has it.
+  names what never came; in Rust, `tfii_provider_contract::waits` has it, in
+  the Swift tests `until`, in the C# tests `Backstop`, and in the hooks' own
+  test `has_ended` (T51).
 - A test that counts on a closed socket or descriptor shares no program with
   one that starts a process: a child holds copies of its parent's open files
   until it has begun its own program (T47).
@@ -109,6 +111,8 @@ whoever runs it (T21).
   reaps it when dropped, so a failing assertion or a panic stops it too. A
   child run to completion with `Command::output` or `Command::status` needs
   none: the call returns once the child has ended and been reaped.
+- A shell test learns that a process has ended by `wait`, or, when it is not
+  its child, by reading a named pipe the process holds open (T51).
 - A shell test records every process it starts and stops it in its EXIT
   trap; a signal ends the script through `exit`, so the trap runs once and
   the script goes no further.

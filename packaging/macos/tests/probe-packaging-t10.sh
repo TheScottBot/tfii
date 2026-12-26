@@ -314,23 +314,11 @@ probe_a_running_panel_is_stopped_before_removal_whatever_the_home_name() {
     for probed_name in "plain-$current_probe" "paren (x) [y] +z-$current_probe"; do
         new_home "$probed_name"
         run_install >/dev/null
-        running="$test_home/Applications/$panel_bundle_name/Contents/MacOS/$panel_executable"
-        # A stand in that runs with no arguments until signalled.
-        # A copy of a system executable is stopped at launch unless it is
-        # signed again.
-        cp /usr/bin/yes "$running"
-        codesign --force --sign - "$running" 2>/dev/null
-        "$running" >/dev/null &
-        panel_process=$!
-        printf '%s\n' "$panel_process" >>"$started_processes"
-        sleep 0.3
+        start_stand_in_panel "$test_home"
         run_uninstall >/dev/null 2>&1 || true
-        sleep 0.3
-        if kill -0 "$panel_process" 2>/dev/null; then
-            record_failure "the panel running from [$probed_name] was not stopped"
-            kill "$panel_process" 2>/dev/null || true
-        fi
-        wait "$panel_process" 2>/dev/null || true
+        end_stand_in_panel
+        expect_equal "the signal that ended the panel running from [$probed_name]" \
+            "$ended_by" TERM
     done
 }
 
@@ -358,16 +346,34 @@ probe_a_relative_release_folder_from_elsewhere_installs() {
 # home that is itself a link, the literal pgrep pattern, and reruns after a
 # partial failure.
 
-# Starts a stand in that runs with no arguments from the installed panel's
-# executable path, as LaunchServices starts the panel.
+# Starts a stand in that runs with no arguments from the path of the panel's
+# executable installed in the home folder given, as LaunchServices starts the
+# panel. Returns once it runs, which its first line shows. It then waits for
+# room in the pipe, which no one makes, until it is signalled.
 start_stand_in_panel() {
-    running="$test_home/Applications/$panel_bundle_name/Contents/MacOS/$panel_executable"
+    running="$1/Applications/$panel_bundle_name/Contents/MacOS/$panel_executable"
+    # A copy of a system executable is stopped at launch unless it is
+    # signed again.
     cp /usr/bin/yes "$running"
     codesign --force --sign - "$running" 2>/dev/null
-    "$running" >/dev/null &
+    panel_output="$scratch_root/panel-output"
+    rm -f "$panel_output"
+    mkfifo "$panel_output"
+    "$running" >"$panel_output" &
     panel_process=$!
     printf '%s\n' "$panel_process" >>"$started_processes"
-    sleep 0.3
+    exec 8<"$panel_output"
+    read -r panel_first_line <&8
+}
+
+# Ends the stand in, and sets ended_by to the name of the signal that did:
+# USR1, sent here, unless another was sent before it.
+end_stand_in_panel() {
+    kill -USR1 "$panel_process" 2>/dev/null || true
+    panel_status=0
+    wait "$panel_process" 2>/dev/null || panel_status=$?
+    exec 8<&-
+    ended_by=$(kill -l "$panel_status")
 }
 
 probe_a_receipt_folder_line_cannot_climb_out_through_dot_dot() {
@@ -433,14 +439,10 @@ probe_the_literal_pattern_escapes_every_regular_expression_character() {
 probe_a_running_panel_under_every_regular_expression_character_is_stopped() {
     new_home 'a.b*c^d$e+f?g(h)i{j}k|l[m]n\o'
     run_install >/dev/null
-    start_stand_in_panel
+    start_stand_in_panel "$test_home"
     run_uninstall >/dev/null 2>&1 || true
-    sleep 0.3
-    if kill -0 "$panel_process" 2>/dev/null; then
-        record_failure "the panel running under the tricky home was not stopped"
-        kill "$panel_process" 2>/dev/null || true
-    fi
-    wait "$panel_process" 2>/dev/null || true
+    end_stand_in_panel
+    expect_equal "the signal that ended the panel under the tricky home" "$ended_by" TERM
     expect "the panel is gone" test ! -e "$test_home/Applications/$panel_bundle_name"
 }
 
@@ -449,17 +451,10 @@ probe_a_look_alike_process_is_never_stopped() {
     run_install >/dev/null
     look_alike_home="$scratch_root/homes/dotXhome"
     mkdir -p "$look_alike_home/Applications/$panel_bundle_name/Contents/MacOS"
-    look_alike="$look_alike_home/Applications/$panel_bundle_name/Contents/MacOS/$panel_executable"
-    cp /usr/bin/yes "$look_alike"
-    codesign --force --sign - "$look_alike" 2>/dev/null
-    "$look_alike" >/dev/null &
-    look_alike_process=$!
-    printf '%s\n' "$look_alike_process" >>"$started_processes"
-    sleep 0.3
+    start_stand_in_panel "$look_alike_home"
     run_uninstall >/dev/null 2>&1 || true
-    expect "the look alike still runs" kill -0 "$look_alike_process"
-    kill "$look_alike_process" 2>/dev/null || true
-    wait "$look_alike_process" 2>/dev/null || true
+    end_stand_in_panel
+    expect_equal "the signal that ended the look alike" "$ended_by" USR1
 }
 
 probe_a_failed_unregister_fails_and_a_rerun_after_the_fix_finishes() {

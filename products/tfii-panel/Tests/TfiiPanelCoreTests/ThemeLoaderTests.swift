@@ -95,6 +95,10 @@ enum ThemeFixtures {
   }
 }
 
+/// In seconds, what stands behind a theme's loading, only to end a test whose
+/// load never ends. It is never how a test passes.
+let themeLoadBackstop = 30.0
+
 final class ThemeLoaderTests: XCTestCase {
   // MARK: Built in themes
 
@@ -745,8 +749,8 @@ final class ThemeLoaderTests: XCTestCase {
     XCTAssertEqual(loadedTheme.theme.name, ThemeFixtures.userThemeName)
   }
 
-  /// Loads on another thread and gives up after three seconds, so a read
-  /// that blocks fails the test instead of hanging the run.
+  /// Loads on another thread, so a read that blocks for ever, as one of a
+  /// pipe no one writes to does, fails the test instead of hanging the run.
   private func loadUserThemePromptly(at fileURL: URL, releasing fifoURL: URL?) -> ThemeRefusal? {
     let finished = DispatchSemaphore(value: 0)
     let outcome = OutcomeBox()
@@ -754,13 +758,13 @@ final class ThemeLoaderTests: XCTestCase {
       outcome.store(ThemeLoader.loadUserTheme(at: fileURL))
       finished.signal()
     }
-    guard finished.wait(timeout: .now() + 3) == .success else {
+    guard finished.wait(timeout: .now() + themeLoadBackstop) == .success else {
       if let fifoURL {
         // Opening and closing the write end releases a reader blocked in open.
         let writeEnd = open(fifoURL.path, O_WRONLY | O_NONBLOCK)
         if writeEnd >= 0 { close(writeEnd) }
       }
-      XCTFail("loading \(fileURL.lastPathComponent) blocked for three seconds")
+      XCTFail("loading \(fileURL.lastPathComponent) never ended")
       return nil
     }
     guard case .failure(let refusal) = outcome.result else {

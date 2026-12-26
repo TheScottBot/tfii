@@ -22,7 +22,7 @@ AppKit's own answers in `TfiiPanelInterfaceTests`.
 |---|---|
 | `TfiiProtocolTests` | the generated Swift types decode and re-encode every example message, and refuse what the schema forbids |
 | `TfiiPanelCoreTests` | trigger parsing, the double tap detector, the theme format and contrast, the System theme's strengthening (DP3), and the native panel's geometry (`PanelGeometryTests`): the list ending where one of the table's rows does at 100%, 200% and 300% for every order of rows of two and three lines, one gap between any two rows, a row's lines and icon centred, the panel's parts filling it without overlap, for both built in themes and every token at the ends of its range |
-| `TfiiPanelModelTests` | the daemon client over a real Unix socket and against doubles, its wait for the daemon (`DaemonWaitTests` with time moved by hand, `DirectoryWatchTests` with real sockets in a scratch folder), the view model (a row's line as the daemon's context line, never with the kind and application put in front again, and its spoken label, which reads the neighbours' arrows as words, a tab's neighbours on a line of their own with the unseen mark before each arrow, and an arrow in a parent's title splitting nothing), the summon link, the tray menu, settings and the bundled resources |
+| `TfiiPanelModelTests` | the daemon client over a real Unix socket and against doubles, its wait for the daemon (`DaemonWaitTests` with time moved by hand, `DirectoryWatchTests` with real sockets in a scratch folder), when the Accessibility permission is read again (`AccessibilityTrustWatchTests`, with a notification name of its own and never the system's), the view model (a row's line as the daemon's context line, never with the kind and application put in front again, and its spoken label, which reads the neighbours' arrows as words, a tab's neighbours on a line of their own with the unseen mark before each arrow, and an arrow in a parent's title splitting nothing), the summon link, the tray menu, settings and the bundled resources |
 | `TfiiPanelInterfaceTests` | accessibility of every element, the tray menu and icon against the Rust golden images, contrast at run time, focus decisions with a window double, the drawn panel's presenter, the native panel's real views standing where the geometry puts them at the heights the real table's rows have on each screen, rows as tall and as many in both panels, the selected row whole all the way down and back up, hit testing by each row's own height, the selection and the text ending before a scroll bar that is always shown, neighbours kept on their sides whichever way their titles run, the information property list, and what each action costs the processor (Processor budgets, below), with no window seen on the screen |
 
 `sh products/tfii-panel/scripts/check-release-link.sh`, after both library
@@ -85,20 +85,20 @@ them with ten busy processes beside them, differed by less than 5% for every
 action above 2 million.
 
 50 results of three lines, Thyme, on a screen at 200%, in millions of
-instructions, measured on 25 December 2026 on an Apple M6:
+instructions, measured on 26 December 2026 on an Apple M6:
 
 | Action | Release | Release budget | Debug | Debug budget |
 |---|---|---|---|---|
-| An arrow key between two rows in view | 2.6 | 3.9 | 2.8 | 4.2 |
-| An arrow key that scrolls the list | 3.6 | 5.3 | 3.9 | 5.8 |
-| Typing that finds the same results | 4.3 | 6.4 | 4.3 | 6.5 |
-| Typing that finds other results | 12.7 | 19 | 33.7 | 50 |
-| Decoding the daemon's answer, once for each key typed | 15.6 | 20 | 43.3 | 50 |
-| Closing and opening | 35.8 | 54 | 56.8 | 85 |
-| A render with nothing changed | 0.6 | 1.5 | 0.6 | 1.5 |
-| Things changed, same results | 0.7 | 1.5 | 0.7 | 1.5 |
-| 20 ms of an open panel left alone | 0.3 | 1.5 | 0.3 | 1.5 |
-| Things changed while hidden | 0.4 | 1.5 | 0.4 | 1.5 |
+| An arrow key between two rows in view | 2.4 | 3.9 | 2.9 | 4.2 |
+| An arrow key that scrolls the list | 3.3 | 5.3 | 3.9 | 5.8 |
+| Typing that finds the same results | 4.3 | 6.4 | 4.6 | 6.5 |
+| Typing that finds other results | 12.5 | 19 | 33.7 | 50 |
+| Decoding the daemon's answer, once for each key typed | 15.4 | 20 | 42.9 | 50 |
+| Closing and opening | 35.5 | 54 | 56.3 | 85 |
+| A render with nothing changed | 0.5 | 1 | 0.8 | 1.3 |
+| Things changed, same results | 0.7 | 1.5 | 1.0 | 1.5 |
+| 20 ms of an open panel left alone | 0.2 | 1.5 | 0.2 | 1.5 |
+| Things changed while hidden | 0.3 | 1.5 | 0.3 | 1.5 |
 
 The checks run the debug build. For the release build:
 
@@ -114,8 +114,18 @@ How the percentage becomes a number of instructions:
   the ceiling 7 million for an arrow key and 21 million for a key typed. It is
   a cautious rate: at full clock this Mac retired 15 to 24 million.
 - A budget is about one and a half times what was measured, and never above
-  the ceiling. The last four rows are mostly the test's own waiting, so they
-  share one budget.
+  the ceiling. The last three rows are so small that they share one budget.
+- Each action ends when what it changed has been drawn, which a view of one
+  point says, drawn after the panel's others. What that view costs is taken
+  off. Only the panel left alone is given a time, 20 ms, as nothing happening
+  is what it measures. Its cheapest series counts, since AppKit still tidies
+  up after the panel's start in the first ones, so it shows only work that
+  falls in every series (T51).
+- What a panel draws by itself, later or less often, is counted instead: after
+  opening, a render, an arrow key, typing, a change of the Things and hiding,
+  `PanelWorkCountTests` leaves the panel alone for 400 ms, in which no row may
+  be drawn and no frame given. That is long enough for a timer of 300 ms. The
+  panel ships no timer that draws, so nothing is excepted.
 - A key typed costs its decoding as well: 20.0 million when the results stay
   the same, and 28.3 when every key finds other results. The second is over 21
   million, and was 1.1 ms of the 3 ms allowed when measured at full clock.

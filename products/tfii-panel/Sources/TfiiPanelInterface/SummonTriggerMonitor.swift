@@ -92,56 +92,70 @@ public struct TriggerRegistrationFailure: Error, Sendable {
 /// The passive monitors feeding the double tap detector.
 @MainActor
 public final class DoubleTapMonitor {
-  /// How often Accessibility trust is read while the panel runs: the grant
-  /// can be given or taken away at any time, and an untrusted monitor
-  /// installs without error yet receives almost nothing (experiment 7).
-  static let trustCheckInterval: TimeInterval = 5
   public static let accessibilityMissingText =
     "Accessibility is not granted, so the double tap cannot be seen. Grant it in System Settings, Privacy and Security, Accessibility; the tray menu and the tfii://summon link still work"
 
   private var detector: DoubleTapDetector
   private var monitors: [Any] = []
-  private var trustTimer: Timer?
+  /// The grant can be given or taken away at any time, and an untrusted
+  /// monitor installs without error yet receives almost nothing
+  /// (experiment 7).
+  private var trustWatch: AccessibilityTrustWatch?
   private let onSummon: () -> Void
-  private let onTrustChange: (Bool) -> Void
-  public private(set) var isTrusted: Bool
+  public var isTrusted: Bool { trustWatch?.isTrusted ?? false }
 
-  public init(
+  /// Hands every keyboard event to the handler, and gives back what stops it.
+  typealias EventSource = (@escaping @MainActor (NSEvent) -> Void) -> [Any]
+  /// Makes the watch on the permission, which calls the handler when it changes.
+  typealias TrustSource = (@escaping @MainActor (Bool) -> Void) -> AccessibilityTrustWatch
+
+  public convenience init(
     modifier: ModifierKey, interval: DoubleTapInterval, onSummon: @escaping () -> Void,
     onTrustChange: @escaping (Bool) -> Void
   ) {
+    self.init(
+      modifier: modifier, interval: interval, onSummon: onSummon, onTrustChange: onTrustChange,
+      events: Self.keyboardEvents,
+      trust: { onChange in
+        AccessibilityTrustWatch(readTrust: { AXIsProcessTrusted() }, onChange: onChange)
+      })
+  }
+
+  /// `events` and `trust` are for the tests, which neither listen to the
+  /// keyboard nor read the permission.
+  init(
+    modifier: ModifierKey, interval: DoubleTapInterval, onSummon: @escaping () -> Void,
+    onTrustChange: @escaping (Bool) -> Void, events: EventSource, trust: TrustSource
+  ) {
     detector = DoubleTapDetector(modifier: modifier, interval: interval)
     self.onSummon = onSummon
-    self.onTrustChange = onTrustChange
-    isTrusted = AXIsProcessTrusted()
+    monitors = events { [weak self] event in self?.observe(event) }
+    trustWatch = trust { [weak self] trusted in
+      // Events may have been lost while untrusted, so a half seen tap is
+      // forgotten.
+      self?.detector.reset()
+      onTrustChange(trusted)
+    }
+  }
+
+  /// The global monitor sees other applications' events; the local one sees
+  /// the panel's own, so the trigger dismisses an open panel too.
+  private static func keyboardEvents(_ observe: @escaping @MainActor (NSEvent) -> Void) -> [Any] {
     let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown]
-    // The global monitor sees other applications' events; the local one
-    // sees the panel's own, so the trigger dismisses an open panel too.
-    if let globalMonitor = NSEvent.addGlobalMonitorForEvents(
+    let globalMonitor = NSEvent.addGlobalMonitorForEvents(
       matching: mask,
-      handler: { [weak self] event in
+      handler: { event in
         MainActor.assumeIsolated {
-          self?.observe(event)
+          observe(event)
         }
       })
-    {
-      monitors.append(globalMonitor)
-    }
-    if let localMonitor = NSEvent.addLocalMonitorForEvents(
+    let localMonitor = NSEvent.addLocalMonitorForEvents(
       matching: mask,
-      handler: { [weak self] event in
-        self?.observe(event)
+      handler: { event in
+        observe(event)
         return event
       })
-    {
-      monitors.append(localMonitor)
-    }
-    trustTimer = Timer.scheduledTimer(withTimeInterval: Self.trustCheckInterval, repeats: true) {
-      [weak self] _ in
-      MainActor.assumeIsolated {
-        self?.checkTrust()
-      }
-    }
+    return [globalMonitor, localMonitor].compactMap { $0 }
   }
 
   public func stop() {
@@ -149,18 +163,7 @@ public final class DoubleTapMonitor {
       NSEvent.removeMonitor(monitor)
     }
     monitors = []
-    trustTimer?.invalidate()
-    trustTimer = nil
-  }
-
-  private func checkTrust() {
-    let trusted = AXIsProcessTrusted()
-    guard trusted != isTrusted else { return }
-    isTrusted = trusted
-    // Events may have been lost while untrusted, so a half seen tap is
-    // forgotten.
-    detector.reset()
-    onTrustChange(trusted)
+    trustWatch?.stop()
   }
 
   private func observe(_ event: NSEvent) {

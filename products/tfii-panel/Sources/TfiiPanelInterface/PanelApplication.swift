@@ -56,7 +56,7 @@ public final class PanelApplicationDelegate: NSObject, NSApplicationDelegate {
     guard let clientName = try? ClientName("tfii-panel") else { return }
     let client = ReconnectingDaemonClient(
       connector: connector, clientName: clientName,
-      sleep: { delay in try? await Task.sleep(for: delay) }, log: log)
+      sleep: sleepInRealTime, log: log)
     self.client = client
 
     let themes = loadThemes()

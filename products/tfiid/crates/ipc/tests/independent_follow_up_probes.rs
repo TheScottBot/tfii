@@ -5,15 +5,14 @@
 
 mod common;
 
-use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
 use common::{BROWSER_LIKE, OWNED_MULTIPLE, OWNED_SINGLE, start_daemon, start_daemon_with};
 use tfii_client::CallError;
 use tfii_protocol::generated::{Cursor, HelloParams, ListLimit};
 use tfii_provider_contract::raw_peer::{RawPeer, RawRead};
-use tfii_provider_contract::spawned_child::SpawnedChild;
+use tfii_provider_contract::spawned_child::output_within_backstop;
 use tfiid_ipc::configuration::DaemonBounds;
 use tfiid_ipc::events::RefusalCategory;
 use tfiid_registry::{
@@ -328,23 +327,19 @@ async fn first_epoch_reporting_child_for_the_randomness_probe() {
 }
 
 fn first_epoch_of_a_new_process() -> i64 {
-    // Held until its epoch is read, then stopped and reaped, also when no
-    // epoch arrives.
-    let mut child = SpawnedChild::spawn(
+    // Left to end by itself, so that it removes its scratch directory.
+    let output = output_within_backstop(
+        "a child reporting its first epoch",
         Command::new(std::env::current_exe().expect("the test binary"))
             .args([
                 "--exact",
                 "first_epoch_reporting_child_for_the_randomness_probe",
                 "--nocapture",
             ])
-            .env(REPORT_FIRST_EPOCH, "1")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null()),
+            .env(REPORT_FIRST_EPOCH, "1"),
     );
-    let output = child.stdout.take().expect("piped");
-    BufReader::new(output)
+    String::from_utf8_lossy(&output.stdout)
         .lines()
-        .map_while(Result::ok)
         .find_map(|line| {
             line.strip_prefix("first epoch ")
                 .and_then(|epoch| epoch.parse().ok())

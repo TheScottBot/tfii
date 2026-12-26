@@ -360,10 +360,16 @@ mod tests {
             looked_at,
             [0, 10, 20, 30, 40, 50, 55].map(Duration::from_millis)
         );
+        // What is missing is a named pipe on Windows and a socket elsewhere.
+        let missing = if cfg!(windows) {
+            NotYetListening::PipeMissing
+        } else {
+            NotYetListening::SocketMissing
+        };
         assert_eq!(
             reported,
             Some(FailedWait {
-                reason: NotYetListening::SocketMissing,
+                reason: missing,
                 outcome: WaitOutcome::GaveUp,
                 attempts: 7,
                 waited: wait.give_up_after,

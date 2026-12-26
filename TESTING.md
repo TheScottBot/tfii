@@ -138,10 +138,12 @@ whoever runs it (T21).
   a folder matches only as a whole name, so `target` does not hold
   `target-dev`. On the way out, after a failure or a signal, the group
   still running is stopped whole, so a Ctrl-C also ends a packaging suite.
-  Executables are read with `lsof` on macOS and `/proc` on Linux; on
+  Executables are read with `lsof` on macOS and `/proc` on Linux, where
+  `dash` finds no leftover without a terminal, as it then gives no process
+  group of its own; no stage that needs the check runs there. On
   Windows the stages run as before and the check is skipped. The stage
   `leftover-check` (`.githooks/tests/test-leftover-check.sh`, in
-  continuous integration in the `rust` job on macOS and on Linux) shows the check catching leftovers
+  continuous integration in the `rust` job, on macOS) shows the check catching leftovers
   from passing and failing stages, under a path with spaces and one that
   ignores TERM, leaving alone another run's test from the same folder, a
   process in a neighbouring folder and one started beforehand, and a

@@ -25,7 +25,8 @@ README, tests and records.
 | [`products/tfii-cli/`](products/tfii-cli/README.md) | `tfii`, the command line client |
 | [`products/tfii-panel/`](products/tfii-panel/README.md) | The macOS search panel and its menu bar icon |
 | [`products/browser-bridge/`](products/browser-bridge/README.md) | The browser extension and its native messaging host |
-| [`products/provider-win32-windows/`](products/provider-win32-windows/README.md) | The Windows window provider, not yet built (WE11) |
+| [`products/provider-win32-windows/`](products/provider-win32-windows/README.md) | The Windows window provider (WE11), built and tested but not yet packaged |
+| [`products/tfii-panel-windows/`](products/tfii-panel-windows/README.md) | The Windows search panel (WE12), so far without its window |
 | [`packaging/macos/`](packaging/macos/README.md) | The macOS release build, signing, installer and uninstaller (WE10) |
 | `third_party/` | Vendored files, each with its provenance and digests |
 

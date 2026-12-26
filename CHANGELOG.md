@@ -52,7 +52,7 @@ browser extension is still 0.3.0.
   stands behind it (T51). No shared code changes.
 - The tests wait for the thing itself or for a clock moved by hand, not for
   fixed times (T47, T51).
-- Continuous integration takes about 7 minutes, from 10 to 12, on fewer Macs,
+- Continuous integration takes about 5 minutes, from 10 to 12, on fewer Macs,
   and runs the Rust tests side by side with `cargo-nextest` (T49).
 
 No author gate is cleared in full at this tag; TESTING.md lists those

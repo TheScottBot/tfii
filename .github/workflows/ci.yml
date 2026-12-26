@@ -58,9 +58,6 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-bin: "false"
       - run: sh .githooks/checks.sh repository
-      # The leftover process check against planted leftovers (T21), here in
-      # Linux's shell and in the `rust` job in macOS's.
-      - run: sh .githooks/checks.sh leftover-check
       # Commit message rules over every commit after .githooks/history-baseline.
       # A pull request is checked up to its own head, not the merge commit the
       # runner makes for it. Dependabot's titles can name a folder and pass the

@@ -7,6 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.2.0, 26 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
 - Waits for the daemon itself at the start, woken when its socket is ready,
   in place of trying again after growing pauses (T41). A look every 5 seconds
   and the bound of 30 seconds stand behind that.

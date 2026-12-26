@@ -7,6 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.2.0, 26 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
 - The native panel's placement arithmetic is plain code in `TfiiPanelCore`
   (`PanelGeometry`), tested without a window (T34).
 - The interface tests no longer ask for the keyboard or write to the

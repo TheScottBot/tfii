@@ -7,6 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.2.0, 26 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
 - .NET 11 and C# 15 in place of .NET 10 and C# 14; the packages are unchanged.
   The checks stage `csharp-tests` compiles every project and runs the
   portable core's tests on a Mac too, before each push (T35).

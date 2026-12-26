@@ -7,6 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.2.0, 26 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
 - A positioned Thing's context line gives its place as `24 of 52` again, and
   its 64 characters are for the neighbours' part alone, from the first arrow
   to the end, so their titles are cut far less: `Firefox · Browser tab 24 of

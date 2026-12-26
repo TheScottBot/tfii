@@ -7,6 +7,15 @@ its own entries.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.2.0, 26 December 2026
+
+Built against the protocol schema at protocol 0.3, unchanged since v0.1.0. Its
+SHA-256 is still
+`9f2ac3f500707892a257dd14b14c7d515cfd1ba6411649ea0179f66e68479f0a`. The
+browser extension is still 0.3.0.
+
 - A browser tab's neighbours have a line of their own in the panels (T33,
   specification revision 32). Shared code: the drawn panel's renderer and its
   C ABI take a row's neighbour line. The protocol schema and the browser
@@ -41,6 +50,14 @@ its own entries.
   some application's entry in that list has changed, in place of every 5
   seconds. The notification is not documented, so a look every 30 seconds
   stands behind it (T51). No shared code changes.
+- The tests wait for the thing itself or for a clock moved by hand, not for
+  fixed times (T47, T51).
+- Continuous integration takes about 7 minutes, from 10 to 12, on fewer Macs,
+  and runs the Rust tests side by side with `cargo-nextest` (T49).
+
+No author gate is cleared in full at this tag; TESTING.md lists those
+outstanding. The Windows panel has no window yet (T12b), and Windows has no
+installer (T13).
 
 ## v0.1.0, 25 December 2026
 

@@ -7,6 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.2.0, 26 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
 - The native host waits for a daemon that is not there yet, in place of
   ending and leaving the extension's timer to start it again (T48,
   specification revision 37). On macOS it connects as soon as the daemon is

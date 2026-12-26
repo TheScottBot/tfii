@@ -7,6 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.2.0, 26 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
 - A start that meets the daemon late, or is stopped while waiting, writes no
   line. A wait that ends with no daemon writes `provider_waiting_for_daemon`
   and `provider_daemon_wait_ended` together, at its end; the outcomes

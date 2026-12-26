@@ -7,6 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.2.0, 26 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
 - `tfii-drawn-panel` draws a row's neighbour line under its detail line, in
   the same font and colours (T33, specification revision 32). The largest
   frame is 411,519,472 bytes, from 232,291,312.

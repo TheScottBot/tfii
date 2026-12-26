@@ -527,7 +527,8 @@ check_stage() {
         leftover-check)
             if leftovers_are_checked; then
                 say "leftover-check: planted leftovers are caught and stopped"
-                sh .githooks/tests/test-leftover-check.sh
+                # It takes about five seconds; the limit makes a hang fail.
+                run_with_time_limit 600 sh .githooks/tests/test-leftover-check.sh
             else
                 say "leftover-check: leftover processes are not checked on $(uname -s), so not tested"
             fi

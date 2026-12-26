@@ -55,6 +55,18 @@ stand_in_folder="$scratch_root/stand-in"
 tree_folder="$scratch_root/tree"
 mkdir -p "$stand_in_folder" "$tree_folder"
 
+# Where the stages find everything but the stand ins: PATH without any folder
+# that holds cargo-nextest, so that they do the same where it is installed and
+# where it is not. The test of cargo-nextest has a stand in for it.
+tools_path=
+old_separators=$IFS
+IFS=:
+for tools_folder in $PATH; do
+    [ -e "$tools_folder/cargo-nextest" ] || tools_path="$tools_path:$tools_folder"
+done
+IFS=$old_separators
+tools_path=${tools_path#:}
+
 # Starts EXECUTABLE, which is cat, and returns once it runs, its number in
 # planted_number and recorded. It writes one line, which shows that it runs,
 # then reads a pipe nothing is written to, so it runs until it is stopped.
@@ -275,7 +287,7 @@ start_stage() {
         esac
     done
     (cd "$run_tree" &&
-        exec env PATH="$stand_in_folder:$PATH" CARGO_TARGET_DIR="$run_target" \
+        exec env PATH="$stand_in_folder:$tools_path" CARGO_TARGET_DIR="$run_target" \
             RUN_LEFT_NUMBER="$run_left_number" RUN_LEFT_LIFE="$run_left_number.life" \
             RUN_FOREGROUND_TOLD="$run_foreground.told" \
             RUN_FOREGROUND_LIFE="$run_foreground.life" "$@" \
@@ -370,9 +382,10 @@ cat >"$nextest_folder/in-its-own-group" <<'OWN_GROUP'
 #!/bin/sh
 exec perl -e 'setpgrp; exec @ARGV' sh "$TEST_RUNNER" "$OWN_GROUP_EXECUTABLE" "$@"
 OWN_GROUP
-chmod +x "$nextest_folder/cargo-nextest" "$nextest_folder/in-its-own-group"
+printf '#!/bin/sh\necho "host: stand-in"\n' >"$nextest_folder/rustc"
+chmod +x "$nextest_folder/cargo-nextest" "$nextest_folder/rustc" "$nextest_folder/in-its-own-group"
 run_stage rust-tests "$tree_folder" "$target_folder" \
-    PATH="$nextest_folder:$stand_in_folder:$PATH" \
+    PATH="$nextest_folder:$stand_in_folder:$tools_path" \
     LEFT_EXECUTABLE="$nextest_folder/in-its-own-group" \
     OWN_GROUP_EXECUTABLE="$planted_executable"
 left=$(cat "$run_left_number")

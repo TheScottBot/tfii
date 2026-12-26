@@ -29,6 +29,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The Rust jobs keep their compiled dependencies between runs (T49), never
+# this repository's own crates. Each job has its own cache, keyed by the
+# toolchain, the lock files and the RUSTFLAGS above. Only main writes them.
 jobs:
   # Each check step runs one stage of .githooks/checks.sh, the one list of
   # checks the git hooks also run (T15).
@@ -50,6 +53,10 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-bin: "false"
       - run: sh .githooks/checks.sh repository
       # Commit message rules over every commit after .githooks/history-baseline.
       # A pull request is checked up to its own head, not the merge commit the
@@ -113,6 +120,10 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-bin: "false"
       - run: sh .githooks/checks.sh format
       - run: sh .githooks/checks.sh clippy
       # The leftover process check against planted leftovers (T21); it does
@@ -120,10 +131,20 @@ jobs:
       - if: runner.os == 'macOS'
         run: sh .githooks/checks.sh leftover-check
       - run: sh .githooks/checks.sh rust-tests
-      # The packaging scripts install into temporary home folders with a
-      # stand in for launchctl, so the runner is left as it was (WE10).
-      - if: runner.os == 'macOS'
-        run: sh .githooks/checks.sh macos-packaging
+  # The packaging scripts install into temporary home folders with a stand in
+  # for launchctl, so the runner is left as it was (WE10).
+  macos-packaging:
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-bin: "false"
+      - run: sh .githooks/checks.sh macos-packaging
 
   # The panel builds with the Xcode the author develops with, so CI and the
   # Mac compile with the same Swift. Selecting a missing Xcode fails the job.
@@ -143,10 +164,36 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
             echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-bin: "false"
       - run: sh .githooks/checks.sh swift-format
       - run: sh .githooks/checks.sh swift-build
       - run: sh .githooks/checks.sh swift-tests
-      - run: sh .githooks/checks.sh swift-release
+  # The whole macOS release, signed ad hoc, set up as macos-panel is. It makes
+  # the panel's release build and checks its library as the swift-release
+  # stage does, so that stage does not run here a second time.
+  macos-release:
+    runs-on: xcode-27
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo xcode-select -s /Applications/Xcode_27.2.app
+      - run: swift --version
+      # The Xcode images may not carry rustup; install it when absent so the
+      # pinned toolchain in rust-toolchain.toml builds the panel's library.
+      - run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-bin: "false"
       - run: sh .githooks/checks.sh macos-release
 
   # The Windows panel (T12a): the generated C# types, the portable core and
@@ -162,6 +209,10 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: products/tfii-panel-windows/global.json
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-bin: "false"
       # The C ABI library the Win32 tests load, from the workspace's lock file.
       - run: cargo build --locked -p tfii-drawn-panel-ffi
       # Direct packages are pinned exactly, and every dependency by the

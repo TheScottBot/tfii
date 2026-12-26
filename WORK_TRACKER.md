@@ -1351,7 +1351,8 @@ The panel tried again after 1, 2, 4, 8, 16 and then every 30 seconds, writing tw
 - 2026-12-25, dev-T49: measured first. Fourteen runs on main: nine before Dependabot was on took 10 to 12 minutes with no wait; five after it took 14 to 44, with up to 37 minutes waiting for a Mac. The longest job was never over 12 minutes. A run used five Macs, all that a free account has at once. In the latest run `rust-tests` on macOS took 391 seconds, 192 of them in 141 test binaries run one after another.
 - Step 1: the repository, duplicate code and TypeScript checks run on Linux beside macOS, on trial and without failing the run; once they pass there the Mac copies go. A pull request's run stops for a newer commit, and main keeps only the newest run still waiting.
 - 2026-12-25, dev-T49: the trial passed, in 10.5 minutes with no wait for a Mac. Repository 70 seconds on Linux and 107 on macOS, TypeScript 15 and 30, duplicate code 12 and 24. The three now run on Linux only.
-- Then, each measured before the next: a Rust compilation cache; packaging and release builds in jobs of their own; one release build in place of two; `cargo-nextest`, after T47.
+- 2026-12-26, dev-T49: steps 2 to 4. `Swatinem/rust-cache` 2.9.3 keeps compiled dependencies for each Rust job, written by main only. `macos-packaging` and `macos-release` are jobs of their own, so a run uses four Macs. `swift-release` no longer runs in CI, as `macos-release` makes the same build and runs the same link check; pre-push keeps it.
+- Then `cargo-nextest`, after T47.
 
 ### T50: third party notices apart from the licence
 

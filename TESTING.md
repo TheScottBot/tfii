@@ -21,10 +21,10 @@ recorded. Each product's TESTING.md names its own suites.
 | `rust-tests` | every Rust test in the workspace | pre-push; CI `rust` |
 | `typescript` | the browser extension: `tsc`, `eslint`, its tests, its build | pre-push; CI `typescript` |
 | `swift-build`, `swift-tests` | the panel and its tests | pre-push on macOS; CI `macos-panel` |
-| `swift-release` | the panel's release build links only the release Rust library | pre-push on macOS; CI `macos-panel` |
+| `swift-release` | the panel's release build links only the release Rust library | pre-push on macOS; CI `macos-release`, as part of that stage |
 | `csharp-tests` | the Windows panel's C# compiled, and its portable core's tests | pre-push where the .NET SDK is installed; CI `windows-panel` by its own steps |
-| `macos-packaging` | the packaging scripts: assemble and sign ad hoc, install into and uninstall from temporary home folders with a stand in for launchctl, and the edge cases probed in testing (`probe-packaging-t10.sh`) | pre-push on macOS; CI `rust` on macOS |
-| `macos-release` | the whole macOS release built and signed ad hoc | CI `macos-panel` |
+| `macos-packaging` | the packaging scripts: assemble and sign ad hoc, install into and uninstall from temporary home folders with a stand in for launchctl, and the edge cases probed in testing (`probe-packaging-t10.sh`) | pre-push on macOS; CI `macos-packaging` |
+| `macos-release` | the whole macOS release built and signed ad hoc | CI `macos-release` |
 | `experiment-kit` | the Windows experiment kit | pre-push on Windows; CI `experiment-kit` |
 | `commit-messages` | every commit message after the history baseline | CI `repository-checks` |
 

@@ -162,20 +162,44 @@ The panel connects to `~/Library/Application Support/tfii/socket/tfiid.sock`,
 says hello as a consumer, and keeps one session: searches and focuses are
 made one at a time with a 6 second deadline (a focus has 2 seconds in the
 daemon), the change feed is followed to refresh results, and providers are
-listed every 30 seconds for the tray's status line. When the daemon cannot be
-reached it retries after 1, 2, 4, 8, 16 and then every 30 seconds, saying
-each retry once on standard error, and the panel and the tray say that it is
-unreachable and why. A daemon that accepts and then drops connections is
-retried on the same growing schedule: it starts again from 1 second only
-after a connection has lasted 10 seconds (`lastingConnection`, an Appendix A
-value to confirm at the WE9 author gate). After a reconnection, and after the
-change feed lagged and was subscribed again, the panel searches again, since
-changes may have been missed. A line the daemon sends that the panel cannot
-use is logged by category (undecodable, oversized, unexpected response or
-message) with its size, never its text; an oversized one ends the connection,
-and the panel says so. A socket path too long for a Unix socket is refused
-before connecting and logged as `socket_path_refused`, apart from a daemon
-that is not running.
+listed every 30 seconds for the tray's status line.
+
+When there is no daemon, the panel waits for it as a provider does
+([TRANSPORT.md](../../shared/protocol/TRANSPORT.md), section 3): it watches
+the socket's directory, in which the socket's name appears only once the
+daemon is listening, and connects when that changes. A look every 30 seconds
+stands behind this for a change that was never told. When a connection that
+lasted ends, the panel tries again at once, and waits if a stale socket
+refuses. The panel and the tray say at once that the daemon is unreachable,
+and why, but a start or a restart that the panel follows writes nothing
+about waiting. An absence is written once, as `daemon_unreachable` with its
+reason, when it has lasted 30 seconds, and again only if the reason changes to
+one not yet written for it; a search or a focus that finds no daemon still
+writes its own `daemon_unreachable`.
+
+A daemon that listens but does not accept within 2 seconds, because it hangs
+or its listen queue is full, counts as absent. Nothing in the directory
+changes when it mends, so it is met at the next 30 second look, or at once by
+the next search or focus.
+
+A daemon that is there but drops the connection or refuses the hello changes
+nothing in the directory when it mends, so it is tried again after 1, 2, 4,
+8, 16 and then every 30 seconds, starting again from 1 second after a
+connection has lasted 10 seconds (`lastingConnection`, to confirm at the WE9
+author gate). A change to the directory, which means a new daemon, ends such a
+wait early, but never sooner than 1 second after the last daemon was reached,
+so a daemon crashing in a loop is met at most once a second.
+
+After a reconnection, and after the change feed lagged and was subscribed
+again, the panel searches again, since changes may have been missed. A line the
+daemon sends that the panel cannot use is logged by category (undecodable,
+oversized, unexpected response or message) with its size, never its text; an
+oversized one ends the connection, which is logged as
+`daemon_connection_ended`, and the panel says so. A socket path too long for a
+Unix socket, or none because `HOME` is not set, is refused before connecting
+and logged once as `socket_path_refused`, apart from a daemon that is not
+running. The path cannot change while the panel runs, so it does not wait or
+try again, except when a search or a focus asks.
 
 ## Settings
 

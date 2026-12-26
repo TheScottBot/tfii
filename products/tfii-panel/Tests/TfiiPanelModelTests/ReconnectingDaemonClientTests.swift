@@ -15,9 +15,18 @@ final class ClientObservations: @unchecked Sendable {
   var thingsChangedCount: Int { lock.withLock { changes } }
   var logLines: [PanelLogLine] { lock.withLock { lines } }
 
-  func record(_ state: DaemonLinkState) { lock.withLock { states.append(state) } }
-  func recordThingsChanged() { lock.withLock { changes += 1 } }
-  func record(_ line: PanelLogLine) { lock.withLock { lines.append(line) } }
+  func record(_ state: DaemonLinkState) {
+    lock.withLock { states.append(state) }
+    Happenings.tell()
+  }
+  func recordThingsChanged() {
+    lock.withLock { changes += 1 }
+    Happenings.tell()
+  }
+  func record(_ line: PanelLogLine) {
+    lock.withLock { lines.append(line) }
+    Happenings.tell()
+  }
 }
 
 /// A clock the test moves by hand.
@@ -38,6 +47,8 @@ struct PathRefusingConnector: DaemonConnector {
   func connect() async throws(TransportFailure) -> any DaemonByteStream {
     throw TransportFailure(explanation: "the socket path is too long", reason: .socketPathRefused)
   }
+
+  func watchForDaemon() async -> (any DaemonWatch)? { nil }
 }
 
 final class ReconnectingDaemonClientTests: XCTestCase {
@@ -92,22 +103,17 @@ final class ReconnectingDaemonClientTests: XCTestCase {
     }
   }
 
-  func testAnUnreachableDaemonIsReportedWithTheReasonAndRetriedWithGrowingDelays() async {
+  func testAnUnreachableDaemonIsShownWithTheReasonAndLookedForSlowly() async {
     let connector = ScriptedConnector([.failure("no such file"), .failure("no such file")])
     let sleeper = ManualSleeper()
     let observations = ClientObservations()
     let client = makeClient(connector, sleeper: sleeper, observations: observations)
     await start(client, observations)
-    await eventually("the first retry waits") { sleeper.requestedDelays.count == 1 }
+    await until("the first retry waits") { sleeper.requestedDelays.count == 1 }
     XCTAssertEqual(observations.latestLinkState, .unreachable(explanation: "no such file"))
     sleeper.wakeAll()
-    await eventually("the second retry waits") { sleeper.requestedDelays.count == 2 }
-    XCTAssertEqual(sleeper.requestedDelays, [.seconds(1), .seconds(2)])
-    // Each retry is said once, with its delay and why (datum 0.15).
-    let retries = observations.logLines.filter { line in line.event == "daemon_retry_scheduled" }
-    XCTAssertEqual(retries.count, 2)
-    XCTAssertEqual(retries.first?.fields["delay_milliseconds"], "1000")
-    XCTAssertEqual(retries.first?.fields["reason"], "connect_failed")
+    await until("the second retry waits") { sleeper.requestedDelays.count == 2 }
+    XCTAssertEqual(sleeper.requestedDelays, [.seconds(30), .seconds(30)])
     await client.stop()
   }
 
@@ -256,7 +262,7 @@ final class ReconnectingDaemonClientTests: XCTestCase {
   }
 
   func testOnlyAConnectionThatLastedStartsTheScheduleAgain() async {
-    let streams = (0..<3).map { _ in answeringDaemon() }
+    let streams = (0..<4).map { _ in answeringDaemon() }
     let connector = ScriptedConnector(streams.map { stream in .stream(stream) })
     let sleeper = ManualSleeper()
     let observations = ClientObservations()
@@ -264,16 +270,19 @@ final class ReconnectingDaemonClientTests: XCTestCase {
     let client = makeClient(connector, sleeper: sleeper, observations: observations, clock: clock)
     await start(client, observations)
     for (index, stream) in streams.enumerated() {
-      await eventually("connection \(index + 1) open") {
+      await until("connection \(index + 1) open") {
         connector.attemptsMade == index + 1 && Self.connected(observations)
       }
       if index == 2 {
         clock.advance(by: ReconnectingDaemonClient.lastingConnection)
       }
       stream.endStream()
-      await eventually("retry \(index + 1) waits") { sleeper.requestedDelays.count == index + 1 }
+      // The third lasted, so the fourth follows it at once.
+      if index == 2 { continue }
+      let waits = index < 2 ? index + 1 : index
+      await until("retry \(waits) waits") { sleeper.requestedDelays.count == waits }
       // The last retry is left waiting: woken, it would find no daemon and
-      // schedule a fourth delay, racing the assertion below.
+      // ask for a fourth delay, racing the assertion below.
       if index < streams.count - 1 {
         sleeper.wakeAll()
       }
@@ -285,18 +294,18 @@ final class ReconnectingDaemonClientTests: XCTestCase {
 
   func testAnOversizedLineEndsTheLinkWithItsOwnReason() async {
     let (stream, client, observations) = await startedOnOneAnsweringDaemon()
-    await eventually("connected") { Self.connected(observations) }
+    await until("connected") { Self.connected(observations) }
     stream.feed(Data(repeating: UInt8(ascii: "a"), count: maximumMessageBytes + 2))
-    await eventually("the link says why it ended") {
+    await until("the link says why it ended") {
       observations.latestLinkState
         == .unreachable(explanation: SessionEndReason.lineTooLong.explanation)
     }
-    // The state is published before the retry is logged.
-    await eventually("the retry is logged") {
-      observations.logLines.contains { line in line.event == "daemon_retry_scheduled" }
+    // The state is published before the end is logged.
+    await until("the end is logged") {
+      observations.logLines.contains { line in line.event == "daemon_connection_ended" }
     }
-    let retry = observations.logLines.first { line in line.event == "daemon_retry_scheduled" }
-    XCTAssertEqual(retry?.fields["reason"], "line_too_long")
+    let ended = observations.logLines.first { line in line.event == "daemon_connection_ended" }
+    XCTAssertEqual(ended?.fields["reason"], "line_too_long")
     XCTAssertTrue(
       observations.logLines.contains { line in
         line.event == "daemon_line_refused" && line.fields["category"] == "oversized"
@@ -309,11 +318,16 @@ final class ReconnectingDaemonClientTests: XCTestCase {
     let sleeper = ManualSleeper()
     let client = makeClient(PathRefusingConnector(), sleeper: sleeper, observations: observations)
     await start(client, observations)
-    await eventually("the retry waits") { sleeper.requestedDelays.count == 1 }
-    let unreachable = observations.logLines.first { line in line.event == "daemon_unreachable" }
-    XCTAssertEqual(unreachable?.fields["reason"], "socket_path_refused")
-    let retry = observations.logLines.first { line in line.event == "daemon_retry_scheduled" }
-    XCTAssertEqual(retry?.fields["reason"], "socket_path_refused")
+    let refusal = PanelLogLine(
+      event: "daemon_unreachable", fields: ["reason": "socket_path_refused"])
+    await until("said once") { observations.logLines == [refusal] }
+    XCTAssertEqual(
+      observations.latestLinkState, .unreachable(explanation: "the socket path is too long"))
+    // A call still says why.
+    let answer = await client.search(try! Query("x"))
+    XCTAssertEqual(
+      answer.failure, .socketPathRefused(explanation: "the socket path is too long"))
+    XCTAssertEqual(observations.logLines, [refusal, refusal])
     await client.stop()
   }
 }

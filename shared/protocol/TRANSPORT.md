@@ -330,7 +330,7 @@ daemon accepts, and a connect is then refused by the kernel
 (`ECONNREFUSED`) without the daemon seeing it. A refused connect looks the
 same as no daemon running, so a provider waits after one rather than giving
 up. It does the same for a socket that does not exist yet, as when a provider
-starts beside the daemon at login. A refused hello is never retried.
+starts beside the daemon at login. A provider never retries a refused hello.
 
 How a provider waits:
 
@@ -353,6 +353,15 @@ normal start and is not logged. One that ends with no daemon is logged with
 why it began, how it ended, its attempts and its length, and nothing is
 written before it ends. In Rust,
 `tfii_client::daemon_wait` does all of this.
+
+A consumer that stays open, as the macOS panel does, waits in the same way,
+with no bound, since it must meet the daemon whenever that starts. Having no
+end at which to log, it logs an absence when its first slow look, after 30
+seconds, still finds no daemon, once for each reason it finds. A daemon that is there but drops its
+connections or refuses the hello changes nothing in the directory, so the
+panel tries that one again with growing delays, which a change to the
+directory cuts short, and reaches at most one daemon a second that way. A
+consumer that makes one call, such as the command line client, does not wait.
 
 ### Hello first
 

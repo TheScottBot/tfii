@@ -82,8 +82,13 @@ final class FakeDaemonPeer: @unchecked Sendable {
   }
 
   func close() {
-    shutdown(descriptor, SHUT_RDWR)
+    hangUp()
     Foundation.close(descriptor)
+  }
+
+  /// Ends the connection and leaves the descriptor to the script's thread.
+  func hangUp() {
+    shutdown(descriptor, SHUT_RDWR)
   }
 }
 
@@ -93,6 +98,8 @@ final class FakeUnixDaemon: @unchecked Sendable {
   let socketPath: String
   let folderPath: String
   private let listeningDescriptor: Int32
+  private let lock = NSLock()
+  private var peers: [FakeDaemonPeer] = []
 
   /// Fills a socket address for a path, or nil when the path does not fit.
   static func socketAddress(for path: String) -> sockaddr_un? {
@@ -124,11 +131,14 @@ final class FakeUnixDaemon: @unchecked Sendable {
     return String(decoding: pathBytes, as: UTF8.self)
   }
 
-  init(script: @escaping @Sendable (FakeDaemonPeer) -> Void) throws {
-    folderPath = try Self.makeShortFolder()
+  /// Listens in a fresh folder, or in one that is there. Like the daemon it
+  /// makes its socket under another name and renames it once listening.
+  init(folder: String? = nil, script: @escaping @Sendable (FakeDaemonPeer) -> Void) throws {
+    folderPath = try folder ?? Self.makeShortFolder()
     socketPath = folderPath + "/d.sock"
+    let madeAt = folderPath + "/d.new"
     listeningDescriptor = socket(AF_UNIX, SOCK_STREAM, 0)
-    guard listeningDescriptor >= 0, var address = Self.socketAddress(for: socketPath) else {
+    guard listeningDescriptor >= 0, var address = Self.socketAddress(for: madeAt) else {
       throw POSIXError(.EIO)
     }
     let bound = withUnsafePointer(to: &address) { addressPointer in
@@ -136,13 +146,15 @@ final class FakeUnixDaemon: @unchecked Sendable {
         bind(listeningDescriptor, genericAddress, socklen_t(MemoryLayout<sockaddr_un>.size))
       }
     }
-    guard bound == 0, listen(listeningDescriptor, 8) == 0 else { throw POSIXError(.EADDRINUSE) }
+    guard bound == 0, listen(listeningDescriptor, 8) == 0, rename(madeAt, socketPath) == 0
+    else { throw POSIXError(.EADDRINUSE) }
     let listening = listeningDescriptor
-    Thread.detachNewThread {
+    Thread.detachNewThread { [weak self] in
       while true {
         let accepted = accept(listening, nil, nil)
         guard accepted >= 0 else { return }
         let peer = FakeDaemonPeer(descriptor: accepted)
+        self?.keep(peer)
         Thread.detachNewThread {
           script(peer)
         }
@@ -150,9 +162,22 @@ final class FakeUnixDaemon: @unchecked Sendable {
     }
   }
 
-  func stop() {
+  private func keep(_ peer: FakeDaemonPeer) {
+    lock.withLock { peers.append(peer) }
+  }
+
+  /// Ends as a killed daemon does: its connections end and its socket stays,
+  /// stale.
+  func kill() {
     shutdown(listeningDescriptor, SHUT_RDWR)
     close(listeningDescriptor)
+    for peer in lock.withLock({ peers }) {
+      peer.hangUp()
+    }
+  }
+
+  func stop() {
+    kill()
     unlink(socketPath)
     rmdir(folderPath)
   }
@@ -476,7 +501,7 @@ final class IndependentDaemonClientTests: XCTestCase {
   }
 
   static func waitUntilConnected(_ observations: ClientObservations) async {
-    await eventually("connected") {
+    await until("connected") {
       if case .connected = observations.latestLinkState { return true }
       return false
     }
@@ -521,11 +546,11 @@ final class IndependentDaemonClientTests: XCTestCase {
     return stream
   }
 
-  func testTheRetryScheduleGrowsToThirtySecondsAndStaysThere() async {
+  func testAnAbsentDaemonIsLookedForEveryThirtySecondsAndNoScheduleGrows() async {
     let connector = ScriptedConnector(Array(repeating: .failure("refused"), count: 8))
     let (client, sleeper, observations) = await Self.started(connector)
     for attempt in 1...8 {
-      await eventually("retry \(attempt) waits") { sleeper.requestedDelays.count == attempt }
+      await until("retry \(attempt) waits") { sleeper.requestedDelays.count == attempt }
       // The last retry is left waiting: woken, it would try a ninth time and
       // schedule a ninth delay, racing the assertions below.
       if attempt < 8 {
@@ -535,29 +560,26 @@ final class IndependentDaemonClientTests: XCTestCase {
     XCTAssertEqual(connector.attemptsMade, 8, "no attempt after the last retry")
     XCTAssertEqual(
       sleeper.requestedDelays,
-      [
-        .seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30),
-        .seconds(30), .seconds(30),
-      ])
-    let retries = observations.logLines.filter { line in line.event == "daemon_retry_scheduled" }
-    XCTAssertEqual(retries.count, 8, "each retry said once")
+      Array(repeating: .seconds(30), count: 8))
+    // The clock has not reached the first slow look, so nothing is said.
+    XCTAssertEqual(observations.logLines, [])
     await client.stop()
   }
 
-  func testTheScheduleStartsAgainAfterAConnectionThatLasted() async {
+  func testFailedAttemptsBeforeAConnectionDoNotLengthenTheWaitAfterIt() async {
     let working = Self.subscribingDaemon()
     let connector = ScriptedConnector([
       .failure("refused"), .failure("refused"), .stream(working), .failure("refused"),
     ])
     let (client, sleeper, observations) = await Self.started(connector)
-    await eventually("first retry") { sleeper.requestedDelays.count == 1 }
+    await until("first retry") { sleeper.requestedDelays.count == 1 }
     sleeper.wakeAll()
-    await eventually("second retry") { sleeper.requestedDelays.count == 2 }
+    await until("second retry") { sleeper.requestedDelays.count == 2 }
     sleeper.wakeAll()
     await Self.waitUntilConnected(observations)
     working.endStream()
-    await eventually("retry after the end") { sleeper.requestedDelays.count == 3 }
-    XCTAssertEqual(sleeper.requestedDelays, [.seconds(1), .seconds(2), .seconds(1)])
+    await until("retry after the end") { sleeper.requestedDelays.count == 3 }
+    XCTAssertEqual(sleeper.requestedDelays, [.seconds(30), .seconds(30), .seconds(1)])
     await client.stop()
   }
 
@@ -743,7 +765,8 @@ final class Counter: @unchecked Sendable {
   var value: Int { lock.withLock { current } }
 
   func increment() -> Int {
-    lock.withLock {
+    defer { Happenings.tell() }
+    return lock.withLock {
       current += 1
       return current
     }
@@ -784,10 +807,13 @@ final class GatedConnector: DaemonConnector, @unchecked Sendable {
         waiter = continuation
         return false
       }
+      Happenings.tell()
       if alreadyOpen {
         continuation.resume()
       }
     }
     return stream
   }
+
+  func watchForDaemon() async -> (any DaemonWatch)? { nil }
 }

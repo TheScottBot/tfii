@@ -1,7 +1,7 @@
 // The doubles every client and view model test shares (datum 0.7): an
 // in-memory byte stream, a daemon double that answers it line by line, a
-// connector that hands out its streams, a panel client double, and a sleeper
-// the tests advance by hand.
+// connector that hands out its streams and its watches, a panel client
+// double, and a sleeper the tests advance by hand.
 
 import Foundation
 import TfiiPanelModel
@@ -45,6 +45,7 @@ final class InMemoryByteStream: DaemonByteStream, @unchecked Sendable {
     for line in completedLines {
       answerSentLine(line, self)
       lock.withLock { sentLines.append(line) }
+      Happenings.tell()
     }
   }
 
@@ -203,7 +204,7 @@ enum SampleThings {
 /// A sleeper the test releases by hand, recording each requested delay.
 final class ManualSleeper: @unchecked Sendable {
   private let lock = NSLock()
-  private var waiting: [CheckedContinuation<Void, Never>] = []
+  private var waiting: [(delay: Duration, sleeper: CheckedContinuation<Void, Never>)] = []
   private var requested: [Duration] = []
 
   var requestedDelays: [Duration] {
@@ -218,21 +219,54 @@ final class ManualSleeper: @unchecked Sendable {
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       lock.withLock {
         requested.append(delay)
-        waiting.append(continuation)
+        waiting.append((delay, continuation))
       }
+      Happenings.tell()
     }
   }
 
   /// Wakes every sleeper.
   func wakeAll() {
-    let woken: [CheckedContinuation<Void, Never>] = lock.withLock {
-      let all = waiting
-      waiting.removeAll()
-      return all
+    wake { _ in true }
+  }
+
+  /// Wakes the sleepers that asked for this delay.
+  func wake(askedFor delay: Duration) {
+    wake { asked in asked == delay }
+  }
+
+  private func wake(where isWoken: (Duration) -> Bool) {
+    let woken = lock.withLock {
+      let chosen = waiting.filter { isWoken($0.delay) }
+      waiting.removeAll { isWoken($0.delay) }
+      return chosen
     }
-    for sleeper in woken {
+    for (_, sleeper) in woken {
       sleeper.resume()
     }
+  }
+}
+
+/// A watch the test tells of changes.
+final class ManualDaemonWatch: DaemonWatch, @unchecked Sendable {
+  private let lock = NSLock()
+  private var cancelled = false
+  private let (changes, toldOfChange) = AsyncStream.makeStream(
+    of: Void.self, bufferingPolicy: .bufferingNewest(1))
+
+  var isOpen: Bool { lock.withLock { !cancelled } }
+
+  func tellOfChange() { toldOfChange.yield() }
+
+  func changed() async -> Bool {
+    for await _ in changes { return true }
+    return false
+  }
+
+  func cancel() async {
+    lock.withLock { cancelled = true }
+    toldOfChange.finish()
+    Happenings.tell()
   }
 }
 
@@ -241,14 +275,50 @@ final class ScriptedConnector: DaemonConnector, @unchecked Sendable {
   enum Attempt {
     case stream(InMemoryByteStream)
     case failure(String)
+    case refusedPath(String)
   }
 
   private let lock = NSLock()
   private var attempts: [Attempt]
   private var made = 0
+  private var watches: [ManualDaemonWatch] = []
+  private var ordered: [String] = []
+  /// Called as each attempt is made, with its number, before it settles.
+  private let duringAttempt: @Sendable (Int, ScriptedConnector) async -> Void
 
-  init(_ attempts: [Attempt]) {
+  init(
+    _ attempts: [Attempt],
+    duringAttempt: @escaping @Sendable (Int, ScriptedConnector) async -> Void = { _, _ in }
+  ) {
     self.attempts = attempts
+    self.duringAttempt = duringAttempt
+  }
+
+  /// Each watch started and attempt made, in order.
+  var steps: [String] { lock.withLock { ordered } }
+
+  var openWatches: Int {
+    lock.withLock { watches.filter(\.isOpen).count }
+  }
+
+  /// Something changed where the daemon listens.
+  func tellOfChange() {
+    lock.withLock { watches.last }?.tellOfChange()
+  }
+
+  func watchForDaemon() async -> (any DaemonWatch)? {
+    let watch = ManualDaemonWatch()
+    lock.withLock {
+      watches.append(watch)
+    }
+    note("watch")
+    return watch
+  }
+
+  /// Adds a step of the test's own.
+  func note(_ step: String) {
+    lock.withLock { ordered.append(step) }
+    Happenings.tell()
   }
 
   var attemptsMade: Int {
@@ -256,15 +326,20 @@ final class ScriptedConnector: DaemonConnector, @unchecked Sendable {
   }
 
   func connect() async throws(TransportFailure) -> any DaemonByteStream {
-    let next: Attempt? = lock.withLock {
+    let (number, next): (Int, Attempt?) = lock.withLock {
       made += 1
-      return attempts.isEmpty ? nil : attempts.removeFirst()
+      ordered.append("attempt")
+      return (made, attempts.isEmpty ? nil : attempts.removeFirst())
     }
+    Happenings.tell()
+    await duringAttempt(number, self)
     switch next {
     case .stream(let stream):
       return stream
     case .failure(let explanation):
       throw TransportFailure(explanation: explanation)
+    case .refusedPath(let explanation):
+      throw TransportFailure(explanation: explanation, reason: .socketPathRefused)
     case nil:
       throw TransportFailure(explanation: "no daemon is listening")
     }
@@ -304,4 +379,87 @@ func eventually(
     try? await Task.sleep(for: .milliseconds(5))
   }
   XCTFail("never became true: \(description)", file: file, line: line)
+}
+
+/// Told by every double each time something has happened to it.
+enum Happenings {
+  private static let lock = NSLock()
+  private nonisolated(unsafe) static var listeners: [UUID: AsyncStream<Void>.Continuation] = [:]
+
+  static func tell() {
+    for listener in lock.withLock({ Array(listeners.values) }) { listener.yield() }
+  }
+
+  fileprivate static func listen(_ listener: AsyncStream<Void>.Continuation?, as id: UUID) {
+    lock.withLock { listeners[id] = listener }
+  }
+}
+
+/// Waits until a condition on the doubles holds, looking again only when one
+/// of them says that something happened. The minute ends a test that would
+/// otherwise wait for ever; it is never how a test passes.
+func until(
+  _ description: String, file: StaticString = #filePath, line: UInt = #line,
+  _ condition: @escaping @Sendable () -> Bool
+) async {
+  let id = UUID()
+  let (happened, listener) = AsyncStream.makeStream(
+    of: Void.self, bufferingPolicy: .bufferingNewest(1))
+  Happenings.listen(listener, as: id)
+  let backstop = Task {
+    try await Task.sleep(for: .seconds(60))
+    listener.finish()
+  }
+  defer {
+    backstop.cancel()
+    Happenings.listen(nil, as: id)
+  }
+  if condition() { return }
+  for await _ in happened where condition() { return }
+  XCTFail("never became true: \(description)", file: file, line: line)
+}
+
+/// Counts its own release, which comes once everything given it has ended:
+/// held by a client's clock, it shows that no task of the client is left.
+final class ReleaseMarker: Sendable {
+  private let released: Counter
+
+  init(_ released: Counter) {
+    self.released = released
+  }
+
+  deinit {
+    _ = released.increment()
+  }
+}
+
+/// Holds whoever reaches it until the test opens it.
+final class Gate: @unchecked Sendable {
+  private let lock = NSLock()
+  private var opened = false
+  private var reached = false
+  private var held: [CheckedContinuation<Void, Never>] = []
+
+  var isReached: Bool { lock.withLock { reached } }
+
+  func pass() async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      let goesOn = lock.withLock {
+        reached = true
+        if !opened { held.append(continuation) }
+        return opened
+      }
+      if goesOn { continuation.resume() }
+      Happenings.tell()
+    }
+  }
+
+  func open() {
+    let released = lock.withLock {
+      opened = true
+      defer { held = [] }
+      return held
+    }
+    for continuation in released { continuation.resume() }
+  }
 }

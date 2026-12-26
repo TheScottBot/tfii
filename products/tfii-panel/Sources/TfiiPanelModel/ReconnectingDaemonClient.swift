@@ -1,8 +1,10 @@
 // The panel's link to the daemon: one session kept open, reconnected when it
 // ends, with the change feed followed and the providers' states kept for the
-// tray. Every retry is said once, with its delay and why (datum 0.15), and a
-// call made while no session is open tries once at once rather than waiting
-// for the next retry, so the person sees the real reason straight away.
+// tray. While there is no daemon it waits to be told that one is listening
+// (TRANSPORT.md, section 3). A restart it follows is a normal start and says
+// nothing of waiting; an absence that lasts is said once, with its reason
+// (datum 0.15). A call made while no session is open tries once at once, so
+// the person sees the real reason straight away.
 
 import Foundation
 import TfiiProtocol
@@ -28,18 +30,33 @@ public struct DaemonSearchAnswer: Equatable, Sendable {
 /// The link's state, which the tray shows.
 public enum DaemonLinkState: Equatable, Sendable {
   case connecting
-  case connected(providers: [ProviderSummary])
+  /// `providers` is nil when the daemon would not list them.
+  case connected(providers: [ProviderSummary]?)
   case unreachable(explanation: String)
 }
 
 public actor ReconnectingDaemonClient: PanelDaemonClient {
-  /// The waits between attempts to reach the daemon: quick at first, since
-  /// the daemon may only be starting, then no more than half a minute, so a
-  /// daemon started by hand is found soon without the panel trying many times
-  /// a second while it is away.
+  /// The waits after a daemon that is there gives no lasting session, by
+  /// dropping the connection or refusing the hello. Nothing changes in the
+  /// socket's directory when it mends, so it is tried again, less and less
+  /// often. A daemon that is absent is waited for, not tried on a schedule.
   public static let retryDelays: [Duration] = [
     .seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30),
   ]
+  /// How often an absent daemon is looked for when nothing says it is there.
+  /// This is not how a daemon is met: it is a backstop for a change that was
+  /// never told, such as a directory higher up being replaced, and for a
+  /// full listen queue, which changes nothing in the directory.
+  public static let slowLook = Duration.seconds(30)
+  /// The shortest time from an attempt that found no daemon to one a change
+  /// brings, so a directory that changes all the time cannot keep the panel
+  /// busy. The first change after a quiet time is acted on at once.
+  public static let leastBetweenAttempts = Duration.milliseconds(10)
+  /// The shortest time from reaching one daemon to trying the next. A daemon
+  /// crashing in a loop changes the directory at every start, and this keeps
+  /// the panel to one connection a second; a restart after the connection
+  /// has stood for that long is followed at once.
+  public static let leastBetweenConnections = Duration.seconds(1)
   /// How often the providers' states are read while connected. Providers'
   /// status changes reach a consumer only through the providers operation,
   /// so the tray reads it on connecting, when its menu opens, and this often
@@ -48,12 +65,13 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
   /// Rows asked for per search: the theme shows eight, and the rest are
   /// reached by moving the selection.
   public static let searchResultLimit = 50
-  /// How long a connection must last for the retry schedule to start again
-  /// from its first delay. A daemon that welcomes and then drops every
-  /// connection is retried with growing delays instead of every second.
+  /// How long a connection must last for its end to be followed by an
+  /// attempt at once, and for the retry schedule to start again from its
+  /// first delay. A daemon that welcomes and then drops every connection is
+  /// retried with growing delays instead.
   /// Ten seconds is well past a hello, a providers list and a subscription
-  /// on one machine, and short beside the person's own use; an Appendix A
-  /// value, to confirm at the WE9 author gate.
+  /// on one machine, and short beside the person's own use; to confirm at the
+  /// WE9 author gate.
   public static let lastingConnection = Duration.seconds(10)
   /// Said for a call made after `stop()`.
   static let stoppedExplanation = "the panel has closed its link to the daemon"
@@ -70,6 +88,11 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
   private var connecting: Task<Result<DaemonSession, DaemonCallFailure>, Never>?
   private var maintaining: Task<Void, Never>?
   private var refreshing: Task<Void, Never>?
+  /// Started before the latest attempt, and kept while connected, so a
+  /// daemon that replaces this one at any moment has been noticed.
+  private var watch: (any DaemonWatch)?
+  /// Ends the wait in progress.
+  private var endWait: AsyncStream<Void>.Continuation?
   private var stopped = false
   private var hasConnectedBefore = false
   private var onLinkStateChange: @Sendable (DaemonLinkState) -> Void = { _ in }
@@ -108,8 +131,9 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
     }
   }
 
-  /// Closes the session and stops retrying. A connection still being made
-  /// is closed as soon as it opens, and nothing connects afterwards.
+  /// Closes the session and the watch, and stops waiting. A connection or a
+  /// watch still being made is closed as soon as it opens, and nothing
+  /// connects afterwards.
   public func stop() async {
     stopped = true
     maintaining?.cancel()
@@ -117,13 +141,15 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
     let closing = session
     session = nil
     await closing?.close()
+    await watch?.cancel()
+    watch = nil
   }
 
   // MARK: Calls
 
   public func search(_ query: Query) async -> Result<DaemonSearchAnswer, DaemonCallFailure> {
     let openSession: DaemonSession
-    switch await currentSession() {
+    switch await sessionForCall() {
     case .success(let opened): openSession = opened
     case .failure(let failure): return .failure(failure)
     }
@@ -142,7 +168,7 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
 
   public func focus(_ thingId: ThingId) async -> Result<FocusOutcome, DaemonCallFailure> {
     let openSession: DaemonSession
-    switch await currentSession() {
+    switch await sessionForCall() {
     case .success(let opened): openSession = opened
     case .failure(let failure): return .failure(failure)
     }
@@ -163,19 +189,21 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
   // MARK: Keeping the link open
 
   private func maintain() async {
-    // Two counts, since they back off for different faults: attempts that
-    // found no daemon, and connections that ended before lasting.
-    var failedAttempts = 0
-    var shortConnections = 0
+    // Sessions in a row that a daemon gave and that did not last, or that
+    // it did not give when asked.
+    var shortSessions = 0
     // Set once the daemon has been out of reach, by a failed attempt or an
     // ended connection: the panel may then show a stale failure or miss
     // changes, so the next subscription tells it to search again. The very
     // first connection has nothing stale to replace.
     var daemonWasAway = false
+    var absence = Absence()
     while !stopped {
+      await startWatch()
+      guard !stopped else { return }
       switch await currentSession() {
       case .success(let openSession):
-        failedAttempts = 0
+        absence = Absence()
         let openedAt = now()
         await refreshProviders(on: openSession)
         let subscriptionFailure = await follow(
@@ -186,34 +214,149 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
           session = nil
         }
         let endReason = await openSession.endReason ?? .closedByDaemon
-        let explanation = subscriptionFailure?.explanation ?? endReason.explanation
-        let category = subscriptionFailure?.category ?? endReason.category
+        // A session that ended by itself says why. One the panel closed was
+        // closed for the failed subscription, whose reason is the one to show.
+        let explanation =
+          endReason == .closedByPanel
+          ? subscriptionFailure?.explanation ?? endReason.explanation : endReason.explanation
         publish(.unreachable(explanation: explanation))
-        if now() - openedAt >= Self.lastingConnection {
-          shortConnections = 0
+        // The other ends are a daemon going away, which the next line shows,
+        // or a failed subscription, which has its own.
+        if endReason == .lineTooLong {
+          log.record("daemon_connection_ended", ["reason": endReason.category])
         }
-        await waitBeforeRetry(attempt: shortConnections, reason: category)
-        shortConnections += 1
+        if now() - openedAt >= Self.lastingConnection {
+          // Most likely a restart. An attempt settles at once whether the
+          // next daemon is there: a stale socket refuses, and is waited on.
+          shortSessions = 0
+        } else {
+          await wait(
+            upTo: Self.retryDelay(after: shortSessions),
+            changeActedOnFrom: openedAt + Self.leastBetweenConnections)
+          shortSessions += 1
+        }
       case .failure(let failure):
         guard !stopped else { return }
         daemonWasAway = true
-        publish(.unreachable(explanation: failure.explanation))
-        // A refused path keeps its own reason, apart from a daemon that
-        // could not be reached.
-        let reason =
-          if case .socketPathRefused = failure { failure.category } else { "connect_failed" }
-        await waitBeforeRetry(attempt: failedAttempts, reason: reason)
-        failedAttempts += 1
+        let state = DaemonLinkState.unreachable(explanation: failure.explanation)
+        if state != linkState {
+          publish(state)
+        }
+        if case .socketPathRefused = failure {
+          // The path comes from the environment the panel started with, so
+          // no wait mends it: said once, and only a call tries again.
+          await watch?.cancel()
+          watch = nil
+          recordUnreachable(failure.category)
+          return
+        }
+        let failedAt = now()
+        // Said as the retry line said it, apart from a call's own failure.
+        let reason = if case .unreachable = failure { "connect_failed" } else { failure.category }
+        if let waited = absence.toReport(reason, at: failedAt) {
+          recordUnreachable(reason, waited: waited)
+        }
+        if case .unreachable = failure {
+          await wait(
+            upTo: Self.slowLook, changeActedOnFrom: failedAt + Self.leastBetweenAttempts)
+        } else {
+          await wait(
+            upTo: Self.retryDelay(after: shortSessions),
+            changeActedOnFrom: failedAt + Self.leastBetweenConnections)
+          shortSessions += 1
+        }
       }
     }
   }
 
-  private func waitBeforeRetry(attempt: Int, reason: String) async {
-    let delay = Self.retryDelays[min(attempt, Self.retryDelays.count - 1)]
-    let milliseconds = Int((delay / .milliseconds(1)).rounded())
-    log.record(
-      "daemon_retry_scheduled", ["delay_milliseconds": String(milliseconds), "reason": reason])
-    await sleep(delay)
+  /// A time without a session, reported if it lasts, once for each reason it
+  /// is found to have. The reasons are few, so one that comes and goes
+  /// cannot fill the log.
+  private struct Absence {
+    private var since: ContinuousClock.Instant?
+    private var reported: Set<String> = []
+
+    /// How long it has lasted, the first time `reason` is found once that is
+    /// past a slow look.
+    mutating func toReport(_ reason: String, at time: ContinuousClock.Instant) -> Duration? {
+      let began = since ?? time
+      since = began
+      guard time - began >= ReconnectingDaemonClient.slowLook,
+        reported.insert(reason).inserted
+      else { return nil }
+      return time - began
+    }
+  }
+
+  private static func retryDelay(after shortSessions: Int) -> Duration {
+    retryDelays[min(shortSessions, retryDelays.count - 1)]
+  }
+
+  /// Replaces the watch with a new one, before the attempt that may decide
+  /// to wait, so a daemon ready between the two is not missed.
+  private func startWatch() async {
+    await watch?.cancel()
+    guard !stopped else { return }
+    watch = nil
+    let started = await connector.watchForDaemon()
+    if stopped {
+      await started?.cancel()
+      return
+    }
+    watch = started
+    // A call's attempt already under way began before the watch stood, so its
+    // failure would say nothing about a daemon ready since: it is let finish.
+    // Any attempt found under way after it began with the watch standing.
+    if let connecting {
+      _ = await connecting.value
+    }
+  }
+
+  /// Waits until the watch tells of a change, and `earliest` has come, or
+  /// until `delay` has passed, a call has opened a session, or `stop()`.
+  private func wait(upTo delay: Duration, changeActedOnFrom earliest: ContinuousClock.Instant)
+    async
+  {
+    guard session == nil else { return }
+    let (ends, end) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+    endWait = end
+    let sleep = self.sleep
+    let now = self.now
+    let pause = Task {
+      await sleep(delay)
+      end.yield()
+    }
+    let change = watch.map { watch in
+      Task {
+        guard await watch.changed() else { return }
+        let early = earliest - now()
+        if early > .zero {
+          await sleep(early)
+        }
+        end.yield()
+      }
+    }
+    for await _ in ends { break }
+    pause.cancel()
+    change?.cancel()
+    endWait = nil
+  }
+
+  private func recordUnreachable(_ reason: String, waited: Duration? = nil) {
+    var fields = ["reason": reason]
+    if let waited {
+      fields["waited_seconds"] = String(Int(waited / .seconds(1)))
+    }
+    log.record("daemon_unreachable", fields)
+  }
+
+  /// The session for a call the person made, whose failure is always said.
+  private func sessionForCall() async -> Result<DaemonSession, DaemonCallFailure> {
+    let opened = await currentSession()
+    if case .failure(let failure) = opened, !stopped {
+      recordUnreachable(failure.category)
+    }
+    return opened
   }
 
   /// The open session, or one newly opened. Concurrent callers share one
@@ -224,15 +367,26 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
     // `unlessStopped`: stop() may run while it is suspended, and it closes
     // only the session already stored, so a session stored after it would
     // stay open (datum 0.10).
-    if let session, await !session.hasEnded {
-      return await unlessStopped(.success(session))
+    while let session {
+      if await !session.hasEnded {
+        return await unlessStopped(.success(session))
+      }
+      if self.session === session {
+        self.session = nil
+      }
     }
     if let connecting {
       return await unlessStopped(await connecting.value)
     }
-    let attempt = Task { await self.unlessStopped(await self.openSession()) }
+    let attempt = Task { await self.attemptSession() }
     connecting = attempt
-    let opened = await unlessStopped(await attempt.value)
+    return await unlessStopped(await attempt.value)
+  }
+
+  /// One attempt, whose outcome is kept before anyone waiting for it goes
+  /// on, so no one can see it finished and still under way.
+  private func attemptSession() async -> Result<DaemonSession, DaemonCallFailure> {
+    let opened = await unlessStopped(await openSession())
     connecting = nil
     if case .success(let openSession) = opened {
       session = openSession
@@ -243,8 +397,7 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
         log.record("daemon_connected")
       }
       hasConnectedBefore = true
-    } else if case .failure(let failure) = opened, !stopped {
-      log.record("daemon_unreachable", ["reason": failure.category])
+      endWait?.yield()
     }
     return opened
   }
@@ -296,7 +449,7 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
       do {
         try await openSession.subscribe()
       } catch {
-        log.record("subscription_failed", ["reason": error.category])
+        await record("subscription_failed", error, on: openSession)
         await openSession.close()
         return error
       }
@@ -322,11 +475,28 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
   }
 
   private func refreshProviders(on openSession: DaemonSession) async {
+    let providers: [ProviderSummary]?
     do {
-      publish(.connected(providers: try await openSession.providers()))
+      providers = try await openSession.providers()
     } catch {
-      log.record("providers_failed", ["reason": error.category])
+      await record("providers_failed", error, on: openSession)
+      guard await !openSession.hasEnded else { return }
+      // The daemon is connected all the same; a list already shown stays.
+      if case .connected = linkState { return }
+      providers = nil
     }
+    // The answer may come after the session's end has been shown.
+    guard session === openSession else { return }
+    publish(.connected(providers: providers))
+  }
+
+  /// Logs a failed request of the client's own. One whose session has ended
+  /// failed with it, as in any restart, and says nothing more.
+  private func record(
+    _ event: String, _ failure: DaemonCallFailure, on openSession: DaemonSession
+  ) async {
+    guard await !openSession.hasEnded else { return }
+    log.record(event, ["reason": failure.category])
   }
 
   private func refreshProviders(every interval: Duration) async {

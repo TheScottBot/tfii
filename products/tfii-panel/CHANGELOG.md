@@ -40,6 +40,16 @@ CHANGELOG.md says what applies to every product.
 - `scripts/build-rust-library.sh` removes what Swift has compiled when the C
   headers differ from the last build's, which SwiftPM does not notice: an
   object built against an older structure crashed the panel (T37).
+- The panel connects as soon as the daemon is listening, by watching the
+  socket's directory, in place of trying again after up to 30 seconds. A
+  start or a restart writes nothing about waiting, and an absence is written
+  after 30 seconds, once for each reason. `daemon_retry_scheduled` is gone;
+  `daemon_connection_ended` says when a line past the bound ended a
+  connection. A refused socket path is written once and not tried again on a
+  timer (T46, specification revision 36).
+- A daemon that will not list its providers is shown as connected, with its
+  providers unread, in place of unreachable, and a connection that ends while
+  the panel subscribes is shown with its own reason (T46).
 
 ## v0.1.0, 25 December 2026
 

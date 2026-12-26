@@ -16,6 +16,8 @@ struct RefusedConnector: DaemonConnector {
   func connect() async throws(TransportFailure) -> any DaemonByteStream {
     throw TransportFailure(explanation: explanation, reason: .socketPathRefused)
   }
+
+  func watchForDaemon() async -> (any DaemonWatch)? { nil }
 }
 
 @MainActor

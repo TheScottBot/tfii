@@ -78,14 +78,17 @@ extension IndependentDaemonClientTests {
 
   // MARK: The lasting rule
 
-  /// The delays after two connections that each lasted `lasted`.
-  private func delaysAfterTwoConnections(lasting lasted: Duration) async -> [Duration] {
+  /// The delays after two connections that each lasted `lasted`; a third
+  /// is open at the end.
+  private func delaysAfterTwoConnections(
+    lasting lasted: Duration, waits: Bool
+  ) async -> [Duration] {
     let clock = ManualClock()
     let streams = [Self.subscribingDaemon(), Self.subscribingDaemon(), Self.subscribingDaemon()]
     let connector = ScriptedConnector(streams.map { stream in .stream(stream) })
     let (client, sleeper, _) = await Self.started(connector, now: { clock.now })
     for (index, stream) in streams.prefix(2).enumerated() {
-      await eventually("connection \(index + 1) subscribed") {
+      await until("connection \(index + 1) subscribed") {
         stream.linesSent.contains { line in
           if case .changesSubscribe? = DaemonReplies.decodedRequest(line) { return true }
           return false
@@ -93,26 +96,29 @@ extension IndependentDaemonClientTests {
       }
       clock.advance(by: lasted)
       stream.endStream()
-      await eventually("retry \(index + 1) waits") { sleeper.requestedDelays.count == index + 1 }
-      sleeper.wakeAll()
+      if waits {
+        await until("retry \(index + 1) waits") { sleeper.requestedDelays.count == index + 1 }
+        sleeper.wakeAll()
+      }
     }
+    await until("the third connection") { connector.attemptsMade == 3 }
     await client.stop()
     return sleeper.requestedDelays
   }
 
   func testAConnectionJustShortOfTenSecondsKeepsTheScheduleGrowing() async {
     let delays = await delaysAfterTwoConnections(
-      lasting: ReconnectingDaemonClient.lastingConnection - .milliseconds(1))
+      lasting: ReconnectingDaemonClient.lastingConnection - .milliseconds(1), waits: true)
     XCTAssertEqual(delays, [.seconds(1), .seconds(2)])
   }
 
-  func testAConnectionOfExactlyTenSecondsStartsTheScheduleAgain() async {
+  func testTheEndOfAConnectionOfExactlyTenSecondsIsFollowedAtOnce() async {
     let delays = await delaysAfterTwoConnections(
-      lasting: ReconnectingDaemonClient.lastingConnection)
-    XCTAssertEqual(delays, [.seconds(1), .seconds(1)])
+      lasting: ReconnectingDaemonClient.lastingConnection, waits: false)
+    XCTAssertEqual(delays, [])
   }
 
-  func testFailedAttemptsAfterAShortConnectionStartFromOneSecond() async {
+  func testADaemonGoneAfterAShortConnectionIsLookedForSlowly() async {
     let clock = ManualClock()
     let stream = Self.subscribingDaemon()
     let connector = ScriptedConnector([.stream(stream), .failure("gone"), .failure("gone")])
@@ -120,14 +126,14 @@ extension IndependentDaemonClientTests {
     await Self.waitUntilConnected(observations)
     stream.endStream()
     for attempt in 1...3 {
-      await eventually("retry \(attempt)") { sleeper.requestedDelays.count == attempt }
+      await until("retry \(attempt)") { sleeper.requestedDelays.count == attempt }
       // The last retry is left waiting: woken, it would try a fourth time and
       // schedule a fourth delay, racing the assertions below.
       if attempt < 3 {
         sleeper.wakeAll()
       }
     }
-    XCTAssertEqual(sleeper.requestedDelays, [.seconds(1), .seconds(1), .seconds(2)])
+    XCTAssertEqual(sleeper.requestedDelays, [.seconds(1), .seconds(30), .seconds(30)])
     XCTAssertEqual(connector.attemptsMade, 3, "no attempt after the last retry")
     await client.stop()
   }
@@ -211,11 +217,11 @@ extension IndependentDaemonClientTests {
       answeringStream.feed(oversized)
     })
     let (client, sleeper, observations) = await Self.started(ScriptedConnector([.stream(stream)]))
-    await eventually("waiting to reconnect") { sleeper.requestedDelays.count == 1 }
+    await until("waiting to reconnect") { sleeper.requestedDelays.count == 1 }
     let refusals = observations.logLines.filter { line in line.event == "daemon_line_refused" }
     XCTAssertEqual(refusals.map { line in line.fields["category"] }, ["oversized"])
     XCTAssertEqual(
-      observations.logLines.last { line in line.event == "daemon_retry_scheduled" }?
+      observations.logLines.last { line in line.event == "daemon_connection_ended" }?
         .fields["reason"], "line_too_long")
     if case .unreachable(let explanation)? = observations.latestLinkState {
       XCTAssertTrue(explanation.contains("\(maximumMessageBytes)"), explanation)
@@ -252,13 +258,19 @@ extension IndependentDaemonClientTests {
 
   func testARefusedPathIsLoggedApartFromAMissingDaemon() async {
     let overLimit = "/tmp/" + String(repeating: "p", count: 120)
-    let (client, sleeper, observations) = await Self.started(
-      UnixSocketConnector(socketPath: overLimit))
-    await eventually("waiting to retry") { sleeper.requestedDelays.count == 1 }
+    let released = Counter()
+    let observations = ClientObservations()
+    do {
+      let marker = ReleaseMarker(released)
+      _ = await Self.started(
+        UnixSocketConnector(socketPath: overLimit), observations: observations,
+        now: { withExtendedLifetime(marker) { ContinuousClock.now } })
+    }
+    // Never stopped, yet nothing of it is left: no wait can mend the path.
+    await until("the client has ended by itself") { released.value == 1 }
     XCTAssertEqual(
-      observations.logLines.first { line in line.event == "daemon_retry_scheduled" }?
-        .fields["reason"], "socket_path_refused")
-    await client.stop()
+      observations.logLines,
+      [PanelLogLine(event: "daemon_unreachable", fields: ["reason": "socket_path_refused"])])
   }
 }
 

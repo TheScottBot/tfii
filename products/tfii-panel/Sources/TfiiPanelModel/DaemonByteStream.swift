@@ -1,4 +1,4 @@
-// The transport sits behind these two protocols (section 11), so the session
+// The transport sits behind these protocols (section 11), so the session
 // above it is the same over the Unix socket and over the tests' in-memory
 // stream.
 
@@ -36,7 +36,23 @@ public protocol DaemonByteStream: AnyObject, Sendable {
   func close()
 }
 
-/// Opens a byte stream to the daemon.
+/// Opens a byte stream to the daemon, and watches the place it listens at.
 public protocol DaemonConnector: Sendable {
   func connect() async throws(TransportFailure) -> any DaemonByteStream
+  /// Starts watching for a daemon to start listening; the watch stands when
+  /// this returns. Nil when there is nothing to watch or it cannot be
+  /// watched, which leaves the caller its own slow look.
+  func watchForDaemon() async -> (any DaemonWatch)?
+}
+
+/// A watch on the place the daemon listens at.
+public protocol DaemonWatch: AnyObject, Sendable {
+  /// True once something there has changed since the watch started, at once
+  /// if it already has; false when the watch or the calling task is
+  /// cancelled first. Asked once for each watch. A change is a reason to
+  /// look, not proof of a daemon.
+  func changed() async -> Bool
+  /// Ends the watch, and returns once it has let go of what it holds;
+  /// idempotent.
+  func cancel() async
 }

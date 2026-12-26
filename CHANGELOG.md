@@ -31,6 +31,8 @@ its own entries.
   windows-sys 0.101.0 (T45).
 - `LICENSE` holds the MIT licence alone. Files from elsewhere are listed in
   `THIRD_PARTY_NOTICES.md`, now with the Unicode data as well (T50).
+- The macOS panel waits for the daemon in the same way as the window provider
+  (T46, specification revision 36). No shared code changes.
 
 ## v0.1.0, 25 December 2026
 

@@ -34,6 +34,13 @@ public struct UnixSocketConnector: DaemonConnector {
     try await stream.waitUntilReady(timeout: Self.connectTimeout)
     return stream
   }
+
+  /// Watches the socket's directory: the socket takes its name there only
+  /// once the daemon is listening (TRANSPORT.md, section 1).
+  public func watchForDaemon() async -> (any DaemonWatch)? {
+    await DirectoryWatch.nearest(
+      to: URL(fileURLWithPath: socketPath).deletingLastPathComponent().path)
+  }
 }
 
 /// One connection, its callbacks run on its own serial queue.

@@ -61,6 +61,14 @@ final class TrayMenuTests: XCTestCase {
       "The fuck is it?, tfiid cannot be reached: no such file or directory")
   }
 
+  func testProvidersThatCouldNotBeReadAreNotSaidToBeAbsent() {
+    let menu = TrayMenu.presentation(for: inputs(linkState: .connected(providers: nil)))
+    XCTAssertEqual(menu.iconState, .muted)
+    XCTAssertEqual(
+      Array(menu.entries.prefix(2)),
+      [.status("tfiid is connected"), .status("Its providers could not be read")])
+  }
+
   func testADegradedProviderMutesTheIconAndNamesTheSessionAndReason() throws {
     let degraded = SampleThings.provider(
       "browser", name: "Browser tabs",

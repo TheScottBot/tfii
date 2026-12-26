@@ -140,7 +140,9 @@ public enum TrayMenu {
       return (["Connecting to tfiid"], false)
     case .unreachable(let explanation):
       return (["tfiid cannot be reached: \(explanation)"], true)
-    case .connected(let providers):
+    case .connected(nil):
+      return (["tfiid is connected", "Its providers could not be read"], true)
+    case .connected(let providers?):
       guard !providers.isEmpty else {
         return (["tfiid is connected", "No providers are connected"], false)
       }

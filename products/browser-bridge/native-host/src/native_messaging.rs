@@ -24,10 +24,79 @@ pub enum FrameRead {
 /// The bytes of the length that opens every frame.
 const LENGTH_BYTES: usize = 4;
 
-/// Reads one frame of at most `maximum_bytes`.
-///
-/// Not cancel safe: a read dropped part way loses the frame, so the relay
-/// reads frames in a task of their own and ends with it.
+/// Reads frames one after another, each of at most `maximum_bytes`.
+pub struct FrameReader<Reader> {
+    reader: Reader,
+    maximum_bytes: usize,
+    /// What has come of the frame being read, its length first. Never more
+    /// than one frame within the bound.
+    received: Vec<u8>,
+}
+
+impl<Reader: AsyncRead + Unpin> FrameReader<Reader> {
+    pub fn new(reader: Reader, maximum_bytes: usize) -> Self {
+        Self {
+            reader,
+            maximum_bytes,
+            received: Vec::new(),
+        }
+    }
+
+    /// Reads the next frame.
+    ///
+    /// Cancel safe: a read dropped part way keeps what came, and the next
+    /// one goes on from there.
+    ///
+    /// # Errors
+    ///
+    /// When the stream fails.
+    pub async fn read_frame(&mut self) -> std::io::Result<FrameRead> {
+        if !self.receive(LENGTH_BYTES).await? {
+            return Ok(if self.received.is_empty() {
+                FrameRead::End
+            } else {
+                FrameRead::Truncated
+            });
+        }
+        let mut length_bytes = [0u8; LENGTH_BYTES];
+        length_bytes.copy_from_slice(&self.received[..LENGTH_BYTES]);
+        let declared = u32::from_ne_bytes(length_bytes);
+        let within_bound = usize::try_from(declared)
+            .ok()
+            .filter(|length| *length <= self.maximum_bytes);
+        let Some(length) = within_bound else {
+            return Ok(FrameRead::Oversized {
+                declared_bytes: u64::from(declared),
+            });
+        };
+        if !self.receive(LENGTH_BYTES + length).await? {
+            return Ok(FrameRead::Truncated);
+        }
+        let payload = self.received.split_off(LENGTH_BYTES);
+        self.received.clear();
+        Ok(FrameRead::Message(payload))
+    }
+
+    /// Reads until `wanted` bytes of the frame have come, and no further.
+    /// Whether they came before the stream ended.
+    async fn receive(&mut self, wanted: usize) -> std::io::Result<bool> {
+        while let Some(missing) = wanted.checked_sub(self.received.len())
+            && missing > 0
+        {
+            self.received.reserve_exact(missing);
+            let limit = u64::try_from(missing).unwrap_or(u64::MAX);
+            let mut rest = (&mut self.reader).take(limit);
+            if rest.read_buf(&mut self.received).await? == 0 {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// Reads one frame of at most `maximum_bytes`, and nothing past it, for a
+/// caller that sees each read through; [`FrameReader`] is for one that does
+/// not.
 ///
 /// # Errors
 ///
@@ -36,35 +105,7 @@ pub async fn read_frame<Reader: AsyncRead + Unpin>(
     reader: &mut Reader,
     maximum_bytes: usize,
 ) -> std::io::Result<FrameRead> {
-    let mut length_bytes = [0u8; LENGTH_BYTES];
-    let mut filled = 0;
-    while filled < LENGTH_BYTES {
-        let read = reader.read(&mut length_bytes[filled..]).await?;
-        if read == 0 {
-            return Ok(if filled == 0 {
-                FrameRead::End
-            } else {
-                FrameRead::Truncated
-            });
-        }
-        filled += read;
-    }
-    let declared = u32::from_ne_bytes(length_bytes);
-    let declared_bytes = u64::from(declared);
-    let within_bound = usize::try_from(declared)
-        .ok()
-        .filter(|length| *length <= maximum_bytes);
-    let Some(length) = within_bound else {
-        return Ok(FrameRead::Oversized { declared_bytes });
-    };
-    let mut payload = vec![0u8; length];
-    match reader.read_exact(&mut payload).await {
-        Ok(_) => Ok(FrameRead::Message(payload)),
-        Err(read_error) if read_error.kind() == std::io::ErrorKind::UnexpectedEof => {
-            Ok(FrameRead::Truncated)
-        }
-        Err(read_error) => Err(read_error),
-    }
+    FrameReader::new(reader, maximum_bytes).read_frame().await
 }
 
 /// Why a frame was not written.
@@ -120,9 +161,10 @@ pub async fn write_frame<Writer: AsyncWrite + Unpin>(
 
 #[cfg(test)]
 mod tests {
+    use tfii_provider_contract::waits::within_backstop;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    use super::{FrameRead, FrameWriteError, read_frame, write_frame};
+    use super::{FrameRead, FrameReader, FrameWriteError, read_frame, write_frame};
 
     async fn reads_of(input: Vec<u8>, maximum_bytes: usize) -> Vec<FrameRead> {
         let (mut writer, mut reader) = tokio::io::duplex(64);
@@ -133,7 +175,7 @@ mod tests {
         });
         let mut reads = Vec::new();
         loop {
-            let read = read_frame(&mut reader, maximum_bytes)
+            let read = within_backstop("a frame", read_frame(&mut reader, maximum_bytes))
                 .await
                 .expect("a duplex stream does not fail");
             let finished = !matches!(read, FrameRead::Message(_));
@@ -189,6 +231,32 @@ mod tests {
         let mut cut_body = 8u32.to_ne_bytes().to_vec();
         cut_body.extend_from_slice(b"abc");
         assert_eq!(reads_of(cut_body, 16).await, vec![FrameRead::Truncated]);
+    }
+
+    /// The relay stops a read whenever something else comes first, at any
+    /// byte, and must lose nothing by it.
+    #[tokio::test]
+    async fn a_read_dropped_at_any_byte_goes_on_from_there() {
+        let (mut writer, reader) = tokio::io::duplex(64);
+        let mut frames = FrameReader::new(reader, 16);
+        for payload in [b"{\"a\":1}", b"{\"b\":2}"] {
+            let frame = framed(payload);
+            let (last, first) = frame.split_last().expect("not empty");
+            for byte in first {
+                writer.write_all(&[*byte]).await.expect("room");
+                tokio::select! {
+                    biased;
+                    read = frames.read_frame() => panic!("too soon: {read:?}"),
+                    () = std::future::ready(()) => {}
+                }
+            }
+            writer.write_all(&[*last]).await.expect("room");
+            let read = within_backstop("the rest", frames.read_frame()).await;
+            let read = read.expect("read");
+            assert_eq!(read, FrameRead::Message(payload.to_vec()));
+        }
+        drop(writer);
+        assert_eq!(frames.read_frame().await.expect("read"), FrameRead::End);
     }
 
     #[tokio::test]

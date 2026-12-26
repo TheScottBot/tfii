@@ -5,19 +5,28 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tfii_browser_native_host::bridge_settings::{BridgeSettings, SettingsChannel};
 use tfii_browser_native_host::native_messaging::{FrameRead, read_frame, write_frame};
-use tfii_browser_native_host::relay::{RelayEnd, RelaySettings, relay};
+use tfii_browser_native_host::relay::{
+    RelayEnd, RelaySettings, SettingsFeed, relay, relay_with_settings,
+};
 use tfii_client::framing::{BoundedLineReader, LineRead};
+use tfii_client::transport::ConnectError;
 use tfii_protocol::generated::PROTOCOL_VERSION;
+use tfii_provider_contract::waits::{HeldTime, within_backstop};
 use tokio::io::{AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf};
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
-/// Long enough for any step of a local relay; a test waiting longer has
-/// found the relay stuck.
-const STEP_LIMIT: Duration = Duration::from_secs(5);
+/// The welcome deadline of a relay whose test is not about it.
+const NEVER_REACHED: Duration = Duration::from_secs(3600);
 
-/// How long a test waits to be sure nothing more arrives.
-const QUIET_PERIOD: Duration = Duration::from_millis(200);
+/// The welcome deadline of a relay whose test moves the clock to it.
+const WELCOME_DEADLINE: Duration = Duration::from_secs(10);
+
+/// One tick of tokio's clock short of that deadline, and the tick itself.
+const JUST_BEFORE_THE_DEADLINE: Duration = Duration::from_millis(9_999);
+const ONE_TICK: Duration = Duration::from_millis(1);
 
 const BROWSER_PROCESS_ID: u32 = 4242;
 
@@ -28,12 +37,20 @@ fn settings_with(browser_process_id: Option<u32>, maximum_bytes: usize) -> Relay
         tab_kind: "browser.tab".to_owned(),
         maximum_native_message_bytes: maximum_bytes,
         browser_process_id,
-        welcome_deadline: STEP_LIMIT * 2,
+        welcome_deadline: NEVER_REACHED,
     }
 }
 
 fn standard_settings() -> RelaySettings {
     settings_with(Some(BROWSER_PROCESS_ID), 1024 * 1024)
+}
+
+/// Sends the relay a message as the browser does.
+async fn post(extension: &mut DuplexStream, message: &Value) {
+    let payload = serde_json::to_vec(message).expect("JSON");
+    write_frame(extension, &payload, usize::MAX)
+        .await
+        .expect("the relay reads");
 }
 
 struct RelayUnderTest {
@@ -70,10 +87,7 @@ impl RelayUnderTest {
     }
 
     async fn extension_sends(&mut self, message: &Value) {
-        let payload = serde_json::to_vec(message).expect("JSON");
-        write_frame(&mut self.extension, &payload, usize::MAX)
-            .await
-            .expect("the relay reads");
+        post(&mut self.extension, message).await;
     }
 
     async fn daemon_sends(&mut self, message: &Value) {
@@ -85,8 +99,6 @@ impl RelayUnderTest {
             .expect("the relay reads");
     }
 
-    /// Sends a message after this bridge's hello, and checks the daemon got
-    /// the hello and nothing after it, and why the relay ended.
     /// Starts a relay, says the bridge's hello, and has the daemon welcome
     /// it, checking the welcome reached the extension.
     async fn welcomed(settings: RelaySettings) -> Self {
@@ -100,6 +112,8 @@ impl RelayUnderTest {
         under_test
     }
 
+    /// Sends a message after this bridge's hello, and checks the daemon got
+    /// the hello and nothing after it, and why the relay ended.
     async fn after_hello_is_refused_unsent(mut self, message: &Value, category: &'static str) {
         self.extension_sends(&provider_hello("browser-bridge"))
             .await;
@@ -125,9 +139,8 @@ impl RelayUnderTest {
 
     /// The next line the daemon receives, or `None` when the session closed.
     async fn daemon_receives(&mut self) -> Option<Value> {
-        let read = tokio::time::timeout(STEP_LIMIT, self.daemon_lines.read_line())
+        let read = within_backstop("a line to the daemon", self.daemon_lines.read_line())
             .await
-            .expect("the relay wrote to the daemon in time")
             .expect("a duplex stream does not fail");
         match read {
             LineRead::Line(line) => Some(serde_json::from_slice(&line).expect("JSON")),
@@ -139,12 +152,11 @@ impl RelayUnderTest {
     /// The next native message the extension receives, or `None` when the
     /// host closed its side.
     async fn extension_receives(&mut self) -> Option<Value> {
-        let read = tokio::time::timeout(
-            STEP_LIMIT,
+        let read = within_backstop(
+            "a message to the extension",
             read_frame(&mut self.extension, self.maximum_bytes),
         )
         .await
-        .expect("the relay wrote to the extension in time")
         .expect("a duplex stream does not fail");
         match read {
             FrameRead::Message(payload) => Some(serde_json::from_slice(&payload).expect("JSON")),
@@ -154,15 +166,32 @@ impl RelayUnderTest {
     }
 
     async fn ended(self) -> RelayEnd {
-        tokio::time::timeout(STEP_LIMIT, self.running)
+        within_backstop("the relay to end", self.running)
             .await
-            .expect("the relay ended in time")
             .expect("the relay did not panic")
     }
 
-    async fn still_running_after_a_quiet_period(&mut self) -> bool {
-        tokio::time::sleep(QUIET_PERIOD).await;
-        !self.running.is_finished()
+    /// The daemon has just come: takes the hello, never answers it, and
+    /// moves the clock to the welcome deadline.
+    async fn ends_at_the_welcome_deadline(mut self, time: &HeldTime) {
+        assert!(self.daemon_receives().await.is_some());
+        time.advance(JUST_BEFORE_THE_DEADLINE).await;
+        self.still_relays().await;
+        time.advance(ONE_TICK).await;
+        assert_eq!(self.extension_receives().await, None);
+        assert_eq!(self.ended().await, RelayEnd::WelcomeTimedOut);
+    }
+
+    /// Has the relay carry two messages to the daemon, so it still runs. A
+    /// deadline that has passed ends it by the second: the first may already
+    /// have been waiting when the deadline was looked at.
+    async fn still_relays(&mut self) {
+        for _ in 0..2 {
+            let status = json!({"jsonrpc": "2.0", "method": "provider.status",
+                "params": {"status": {"state": "healthy"}}});
+            self.extension_sends(&status).await;
+            assert_eq!(self.daemon_receives().await, Some(status));
+        }
     }
 }
 
@@ -231,7 +260,7 @@ async fn the_extensions_hello_reaches_the_daemon_as_one_line() {
         under_test.daemon_receives().await,
         Some(provider_hello("browser-bridge"))
     );
-    assert!(under_test.still_running_after_a_quiet_period().await);
+    under_test.still_relays().await;
 }
 
 #[tokio::test]
@@ -635,24 +664,269 @@ async fn a_daemon_request_after_the_welcome_other_than_focus_ends_the_relay_unse
     }
 }
 
-#[tokio::test]
+fn settings_with_a_deadline_to_reach() -> RelaySettings {
+    RelaySettings {
+        welcome_deadline: WELCOME_DEADLINE,
+        ..standard_settings()
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_daemon_that_never_answers_the_hello_ends_the_relay_at_the_welcome_deadline() {
-    let mut settings = standard_settings();
-    settings.welcome_deadline = Duration::from_millis(300);
-    let mut under_test = RelayUnderTest::start(settings);
+    let time = HeldTime::hold();
+    let mut under_test = RelayUnderTest::start(settings_with_a_deadline_to_reach());
     under_test
         .extension_sends(&provider_hello("browser-bridge"))
         .await;
-    assert!(under_test.daemon_receives().await.is_some());
-    assert_eq!(under_test.extension_receives().await, None);
-    assert_eq!(under_test.ended().await, RelayEnd::WelcomeTimedOut);
+    under_test.ends_at_the_welcome_deadline(&time).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_welcome_inside_the_deadline_keeps_the_relay_running_past_it() {
+    let time = HeldTime::hold();
+    let mut under_test = RelayUnderTest::welcomed(settings_with_a_deadline_to_reach()).await;
+    time.advance(WELCOME_DEADLINE * 2).await;
+    under_test.still_relays().await;
+}
+
+/// A relay whose daemon is not there yet.
+struct WaitingRelay {
+    extension: DuplexStream,
+    daemon_comes: oneshot::Sender<Result<DuplexStream, ConnectError>>,
+    change_settings: watch::Sender<BridgeSettings>,
+    running: JoinHandle<RelayEnd>,
+    maximum_bytes: usize,
+}
+
+impl WaitingRelay {
+    /// Starts one, and checks the extension has its settings at once.
+    async fn start(settings: RelaySettings) -> Self {
+        let (extension, host_extension_end) = tokio::io::duplex(1 << 16);
+        let (daemon_comes, connecting) = oneshot::channel();
+        let (change_settings, receiver) = watch::channel(BridgeSettings::defaults());
+        let maximum_bytes = settings.maximum_native_message_bytes;
+        let running = tokio::spawn(async move {
+            let (extension_input, extension_output) = tokio::io::split(host_extension_end);
+            let feed = SettingsFeed {
+                channel: SettingsChannel {
+                    method: "bridge.settings".to_owned(),
+                    major_version: 1,
+                    minor_version: 0,
+                },
+                settings: receiver,
+            };
+            let connecting = async { connecting.await.expect("the test says what comes") };
+            relay_with_settings(
+                extension_input,
+                extension_output,
+                connecting,
+                &settings,
+                feed,
+            )
+            .await
+        });
+        let mut waiting = Self {
+            extension,
+            daemon_comes,
+            change_settings,
+            running,
+            maximum_bytes,
+        };
+        let defaults = waiting.receives_settings().await;
+        assert_eq!(defaults["index_private_windows"], json!(false));
+        waiting
+    }
+
+    async fn receives_settings(&mut self) -> Value {
+        let read = within_backstop(
+            "the settings",
+            read_frame(&mut self.extension, self.maximum_bytes),
+        )
+        .await
+        .expect("a duplex stream does not fail");
+        let FrameRead::Message(payload) = read else {
+            panic!("not a message: {read:?}");
+        };
+        let message: Value = serde_json::from_slice(&payload).expect("JSON");
+        assert_eq!(message["method"], "bridge.settings");
+        message["params"].clone()
+    }
+
+    async fn extension_sends(&mut self, message: &Value) {
+        post(&mut self.extension, message).await;
+    }
+
+    async fn ended(self) -> RelayEnd {
+        within_backstop("the relay to end", self.running)
+            .await
+            .expect("the relay did not panic")
+    }
+
+    /// Changes the settings, and gives them as the extension has them.
+    async fn settings_change(&mut self) -> Value {
+        self.change_settings.send_replace(BridgeSettings {
+            browser: None,
+            configuration_problem: Some("a reason".to_owned()),
+        });
+        self.receives_settings().await
+    }
+
+    /// The relay is one task, which sends the settings and then reads what
+    /// has come, before the test goes on. So once settings changed after a
+    /// message have come, the message has been read.
+    async fn has_read_all_that_was_sent(&mut self) {
+        self.settings_change().await;
+    }
+
+    /// The daemon starts listening.
+    fn met(self) -> RelayUnderTest {
+        let (daemon, host_daemon_end) = tokio::io::duplex(1 << 16);
+        assert!(self.daemon_comes.send(Ok(host_daemon_end)).is_ok());
+        let (daemon_reader, daemon_writer) = tokio::io::split(daemon);
+        RelayUnderTest {
+            extension: self.extension,
+            daemon_lines: BoundedLineReader::new(daemon_reader),
+            daemon_writer,
+            running: self.running,
+            maximum_bytes: self.maximum_bytes,
+        }
+    }
 }
 
 #[tokio::test]
-async fn a_welcome_inside_the_deadline_keeps_the_relay_running_past_it() {
-    let mut settings = standard_settings();
-    settings.welcome_deadline = Duration::from_millis(300);
-    let mut under_test = RelayUnderTest::welcomed(settings).await;
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    assert!(under_test.still_running_after_a_quiet_period().await);
+async fn what_the_extension_said_before_the_daemon_came_reaches_it_in_order() {
+    let mut waiting = WaitingRelay::start(standard_settings()).await;
+    let hello = provider_hello("browser-bridge");
+    waiting.extension_sends(&hello).await;
+    waiting.extension_sends(&snapshot(&[tab_thing()])).await;
+    waiting.has_read_all_that_was_sent().await;
+    let mut under_test = waiting.met();
+    assert_eq!(under_test.daemon_receives().await, Some(hello));
+    assert_eq!(
+        under_test.daemon_receives().await,
+        Some(snapshot(&[tab_thing()]))
+    );
+    under_test.daemon_sends(&welcome()).await;
+    assert_eq!(under_test.extension_receives().await, Some(welcome()));
+}
+
+/// The daemon comes while a message has only partly arrived.
+#[tokio::test]
+async fn a_hello_cut_by_the_daemons_coming_is_whole_when_it_reaches_it() {
+    let mut waiting = WaitingRelay::start(standard_settings()).await;
+    let hello = provider_hello("browser-bridge");
+    let payload = serde_json::to_vec(&hello).expect("JSON");
+    let mut frame = Vec::new();
+    write_frame(&mut frame, &payload, usize::MAX)
+        .await
+        .expect("framed");
+    let (first, rest) = frame.split_at(frame.len() / 2);
+    waiting.extension.write_all(first).await.expect("read");
+    waiting.has_read_all_that_was_sent().await;
+    let mut under_test = waiting.met();
+    under_test.extension.write_all(rest).await.expect("read");
+    assert_eq!(under_test.daemon_receives().await, Some(hello));
+}
+
+#[tokio::test]
+async fn settings_changed_before_the_daemon_comes_reach_the_extension() {
+    let mut waiting = WaitingRelay::start(standard_settings()).await;
+    let changed = waiting.settings_change().await;
+    assert_eq!(changed["configuration_problem"], json!("a reason"));
+}
+
+#[tokio::test]
+async fn the_browser_closing_the_port_ends_the_wait_for_the_daemon() {
+    for says_hello in [false, true] {
+        let mut waiting = WaitingRelay::start(standard_settings()).await;
+        if says_hello {
+            waiting
+                .extension_sends(&provider_hello("browser-bridge"))
+                .await;
+        }
+        waiting.extension.shutdown().await.expect("closed");
+        let relay_end = waiting.ended().await;
+        assert_eq!(relay_end, RelayEnd::ExtensionClosedBeforeDaemon);
+        assert!(relay_end.is_orderly());
+    }
+}
+
+#[tokio::test]
+async fn a_goodbye_ends_the_wait_for_the_daemon() {
+    let mut waiting = WaitingRelay::start(standard_settings()).await;
+    waiting
+        .extension_sends(&provider_hello("browser-bridge"))
+        .await;
+    waiting
+        .extension_sends(&json!({"jsonrpc": "2.0", "method": "goodbye", "params": {}}))
+        .await;
+    assert_eq!(waiting.ended().await, RelayEnd::ExtensionSaidGoodbye);
+}
+
+#[tokio::test]
+async fn what_the_relay_refuses_it_refuses_before_the_daemon_comes_too() {
+    let mut waiting = WaitingRelay::start(standard_settings()).await;
+    waiting
+        .extension_sends(&provider_hello("macos-windows"))
+        .await;
+    assert_eq!(
+        waiting.ended().await,
+        RelayEnd::ExtensionMessageRefused("hello_for_another_provider")
+    );
+    let mut waiting = WaitingRelay::start(settings_with(None, 1024)).await;
+    // Only the length: the body is never waited for.
+    let declared = 1025_u32.to_ne_bytes();
+    waiting.extension.write_all(&declared).await.expect("read");
+    assert_eq!(
+        waiting.ended().await,
+        RelayEnd::ExtensionFrameRefused("extension_frame_oversized")
+    );
+}
+
+#[tokio::test]
+async fn no_more_than_one_message_of_the_largest_size_is_held_for_the_daemon() {
+    let mut waiting = WaitingRelay::start(settings_with(None, 2048)).await;
+    waiting
+        .extension_sends(&provider_hello("browser-bridge"))
+        .await;
+    let window = snapshot(&[window_thing(None)]);
+    let encoded = |message: &Value| serde_json::to_vec(message).expect("JSON").len() + 1;
+    let room = 2048 - encoded(&provider_hello("browser-bridge"));
+    for _ in 0..=room / encoded(&window) {
+        waiting.extension_sends(&window).await;
+    }
+    assert_eq!(
+        waiting.ended().await,
+        RelayEnd::ExtensionMessageRefused("too_much_before_daemon")
+    );
+}
+
+#[tokio::test]
+async fn a_connect_that_waiting_does_not_mend_ends_the_relay_with_its_category() {
+    let waiting = WaitingRelay::start(standard_settings()).await;
+    let WaitingRelay {
+        daemon_comes,
+        running,
+        extension: _extension,
+        ..
+    } = waiting;
+    let refused = ConnectError::Io(std::io::ErrorKind::PermissionDenied.into());
+    assert!(daemon_comes.send(Err(refused)).is_ok());
+    let relay_end = within_backstop("the relay to end", running)
+        .await
+        .expect("the relay did not panic");
+    assert_eq!(relay_end, RelayEnd::DaemonUnreachable("connect_failed"));
+    assert!(!relay_end.is_orderly());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_welcome_deadline_counts_from_when_the_daemon_came() {
+    let time = HeldTime::hold();
+    let mut waiting = WaitingRelay::start(settings_with_a_deadline_to_reach()).await;
+    waiting
+        .extension_sends(&provider_hello("browser-bridge"))
+        .await;
+    time.advance(WELCOME_DEADLINE * 2).await;
+    let under_test = waiting.met();
+    under_test.ends_at_the_welcome_deadline(&time).await;
 }

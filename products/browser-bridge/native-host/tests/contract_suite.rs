@@ -25,8 +25,11 @@ use tfii_protocol::generated::{
     ProviderId, ProviderStatus,
 };
 use tfii_provider_contract::fixtures::{ScratchDirectory, local_id, provided_thing_of_kind};
-use tfii_provider_contract::suite::{CheckVerdict, ProviderUnderTest, run_provider_contract_suite};
+use tfii_provider_contract::suite::{
+    CheckVerdict, ProviderUnderTest, run_provider_contract_suite_in_held_time,
+};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, DuplexStream};
+use tokio::sync::Notify;
 
 /// Room in each in memory pipe; any one message of this test fits.
 const PIPE_BYTES: usize = 1 << 16;
@@ -163,10 +166,16 @@ impl ProviderUnderTest for RelayedScriptedExtension {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_native_host_passes_every_check_of_the_provider_contract_suite() {
     let scratch = ScratchDirectory::new();
-    let report = run_provider_contract_suite(&RelayedScriptedExtension, scratch.path()).await;
+    // The scripted extension never falls silent, so the clock never moves.
+    let report = run_provider_contract_suite_in_held_time(
+        &RelayedScriptedExtension,
+        scratch.path(),
+        &Notify::new(),
+    )
+    .await;
     let not_passed: Vec<(&str, &CheckVerdict)> = report
         .results
         .iter()

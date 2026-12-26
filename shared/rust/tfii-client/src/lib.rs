@@ -18,7 +18,7 @@ pub mod consumer;
 pub mod contract_values;
 pub mod daemon_wait;
 #[cfg(target_os = "macos")]
-mod directory_watch;
+pub mod directory_watch;
 pub mod endpoint;
 pub mod envelope;
 pub mod framing;

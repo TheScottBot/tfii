@@ -33,6 +33,10 @@ its own entries.
   `THIRD_PARTY_NOTICES.md`, now with the Unicode data as well (T50).
 - The macOS panel waits for the daemon in the same way as the window provider
   (T46, specification revision 36). No shared code changes.
+- The browser bridge's native host waits for the daemon in the same way, and
+  on macOS is told when the configuration file changes (T48, specification
+  revision 37). Shared code: `tfii-client`. The browser extension is
+  unchanged.
 
 ## v0.1.0, 25 December 2026
 

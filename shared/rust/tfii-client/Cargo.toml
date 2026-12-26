@@ -29,9 +29,9 @@ windows-sys = { version = "=0.101.0", features = [
 ] }
 
 # The kernel's event queue behind a safe interface, for the wait for the
-# daemon (`src/directory_watch.rs`), with only that area switched on. The
-# standard library and tokio do not offer directory events, and rustix's
-# queue is unsafe to call.
+# daemon and for a change to a file (`src/directory_watch.rs`), with only that
+# area switched on. The standard library and tokio do not offer such events,
+# and rustix's queue is unsafe to call.
 [target.'cfg(target_os = "macos")'.dependencies]
 nix = { version = "=0.32.0", default-features = false, features = ["event"] }
 

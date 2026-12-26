@@ -1,8 +1,8 @@
 //! The browser bridge's native messaging host. A browser starts it when the
 //! extension connects, passing the caller's identity as arguments, and stops
 //! it by closing standard input (section 15: its lifecycle belongs to the
-//! browser). It checks the caller, connects to the daemon and relays until
-//! either side ends.
+//! browser). It checks the caller, gives the extension its settings, waits
+//! for the daemon if it is not there yet, and relays until either side ends.
 //!
 //! Run by hand, `register` writes the manifests that let each supported
 //! browser present on this machine start it, and `unregister` removes them;
@@ -11,12 +11,13 @@
 
 use std::ffi::OsString;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use tfii_browser_native_host::bridge_settings::{BridgeSettings, SettingsChannel};
 use tfii_browser_native_host::bridge_values::BridgeValues;
 use tfii_browser_native_host::caller::identify_caller;
 use tfii_browser_native_host::configuration_watch::{
-    CONFIGURATION_CHECK_INTERVAL, ConfigurationWatch, keep_watching,
+    ConfigurationWatch, LOOK_TIMES, keep_watching,
 };
 use tfii_browser_native_host::observability::{
     configuration_unavailable_line, daemon_unreachable_line, ended_line, start_refused_line,
@@ -25,7 +26,7 @@ use tfii_browser_native_host::observability::{
 use tfii_browser_native_host::registration::{
     ManifestPlacement, RegistrationError, register, unregister,
 };
-use tfii_browser_native_host::relay::{RelaySettings, SettingsFeed, relay_with_settings};
+use tfii_browser_native_host::relay::{RelayEnd, RelaySettings, SettingsFeed, relay_to_daemon};
 use tfii_client::DaemonEndpoint;
 
 const REGISTER_COMMAND: &str = "register";
@@ -57,7 +58,8 @@ fn serve_browser(arguments: &[OsString], values: &BridgeValues) -> ExitCode {
     };
     let browser_process_id = browser_process_id();
     eprintln!("{}", started_line(family, browser_process_id.is_some()));
-    // On Windows this fails until the named pipe of WD15 is built.
+    // This fails when `HOME` is not set or makes too long a socket path, and
+    // on Windows when this process's own user or session cannot be read.
     let Ok(endpoint) = DaemonEndpoint::for_current_user() else {
         eprintln!("{}", daemon_unreachable_line("endpoint_unknown"));
         return ExitCode::FAILURE;
@@ -68,7 +70,7 @@ fn serve_browser(arguments: &[OsString], values: &BridgeValues) -> ExitCode {
         tab_kind: values.tab_kind.clone(),
         maximum_native_message_bytes: values.maximum_native_message_bytes,
         browser_process_id,
-        welcome_deadline: std::time::Duration::from_millis(values.welcome_deadline_milliseconds),
+        welcome_deadline: Duration::from_millis(values.welcome_deadline_milliseconds),
     };
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_io()
@@ -83,7 +85,7 @@ fn serve_browser(arguments: &[OsString], values: &BridgeValues) -> ExitCode {
     let configuration = match tfii_configuration::configuration_path_for_current_user() {
         Ok(path) => {
             let mut configuration = ConfigurationWatch::new(path);
-            if let Some(line) = configuration.look() {
+            if let Some(line) = configuration.look(tokio::time::Instant::now()) {
                 eprintln!("{line}");
             }
             Some(configuration)
@@ -106,42 +108,38 @@ fn serve_browser(arguments: &[OsString], values: &BridgeValues) -> ExitCode {
         channel: SettingsChannel::from_values(values),
         settings: settings_receiver,
     };
-    let outcome = runtime.block_on(async {
-        let daemon = tfii_client::transport::connect(&endpoint).await.ok()?;
-        let relaying = relay_with_settings(
+    let relay_end = runtime.block_on(async {
+        let relaying = relay_to_daemon(
             tokio::io::stdin(),
             tokio::io::stdout(),
-            daemon,
+            &endpoint,
             &settings,
             feed,
         );
         let watching = async {
             match configuration {
                 Some(configuration) => {
-                    keep_watching(
-                        configuration,
-                        settings_sender,
-                        CONFIGURATION_CHECK_INTERVAL,
-                        |line| eprintln!("{line}"),
-                    )
+                    keep_watching(configuration, settings_sender, &LOOK_TIMES, |line| {
+                        eprintln!("{line}");
+                    })
                     .await;
                 }
                 None => drop(settings_sender),
             }
-            std::future::pending::<()>().await;
+            std::future::pending().await
         };
         tokio::select! {
-            relay_end = relaying => Some(relay_end),
-            () = watching => None,
+            relay_end = relaying => relay_end,
+            never = watching => never,
         }
     });
     // Reading standard input blocks a thread that cannot be cancelled, so the
     // runtime is left to end with the process rather than waited for.
     runtime.shutdown_background();
-    let Some(relay_end) = outcome else {
-        eprintln!("{}", daemon_unreachable_line("connect_failed"));
+    if let RelayEnd::DaemonUnreachable(category) = relay_end {
+        eprintln!("{}", daemon_unreachable_line(category));
         return ExitCode::FAILURE;
-    };
+    }
     eprintln!(
         "{}",
         ended_line(relay_end.category(), relay_end.is_orderly())

@@ -7,19 +7,19 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tfii_browser_native_host::bridge_settings::{BridgeSettings, SettingsChannel};
 use tfii_browser_native_host::bridge_values::BridgeValues;
-use tfii_browser_native_host::configuration_watch::{ConfigurationWatch, keep_watching};
+use tfii_browser_native_host::configuration_watch::{ConfigurationWatch, GONE_AFTER};
 use tfii_browser_native_host::native_messaging::{FrameRead, read_frame, write_frame};
 use tfii_browser_native_host::relay::{RelayEnd, RelaySettings, SettingsFeed, relay_with_settings};
 use tfii_configuration::BrowserConfiguration;
+use tfii_provider_contract::waits::within_backstop;
 use tokio::sync::watch;
+use tokio::time::Instant;
 
-const STEP_LIMIT: Duration = Duration::from_secs(5);
 const SECRET_RULE: &str = "my-own-bank.example";
 
 struct TemporaryFolder(PathBuf);
@@ -66,12 +66,17 @@ fn browser(private_windows: bool, rules: &[&str]) -> BrowserConfiguration {
     }
 }
 
+/// Looks at a moment that does not matter: no file is gone.
+fn look(configuration: &mut ConfigurationWatch) -> Option<String> {
+    configuration.look(Instant::now())
+}
+
 /// A file of these contents, already looked at once.
 fn looked_at(contents: &str) -> (TemporaryFolder, ConfigurationWatch) {
     let folder = TemporaryFolder::new();
     folder.write(contents);
     let mut configuration = ConfigurationWatch::new(folder.path());
-    configuration.look();
+    look(&mut configuration);
     (folder, configuration)
 }
 
@@ -85,7 +90,7 @@ fn the_file_is_read_at_the_first_look() {
     let folder = TemporaryFolder::new();
     folder.write(&file_with(true, &["bank.example"]));
     let mut configuration = ConfigurationWatch::new(folder.path());
-    let line = configuration.look().expect("the first look reads the file");
+    let line = look(&mut configuration).expect("the first look reads the file");
     assert_eq!(logged(&line)["event"], "native_host_configuration_applied");
     assert_eq!(logged(&line)["excluded_url_hosts"], 1);
     assert_eq!(
@@ -101,23 +106,23 @@ fn the_file_is_read_at_the_first_look() {
 fn a_missing_file_gives_the_defaults_and_is_no_problem() {
     let folder = TemporaryFolder::new();
     let mut configuration = ConfigurationWatch::new(folder.path());
-    let line = configuration.look().expect("the first look always logs");
+    let line = look(&mut configuration).expect("the first look always logs");
     assert_eq!(logged(&line)["event"], "native_host_configuration_applied");
     assert_eq!(configuration.settings(), &BridgeSettings::defaults());
-    assert_eq!(configuration.look(), None);
+    assert_eq!(look(&mut configuration), None);
 }
 
 #[test]
 fn a_change_is_read_at_the_next_look_and_an_unchanged_file_is_not() {
     let (folder, mut configuration) = looked_at(&file_with(false, &["bank.example"]));
-    assert_eq!(configuration.look(), None);
+    assert_eq!(look(&mut configuration), None);
     folder.write(&file_with(true, &["bank.example", "health.example"]));
-    assert!(configuration.look().is_some());
+    assert!(look(&mut configuration).is_some());
     assert_eq!(
         configuration.settings().browser,
         Some(browser(true, &["bank.example", "health.example"]))
     );
-    assert_eq!(configuration.look(), None);
+    assert_eq!(look(&mut configuration), None);
 }
 
 #[test]
@@ -132,7 +137,7 @@ fn an_edit_keeping_the_length_and_the_modification_time_is_read() {
         .open(folder.path())
         .and_then(|file| file.set_modified(modified))
         .expect("the time set back");
-    assert!(configuration.look().is_some());
+    assert!(look(&mut configuration).is_some());
     assert_eq!(
         configuration.settings().browser,
         Some(browser(false, &["bank2.example"]))
@@ -140,22 +145,31 @@ fn an_edit_keeping_the_length_and_the_modification_time_is_read() {
 }
 
 #[test]
-fn a_file_gone_at_one_look_is_kept_until_the_next_look_finds_it_gone_too() {
+fn a_file_found_gone_is_kept_until_it_has_been_gone_for_a_second() {
     let good = BridgeSettings {
         browser: Some(browser(false, &["bank.example"])),
         configuration_problem: None,
     };
     let (folder, mut configuration) = looked_at(&file_with(false, &["bank.example"]));
+    let first_gone = Instant::now();
     // An editor saving by rename leaves a moment with no file.
     std::fs::remove_file(folder.path()).expect("removed");
-    assert_eq!(configuration.look(), None);
+    assert_eq!(configuration.look(first_gone), None);
+    assert_eq!(configuration.gone_look_due(), Some(first_gone + GONE_AFTER));
+    // Other changes in the folder bring looks meanwhile, however many.
+    let just_before = first_gone + GONE_AFTER - Duration::from_nanos(1);
+    assert_eq!(configuration.look(just_before), None);
     assert_eq!(configuration.settings(), &good);
     folder.write(&file_with(false, &["bank.example"]));
-    assert_eq!(configuration.look(), None);
-    assert_eq!(configuration.settings(), &good);
+    assert_eq!(configuration.look(just_before), None);
+    assert_eq!(configuration.gone_look_due(), None);
+    // Gone again: the second is counted afresh.
+    let gone_again = first_gone + GONE_AFTER;
     std::fs::remove_file(folder.path()).expect("removed");
-    assert_eq!(configuration.look(), None);
-    assert!(configuration.look().is_some());
+    assert_eq!(configuration.look(gone_again), None);
+    assert_eq!(configuration.settings(), &good);
+    assert!(configuration.look(gone_again + GONE_AFTER).is_some());
+    assert_eq!(configuration.gone_look_due(), None);
     assert_eq!(configuration.settings(), &BridgeSettings::defaults());
     assert!(!folder.0.join("configuration.last-good.json").exists());
 }
@@ -166,9 +180,27 @@ fn a_link_to_nothing_counts_as_a_missing_file() {
     let (folder, mut configuration) = looked_at(&file_with(false, &["bank.example"]));
     std::fs::remove_file(folder.path()).expect("removed");
     std::os::unix::fs::symlink(folder.0.join("moved-away.json"), folder.path()).expect("a link");
-    assert_eq!(configuration.look(), None);
-    assert!(configuration.look().is_some());
+    let first_gone = Instant::now();
+    assert_eq!(configuration.look(first_gone), None);
+    assert!(configuration.look(first_gone + GONE_AFTER).is_some());
     assert_eq!(configuration.settings(), &BridgeSettings::defaults());
+}
+
+/// The copy is in the watched folder, so writing it again for an unchanged
+/// file would bring the next look, and so on without end.
+#[cfg(unix)]
+#[test]
+fn an_unchanged_file_leaves_the_last_good_copy_untouched() {
+    use std::os::unix::fs::MetadataExt;
+    let (folder, mut configuration) = looked_at(&file_with(false, &["bank.example"]));
+    let copy = folder.0.join("configuration.last-good.json");
+    let copied = || {
+        let copied = std::fs::metadata(&copy).expect("the copy");
+        (copied.ino(), copied.mtime_nsec())
+    };
+    let written = copied();
+    assert_eq!(look(&mut configuration), None);
+    assert_eq!(copied(), written);
 }
 
 #[test]
@@ -181,7 +213,7 @@ fn the_last_good_file_outlives_the_host_that_read_it() {
     );
     folder.write("{\"format_version\": 1, \"browser\": ");
     let mut next_host = ConfigurationWatch::new(folder.path());
-    let line = next_host.look().expect("read");
+    let line = look(&mut next_host).expect("read");
     assert_eq!(logged(&line)["event"], "native_host_configuration_refused");
     assert_eq!(logged(&line)["last_good"], "applied");
     assert_eq!(
@@ -199,7 +231,7 @@ fn a_last_good_copy_that_is_itself_refused_gives_no_settings() {
     std::fs::write(folder.0.join("configuration.last-good.json"), "not JSON").expect("written");
     folder.write("{}");
     let mut configuration = ConfigurationWatch::new(folder.path());
-    let line = configuration.look().expect("read");
+    let line = look(&mut configuration).expect("read");
     assert_eq!(logged(&line)["last_good"], "none");
     assert_eq!(configuration.settings().browser, None);
 }
@@ -211,7 +243,7 @@ fn a_refused_change_keeps_the_last_good_settings_and_is_logged_once() {
         true,
         &["ok.example", &format!("{SECRET_RULE}/")],
     ));
-    let line = configuration.look().expect("the change is read");
+    let line = look(&mut configuration).expect("the change is read");
     assert_eq!(
         logged(&line),
         json!({
@@ -234,10 +266,10 @@ fn a_refused_change_keeps_the_last_good_settings_and_is_logged_once() {
     assert!(problem.contains("rule 2"), "{problem}");
     assert!(!problem.contains("bank"), "{problem}");
     // Logged once for the change, however often the file is looked at.
-    assert_eq!(configuration.look(), None);
-    assert_eq!(configuration.look(), None);
+    assert_eq!(look(&mut configuration), None);
+    assert_eq!(look(&mut configuration), None);
     folder.write(&file_with(true, &["health.example"]));
-    assert!(configuration.look().is_some());
+    assert!(look(&mut configuration).is_some());
     assert_eq!(
         configuration.settings(),
         &BridgeSettings {
@@ -252,7 +284,7 @@ fn a_file_refused_at_the_start_with_no_last_good_copy_gives_no_settings() {
     let folder = TemporaryFolder::new();
     folder.write(r#"{"format_version": 1, "browser": {"excluded_url_hosts": [""]}}"#);
     let mut configuration = ConfigurationWatch::new(folder.path());
-    let line = configuration.look().expect("read");
+    let line = look(&mut configuration).expect("read");
     assert_eq!(logged(&line)["category"], "host_rule_empty");
     assert_eq!(configuration.settings().browser, None);
     assert!(configuration.settings().configuration_problem.is_some());
@@ -271,7 +303,7 @@ fn the_log_never_names_a_rule() {
     let folder = TemporaryFolder::new();
     folder.write(&file_with(true, &[SECRET_RULE]));
     let mut configuration = ConfigurationWatch::new(folder.path());
-    let mut lines = vec![configuration.look().expect("read")];
+    let mut lines = vec![look(&mut configuration).expect("read")];
     for refused in [
         file_with(true, &[SECRET_RULE, &format!("{SECRET_RULE}:443")]),
         format!(r#"{{"format_version": 1, "{SECRET_RULE}": true}}"#),
@@ -279,7 +311,7 @@ fn the_log_never_names_a_rule() {
         format!(r#"{{"format_version": 1, "browser": {{"excluded_url_hosts": ["{SECRET_RULE}" "#),
     ] {
         folder.write(&refused);
-        lines.push(configuration.look().expect("each change is read"));
+        lines.push(look(&mut configuration).expect("each change is read"));
     }
     for line in &lines {
         assert!(!line.contains("bank"), "{line}");
@@ -291,9 +323,8 @@ fn channel() -> SettingsChannel {
 }
 
 async fn next_frame(extension: &mut tokio::io::DuplexStream) -> Value {
-    let frame = tokio::time::timeout(STEP_LIMIT, read_frame(extension, 1 << 20))
+    let frame = within_backstop("a frame", read_frame(extension, 1 << 20))
         .await
-        .expect("a frame in time")
         .expect("a duplex stream does not fail");
     match frame {
         FrameRead::Message(payload) => serde_json::from_slice(&payload).expect("JSON"),
@@ -324,7 +355,7 @@ fn relay_settings() -> RelaySettings {
         tab_kind: "browser.tab".to_owned(),
         maximum_native_message_bytes: 1 << 20,
         browser_process_id: None,
-        welcome_deadline: STEP_LIMIT * 2,
+        welcome_deadline: Duration::from_secs(3600),
     }
 }
 
@@ -345,7 +376,8 @@ fn relaying_with(
     };
     tokio::spawn(async move {
         let (input, output) = tokio::io::split(host_extension_end);
-        relay_with_settings(input, output, host_daemon_end, &relay_settings(), feed).await
+        let connected = std::future::ready(Ok(host_daemon_end));
+        relay_with_settings(input, output, connected, &relay_settings(), feed).await
     })
 }
 
@@ -415,52 +447,9 @@ async fn the_extension_gets_the_settings_first_and_again_on_each_change() {
         .await
         .expect("written");
     let mut daemon_lines = tfii_client::framing::BoundedLineReader::new(daemon);
-    let line = tokio::time::timeout(STEP_LIMIT, daemon_lines.read_line())
+    let line = within_backstop("the hello", daemon_lines.read_line())
         .await
-        .expect("in time")
         .expect("read");
     assert!(matches!(line, tfii_client::framing::LineRead::Line(_)));
     relaying.abort();
-}
-
-#[tokio::test]
-async fn keep_watching_sends_a_change_and_logs_it() {
-    let (folder, configuration) = looked_at(&file_with(false, &[]));
-    let (sender, mut receiver) = watch::channel(configuration.settings().clone());
-    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
-    let recorded = Arc::clone(&lines);
-    let watching = tokio::spawn(keep_watching(
-        configuration,
-        sender,
-        Duration::from_millis(20),
-        move |line| recorded.lock().expect("unpoisoned").push(line.to_owned()),
-    ));
-    folder.write(&file_with(true, &["bank.example", "health.example"]));
-    tokio::time::timeout(STEP_LIMIT, receiver.changed())
-        .await
-        .expect("the change is sent in time")
-        .expect("the watch runs");
-    assert_eq!(
-        receiver.borrow().browser,
-        Some(browser(true, &["bank.example", "health.example"]))
-    );
-    folder.write(&file_with(true, &["bank.example", ""]));
-    tokio::time::timeout(STEP_LIMIT, receiver.changed())
-        .await
-        .expect("the refusal is sent in time")
-        .expect("the watch runs");
-    assert!(receiver.borrow().configuration_problem.is_some());
-    // Several more looks pass with the file unchanged.
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let lines = lines.lock().expect("unpoisoned").clone();
-    assert_eq!(lines.len(), 2, "{lines:?}");
-    assert_eq!(
-        logged(&lines[1])["event"],
-        "native_host_configuration_refused"
-    );
-    drop(receiver);
-    tokio::time::timeout(STEP_LIMIT, watching)
-        .await
-        .expect("the watch ends once nothing receives")
-        .expect("no panic");
 }

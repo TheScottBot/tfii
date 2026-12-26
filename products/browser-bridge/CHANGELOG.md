@@ -7,7 +7,18 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- The native host waits for a daemon that is not there yet, in place of
+  ending and leaving the extension's timer to start it again (T48,
+  specification revision 37). On macOS it connects as soon as the daemon is
+  listening. The extension has its settings meanwhile. The wait is not
+  logged; a port closed during it ends the host with the new category
+  `extension_closed_before_daemon`. The extension is unchanged, so after an
+  absence of more than 10 seconds its timer still decides, up to 60 seconds.
+- On macOS the native host is told when the configuration file changes, in
+  place of reading it every second; a look every 30 seconds stands behind
+  that. Windows keeps its look each second (T48).
+- Shared code: `tfii-client` can watch a file, on macOS
+  (`directory_watch::next_file_change`).
 
 ## v0.1.0, 25 December 2026
 

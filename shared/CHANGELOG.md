@@ -48,6 +48,9 @@ CHANGELOG.md says what applies to every product.
   the suite runs on it with `run_provider_contract_suite_in_held_time` (T47).
   The daemon double tells of each change in place of being looked at.
   `RawRead::Silent` is gone.
+- `tfii-client`: on macOS `directory_watch::next_file_change` tells when a
+  file may have changed, through symbolic links too (T48). No new dependency.
+- `TRANSPORT.md`: how the browser bridge's native host waits for the daemon.
 - `tfii-provider-contract`: `processor_time` gives what a piece of work cost
   its thread, for tests of a cost (T47). On macOS it uses `nix` with its
   `time` feature. No product contains this crate.

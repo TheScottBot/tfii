@@ -125,11 +125,18 @@ browser.excluded_url_hosts: rule 3 holds a character no host name holds
 
 ## Who reads it
 
-The browser bridge's native host reads the file as it starts, then reads it
-again once a second, bounded as above, and applies it when its bytes differ
-from the last read, whatever the edit kept of its length and times. A file
-found gone after it was there is taken as gone only when the next look, a
-second later, finds it gone too, so an editor that saves by renaming does
-not drop the rules for a moment. The host sends the browser settings to the
-extension, which reports no tab until it has them
-(`products/browser-bridge/README.md`).
+The browser bridge's native host reads the file as it starts, and again
+whenever it may have changed, bounded as above, and applies it when its bytes
+differ from the last read, whatever the edit kept of its length and times. On
+Windows it looks once a second. On macOS the system tells it of a change, and
+the edit is read within about a second. Some changes are never told, and are
+found by a look every 30 seconds: a folder above the file's own replaced, or
+a link among those folders pointed elsewhere; permission taken from the
+file's folder, or given back on a file or folder the user could not read; a
+file made in a linked folder the user may enter but not list; and a change
+made by another computer to a shared disk.
+
+A file found gone after it was there is taken as gone only when it is still
+gone a second later, so an editor that saves by renaming does not drop the
+rules for a moment. The host sends the browser settings to the extension,
+which reports no tab until it has them (`products/browser-bridge/README.md`).

@@ -6,65 +6,56 @@
 //! for want of anything to connect to.
 #![cfg(unix)]
 
-use std::os::unix::net::UnixListener;
-use std::path::Path;
+use std::io::{Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::mpsc;
 
 use tfii_browser_native_host::bridge_values::BridgeValues;
 use tfii_client::DaemonEndpoint;
 use tfii_provider_contract::fixtures::ScratchDirectory;
-use tfii_provider_contract::spawned_child::SpawnedChild;
+use tfii_provider_contract::spawned_child::{SpawnedChild, output_within_backstop};
+use tfii_provider_contract::waits::receive_within_backstop;
 
 const HOST: &str = env!("CARGO_BIN_EXE_tfii-browser-native-host");
 
-/// Far beyond what a local connect takes.
-const CONNECT_LIMIT: Duration = Duration::from_secs(5);
-
-/// How long a refusing host is watched for a connection.
-const REFUSAL_WATCH: Duration = Duration::from_millis(500);
+/// What the test's own connection says, which no host does.
+const TEST_IS_HERE: &[u8] = b"test";
 
 fn values() -> BridgeValues {
     BridgeValues::built_in().expect("valid")
 }
 
 /// A listening socket at the path the host derives from `home`.
-fn listen_as_the_daemon(home: &Path) -> UnixListener {
+fn listen_as_the_daemon(home: &Path) -> (UnixListener, PathBuf) {
     let endpoint = DaemonEndpoint::for_home_directory(home).expect("short enough");
     std::fs::create_dir_all(endpoint.socket_directory()).expect("made");
     let listener = UnixListener::bind(endpoint.socket_path()).expect("bound");
-    listener.set_nonblocking(true).expect("non blocking");
-    listener
+    (listener, endpoint.socket_path().to_owned())
 }
 
-/// The host, held so a failing assertion stops it too.
-fn start_host(home: &Path, arguments: &[&str]) -> SpawnedChild {
-    SpawnedChild::spawn(
-        Command::new(HOST)
-            .args(arguments)
-            .env("HOME", home)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped()),
-    )
+/// The next to connect, waited for on a thread of its own.
+fn next_connection(awaited: &str, listener: UnixListener) -> UnixStream {
+    let (connected, connection) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = connected.send(listener.accept());
+    });
+    let (stream, _) = receive_within_backstop(awaited, &connection).expect("accepted");
+    stream
 }
 
-fn accepted_within(listener: &UnixListener, limit: Duration) -> bool {
-    let started = Instant::now();
-    while started.elapsed() < limit {
-        if listener.accept().is_ok() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    false
-}
-
+/// The host has ended when the test itself connects, so were there a
+/// connection of the host's it would be the first in the queue.
 fn assert_refused_without_connecting(arguments: &[&str]) {
     let scratch = ScratchDirectory::new();
-    let listener = listen_as_the_daemon(scratch.path());
-    let host = start_host(scratch.path(), arguments);
-    let finished = host.wait_with_output().expect("the host ends by itself");
+    let (listener, socket_path) = listen_as_the_daemon(scratch.path());
+    let finished = output_within_backstop(
+        "the host to end by itself",
+        Command::new(HOST)
+            .args(arguments)
+            .env("HOME", scratch.path()),
+    );
     assert!(!finished.status.success(), "{arguments:?}");
     let log = String::from_utf8_lossy(&finished.stderr);
     assert!(
@@ -72,7 +63,14 @@ fn assert_refused_without_connecting(arguments: &[&str]) {
         "{log}"
     );
     assert_eq!(finished.stdout, Vec::<u8>::new());
-    assert!(!accepted_within(&listener, REFUSAL_WATCH), "{arguments:?}");
+    let mut own = UnixStream::connect(socket_path).expect("the queue has room");
+    own.write_all(TEST_IS_HERE).expect("written");
+    drop(own);
+    let mut said = Vec::new();
+    next_connection("the test's own connection", listener)
+        .read_to_end(&mut said)
+        .expect("read");
+    assert_eq!(said, TEST_IS_HERE, "the host connected: {arguments:?}");
 }
 
 #[test]
@@ -103,12 +101,15 @@ fn no_arguments_are_refused_without_reaching_the_daemon() {
 #[test]
 fn this_extensions_host_does_reach_the_daemon() {
     let scratch = ScratchDirectory::new();
-    let listener = listen_as_the_daemon(scratch.path());
-    let origin = values().chromium_origin();
-    let mut host = start_host(scratch.path(), &[&origin]);
-    let connected = accepted_within(&listener, CONNECT_LIMIT);
-    // This test started the host, so it stops it.
-    let _ = host.kill();
-    let _ = host.wait();
-    assert!(connected);
+    let (listener, _) = listen_as_the_daemon(scratch.path());
+    // Held, so it is stopped however the test ends.
+    let _host = SpawnedChild::spawn(
+        Command::new(HOST)
+            .arg(values().chromium_origin())
+            .env("HOME", scratch.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    );
+    next_connection("the host to connect", listener);
 }

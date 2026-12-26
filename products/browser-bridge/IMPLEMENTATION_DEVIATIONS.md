@@ -57,11 +57,12 @@ file is to be built and read (T28).
 **What is done now:** `configuration.json` in the `tfii` folder, JSON read
 strictly by `shared/rust/tfii-configuration` (`shared/configuration/README.md`),
 holds `browser.index_private_windows` and `browser.excluded_url_hosts`. The
-native host reads it as it starts and again once a second, applying it when
-its bytes differ from the last read, and sends the settings to the
+native host reads it as it starts and again whenever it may have changed (on
+macOS when told so by the system, on Windows once a second; T48), applying it
+when its bytes differ from the last read, and sends the settings to the
 extension in a `bridge.settings` message of its own, version 1.0, first and
-on each change. A file found gone is taken as gone only at the second look
-in a row. Each accepted file is copied to `configuration.last-good.json`
+on each change. A file found gone is taken as gone only when it is still gone
+a second later. Each accepted file is copied to `configuration.last-good.json`
 beside it. A refused file leaves the last good settings in force, at a new
 host's start those of the copy, logged once per change by category, field
 and a rule's position; the extension never replaces the rules it holds

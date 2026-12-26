@@ -45,6 +45,38 @@ extension declares (PRIVACY.md). Update the native host and the daemon
 together, before extension 0.3.0: a host from before it refuses the first
 snapshot that carries tab positions.
 
+## The daemon
+
+The browser starts the host when the extension connects, whether or not the
+daemon is there. The host sends the extension its settings at once, then
+waits for the daemon as a provider does
+([TRANSPORT.md](../../shared/protocol/TRANSPORT.md), section 3). On macOS it
+watches the socket's directory and connects when the daemon is listening,
+with a look every 5 seconds behind that; on Windows, which does not say when
+a pipe is made, it tries again after pauses that grow from 50 milliseconds to
+a second.
+
+While it waits it goes on reading the extension. A port the browser closes
+ends it at once. The extension's hello is checked as it always is and held
+for the daemon. The most the host holds is one native message of the largest
+size, 1 MiB; an extension that sends more before the daemon is there, which
+ours never does, ends the host with the category `too_much_before_daemon`.
+The host has no limit of its own on the wait. Its 10 seconds for the
+daemon's welcome count from when the daemon was connected.
+
+A wait is a normal start and is not logged. A host whose port closes while it
+waits ends with the category `extension_closed_before_daemon`. A daemon that
+cannot be reached for a reason waiting does not mend, such as a socket this
+user may not open, is logged as `native_host_daemon_unreachable` and ends the
+host.
+
+One limit stays. The extension closes the port when no welcome has come
+within 10 seconds, and tries again after 1 second, then 2, 4 and so on up to
+60. A daemon that starts while a port is open is met at once; one that
+starts between two ports is met when the extension next tries, so after a
+long absence up to 60 seconds later. Only a change to the extension could
+mend that.
+
 ## Configuration
 
 The bridge's two settings come from the configuration file of section 15,
@@ -62,10 +94,18 @@ The bridge's two settings come from the configuration file of section 15,
 
 Private windows are left out unless `index_private_windows` is `true`, and a
 tab whose host is a rule, or a subdomain of one, is never reported. The
-native host reads the file as it starts, then reads it again once a second
-and applies it when its bytes differ from the last read. A file found gone
-is taken as gone only at the second look in a row that finds it so. It sends
-the settings to the extension in a message of its own on the native port:
+native host reads the file as it starts, and again whenever it may have
+changed, and applies it when its bytes differ from the last read. On macOS
+it is told of a change to the file, to its folder, or, where the file is a
+symbolic link, to what the link leads to. It looks a tenth of a second after
+the first change it is told of, which gives most programs time to finish
+writing, and at most once a second while changes go on. A program that pauses
+for longer part way can have its file read half written: the file is then
+refused, the last good rules stay, and the next look mends it. A look every 30
+seconds finds a change that was never told (`shared/configuration/README.md`
+names them). On Windows it looks once a second. A file found gone is taken as
+gone only when it is still gone a second later. The host sends the settings
+to the extension in a message of its own on the native port:
 
 ```json
 {"jsonrpc": "2.0", "method": "bridge.settings", "params": {

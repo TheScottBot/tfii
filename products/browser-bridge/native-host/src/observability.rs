@@ -14,7 +14,8 @@ pub fn start_refused_line(category: &str) -> String {
     json!({"event": "native_host_start_refused", "category": category}).to_string()
 }
 
-/// The host started for this extension and is connecting to the daemon.
+/// The host started for this extension and is connecting to the daemon, or
+/// waiting for it. A wait is a normal start, so nothing more is written of it.
 #[must_use]
 pub fn started_line(family: BrowserFamily, browser_process_id_known: bool) -> String {
     let family_name = match family {
@@ -29,7 +30,7 @@ pub fn started_line(family: BrowserFamily, browser_process_id_known: bool) -> St
     .to_string()
 }
 
-/// The host could not reach the daemon.
+/// The host could not reach the daemon, for a reason waiting does not mend.
 #[must_use]
 pub fn daemon_unreachable_line(category: &str) -> String {
     json!({"event": "native_host_daemon_unreachable", "category": category}).to_string()

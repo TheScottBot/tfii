@@ -354,6 +354,13 @@ why it began, how it ended, its attempts and its length, and nothing is
 written before it ends. In Rust,
 `tfii_client::daemon_wait` does all of this.
 
+The browser bridge's native host is a provider that the browser starts and
+ends, so it waits with no bound of its own: it goes on until the browser
+closes its port, which it watches for meanwhile. A wait that fails is logged
+in one line that holds only the failure's category, `connect_failed` or, on
+Windows, `server_user_mismatch`, without the attempts or the length. A wait
+the browser ends is not logged as a wait.
+
 A consumer that stays open, as the macOS panel does, waits in the same way,
 with no bound, since it must meet the daemon whenever that starts. Having no
 end at which to log, it logs an absence when its first slow look, after 30

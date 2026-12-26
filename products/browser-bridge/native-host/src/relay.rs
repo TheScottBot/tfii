@@ -18,13 +18,26 @@
 //! extension's bounds kept only beside it, since the process id is what
 //! stops those bounds matching another application's window.
 //!
+//! The daemon may not be there yet. Until it is, the relay goes on reading
+//! the extension, so a port the browser closes ends it at once. What the
+//! extension says meanwhile, its hello, is checked as ever and held, within
+//! the bound of one native message, and is the first thing the daemon gets.
+//! The settings do not wait for the daemon.
+//!
 //! Anything else ends the relay, logged by category: the extension is ours,
 //! so a message outside the contract is a defect to report, never to pass on
 //! or drop quietly (datum 0.15). The browser then sees the port close, and
 //! the extension connects again later as a new session.
 
+use std::future::Future;
+use std::pin::pin;
+use std::time::Duration;
+
 use tfii_client::contract_values::WRITE_TIMEOUT;
+use tfii_client::daemon_wait::connect_waiting;
 use tfii_client::framing::{BoundedLineReader, LineRead};
+use tfii_client::transport::ConnectError;
+use tfii_client::{DaemonEndpoint, DaemonWait};
 use tfii_protocol::bounded::BoundedVec;
 use tfii_protocol::codec::{ProtocolMessage, decode_line, encode_line};
 use tfii_protocol::generated::{
@@ -35,7 +48,29 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Mutex, watch};
 
 use crate::bridge_settings::{BridgeSettings, SettingsChannel};
-use crate::native_messaging::{FrameRead, read_frame, write_frame};
+use crate::native_messaging::{FrameRead, FrameReader, write_frame};
+
+/// How the host waits for the daemon: for as long as the browser keeps the
+/// port open. The extension closes it when no welcome has come within its
+/// own deadline of 10 seconds, so the host needs no end of its own.
+///
+/// On macOS the daemon is met by the change its socket makes on the disk,
+/// and these are only the looks behind that, as the window provider has
+/// them. Windows does not say when a pipe is made, so there the pauses are
+/// how the daemon is met, at most a second late.
+pub const DAEMON_WAIT: DaemonWait = DaemonWait {
+    first_pause: if cfg!(target_os = "macos") {
+        Duration::from_secs(5)
+    } else {
+        Duration::from_millis(50)
+    },
+    longest_pause: if cfg!(target_os = "macos") {
+        Duration::from_secs(5)
+    } else {
+        Duration::from_secs(1)
+    },
+    give_up_after: Duration::MAX,
+};
 
 /// What the relay needs to know beyond its streams.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,9 +88,9 @@ pub struct RelaySettings {
     /// this is unknown: the extension cannot know it, so whatever it sends is
     /// not trusted.
     pub browser_process_id: Option<u32>,
-    /// How long the relay waits, from its start, for the daemon's answer to
-    /// the hello.
-    pub welcome_deadline: std::time::Duration,
+    /// How long the relay waits, from when the daemon was connected, for its
+    /// answer to the hello.
+    pub welcome_deadline: Duration,
 }
 
 /// Why the relay ended.
@@ -64,10 +99,16 @@ pub enum RelayEnd {
     /// The browser closed the port: the extension disconnected, or the
     /// browser is quitting.
     ExtensionClosed,
-    /// The extension said goodbye, which was passed on.
+    /// The browser closed the port while no daemon was listening yet.
+    ExtensionClosedBeforeDaemon,
+    /// The extension said goodbye, which was passed on if the daemon was
+    /// there.
     ExtensionSaidGoodbye,
     /// The daemon closed the session.
     DaemonClosed,
+    /// The daemon could not be connected to, for a reason waiting does not
+    /// mend.
+    DaemonUnreachable(&'static str),
     /// The daemon refused the hello; the refusal was passed on.
     HelloRefused,
     /// A frame from the extension was past the bound or cut short.
@@ -91,10 +132,12 @@ impl RelayEnd {
     pub fn category(self) -> &'static str {
         match self {
             Self::ExtensionClosed => "extension_closed",
+            Self::ExtensionClosedBeforeDaemon => "extension_closed_before_daemon",
             Self::ExtensionSaidGoodbye => "extension_said_goodbye",
             Self::DaemonClosed => "daemon_closed",
             Self::HelloRefused => "hello_refused",
-            Self::ExtensionFrameRefused(category)
+            Self::DaemonUnreachable(category)
+            | Self::ExtensionFrameRefused(category)
             | Self::ExtensionMessageRefused(category)
             | Self::DaemonMessageRefused(category) => category,
             Self::ExtensionWriteFailed => "extension_write_failed",
@@ -109,7 +152,10 @@ impl RelayEnd {
     pub fn is_orderly(self) -> bool {
         matches!(
             self,
-            Self::ExtensionClosed | Self::ExtensionSaidGoodbye | Self::DaemonClosed
+            Self::ExtensionClosed
+                | Self::ExtensionClosedBeforeDaemon
+                | Self::ExtensionSaidGoodbye
+                | Self::DaemonClosed
         )
     }
 }
@@ -130,7 +176,7 @@ where
     relay_beside(
         extension_input,
         extension_output,
-        daemon_stream,
+        std::future::ready(Ok(daemon_stream)),
         settings,
         None,
     )
@@ -144,13 +190,39 @@ pub struct SettingsFeed {
     pub settings: watch::Receiver<BridgeSettings>,
 }
 
-/// Relays as [`relay`] does, and also sends the extension the settings in
-/// force at once, before anything from the daemon can arrive, and again
-/// whenever they change.
+/// Relays as [`relay_with_settings`] does, with the daemon at `endpoint`,
+/// waiting for it as [`DAEMON_WAIT`] says. A wait that fails is reported by
+/// why the relay ended, [`RelayEnd::DaemonUnreachable`].
+pub async fn relay_to_daemon<ExtensionInput, ExtensionOutput>(
+    extension_input: ExtensionInput,
+    extension_output: ExtensionOutput,
+    endpoint: &DaemonEndpoint,
+    settings: &RelaySettings,
+    feed: SettingsFeed,
+) -> RelayEnd
+where
+    ExtensionInput: AsyncRead + Unpin,
+    ExtensionOutput: AsyncWrite + Unpin,
+{
+    relay_with_settings(
+        extension_input,
+        extension_output,
+        connect_waiting(endpoint, &DAEMON_WAIT, |_| {}),
+        settings,
+        feed,
+    )
+    .await
+}
+
+/// Relays as [`relay`] does, once `connecting` gives the daemon's stream,
+/// and also sends the extension the settings in force at once, before the
+/// daemon is there and before anything from it can arrive, and again
+/// whenever they change. The browser closing the port ends it whether or not
+/// the daemon has come.
 pub async fn relay_with_settings<ExtensionInput, ExtensionOutput, DaemonStream>(
     extension_input: ExtensionInput,
     extension_output: ExtensionOutput,
-    daemon_stream: DaemonStream,
+    connecting: impl Future<Output = Result<DaemonStream, ConnectError>>,
     settings: &RelaySettings,
     feed: SettingsFeed,
 ) -> RelayEnd
@@ -162,7 +234,7 @@ where
     relay_beside(
         extension_input,
         extension_output,
-        daemon_stream,
+        connecting,
         settings,
         Some(feed),
     )
@@ -172,7 +244,7 @@ where
 async fn relay_beside<ExtensionInput, ExtensionOutput, DaemonStream>(
     extension_input: ExtensionInput,
     extension_output: ExtensionOutput,
-    daemon_stream: DaemonStream,
+    connecting: impl Future<Output = Result<DaemonStream, ConnectError>>,
     settings: &RelaySettings,
     feed: Option<SettingsFeed>,
 ) -> RelayEnd
@@ -181,16 +253,26 @@ where
     ExtensionOutput: AsyncWrite + Unpin,
     DaemonStream: AsyncRead + AsyncWrite + Unpin,
 {
-    let (daemon_input, daemon_output) = tokio::io::split(daemon_stream);
     // The daemon's answers and the host's settings both go to the
     // extension, each frame whole, one writer at a time.
     let extension_output = Mutex::new(extension_output);
-    let towards_daemon = relay_extension_to_daemon(extension_input, daemon_output, settings);
-    let towards_extension = relay_daemon_to_extension(daemon_input, &extension_output, settings);
     let settings_to_extension = async {
         match feed {
             Some(feed) => send_settings(feed, &extension_output, settings).await,
             None => std::future::pending().await,
+        }
+    };
+    let session = async {
+        let mut extension = ExtensionMessages::new(extension_input, settings);
+        let (daemon_stream, held_lines) = match meet_daemon(&mut extension, connecting).await {
+            Ok(met) => met,
+            Err(relay_end) => return relay_end,
+        };
+        let (daemon_input, daemon_output) = tokio::io::split(daemon_stream);
+        tokio::select! {
+            biased;
+            relay_end = relay_extension_to_daemon(extension, held_lines, daemon_output) => relay_end,
+            relay_end = relay_daemon_to_extension(daemon_input, &extension_output, settings) => relay_end,
         }
     };
     // Whichever direction ends first ends the relay; the others are dropped
@@ -200,8 +282,47 @@ where
     tokio::select! {
         biased;
         relay_end = settings_to_extension => relay_end,
-        relay_end = towards_daemon => relay_end,
-        relay_end = towards_extension => relay_end,
+        relay_end = session => relay_end,
+    }
+}
+
+/// Waits for the daemon's stream, reading the extension meanwhile. Gives the
+/// stream and the lines held for it, or why the relay ended first.
+async fn meet_daemon<ExtensionInput, DaemonStream>(
+    extension: &mut ExtensionMessages<'_, ExtensionInput>,
+    connecting: impl Future<Output = Result<DaemonStream, ConnectError>>,
+) -> Result<(DaemonStream, Vec<u8>), RelayEnd>
+where
+    ExtensionInput: AsyncRead + Unpin,
+{
+    let mut connecting = pin!(connecting);
+    let mut held_lines = Vec::new();
+    loop {
+        let message = tokio::select! {
+            biased;
+            connected = &mut connecting => {
+                return match connected {
+                    Ok(daemon_stream) => Ok((daemon_stream, held_lines)),
+                    Err(error) => Err(RelayEnd::DaemonUnreachable(error.category())),
+                };
+            }
+            message = extension.next() => message,
+        };
+        let message = message.map_err(|relay_end| match relay_end {
+            RelayEnd::ExtensionClosed => RelayEnd::ExtensionClosedBeforeDaemon,
+            other => other,
+        })?;
+        if message.is_goodbye {
+            return Err(RelayEnd::ExtensionSaidGoodbye);
+        }
+        // The extension says only its hello before the welcome, so more than
+        // this is a defect. Leaving it unread instead would hide the port's
+        // closing behind it.
+        let held_bytes = held_lines.len() + message.line.len();
+        if !held_lines.is_empty() && held_bytes > extension.settings.maximum_native_message_bytes {
+            return Err(RelayEnd::ExtensionMessageRefused("too_much_before_daemon"));
+        }
+        held_lines.extend(message.line);
     }
 }
 
@@ -250,62 +371,93 @@ async fn write_to_extension<ExtensionOutput: AsyncWrite + Unpin>(
     }
 }
 
+/// The extension's messages, each checked and ready to send on.
+struct ExtensionMessages<'settings, ExtensionInput> {
+    frames: FrameReader<ExtensionInput>,
+    settings: &'settings RelaySettings,
+    hello_read: bool,
+}
+
+/// One message from the extension, as the daemon is to have it.
+struct CheckedMessage {
+    line: Vec<u8>,
+    is_goodbye: bool,
+}
+
+impl<'settings, ExtensionInput: AsyncRead + Unpin> ExtensionMessages<'settings, ExtensionInput> {
+    fn new(extension_input: ExtensionInput, settings: &'settings RelaySettings) -> Self {
+        Self {
+            frames: FrameReader::new(extension_input, settings.maximum_native_message_bytes),
+            settings,
+            hello_read: false,
+        }
+    }
+
+    /// The next message, or why there is none. Cancel safe, as
+    /// [`FrameReader::read_frame`] is.
+    async fn next(&mut self) -> Result<CheckedMessage, RelayEnd> {
+        let payload = match self.frames.read_frame().await {
+            Ok(FrameRead::Message(payload)) => payload,
+            Ok(FrameRead::End) => return Err(RelayEnd::ExtensionClosed),
+            Ok(FrameRead::Oversized { .. }) => {
+                return Err(RelayEnd::ExtensionFrameRefused("extension_frame_oversized"));
+            }
+            Ok(FrameRead::Truncated) => {
+                return Err(RelayEnd::ExtensionFrameRefused("extension_frame_truncated"));
+            }
+            Err(_) => return Err(RelayEnd::ExtensionFrameRefused("extension_read_failed")),
+        };
+        let Ok(message) = decode_line(&payload) else {
+            return Err(RelayEnd::ExtensionMessageRefused("undecodable_message"));
+        };
+        let message = if self.hello_read {
+            check_provider_message(message, self.settings)
+        } else {
+            check_provider_hello(message, self.settings)
+        }
+        .map_err(RelayEnd::ExtensionMessageRefused)?;
+        self.hello_read = true;
+        let is_goodbye = matches!(
+            message,
+            ProtocolMessage::Notification(Notification::Goodbye { .. })
+        );
+        let line = encode_line(&message).map_err(|_| RelayEnd::DaemonWriteFailed)?;
+        Ok(CheckedMessage { line, is_goodbye })
+    }
+}
+
+/// Sends the daemon the lines held for it, then each message as it comes.
 async fn relay_extension_to_daemon<ExtensionInput, DaemonOutput>(
-    mut extension_input: ExtensionInput,
+    mut extension: ExtensionMessages<'_, ExtensionInput>,
+    held_lines: Vec<u8>,
     mut daemon_output: DaemonOutput,
-    settings: &RelaySettings,
 ) -> RelayEnd
 where
     ExtensionInput: AsyncRead + Unpin,
     DaemonOutput: AsyncWrite + Unpin,
 {
-    let mut hello_sent = false;
+    let mut message = CheckedMessage {
+        line: held_lines,
+        is_goodbye: false,
+    };
     loop {
-        let payload =
-            match read_frame(&mut extension_input, settings.maximum_native_message_bytes).await {
-                Ok(FrameRead::Message(payload)) => payload,
-                Ok(FrameRead::End) => return RelayEnd::ExtensionClosed,
-                Ok(FrameRead::Oversized { .. }) => {
-                    return RelayEnd::ExtensionFrameRefused("extension_frame_oversized");
-                }
-                Ok(FrameRead::Truncated) => {
-                    return RelayEnd::ExtensionFrameRefused("extension_frame_truncated");
-                }
-                Err(_) => return RelayEnd::ExtensionFrameRefused("extension_read_failed"),
-            };
-        let Ok(message) = decode_line(&payload) else {
-            return RelayEnd::ExtensionMessageRefused("undecodable_message");
-        };
-        let checked = if hello_sent {
-            check_provider_message(message, settings)
-        } else {
-            check_provider_hello(message, settings)
-        };
-        let message = match checked {
-            Ok(message) => message,
-            Err(category) => return RelayEnd::ExtensionMessageRefused(category),
-        };
-        hello_sent = true;
-        let is_goodbye = matches!(
-            message,
-            ProtocolMessage::Notification(Notification::Goodbye { .. })
-        );
-        let Ok(line) = encode_line(&message) else {
-            return RelayEnd::DaemonWriteFailed;
-        };
         let written = tokio::time::timeout(
             WRITE_TIMEOUT,
-            write_all_and_flush(&mut daemon_output, &line),
+            write_all_and_flush(&mut daemon_output, &message.line),
         )
         .await;
         if !matches!(written, Ok(Ok(()))) {
             return RelayEnd::DaemonWriteFailed;
         }
-        if is_goodbye {
+        if message.is_goodbye {
             // The goodbye is the session's last message (section 5).
             let _ = daemon_output.shutdown().await;
             return RelayEnd::ExtensionSaidGoodbye;
         }
+        message = match extension.next().await {
+            Ok(message) => message,
+            Err(relay_end) => return relay_end,
+        };
     }
 }
 
@@ -516,5 +668,22 @@ where
         if refused_hello {
             return RelayEnd::HelloRefused;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DAEMON_WAIT, Duration};
+    use crate::bridge_values::BridgeValues;
+
+    /// The extension closes the port at its deadline. A host that gave up
+    /// first would send it back to its growing timer sooner, and one that
+    /// looked no sooner could miss the daemon altogether.
+    #[test]
+    fn the_wait_outlasts_the_extensions_deadline_and_looks_within_it() {
+        let values = BridgeValues::built_in().expect("valid");
+        let deadline = Duration::from_millis(values.welcome_deadline_milliseconds);
+        assert!(DAEMON_WAIT.give_up_after > deadline);
+        assert!(DAEMON_WAIT.longest_pause < deadline);
     }
 }

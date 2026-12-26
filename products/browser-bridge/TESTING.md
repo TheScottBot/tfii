@@ -25,11 +25,20 @@ cargo test --locked
 | Suite | What it covers |
 |---|---|
 | `tests/contract_suite.rs` | the host passes the provider contract suite |
-| `tests/caller_refusal.rs` | the host refuses to start for any other extension id; each host it starts is held in a `SpawnedChild`, so a failing assertion stops it too (T21) |
-| `tests/relay_behaviour.rs` | the relay and its bounds, a tab's position passed through unchanged and one the schema refuses ending the relay |
+| `tests/caller_refusal.rs` | the host refuses to start for any other extension id, and has not connected to the daemon when it ends; a host that goes on running is held in a `SpawnedChild`, so a failing assertion stops it too (T21) |
+| `tests/waiting_for_the_daemon.rs` | on macOS, the built host over a real socket in a scratch home: a daemon that starts after the host is met and nothing is logged of the wait, the port closed while it waits ends it, a restarted daemon is met by the next host, and a socket the user may not reach is reported; and, with the clock standing still, the relay woken by the daemon itself and by no look on a timer (T48) |
+| `tests/relay_behaviour.rs` | the relay and its bounds, a tab's position passed through unchanged and one the schema refuses ending the relay; and, before the daemon is there, the settings sent, the hello held whole and in order, the same refusals, the bound on what is held, and the port closing (T48). The welcome deadline is reached by moving the clock |
 | `tests/extension_output.rs` | every message the extension posts decodes with the Rust codec |
-| `tests/configuration_settings.rs` | the configuration file read at the start and on each change, a refused change keeping the last good settings and logged once without a rule's text, an edit keeping the length and times still read, the last good copy applied by a new host, a gone file dropped only at the second look and a link to nothing counted as gone, and the settings sent to the extension first, before a welcome already waiting, and on each change; every file in a temporary folder |
+| `tests/configuration_settings.rs` | the configuration file read at the start and on each change, a refused change keeping the last good settings and logged once without a rule's text, an edit keeping the length and times still read, the last good copy applied by a new host, a gone file dropped only after a second and a link to nothing counted as gone, the copy left untouched by an unchanged file, and the settings sent to the extension first, before a welcome already waiting, and on each change; every file in a temporary folder |
+| `tests/configuration_watching.rs` | the file watched on the disk: an edit in place, a save by renaming, a folder not there yet, a file behind a link, a file removed, and a change made between a look and the wait; on macOS no slow look can explain a pass (T48) |
+| unit tests in `src/configuration_watch.rs` | when the looks fall, on a clock moved by hand: after a change has settled, once a second while changes go on, slowly when nothing is told, and a second after the file is found gone; and the times the host ships with (T48) |
 | unit tests in `src/registration.rs` | each manifest's place, and register and unregister, in a scratch home |
+
+What ends a watch on a file, and that it leaves no descriptor open, is tested
+in `tfii-client` (`tests/file_changes.rs`, `tests/file_change_descriptors.rs`).
+A pass never depends on a time: the 30 second backstop only ends a broken
+test (the repository's TESTING.md). The extension's tests have a clock of
+their own and wait for no real time.
 
 The macOS packaging tests also register and unregister the real host in a
 temporary home folder (packaging/macos/README.md).

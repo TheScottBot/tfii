@@ -1,12 +1,12 @@
 //! Text: each character's font chosen from the theme's font and the
-//! fallbacks, each run shaped with rustybuzz, and the runs ordered in both
+//! fallbacks, each run shaped with harfrust, and the runs ordered in both
 //! directions with unicode-bidi (section 13). No title is drawn as empty
 //! boxes while any font supplied has its characters; a glyph no font has is
 //! counted as missing rather than hidden.
 
 use std::ops::Range;
 
-use rustybuzz::{Direction, UnicodeBuffer};
+use harfrust::Direction;
 use unicode_bidi::BidiInfo;
 
 use crate::fonts::FontSet;
@@ -35,6 +35,12 @@ pub(crate) struct ShapedLine {
     /// Glyphs no font had, each of which draws as the theme font's empty box.
     pub(crate) missing: u32,
 }
+
+/// The theme's font is the first of a frame's fonts.
+const THEME_FONT_INDEX: usize = 0;
+
+/// The first glyph of every font, drawn for a character it lacks.
+const EMPTY_BOX: ttf_parser::GlyphId = ttf_parser::GlyphId(0);
 
 /// The character that ends a line cut short.
 const ELLIPSIS: &str = "\u{2026}";
@@ -123,7 +129,50 @@ fn font_segments(
     segments
 }
 
-/// Shapes one piece of one font and direction onto the end of the line.
+/// Shapes a run of one direction onto the end of the line, each piece with
+/// its font. When a font fails to shape a piece, what was placed of the run
+/// is taken back and all of it is split again among the fonts left, so the
+/// run is as it would be without that font.
+fn shape_run(
+    fonts: &mut FontSet,
+    text: &str,
+    direction_run: &Range<usize>,
+    right_to_left: bool,
+    size_pixels: f64,
+    line: &mut ShapedLine,
+) {
+    let (glyphs_before, width_before, missing_before) =
+        (line.glyphs.len(), line.width, line.missing);
+    fonts.with_settled_fonts(|fonts| {
+        line.glyphs.truncate(glyphs_before);
+        line.width = width_before;
+        line.missing = missing_before;
+        let mut segments = font_segments(fonts, text, direction_run.clone());
+        if right_to_left {
+            segments.reverse();
+        }
+        for (segment, font_index) in segments {
+            // Only the theme's font is chosen once it has failed, for a
+            // character no font left has.
+            if !fonts.can_shape(font_index) {
+                place_empty_boxes(fonts, text, segment, right_to_left, size_pixels, line);
+            } else if !shape_segment(
+                fonts,
+                text,
+                segment,
+                font_index,
+                right_to_left,
+                size_pixels,
+                line,
+            ) {
+                return;
+            }
+        }
+    });
+}
+
+/// Shapes one piece of one font and direction onto the end of the line, or
+/// returns false, the line unchanged, when the font fails to shape it.
 fn shape_segment(
     fonts: &mut FontSet,
     text: &str,
@@ -132,16 +181,15 @@ fn shape_segment(
     right_to_left: bool,
     size_pixels: f64,
     line: &mut ShapedLine,
-) {
-    let mut buffer = UnicodeBuffer::new();
-    buffer.push_str(&text[segment.clone()]);
-    buffer.set_direction(if right_to_left {
+) -> bool {
+    let direction = if right_to_left {
         Direction::RightToLeft
     } else {
         Direction::LeftToRight
-    });
-    let Some((shaped, units_per_em)) = fonts.shape(font_index, buffer) else {
-        return;
+    };
+    let Some((shaped, units_per_em)) = fonts.shape(font_index, &text[segment.clone()], direction)
+    else {
+        return false;
     };
     let pixels_per_unit = size_pixels / f64::from(units_per_em);
     for (information, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
@@ -164,6 +212,58 @@ fn shape_segment(
             shows_ink,
         });
         line.width += f64::from(position.x_advance) * pixels_per_unit;
+    }
+    true
+}
+
+/// Characters that are never seen, so no box stands for one: marks of
+/// direction and joining, and invisible operators.
+fn is_never_seen(character: char) -> bool {
+    matches!(
+        u32::from(character),
+        0xad | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x206f | 0xfeff
+    )
+}
+
+/// Stands the theme font's empty box for each character of a piece no font
+/// can shape, counted as missing, as for a character no font has.
+fn place_empty_boxes(
+    fonts: &mut FontSet,
+    text: &str,
+    segment: Range<usize>,
+    right_to_left: bool,
+    size_pixels: f64,
+    line: &mut ShapedLine,
+) {
+    let Some(face) = fonts.face(THEME_FONT_INDEX) else {
+        return;
+    };
+    let pixels_per_unit = size_pixels / f64::from(face.units_per_em());
+    let advance_of =
+        |glyph| f64::from(face.glyph_hor_advance(glyph).unwrap_or(0)) * pixels_per_unit;
+    let box_width = advance_of(EMPTY_BOX);
+    let space_width = face.glyph_index(' ').map_or(box_width, advance_of);
+    let mut seen: Vec<(usize, char)> = text[segment.clone()]
+        .char_indices()
+        .filter(|(_, character)| !continues_cluster(*character) && !is_never_seen(*character))
+        .collect();
+    if right_to_left {
+        seen.reverse();
+    }
+    for (offset, character) in seen {
+        let shows_ink = !character.is_whitespace() && !character.is_control();
+        if shows_ink {
+            line.missing += 1;
+            line.glyphs.push(PlacedGlyph {
+                font_index: THEME_FONT_INDEX,
+                glyph_id: EMPTY_BOX.0,
+                pen_x: line.width,
+                rise: 0.0,
+                cluster: segment.start + offset,
+                shows_ink,
+            });
+        }
+        line.width += if shows_ink { box_width } else { space_width };
     }
 }
 
@@ -192,21 +292,14 @@ pub(crate) fn shape_line(fonts: &mut FontSet, text: &str, size_pixels: f64) -> S
             let right_to_left = levels
                 .get(direction_run.start)
                 .is_some_and(unicode_bidi::Level::is_rtl);
-            let mut segments = font_segments(fonts, text, direction_run);
-            if right_to_left {
-                segments.reverse();
-            }
-            for (segment, font_index) in segments {
-                shape_segment(
-                    fonts,
-                    text,
-                    segment,
-                    font_index,
-                    right_to_left,
-                    size_pixels,
-                    &mut line,
-                );
-            }
+            shape_run(
+                fonts,
+                text,
+                &direction_run,
+                right_to_left,
+                size_pixels,
+                &mut line,
+            );
         }
     }
     line
@@ -264,8 +357,19 @@ fn end_of_characters(text: &str, characters: usize) -> usize {
 
 /// Shapes a line to fit a width: the whole text if it fits, otherwise the
 /// longest start of it that fits with an ellipsis after it, or nothing when
-/// not even the ellipsis fits. Also says whether text was left out.
+/// not even the ellipsis fits. Also says whether text was left out. When a
+/// font fails part way, starts measured with it are measured again.
 pub(crate) fn shape_line_to_fit(
+    fonts: &mut FontSet,
+    text: &str,
+    size_pixels: f64,
+    maximum_width: f64,
+) -> (ShapedLine, bool) {
+    fonts
+        .with_settled_fonts(|fonts| shape_line_to_fit_once(fonts, text, size_pixels, maximum_width))
+}
+
+fn shape_line_to_fit_once(
     fonts: &mut FontSet,
     text: &str,
     size_pixels: f64,
@@ -333,8 +437,9 @@ pub(crate) fn wrap_lines(
     while !remaining.is_empty() {
         if lines.len() + 1 == maximum_lines {
             if more_follows {
-                let last =
-                    shape_line_ending_in_ellipsis(fonts, remaining, size_pixels, maximum_width);
+                let last = fonts.with_settled_fonts(|fonts| {
+                    shape_line_ending_in_ellipsis(fonts, remaining, size_pixels, maximum_width)
+                });
                 lines.push(last);
                 return (lines, true);
             }
@@ -345,8 +450,12 @@ pub(crate) fn wrap_lines(
         if lines.len() == maximum_lines {
             return (lines, true);
         }
-        let end = longest_fitting_start(fonts, remaining, size_pixels, maximum_width);
-        lines.push(shape_line(fonts, remaining[..end].trim_end(), size_pixels));
+        let (end, line) = fonts.with_settled_fonts(|fonts| {
+            let end = longest_fitting_start(fonts, remaining, size_pixels, maximum_width);
+            let line = shape_line(fonts, remaining[..end].trim_end(), size_pixels);
+            (end, line)
+        });
+        lines.push(line);
         remaining = remaining[end..].trim_start();
     }
     (lines, false)

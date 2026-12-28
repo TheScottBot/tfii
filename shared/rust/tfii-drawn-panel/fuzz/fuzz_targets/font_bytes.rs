@@ -2,16 +2,11 @@
 //! bytes changed, are looked up by PostScript name, drawn from as a
 //! fallback font and drawn from as the theme's font, and never panic: a
 //! face that cannot be read is not found, skipped and counted as a
-//! fallback, and refused as the theme's font. One panic is allowed: one
-//! inside `rustybuzz` while drawing from the theme's font, which the C ABI
-//! catches and returns as a status, and the app then shows the native
-//! panel. The titles reach for every
+//! fallback, and refused as the theme's font. The titles reach for every
 //! kind of glyph a fallback is asked for: outlines, CJK, Arabic, which is
 //! shaped, and colour emoji, whose images are embedded PNGs.
 
 #![no_main]
-
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use libfuzzer_sys::fuzz_target;
 use tfii_drawn_panel::{
@@ -63,30 +58,7 @@ fn font_from(reader: &mut ByteReader) -> Vec<u8> {
     font
 }
 
-/// Whether a source file belongs to `rustybuzz`, by its folder in Cargo's
-/// registry.
-fn is_in_rustybuzz(source_file: &str) -> bool {
-    source_file.contains("/rustybuzz-")
-}
-
-/// Lets a panic inside `rustybuzz` unwind to whatever catches it. Any other
-/// panic still ends the run where it happens, through libFuzzer's own hook,
-/// and so does one of `rustybuzz`'s that nothing here catches.
-fn let_rustybuzz_panics_unwind() {
-    let abort_with_stack = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |panic_information| {
-        let unwinds = panic_information
-            .location()
-            .is_some_and(|location| is_in_rustybuzz(location.file()));
-        if unwinds {
-            eprintln!("{panic_information}");
-        } else {
-            abort_with_stack(panic_information);
-        }
-    }));
-}
-
-fuzz_target!(init: let_rustybuzz_panics_unwind(), |bytes: &[u8]| {
+fuzz_target!(|bytes: &[u8]| {
     let mut reader = ByteReader { remaining: bytes };
     let theme = theme_from(&mut ByteReader {
         remaining: &SMALLEST_THEME,
@@ -117,17 +89,9 @@ fuzz_target!(init: let_rustybuzz_panics_unwind(), |bytes: &[u8]| {
         notices: &[],
         scale: 1.0,
     };
-    let fuzzed = FontSource {
-        bytes: &font,
-        face_index,
-    };
-    let theme_font = FontSource {
-        bytes: THEME_FONT,
-        face_index: 0,
-    };
-    let fallbacks = [fuzzed];
+    let fallbacks = [FontSource::new(font, face_index)];
     let as_fallback = PanelFonts {
-        primary: theme_font,
+        primary: FontSource::new(THEME_FONT, 0),
         fallbacks: &fallbacks,
     };
     let drawn = PanelRenderer::new()
@@ -135,15 +99,11 @@ fuzz_target!(init: let_rustybuzz_panics_unwind(), |bytes: &[u8]| {
         .expect("a frame whose theme font is sound draws, whatever its fallback");
     assert!(drawn.report.unreadable_fallback_fonts <= 1);
     let as_theme_font = PanelFonts {
-        primary: fuzzed,
+        primary: fallbacks[0].clone(),
         fallbacks: &[],
     };
-    let drawn = catch_unwind(AssertUnwindSafe(|| {
-        PanelRenderer::new().render(&theme, &as_theme_font, &frame)
-    }));
-    match drawn {
-        // Only a panic inside `rustybuzz` unwinds this far.
-        Err(_) | Ok(Ok(_) | Err(DrawnPanelError::PrimaryFontUnreadable)) => {}
-        Ok(Err(refusal)) => panic!("a font was refused for something else: {refusal}"),
+    match PanelRenderer::new().render(&theme, &as_theme_font, &frame) {
+        Ok(_) | Err(DrawnPanelError::PrimaryFontUnreadable) => {}
+        Err(refusal) => panic!("a font was refused for something else: {refusal}"),
     }
 });

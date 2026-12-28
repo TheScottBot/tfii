@@ -7,7 +7,8 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- The drawn panel shapes text with `harfrust` (T52). A damaged font on which
+  `rustybuzz` failed, so that the native panel was shown, is now drawn from.
 
 ## v0.2.0, 26 December 2026
 

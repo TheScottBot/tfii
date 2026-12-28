@@ -41,7 +41,8 @@ pub struct FrameReport {
     /// Glyphs a font had but that could not be drawn, such as a colour
     /// image that would not decode.
     pub undrawable_glyphs: u32,
-    /// Fallback fonts that could not be read as fonts, and were skipped.
+    /// Fallback fonts that could not be read as fonts, or could not shape
+    /// text they have the characters of, and were skipped.
     pub unreadable_fallback_fonts: u32,
     /// The notices needed more lines than the list holds, so the last line
     /// shown ends in an ellipsis.
@@ -218,7 +219,7 @@ fn checked_layout(
     theme.check()?;
     fonts.check()?;
     check_scale(scale)?;
-    let face = crate::fonts::read_face(fonts.primary.bytes, fonts.primary.face_index)
+    let face = crate::fonts::read_face(fonts.primary.font_bytes(), fonts.primary.face_index)
         .filter(|face| face.units_per_em() > 0)
         .ok_or(DrawnPanelError::PrimaryFontUnreadable)?;
     let metrics = LineMetrics::of(&face);
@@ -557,7 +558,7 @@ impl PanelRenderer {
         );
         report.missing_glyphs = painter.missing;
         report.undrawable_glyphs = painter.undrawable;
-        report.unreadable_fallback_fonts = painter.fonts.unreadable_fallbacks();
+        report.unreadable_fallback_fonts = painter.fonts.unusable_fallbacks();
         Ok(report)
     }
 

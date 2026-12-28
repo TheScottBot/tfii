@@ -65,7 +65,7 @@ pub(crate) struct LineMetrics {
 const LINE_ROUNDING_TOLERANCE: f64 = 0.01;
 
 impl LineMetrics {
-    pub(crate) fn of(face: &rustybuzz::ttf_parser::Face) -> Self {
+    pub(crate) fn of(face: &ttf_parser::Face) -> Self {
         let units_per_em = f64::from(face.units_per_em().max(1));
         let ascender = f64::from(face.ascender()) / units_per_em;
         let descender = f64::from(face.descender()) / units_per_em;

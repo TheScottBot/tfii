@@ -149,6 +149,11 @@ typedef struct TfiiDrawnPanelRect {
  * rows from first_visible_row, one under the other with nothing between
  * them, each three_line_row_height high when its neighbours is not empty and
  * two_line_row_height when it is. The heights are in pixels, unrounded.
+ * missing_glyphs counts what no font could draw, shown as empty boxes, and
+ * undrawable_glyphs what a font had but could not be drawn.
+ * unreadable_fallback_fonts counts the fallback fonts that could not be read
+ * as fonts, and those that failed to shape text they have the characters of:
+ * each was skipped, and a later font asked.
  */
 typedef struct TfiiDrawnPanelReport {
     uint32_t width_pixels;

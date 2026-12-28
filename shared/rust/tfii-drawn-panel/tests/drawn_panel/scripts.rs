@@ -72,7 +72,7 @@ fn title_ink_pixels(
 }
 
 #[cfg(target_os = "macos")]
-fn macos_fallback_font_bytes() -> Vec<(Vec<u8>, &'static str)> {
+fn macos_fallback_sources() -> Vec<FontSource> {
     [
         (
             "/System/Library/Fonts/Hiragino Sans GB.ttc",
@@ -89,30 +89,17 @@ fn macos_fallback_font_bytes() -> Vec<(Vec<u8>, &'static str)> {
         let bytes = std::fs::read(font_path).unwrap_or_else(|read_error| {
             panic!("macOS keeps the fallback font {font_path}, but: {read_error}")
         });
-        (bytes, postscript_name)
+        let face_index = face_index_for_postscript_name(&bytes, postscript_name)
+            .unwrap_or_else(|| panic!("no face named {postscript_name}"));
+        FontSource::new(bytes, face_index)
     })
     .collect()
 }
 
 #[cfg(target_os = "macos")]
-fn macos_fallback_sources<'font>(
-    fallback_bytes: &'font [(Vec<u8>, &'static str)],
-) -> Vec<FontSource<'font>> {
-    fallback_bytes
-        .iter()
-        .map(|(bytes, postscript_name)| FontSource {
-            bytes,
-            face_index: face_index_for_postscript_name(bytes, postscript_name)
-                .unwrap_or_else(|| panic!("no face named {postscript_name}")),
-        })
-        .collect()
-}
-
-#[cfg(target_os = "macos")]
 #[test]
 fn each_script_draws_with_no_missing_glyph_boxes_from_the_theme_font_and_the_system_fallbacks() {
-    let fallback_bytes = macos_fallback_font_bytes();
-    let fallbacks = macos_fallback_sources(&fallback_bytes);
+    let fallbacks = macos_fallback_sources();
     let fonts = PanelFonts {
         primary: vendored_fonts().primary,
         fallbacks: &fallbacks,
@@ -190,10 +177,9 @@ fn a_browser_tabs_line_draws_from_the_theme_font_alone_and_its_marks_are_not_see
 #[cfg(target_os = "macos")]
 #[test]
 fn the_marks_are_not_seen_when_a_system_fallback_font_could_draw_them() {
-    let fallback_bytes = macos_fallback_font_bytes();
     let fonts = PanelFonts {
         primary: vendored_fonts().primary,
-        fallbacks: &macos_fallback_sources(&fallback_bytes),
+        fallbacks: &macos_fallback_sources(),
     };
     check_marks_are_not_seen(&fonts, "Dra…", "会议 Sent");
 }
@@ -259,10 +245,7 @@ fn a_lone_right_to_left_neighbour_stands_after_its_arrow() {
 #[test]
 fn a_fallback_font_that_is_not_a_font_is_skipped_and_counted() {
     let not_a_font = b"not a font at all".to_vec();
-    let fallbacks = [FontSource {
-        bytes: &not_a_font,
-        face_index: 0,
-    }];
+    let fallbacks = [FontSource::new(not_a_font, 0)];
     let fonts = PanelFonts {
         primary: vendored_fonts().primary,
         fallbacks: &fallbacks,
@@ -282,10 +265,7 @@ fn a_font_collection_claiming_more_faces_than_it_holds_is_not_read() {
     let mut lying = b"ttcf\x00\x01\x00\x00\xff\xff\xff\xff".to_vec();
     lying.extend([0; 64]);
     assert_eq!(face_index_for_postscript_name(&lying, "AnyName"), None);
-    let lying_face = FontSource {
-        bytes: &lying,
-        face_index: 3,
-    };
+    let lying_face = FontSource::new(lying, 3);
     let theme_font = vendored_fonts().primary;
     let mut renderer = PanelRenderer::new();
     let frame = one_row_frame("\u{4f1a}\u{8b70}");
@@ -387,8 +367,7 @@ fn a_face_within_a_collection_is_found_by_a_named_instances_postscript_name() {
 #[cfg(target_os = "macos")]
 #[test]
 fn colour_emoji_missing_from_the_nearest_strike_are_drawn_from_another() {
-    let fallback_bytes = macos_fallback_font_bytes();
-    let fallbacks = macos_fallback_sources(&fallback_bytes);
+    let fallbacks = macos_fallback_sources();
     let fonts = PanelFonts {
         primary: vendored_fonts().primary,
         fallbacks: &fallbacks,

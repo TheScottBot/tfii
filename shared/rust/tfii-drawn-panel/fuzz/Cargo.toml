@@ -2,10 +2,7 @@
 # state and theme, and font files and face lookup. cargo-fuzz needs a nightly
 # toolchain, so this crate is its own workspace, built only by the nightly job:
 #     cargo +nightly fuzz run --fuzz-dir shared/rust/tfii-drawn-panel/fuzz render_frame
-#     cargo +nightly fuzz run -O --fuzz-dir shared/rust/tfii-drawn-panel/fuzz font_bytes
-# font_bytes runs without overflow checks (-O), as the panel's release build
-# does: with them, rustybuzz 0.20.1 overflows a subtraction on a malformed
-# coverage range (hb/set_digest.rs:93), which the release build wraps.
+#     cargo +nightly fuzz run --fuzz-dir shared/rust/tfii-drawn-panel/fuzz font_bytes
 [package]
 name = "tfii-drawn-panel-fuzz"
 version = "0.0.0"

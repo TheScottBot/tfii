@@ -332,10 +332,7 @@ fn a_scale_outside_100_to_300_percent_or_not_a_number_is_refused() {
 fn a_theme_font_that_is_not_a_font_is_refused() {
     let not_a_font = b"not a font".to_vec();
     let fonts = PanelFonts {
-        primary: FontSource {
-            bytes: &not_a_font,
-            face_index: 0,
-        },
+        primary: FontSource::new(not_a_font, 0),
         fallbacks: &[],
     };
     assert_eq!(

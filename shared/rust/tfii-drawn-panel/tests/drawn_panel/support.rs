@@ -53,10 +53,7 @@ pub fn jetbrains_mono() -> &'static [u8] {
 /// golden images use this font in its place.
 pub fn vendored_fonts() -> PanelFonts<'static> {
     PanelFonts {
-        primary: FontSource {
-            bytes: jetbrains_mono(),
-            face_index: 0,
-        },
+        primary: FontSource::new(jetbrains_mono(), 0),
         fallbacks: &[],
     }
 }

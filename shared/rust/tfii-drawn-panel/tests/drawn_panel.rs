@@ -2,8 +2,14 @@
 //! WE14), in one test binary so every module shares one support module
 //! (datum 0.7).
 
+#[path = "drawn_panel/altered_fonts.rs"]
+mod altered_fonts;
 #[path = "drawn_panel/buffers.rs"]
 mod buffers;
+#[path = "drawn_panel/failed_shaping.rs"]
+mod failed_shaping;
+#[path = "drawn_panel/glyph_placement.rs"]
+mod glyph_placement;
 #[path = "drawn_panel/golden_images.rs"]
 mod golden_images;
 #[path = "drawn_panel/input_bounds.rs"]

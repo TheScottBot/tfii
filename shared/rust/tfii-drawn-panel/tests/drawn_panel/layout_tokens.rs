@@ -3,7 +3,6 @@
 //! change times the scale, and nothing is sized by a number of the
 //! renderer's own.
 
-use rustybuzz::ttf_parser;
 use tfii_drawn_panel::{
     FrameReport, NUMERIC_TOKEN_BOUNDS, PanelColour, PanelRenderer, PanelTheme, RenderedFrame,
 };

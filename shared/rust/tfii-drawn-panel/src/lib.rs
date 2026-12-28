@@ -37,7 +37,7 @@ pub use bounds::{
 };
 pub use colour::PanelColour;
 pub use error::{DrawnPanelError, TextField};
-pub use fonts::{FontSource, PanelFonts, face_index_for_postscript_name};
+pub use fonts::{FontBytes, FontSource, PanelFonts, face_index_for_postscript_name};
 pub use frame::{PanelFrame, PanelRow, RowIcon};
 pub use layout::{FrameSize, PixelRect};
 pub use render::{FrameReport, PanelRenderer, RenderedFrame, RowBaselines, RowGeometry};

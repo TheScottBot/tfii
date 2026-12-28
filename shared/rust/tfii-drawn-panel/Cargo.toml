@@ -9,12 +9,13 @@ repository.workspace = true
 publish.workspace = true
 
 # Every dependency is pure Rust with no platform code (section 3). Each has its
-# datum 0.13 record in the Plan record, section 21: rustybuzz shapes text, and
-# brings ttf-parser, which reads the fonts; unicode-bidi orders text in both
-# directions; png decodes a colour emoji font's glyph images.
+# datum 0.13 record in the tracker, under T17 and T52: harfrust shapes text;
+# ttf-parser reads the fonts; unicode-bidi orders text in both directions; png
+# decodes a colour emoji font's glyph images.
 [dependencies]
+harfrust.workspace = true
 png.workspace = true
-rustybuzz.workspace = true
+ttf-parser.workspace = true
 unicode-bidi.workspace = true
 
 [dev-dependencies]

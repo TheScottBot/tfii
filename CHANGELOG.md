@@ -7,7 +7,10 @@ its own entries.
 
 ## Unreleased
 
-Nothing yet.
+- The drawn panel shapes text with `harfrust`, in place of `rustybuzz`, which
+  is archived (T52). Shared code: the drawn panel's renderer; its C ABI is
+  unchanged, and `unreadable_fallback_fonts` now also counts a font that
+  failed to shape text it has the characters of.
 
 ## v0.2.0, 26 December 2026
 

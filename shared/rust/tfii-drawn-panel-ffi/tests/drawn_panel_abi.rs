@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::ptr;
 
+#[path = "support/abi_theme.rs"]
+mod abi_theme;
+
+use abi_theme::abi_theme;
 use tfii_drawn_panel::{
     FontSource, MAXIMUM_DETAIL_BYTES, MAXIMUM_FALLBACK_FONTS, MAXIMUM_NOTICES, MAXIMUM_QUERY_BYTES,
     MAXIMUM_ROWS, PanelColour, PanelFonts, PanelFrame, PanelRenderer, PanelRow, PanelTheme,
@@ -20,12 +24,11 @@ use tfii_drawn_panel::{
 use tfii_drawn_panel_ffi::{
     TFII_DRAWN_PANEL_STATUS_COLOUR_OUT_OF_RANGE,
     TFII_DRAWN_PANEL_STATUS_DESTINATION_LENGTH_MISMATCH, TFII_DRAWN_PANEL_STATUS_FACE_NOT_FOUND,
-    TFII_DRAWN_PANEL_STATUS_ICON_SIZE_MISMATCH, TFII_DRAWN_PANEL_STATUS_INTERNAL_FAILURE,
-    TFII_DRAWN_PANEL_STATUS_NO_FONTS, TFII_DRAWN_PANEL_STATUS_NULL_ARGUMENT,
-    TFII_DRAWN_PANEL_STATUS_OK, TFII_DRAWN_PANEL_STATUS_PRIMARY_FONT_UNREADABLE,
-    TFII_DRAWN_PANEL_STATUS_SCALE_OUT_OF_RANGE, TFII_DRAWN_PANEL_STATUS_SELECTED_ROW_OUT_OF_RANGE,
-    TFII_DRAWN_PANEL_STATUS_TEXT_NOT_UTF8, TFII_DRAWN_PANEL_STATUS_TEXT_TOO_LONG,
-    TFII_DRAWN_PANEL_STATUS_THEME_TOKEN_OUT_OF_RANGE,
+    TFII_DRAWN_PANEL_STATUS_ICON_SIZE_MISMATCH, TFII_DRAWN_PANEL_STATUS_NO_FONTS,
+    TFII_DRAWN_PANEL_STATUS_NULL_ARGUMENT, TFII_DRAWN_PANEL_STATUS_OK,
+    TFII_DRAWN_PANEL_STATUS_PRIMARY_FONT_UNREADABLE, TFII_DRAWN_PANEL_STATUS_SCALE_OUT_OF_RANGE,
+    TFII_DRAWN_PANEL_STATUS_SELECTED_ROW_OUT_OF_RANGE, TFII_DRAWN_PANEL_STATUS_TEXT_NOT_UTF8,
+    TFII_DRAWN_PANEL_STATUS_TEXT_TOO_LONG, TFII_DRAWN_PANEL_STATUS_THEME_TOKEN_OUT_OF_RANGE,
     TFII_DRAWN_PANEL_STATUS_TOO_MANY_FALLBACK_FONTS, TFII_DRAWN_PANEL_STATUS_TOO_MANY_NOTICES,
     TFII_DRAWN_PANEL_STATUS_TOO_MANY_ROWS, TfiiDrawnPanelFont, TfiiDrawnPanelFrame,
     TfiiDrawnPanelRect, TfiiDrawnPanelRenderer, TfiiDrawnPanelReport, TfiiDrawnPanelRow,
@@ -49,8 +52,6 @@ fn theme_font() -> Vec<u8> {
     .expect("the vendored theme font is readable")
 }
 
-/// Thyme's values, written out: the renderer's own tests read thyme.json;
-/// here they only need to be valid.
 /// The fixture, its fonts and rows through the ABI, and the theme: what
 /// every refusal test starts from.
 fn prepared() -> (
@@ -63,41 +64,6 @@ fn prepared() -> (
     let fonts = fixture.abi_fonts();
     let rows = fixture.abi_rows();
     (fixture, fonts, rows, abi_theme())
-}
-
-fn abi_theme() -> TfiiDrawnPanelTheme {
-    TfiiDrawnPanelTheme {
-        panel_fill_rgb: 0x0012_131c,
-        primary_text_rgb: 0x00f8_94f8,
-        secondary_text_rgb: 0x00c8_7ec8,
-        dim_text_rgb: 0x00a8_6ea8,
-        divider_colour_rgb: 0x00f5_9ef3,
-        selection_fill_rgb: 0x00f8_94f8,
-        selection_text_rgb: 0x0012_131c,
-        outline_colour_rgb: 0x00f5_9ef3,
-        glow_colour_rgb: 0x00f5_9ef3,
-        outline_width: 1.0,
-        glow_passes: 3,
-        glow_radius: 8.0,
-        glow_strength: 0.4,
-        corner_radius: 8.0,
-        query_font_size: 16.0,
-        title_font_size: 14.0,
-        detail_font_size: 11.0,
-        divider_width: 1.0,
-        panel_width: 640.0,
-        padding_horizontal: 24.0,
-        padding_vertical: 16.0,
-        query_to_divider: 16.0,
-        divider_to_list: 10.0,
-        row_pitch: 40.0,
-        title_to_context_baseline: 18.0,
-        icon_size: 12.0,
-        icon_to_text: 10.0,
-        selection_inset: 8.0,
-        selection_corner_radius: 6.0,
-        visible_rows: 6,
-    }
 }
 
 fn colour(packed: u32) -> PanelColour {
@@ -257,10 +223,7 @@ impl Fixture {
             })
             .collect();
         let fonts = PanelFonts {
-            primary: FontSource {
-                bytes: &self.font,
-                face_index: 0,
-            },
+            primary: FontSource::new(self.font.clone(), 0),
             fallbacks: &[],
         };
         let frame = PanelFrame {
@@ -449,10 +412,7 @@ fn the_frame_size_is_the_rust_apis_and_a_refused_size_is_not_written() {
     let expected = PanelRenderer::frame_size(
         &rust_theme(),
         &PanelFonts {
-            primary: FontSource {
-                bytes: &fixture.font,
-                face_index: 0,
-            },
+            primary: FontSource::new(fixture.font.clone(), 0),
             fallbacks: &[],
         },
         2.0,
@@ -930,10 +890,9 @@ fn the_text_after_the_marked_text_is_drawn_with_the_caret_before_it() {
 }
 
 /// The theme's font with two bytes changed, found by the `font_bytes` fuzz
-/// target: shaping with it panics in `rustybuzz` 0.20.1
-/// (`hb/ot_layout_gsubgpos.rs`) in every build, on a chained context whose
-/// coverage table is missing.
-fn font_that_panics_when_shaped() -> Vec<u8> {
+/// target: a chained context whose coverage table is missing, on which
+/// `rustybuzz`, which shaped the text before `harfrust`, panicked.
+fn font_with_a_missing_coverage_table() -> Vec<u8> {
     let mut font = theme_font();
     let length = u64::try_from(font.len()).expect("a font fits in u64");
     let position = usize::try_from((0xf5_1aff_u64 * length) >> 24).expect("within the font");
@@ -941,34 +900,85 @@ fn font_that_panics_when_shaped() -> Vec<u8> {
     font
 }
 
-/// A panic inside the renderer comes back as its own status, with the
-/// report unwritten; the destination may have been drawn into by then, as
-/// the header says, and the renderer holds nothing afterwards.
-#[test]
-fn a_panic_while_drawing_returns_its_status_and_writes_no_report() {
-    let panicking_font = font_that_panics_when_shaped();
-    let (fixture, _, rows, theme) = prepared();
+/// The report of the fixture's frame drawn from one face alone.
+fn report_drawn_from(font: &[u8], face_index: u32) -> TfiiDrawnPanelReport {
+    let (_fixture, _, rows, theme) = prepared();
     let fonts = [TfiiDrawnPanelFont {
-        bytes: panicking_font.as_ptr(),
-        length: panicking_font.len(),
-        face_index: 0,
+        bytes: font.as_ptr(),
+        length: font.len(),
+        face_index,
     }];
-    let renderer = AbiRenderer::new();
-    let mut destination = vec![UNTOUCHED; the_frames_length(&fixture)];
+    let (status, width_pixels, height_pixels) = frame_size(&theme, &fonts, 2.0);
+    assert_eq!(status, TFII_DRAWN_PANEL_STATUS_OK);
+    let length = usize::try_from(width_pixels * height_pixels * 4).expect("a small frame");
+    let mut destination = vec![UNTOUCHED; length];
     let (status, report) = render(
-        &renderer,
+        &AbiRenderer::new(),
         &theme,
         &fonts,
         &Fixture::abi_frame(&rows, &[]),
         &mut destination,
     );
-    assert_eq!(status, TFII_DRAWN_PANEL_STATUS_INTERNAL_FAILURE);
-    assert_eq!(report, TfiiDrawnPanelReport::default());
-    // SAFETY: the renderer is live for the call.
-    assert_eq!(
-        unsafe { tfii_drawn_panel_renderer_held_bytes(renderer.0) },
-        0
-    );
+    assert_eq!(status, TFII_DRAWN_PANEL_STATUS_OK);
+    report
+}
+
+#[test]
+fn a_font_with_a_damaged_layout_table_draws_every_character() {
+    let report = report_drawn_from(&font_with_a_missing_coverage_table(), 0);
+    assert_eq!(report.missing_glyphs, 0);
+    assert_eq!(report.undrawable_glyphs, 0);
+}
+
+/// A collection of two faces: the font, and the font with twice its units to
+/// the em, so with letters half as large. They share all other tables.
+fn collection_of_two_faces(font: &[u8]) -> Vec<u8> {
+    const COLLECTION_HEADER_BYTES: usize = 20;
+    let field = |bytes: &[u8], start: usize| {
+        u32::from_be_bytes(bytes[start..start + 4].try_into().expect("four bytes"))
+    };
+    let in_file = |offset: usize| u32::try_from(offset).expect("a small font").to_be_bytes();
+    let directory_bytes = 12 + 16 * usize::from(u16::from_be_bytes([font[4], font[5]]));
+    let tables_start = COLLECTION_HEADER_BYTES + 2 * directory_bytes;
+    let second_head = (tables_start + font.len()).next_multiple_of(4);
+    let mut collection = b"ttcf\0\x01\0\0\0\0\0\x02".to_vec();
+    collection.extend(in_file(COLLECTION_HEADER_BYTES));
+    collection.extend(in_file(COLLECTION_HEADER_BYTES + directory_bytes));
+    let mut head = Vec::new();
+    for face in 0..2 {
+        let mut directory = font[..directory_bytes].to_vec();
+        for record in directory[12..].chunks_mut(16) {
+            let start = usize::try_from(field(record, 8)).expect("within the font");
+            let mut moved = tables_start + start;
+            if &record[..4] == b"head" && face == 1 {
+                let length = usize::try_from(field(record, 12)).expect("within the font");
+                head = font[start..start + length].to_vec();
+                moved = second_head;
+            }
+            record[8..12].copy_from_slice(&in_file(moved));
+        }
+        collection.extend(directory);
+    }
+    collection.extend(font);
+    collection.resize(second_head, 0);
+    let units_per_em = u16::from_be_bytes([head[18], head[19]]) * 2;
+    head[18..20].copy_from_slice(&units_per_em.to_be_bytes());
+    collection.extend(head);
+    collection
+}
+
+#[test]
+fn the_face_of_a_collection_that_is_asked_for_is_the_one_drawn_from() {
+    let collection = collection_of_two_faces(&theme_font());
+    let drawn = [0, 1].map(|face| report_drawn_from(&collection, face).result_count.width);
+    assert!(drawn[0] > 0.0);
+    assert!((drawn[1] * 2.0 - drawn[0]).abs() < 1e-6, "{drawn:?}");
+}
+
+/// The test of a panic while drawing is beside the library's code, since no
+/// font known makes the renderer panic through the ABI.
+#[test]
+fn the_header_says_that_a_caught_panic_may_leave_part_of_a_frame() {
     let header = std::fs::read_to_string(crate_file("include/tfii_drawn_panel.h"))
         .expect("reading include/tfii_drawn_panel.h")
         .split_whitespace()

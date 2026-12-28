@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use rustybuzz::ttf_parser::{self, GlyphId, OutlineBuilder, RasterImageFormat};
+use ttf_parser::{GlyphId, OutlineBuilder, RasterImageFormat};
 
 use crate::BYTES_PER_PIXEL;
 use crate::bounds::{

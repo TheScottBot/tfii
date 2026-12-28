@@ -1,26 +1,62 @@
 //! The fonts a frame is drawn from: the theme's font, then the system's
 //! fallback fonts in the order the platform gives them (CoreText's cascade
-//! list on macOS, DirectWrite's fallback on Windows). The renderer only
-//! borrows their bytes; the platform owns them, usually as mapped files, so
-//! a large font such as `Apple Color Emoji` is never copied.
+//! list on macOS, DirectWrite's fallback on Windows). The renderer reads
+//! their bytes where they are, usually in mapped files, and never copies
+//! them, so a font as large as `Apple Color Emoji` costs nothing to give.
+
+use std::sync::Arc;
+
+use harfrust::{Buffer, Direction, ShapeOptions, ShapePlan, ShaperFont};
 
 use crate::DrawnPanelError;
 use crate::bounds::MAXIMUM_FALLBACK_FONTS;
-use rustybuzz::ttf_parser;
+
+/// Whatever owns a font file's bytes: a mapped file, a `Vec` or a static
+/// slice. `harfrust` keeps a share of the owner while it reads the font, and
+/// has no way to read bytes it is only lent for a while.
+pub type FontBytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
 
 /// One face: a font file's bytes, and which face of a collection it is.
-#[derive(Clone, Copy, Debug)]
-pub struct FontSource<'font> {
-    pub bytes: &'font [u8],
+/// Cloning it shares the bytes. The renderer lets go of every share before
+/// a call returns, so nothing of a font is held between frames.
+#[derive(Clone)]
+pub struct FontSource {
+    pub bytes: FontBytes,
     pub face_index: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
+impl FontSource {
+    /// A face of the font whose bytes `owner` gives, which must be the same
+    /// bytes each time it is asked.
+    pub fn new(owner: impl AsRef<[u8]> + Send + Sync + 'static, face_index: u32) -> Self {
+        Self {
+            bytes: Arc::new(owner),
+            face_index,
+        }
+    }
+
+    pub(crate) fn font_bytes(&self) -> &[u8] {
+        (*self.bytes).as_ref()
+    }
+}
+
+/// Names the face and the length of its file, not the bytes.
+impl std::fmt::Debug for FontSource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FontSource")
+            .field("length", &self.font_bytes().len())
+            .field("face_index", &self.face_index)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct PanelFonts<'font> {
     /// The theme's font, which every character it has is drawn in.
-    pub primary: FontSource<'font>,
+    pub primary: FontSource,
     /// Tried in order for each character the theme's font lacks.
-    pub fallbacks: &'font [FontSource<'font>],
+    pub fallbacks: &'font [FontSource],
 }
 
 impl PanelFonts<'_> {
@@ -72,14 +108,6 @@ pub(crate) fn read_face(bytes: &[u8], face_index: u32) -> Option<ttf_parser::Fac
         return None;
     }
     ttf_parser::Face::parse(bytes, face_index).ok()
-}
-
-/// Reads one face for shaping, or `None` when the bytes cannot hold it.
-fn read_shaping_face(bytes: &[u8], face_index: u32) -> Option<rustybuzz::Face<'_>> {
-    if !face_is_addressable(bytes, face_index) {
-        return None;
-    }
-    rustybuzz::Face::from_slice(bytes, face_index).filter(|face| face.units_per_em() > 0)
 }
 
 fn postscript_name_of(face: &ttf_parser::Face) -> Option<String> {
@@ -177,33 +205,62 @@ pub fn face_index_for_postscript_name(bytes: &[u8], postscript_name: &str) -> Op
     })
 }
 
-/// A face read for shaping, read once per frame and only when needed.
+/// A face read once per frame, and only when needed.
+struct ReadFace<'font> {
+    tables: ttf_parser::Face<'font>,
+    /// The same face as `harfrust` reads it, sharing the font's bytes, with
+    /// what it works out about the font's layout tables.
+    shaping: harfrust::Font,
+    /// Whether shaping with it has failed in this frame. It is not tried
+    /// again, since a font that fails can take long to do so.
+    failed_to_shape: bool,
+}
+
+impl<'font> ReadFace<'font> {
+    /// `None` when the bytes cannot hold the face.
+    fn read(source: &'font FontSource) -> Option<Self> {
+        let tables = read_face(source.font_bytes(), source.face_index)
+            .filter(|face| face.units_per_em() > 0)?;
+        let shaping = harfrust::Font::new(Arc::clone(&source.bytes), source.face_index)?;
+        Some(Self {
+            tables,
+            shaping,
+            failed_to_shape: false,
+        })
+    }
+}
+
 enum FaceSlot<'font> {
     NotYetRead,
     Unreadable,
-    Read(Box<rustybuzz::Face<'font>>),
+    Read(Box<ReadFace<'font>>),
 }
 
 /// The fonts of one frame, read as they are needed: the theme's font at
 /// once, since nothing draws without it, and a fallback font the first time
 /// a character the fonts before it lack is met.
 pub(crate) struct FontSet<'font> {
-    sources: Vec<FontSource<'font>>,
+    sources: Vec<&'font FontSource>,
     faces: Vec<FaceSlot<'font>>,
-    /// Shaping plans made this frame, by font, direction, script and
-    /// language. Making a plan costs far more than shaping a short piece,
+    /// Shaping plans made this frame, by font, direction and
+    /// script. Making a plan costs far more than shaping a short piece,
     /// and text that changes direction or font at every character would
     /// otherwise make one per character.
-    plans: Vec<(PlanKey, rustybuzz::ShapePlan)>,
+    plans: Vec<(PlanKey, ShapePlan)>,
+    /// The text being shaped, then its glyphs, kept so that its memory is
+    /// used again.
+    buffer: Buffer,
+    /// How many fonts have failed to shape a text in this frame.
+    failed_fonts: usize,
 }
 
-/// What a shaping plan depends on.
+/// What a shaping plan depends on. The language is left out, since no text's
+/// language is known here.
 #[derive(PartialEq)]
 struct PlanKey {
     font_index: usize,
-    direction: rustybuzz::Direction,
-    script: rustybuzz::Script,
-    language: Option<rustybuzz::Language>,
+    direction: Direction,
+    script: Option<harfrust::Script>,
 }
 
 /// Plans kept a frame at most: each font has at most a few directions and
@@ -211,63 +268,98 @@ struct PlanKey {
 const MAXIMUM_PLANS: usize = 256;
 
 impl<'font> FontSet<'font> {
-    pub(crate) fn new(fonts: &PanelFonts<'font>) -> Result<Self, DrawnPanelError> {
+    pub(crate) fn new(fonts: &'font PanelFonts<'font>) -> Result<Self, DrawnPanelError> {
         fonts.check()?;
-        let mut sources = Vec::with_capacity(1 + fonts.fallbacks.len());
-        sources.push(fonts.primary);
-        sources.extend_from_slice(fonts.fallbacks);
+        let sources: Vec<&FontSource> = std::iter::once(&fonts.primary)
+            .chain(fonts.fallbacks)
+            .collect();
         let mut faces: Vec<FaceSlot> = sources.iter().map(|_| FaceSlot::NotYetRead).collect();
-        let primary = read_shaping_face(fonts.primary.bytes, fonts.primary.face_index)
-            .ok_or(DrawnPanelError::PrimaryFontUnreadable)?;
+        let primary =
+            ReadFace::read(&fonts.primary).ok_or(DrawnPanelError::PrimaryFontUnreadable)?;
         faces[0] = FaceSlot::Read(Box::new(primary));
         Ok(Self {
             sources,
             faces,
             plans: Vec::new(),
+            buffer: Buffer::new(),
+            failed_fonts: 0,
         })
     }
 
-    /// Shapes a buffer whose direction is set with one font, through a plan
-    /// kept for the rest of the frame. `None` when the font cannot be read.
+    /// Shapes text of one direction with one font, through a plan kept for
+    /// the rest of the frame, and gives its glyphs with the font's units per
+    /// em. `None` when the font cannot be read, or cannot shape the text; a
+    /// font that fails so is left out for the rest of the frame.
     pub(crate) fn shape(
         &mut self,
         font_index: usize,
-        mut buffer: rustybuzz::UnicodeBuffer,
-    ) -> Option<(rustybuzz::GlyphBuffer, i32)> {
-        buffer.guess_segment_properties();
+        text: &str,
+        direction: Direction,
+    ) -> Option<(&Buffer, u16)> {
+        let face = self.read(font_index)?;
+        if face.failed_to_shape {
+            return None;
+        }
+        let units_per_em = face.tables.units_per_em();
+        // A share of the font, not a copy of it.
+        let font = face.shaping.clone();
+        self.buffer.clear();
+        self.buffer.push_str(text);
+        self.buffer.set_direction(direction);
+        self.buffer.guess_segment_properties();
         let key = PlanKey {
             font_index,
-            direction: buffer.direction(),
-            script: buffer.script(),
-            language: buffer.language(),
+            direction,
+            script: self.buffer.script(),
         };
-        self.face(font_index)?;
-        let FaceSlot::Read(face) = &self.faces[font_index] else {
-            return None;
-        };
-        let units_per_em = face.units_per_em();
-        if let Some((_, plan)) = self.plans.iter().find(|(known, _)| *known == key) {
-            return Some((rustybuzz::shape_with_plan(face, plan, buffer), units_per_em));
-        }
-        let plan = rustybuzz::ShapePlan::new(
-            face,
-            key.direction,
-            Some(key.script),
-            key.language.as_ref(),
-            &[],
+        let known = self.plans.iter().position(|(known, _)| *known == key);
+        let made = known
+            .is_none()
+            .then(|| ShapePlan::new(&font, direction, key.script, None, &[]));
+        let plan = known.map(|place| &self.plans[place].1).or(made.as_ref());
+        let outcome = harfrust::shape(
+            &ShaperFont::new(&font),
+            &mut self.buffer,
+            ShapeOptions::new().plan(plan),
         );
-        let shaped = rustybuzz::shape_with_plan(face, &plan, buffer);
-        if self.plans.len() < MAXIMUM_PLANS {
+        // Past its bounds on work and length, `harfrust` stops and says so
+        // only through the buffer, whose glyphs are then not all there.
+        let shaped = outcome.is_ok() && self.buffer.allocation_successful();
+        if let Some(plan) = made
+            && self.plans.len() < MAXIMUM_PLANS
+        {
             self.plans.push((key, plan));
         }
-        Some((shaped, units_per_em))
+        if !shaped {
+            if let Some(FaceSlot::Read(face)) = self.faces.get_mut(font_index) {
+                face.failed_to_shape = true;
+                self.failed_fonts += 1;
+            }
+            return None;
+        }
+        Some((&self.buffer, units_per_em))
     }
 
-    pub(crate) fn face(&mut self, font_index: usize) -> Option<&rustybuzz::Face<'font>> {
+    /// Does `work` until no font fails to shape a text during it, so that all
+    /// it measures and places is with the same fonts. A font fails once a
+    /// frame at most, so this ends.
+    pub(crate) fn with_settled_fonts<Done>(
+        &mut self,
+        mut work: impl FnMut(&mut Self) -> Done,
+    ) -> Done {
+        loop {
+            let failed_before = self.failed_fonts;
+            let done = work(self);
+            if self.failed_fonts == failed_before {
+                return done;
+            }
+        }
+    }
+
+    fn read(&mut self, font_index: usize) -> Option<&ReadFace<'font>> {
         let slot = self.faces.get_mut(font_index)?;
         if matches!(slot, FaceSlot::NotYetRead) {
-            let source = self.sources[font_index];
-            *slot = read_shaping_face(source.bytes, source.face_index)
+            *slot = ReadFace::read(self.sources[font_index])
                 .map_or(FaceSlot::Unreadable, |face| FaceSlot::Read(Box::new(face)));
         }
         match slot {
@@ -276,10 +368,27 @@ impl<'font> FontSet<'font> {
         }
     }
 
+    pub(crate) fn face(&mut self, font_index: usize) -> Option<&ttf_parser::Face<'font>> {
+        self.read(font_index).map(|face| &face.tables)
+    }
+
+    /// Whether the font was read and has not failed in this frame.
+    pub(crate) fn can_shape(&mut self, font_index: usize) -> bool {
+        self.read(font_index)
+            .is_some_and(|face| !face.failed_to_shape)
+    }
+
+    /// Whether text with the character can be drawn in the font, by the
+    /// character map it is shaped with: `ttf-parser` takes some fonts'
+    /// characters from a map that `harfrust` passes over.
     pub(crate) fn covers(&mut self, font_index: usize, character: char) -> bool {
-        self.face(font_index).is_some_and(|face| {
-            face.glyph_index(character)
-                .is_some_and(|glyph| glyph.0 != 0)
+        self.read(font_index).is_some_and(|face| {
+            !face.failed_to_shape
+                && face
+                    .shaping
+                    .charmap()
+                    .map_unicode(u32::from(character))
+                    .is_some_and(|glyph| glyph.to_u32() != 0)
         })
     }
 
@@ -294,16 +403,20 @@ impl<'font> FontSet<'font> {
             .find(|font_index| self.covers(*font_index, first) && self.covers(*font_index, second))
     }
 
-    /// Every fallback font read so far that could not be read as a font.
-    /// All are read before a frame's report is written, so none is missed.
-    pub(crate) fn unreadable_fallbacks(&mut self) -> u32 {
-        let mut unreadable = 0;
+    /// Every fallback font that could not be read as a font, or failed to
+    /// shape text it has the characters of. All are read before a frame's
+    /// report is written, so none is missed.
+    pub(crate) fn unusable_fallbacks(&mut self) -> u32 {
+        let mut unusable = 0;
         for font_index in 1..self.sources.len() {
-            if self.face(font_index).is_none() {
-                unreadable += 1;
+            if self
+                .read(font_index)
+                .is_none_or(|face| face.failed_to_shape)
+            {
+                unusable += 1;
             }
         }
-        unreadable
+        unusable
     }
 
     /// Which fonts these are, by where their bytes are, so glyph images kept
@@ -312,11 +425,8 @@ impl<'font> FontSet<'font> {
         self.sources
             .iter()
             .map(|source| {
-                (
-                    source.bytes.as_ptr().addr(),
-                    source.bytes.len(),
-                    source.face_index,
-                )
+                let bytes = source.font_bytes();
+                (bytes.as_ptr().addr(), bytes.len(), source.face_index)
             })
             .collect()
     }

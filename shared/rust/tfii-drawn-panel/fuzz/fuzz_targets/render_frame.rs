@@ -59,10 +59,7 @@ fuzz_target!(|bytes: &[u8]| {
         scale,
     };
     let fonts = PanelFonts {
-        primary: FontSource {
-            bytes: THEME_FONT,
-            face_index: 0,
-        },
+        primary: FontSource::new(THEME_FONT, 0),
         fallbacks: &[],
     };
     let mut renderer = PanelRenderer::new();

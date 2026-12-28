@@ -4,6 +4,8 @@
 
 #[path = "drawn_panel/altered_fonts.rs"]
 mod altered_fonts;
+#[path = "drawn_panel/blank_glyphs.rs"]
+mod blank_glyphs;
 #[path = "drawn_panel/buffers.rs"]
 mod buffers;
 #[path = "drawn_panel/failed_shaping.rs"]

@@ -10,12 +10,14 @@
 //! DirectWrite, and are WE15's to test. The planted case, the same titles
 //! with no fallback fonts counted as missing, runs on every host.
 
+use std::sync::Arc;
+
 use tfii_drawn_panel::{
-    FontSource, PanelFonts, PanelRenderer, RenderedFrame, face_index_for_postscript_name,
-    visual_cluster_order,
+    FontBytes, FontSource, PanelFonts, PanelRenderer, RenderedFrame,
+    face_index_for_postscript_name, visual_cluster_order,
 };
 
-use crate::support::{FrameFixture, jetbrains_mono, pixel_at, row, thyme_theme, vendored_fonts};
+use crate::support::{FrameFixture, pixel_at, row, thyme_theme, vendored_fonts};
 
 /// A title in each script WE14 names.
 const SCRIPT_TITLES: [(&str, &str); 6] = [
@@ -89,9 +91,10 @@ fn macos_fallback_sources() -> Vec<FontSource> {
         let bytes = std::fs::read(font_path).unwrap_or_else(|read_error| {
             panic!("macOS keeps the fallback font {font_path}, but: {read_error}")
         });
+        let bytes: FontBytes = Arc::new(bytes);
         let face_index = face_index_for_postscript_name(&bytes, postscript_name)
             .unwrap_or_else(|| panic!("no face named {postscript_name}"));
-        FontSource::new(bytes, face_index)
+        FontSource { bytes, face_index }
     })
     .collect()
 }
@@ -264,8 +267,12 @@ fn a_fallback_font_that_is_not_a_font_is_skipped_and_counted() {
 fn a_font_collection_claiming_more_faces_than_it_holds_is_not_read() {
     let mut lying = b"ttcf\x00\x01\x00\x00\xff\xff\xff\xff".to_vec();
     lying.extend([0; 64]);
+    let lying: FontBytes = Arc::new(lying);
     assert_eq!(face_index_for_postscript_name(&lying, "AnyName"), None);
-    let lying_face = FontSource::new(lying, 3);
+    let lying_face = FontSource {
+        bytes: lying,
+        face_index: 3,
+    };
     let theme_font = vendored_fonts().primary;
     let mut renderer = PanelRenderer::new();
     let frame = one_row_frame("\u{4f1a}\u{8b70}");
@@ -314,20 +321,22 @@ fn a_combining_accent_joins_the_letter_before_it_in_one_cluster() {
 
 #[test]
 fn a_face_is_found_by_its_postscript_name_and_an_unknown_name_or_non_font_is_not() {
-    assert_eq!(
-        face_index_for_postscript_name(jetbrains_mono(), "JetBrainsMono-Regular"),
-        Some(0)
-    );
-    assert_eq!(
-        face_index_for_postscript_name(b"not a font", "JetBrainsMono-Regular"),
-        None
-    );
+    let name = "JetBrainsMono-Regular";
+    let font = vendored_fonts().primary.bytes;
+    assert_eq!(face_index_for_postscript_name(&font, name), Some(0));
+    let not_a_font: FontBytes = Arc::new(b"not a font");
+    assert_eq!(face_index_for_postscript_name(&not_a_font, name), None);
+}
+
+#[cfg(target_os = "macos")]
+fn font_file(place: &str) -> std::io::Result<FontBytes> {
+    Ok(Arc::new(std::fs::read(place)?))
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn a_face_within_a_collection_is_found_by_its_postscript_name() {
-    let collection = std::fs::read("/System/Library/Fonts/Hiragino Sans GB.ttc")
+    let collection = font_file("/System/Library/Fonts/Hiragino Sans GB.ttc")
         .expect("macOS keeps Hiragino Sans GB");
     assert_eq!(
         face_index_for_postscript_name(&collection, "HiraginoSansGB-W6"),
@@ -346,7 +355,7 @@ fn a_face_within_a_collection_is_found_by_its_postscript_name() {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_face_within_a_collection_is_found_by_a_named_instances_postscript_name() {
-    let collection = std::fs::read("/System/Library/Fonts/CJKSymbolsFallback.ttc")
+    let collection = font_file("/System/Library/Fonts/CJKSymbolsFallback.ttc")
         .expect("macOS keeps the CJK symbols fallback");
     let regular = face_index_for_postscript_name(&collection, ".CJKSymbolsFallbackSC-Regular")
         .expect("the face's own name is found");

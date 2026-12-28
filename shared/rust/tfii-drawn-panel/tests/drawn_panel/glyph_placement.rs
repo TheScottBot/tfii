@@ -1,31 +1,21 @@
 //! Glyphs stand where the font's own tables put them: its units to the em,
 //! and what its layout tables add to a glyph's place.
 
-use tfii_drawn_panel::{FontSource, PanelFonts, PanelRenderer, PanelTheme, RenderedFrame};
+use tfii_drawn_panel::{FontSource, PanelFonts, PanelRenderer, RenderedFrame};
 
 use crate::altered_fonts::{having_only, moving_the_letter_a, with_units_per_em};
-use crate::support::{FrameFixture, jetbrains_mono, row, thyme_theme, vendored_fonts};
+use crate::support::{
+    FrameFixture, draw_one_title, jetbrains_mono, row, thyme_theme, vendored_fonts,
+};
 
-/// Titles of 20 pixels, so that 50 of the vendored font's 1,000 units are one.
-fn theme() -> PanelTheme {
-    PanelTheme {
-        title_font_size: 20.0,
-        ..thyme_theme()
-    }
-}
-
-/// A frame with one row of one title, and its pixels in rows.
+/// A frame with a title of 20 pixels, so that 50 of the vendored font's 1,000
+/// units are one, and its pixels in rows.
 fn draw_title(font: Vec<u8>, title: &str) -> (RenderedFrame, Vec<Vec<u8>>) {
     let fonts = PanelFonts {
         primary: FontSource::new(font, 0),
         fallbacks: &[],
     };
-    let drawn = FrameFixture {
-        rows: vec![row(title, &[], None)],
-        ..FrameFixture::default()
-    }
-    .draw(&mut PanelRenderer::new(), &theme(), &fonts, 1.0)
-    .expect("the frame draws");
+    let drawn = draw_one_title(&fonts, 20.0, title);
     let row_bytes =
         drawn.pixels.len() / usize::try_from(drawn.report.size.height_pixels).expect("small");
     let rows = drawn.pixels.chunks(row_bytes).map(<[u8]>::to_vec).collect();
@@ -90,7 +80,7 @@ fn a_piece_met_in_both_directions_is_shaped_in_each() {
         ],
         ..FrameFixture::default()
     }
-    .draw(&mut PanelRenderer::new(), &theme(), &fonts, 1.0)
+    .draw(&mut PanelRenderer::new(), &thyme_theme(), &fonts, 1.0)
     .expect("the frame draws");
     assert_eq!(drawn.report.missing_glyphs, 0);
 }

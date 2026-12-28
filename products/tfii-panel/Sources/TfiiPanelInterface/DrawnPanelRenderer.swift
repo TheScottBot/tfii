@@ -87,28 +87,117 @@ public struct DrawnPanelFailure: Error, Equatable, Sendable {
 /// The font files a frame is drawn from, mapped rather than read, so a
 /// large font such as `Apple Color Emoji` is never copied: the theme's font,
 /// then CoreText's cascade list for it, then any font CoreText picks for a
-/// character none of those draws. Each file is mapped once, and all are let
-/// go with the panel's other buffers on dismissal.
+/// character none of those draws. A font the library cannot draw from is left
+/// out, and another found for its characters. A character no font has is an
+/// empty box. Each file is mapped once, and all are let go with the panel's
+/// other buffers on dismissal.
 @MainActor
 public final class DrawnPanelFontFiles {
   /// The library's bound on fallback fonts.
   static let maximumFallbacks = 64
 
+  /// The tables a font's glyphs are drawn from, by the library: outlines, or
+  /// colour images. On macOS 27 `PingFang`, CoreText's choice for Chinese and
+  /// Japanese, has neither, only outlines in a table of Apple's own.
+  private static let drawnTables = [
+    kCTFontTableGlyf, kCTFontTableCFF, kCTFontTableCFF2, kCTFontTableSbix, kCTFontTableCBDT,
+  ]
+
   private let primaryFont: CTFont
+  private let languages: [String]
+  /// Where a character is looked for when CoreText's own choice cannot be
+  /// drawn: first what CoreText falls back to for a font that is not the
+  /// system's. That list names fonts with files of their own where the system
+  /// font's names aliases, so for Chinese and Japanese it has more than
+  /// `PingFang`.
+  private lazy var ordinaryCascade = Self.cascade(
+    for: CTFontCreateWithName("Helvetica" as CFString, CTFontGetSize(primaryFont), nil),
+    languages: languages
+  ).filter { font in Self.isDrawable(font) }
+
+  /// Fonts macOS installs that no cascade names, with characters that only
+  /// `PingFang` has among those named, such as the telegraph signs for months
+  /// and days. They are opened by file: CoreText may wait to download a font
+  /// it is asked for by name. One has most scripts, so those held come after
+  /// every other font, and never keep one from being looked for.
+  private lazy var lastFonts =
+    [
+      ("STHeiti Light.ttc", "STHeitiSC-Light"),
+      ("Supplemental/Songti.ttc", "STSongti-TC-Regular"),
+      ("Supplemental/Arial Unicode.ttf", "ArialUnicodeMS"),
+    ].compactMap { file, name in
+      let url = URL(fileURLWithPath: "/System/Library/Fonts/\(file)")
+      let faces = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor]
+      return faces?.lazy.map { face in CTFontCreateWithFontDescriptor(face, 0, nil) }
+        .first { font in CTFontCopyPostScriptName(font) as String == name }
+    }.filter { font in Self.isDrawable(font) }
+  /// How many of the fonts held, at their end, are of those.
+  private var lastFontsHeld = 0
   /// Each file mapped, by path, kept alive while the fonts point into it.
   private var mappedFiles: [String: NSData] = [:]
   private(set) var fonts: [TfiiDrawnPanelFont] = []
   /// The fonts as CoreText has them, in the same order, to ask which
   /// characters each draws.
-  private var coreTextFonts: [CTFont] = []
+  private(set) var coreTextFonts: [CTFont] = []
   private var seenFaces: Set<String> = []
+  /// The font CoreText picks for a character; a test may stand in for it.
+  lazy var findFont: (String) -> CTFont = { [primaryFont] character in
+    CTFontCreateForString(
+      primaryFont, character as CFString,
+      CFRange(location: 0, length: character.utf16.count))
+  }
   /// Characters already found in a font, or found in none.
   private var checkedScalars: Set<UInt32> = []
   /// Each fallback's PostScript name, in the order they are tried.
   public private(set) var fallbackPostScriptNames: [String] = []
 
-  private init(primaryFont: CTFont) {
+  private init(primaryFont: CTFont, languages: [String]) {
     self.primaryFont = primaryFont
+    self.languages = languages
+  }
+
+  private static func cascade(for font: CTFont, languages: [String]) -> [CTFont] {
+    let descriptors =
+      CTFontCopyDefaultCascadeListForLanguages(font, languages as CFArray)
+      as? [CTFontDescriptor] ?? []
+    var fonts = descriptors.map { CTFontCreateWithFontDescriptor($0, CTFontGetSize(font), nil) }
+    // CoreText names the Japanese font before the Chinese one whatever the
+    // languages, and each writes some characters its own way.
+    let isNamed = { (start: String) in
+      { (font: CTFont) in (CTFontCopyPostScriptName(font) as String).hasPrefix(start) }
+    }
+    let scripts = languages.lazy.map { Locale.Language(identifier: $0).maximalIdentifier }
+    let reads = scripts.first { $0.contains("-Han") || $0.contains("-Jpan") }
+    if reads?.contains("-Han") == true,
+      let japanese = fonts.firstIndex(where: isNamed("HiraginoSans-")),
+      let chinese = fonts.firstIndex(where: isNamed("HiraginoSansGB-")), japanese < chinese
+    {
+      fonts.insert(fonts.remove(at: chinese), at: japanese)
+    }
+    return fonts
+  }
+
+  /// Whether the library can draw from the font. `LastResort`, CoreText's
+  /// answer for a character no font has, is left out: it has a box for every
+  /// character there is, and once held would draw all that follows.
+  private static func isDrawable(_ font: CTFont) -> Bool {
+    guard !(CTFontCopyPostScriptName(font) as String).contains("LastResort"),
+      let tables = CTFontCopyAvailableTables(font, [])
+    else { return false }
+    return hasDrawnTable(tables)
+  }
+
+  /// The array holds the tags themselves, not objects.
+  static func hasDrawnTable(_ tables: CFArray) -> Bool {
+    let all = CFRange(location: 0, length: CFArrayGetCount(tables))
+    return drawnTables.contains { tag in
+      CFArrayContainsValue(tables, all, UnsafeRawPointer(bitPattern: UInt(tag)))
+    }
+  }
+
+  private static func hasGlyph(_ font: CTFont, for units: [UInt16]) -> Bool {
+    var glyphs = [CGGlyph](repeating: 0, count: units.count)
+    return CTFontGetGlyphsForCharacters(font, units, &glyphs, units.count)
   }
 
   /// The bytes mapped, of which only the pages read are in memory.
@@ -121,7 +210,7 @@ public final class DrawnPanelFontFiles {
   public static func load(
     for font: NSFont, languages: [String] = Locale.preferredLanguages
   ) -> Result<DrawnPanelFontFiles, DrawnPanelFailure> {
-    let files = DrawnPanelFontFiles(primaryFont: font as CTFont)
+    let files = DrawnPanelFontFiles(primaryFont: font as CTFont, languages: languages)
     let primaryName = CTFontCopyPostScriptName(files.primaryFont) as String
     guard files.add(files.primaryFont) else {
       return .failure(
@@ -131,22 +220,21 @@ public final class DrawnPanelFontFiles {
             "The drawn panel could not read the file of the font \(primaryName), so the native panel is shown"
         ))
     }
-    let cascade =
-      CTFontCopyDefaultCascadeListForLanguages(files.primaryFont, languages as CFArray)
-      as? [CTFontDescriptor] ?? []
-    for descriptor in cascade where files.fallbackPostScriptNames.count < maximumFallbacks {
+    for fallback in cascade(for: files.primaryFont, languages: languages)
+    where files.fallbackPostScriptNames.count < maximumFallbacks {
       // An entry naming a system alias, such as the Japanese system font,
       // has no file of its own and is skipped here: the characters it
       // would draw are found by `cover(_:)`.
-      _ = files.add(
-        CTFontCreateWithFontDescriptor(descriptor, CTFontGetSize(files.primaryFont), nil))
+      _ = files.add(fallback)
     }
     return .success(files)
   }
 
   /// Adds every font CoreText picks for a character of the text that no
-  /// font held draws, while the bound allows. Returns whether a font was
-  /// added.
+  /// font held draws, while the bound allows, or where that one cannot be
+  /// drawn from, the first of the other fonts that has the character, unless
+  /// it is a private one, whose meaning is its own font's. Each character is
+  /// looked for once. Returns whether a font was added.
   @discardableResult
   func cover(_ text: String) -> Bool {
     var added = false
@@ -154,24 +242,29 @@ public final class DrawnPanelFontFiles {
       checkedScalars.insert(scalar.value)
       let properties = scalar.properties
       guard !properties.isWhitespace, !properties.isVariationSelector,
-        !properties.isDefaultIgnorableCodePoint, properties.generalCategory != .control,
-        properties.generalCategory != .nonspacingMark
+        !properties.isDefaultIgnorableCodePoint, properties.generalCategory != .control
       else { continue }
       let units = Array(String(scalar).utf16)
-      let drawn = coreTextFonts.contains { font in
-        var glyphs = [CGGlyph](repeating: 0, count: units.count)
-        return CTFontGetGlyphsForCharacters(font, units, &glyphs, units.count)
-      }
+      let hasCharacter = { (font: CTFont) in Self.hasGlyph(font, for: units) }
+      let drawn = coreTextFonts.dropLast(lastFontsHeld).contains(where: hasCharacter)
       guard !drawn, fallbackPostScriptNames.count < Self.maximumFallbacks else { continue }
-      let found = CTFontCreateForString(
-        primaryFont, String(scalar) as CFString, CFRange(location: 0, length: units.count))
-      added = add(found) || added
+      let found = findFont(String(scalar))
+      if Self.isDrawable(found) {
+        added = add(found) || added
+      } else if properties.generalCategory == .privateUse {
+        continue
+      } else if let chosen = ordinaryCascade.first(where: hasCharacter) {
+        added = add(chosen) || added
+      } else if let chosen = lastFonts.first(where: hasCharacter), add(chosen, isLast: true) {
+        added = true
+      }
     }
     return added
   }
 
   /// Maps a font's file and finds its face; returns whether it was added.
-  private func add(_ font: CTFont) -> Bool {
+  private func add(_ font: CTFont, isLast: Bool = false) -> Bool {
+    guard Self.isDrawable(font) else { return false }
     let name = CTFontCopyPostScriptName(font) as String
     guard let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL else { return false }
     let path = url.path
@@ -193,11 +286,14 @@ public final class DrawnPanelFontFiles {
         bytes, file.length, nameBytes.baseAddress, nameBytes.count, &faceIndex)
     }
     guard status == TFII_DRAWN_PANEL_STATUS_OK else { return false }
-    if !fonts.isEmpty {
-      fallbackPostScriptNames.append(name)
+    let place = fonts.count - (isLast ? 0 : lastFontsHeld)
+    lastFontsHeld += isLast ? 1 : 0
+    if place > 0 {
+      fallbackPostScriptNames.insert(name, at: place - 1)
     }
-    fonts.append(TfiiDrawnPanelFont(bytes: bytes, length: file.length, face_index: faceIndex))
-    coreTextFonts.append(font)
+    fonts.insert(
+      TfiiDrawnPanelFont(bytes: bytes, length: file.length, face_index: faceIndex), at: place)
+    coreTextFonts.insert(font, at: place)
     return true
   }
 }

@@ -36,10 +36,12 @@ pub struct FrameReport {
     /// The first row drawn and how many are drawn after it.
     pub first_visible_row: usize,
     pub visible_row_count: usize,
-    /// Glyphs no font supplied had: each would be an empty box.
+    /// Characters no font supplied could draw, whether it lacks them or has
+    /// nothing to draw them with: each is an empty box.
     pub missing_glyphs: u32,
-    /// Glyphs a font had but that could not be drawn, such as a colour
-    /// image that would not decode.
+    /// Glyphs that should be seen and are not, found only as they were drawn:
+    /// an image that would not decode, an outline too large, or a mark its
+    /// font has a blank glyph for.
     pub undrawable_glyphs: u32,
     /// Fallback fonts that could not be read as fonts, or could not shape
     /// text they have the characters of, and were skipped.
@@ -219,10 +221,9 @@ fn checked_layout(
     theme.check()?;
     fonts.check()?;
     check_scale(scale)?;
-    let face = crate::fonts::read_face(fonts.primary.font_bytes(), fonts.primary.face_index)
-        .filter(|face| face.units_per_em() > 0)
-        .ok_or(DrawnPanelError::PrimaryFontUnreadable)?;
-    let metrics = LineMetrics::of(&face);
+    let font =
+        crate::fonts::read_face(&fonts.primary).ok_or(DrawnPanelError::PrimaryFontUnreadable)?;
+    let metrics = LineMetrics::of(&font);
     Ok((metrics, PanelLayout::new(theme, metrics, scale)))
 }
 
@@ -263,20 +264,16 @@ impl TextPainter<'_, '_> {
                 size_bits: size_pixels.to_bits(),
                 subpixel_step,
             };
-            let Some(face) = self.fonts.face(glyph.font_index) else {
+            let Some(face) = self.fonts.drawn(glyph.font_index) else {
                 continue;
             };
-            let draws_images = crate::glyph::has_raster_images(face);
             let image = self.glyphs.image(key, || {
                 draw_glyph(face, glyph.glyph_id, size_pixels, subpixel_step)
             });
             let origin_x = float_to_offset(whole_x);
             let origin_y = float_to_offset((baseline - glyph.rise).round());
             match image {
-                // An image font's glyph with no image at any size and no
-                // outline would be drawn blank where something is seen.
-                GlyphImage::Empty if draws_images && glyph.shows_ink => self.undrawable += 1,
-                GlyphImage::Empty => {}
+                GlyphImage::Empty => self.undrawable += u32::from(glyph.should_be_seen),
                 GlyphImage::Undrawable => self.undrawable += 1,
                 GlyphImage::Mask {
                     left,

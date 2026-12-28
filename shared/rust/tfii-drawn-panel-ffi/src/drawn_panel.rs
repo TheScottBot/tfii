@@ -22,7 +22,7 @@ use tfii_drawn_panel::{
     MAXIMUM_FALLBACK_FONTS, MAXIMUM_MARKED_TEXT_BYTES, MAXIMUM_NOTICE_BYTES, MAXIMUM_NOTICES,
     MAXIMUM_PLACEHOLDER_BYTES, MAXIMUM_QUERY_BYTES, MAXIMUM_RESULT_COUNT_BYTES, MAXIMUM_ROWS,
     MAXIMUM_TITLE_BYTES, PanelColour, PanelFonts, PanelFrame, PanelRenderer, PanelRow, PanelTheme,
-    PixelRect, RowIcon,
+    PixelRect, RowIcon, face_index_for_postscript_name,
 };
 
 /// The frame was drawn, or the value found.
@@ -192,10 +192,13 @@ pub struct TfiiDrawnPanelReport {
     pub notice_slots: u32,
     pub first_visible_row: usize,
     pub visible_row_count: usize,
+    /// Characters no font could draw, each shown as an empty box.
     pub missing_glyphs: u32,
+    /// Glyphs that should be seen and are not, found only as they were drawn.
     pub undrawable_glyphs: u32,
     /// Fallback fonts that could not be read as fonts, or could not shape
-    /// text they have the characters of, and were skipped.
+    /// text they have the characters of, and were skipped. A font that only
+    /// cannot draw what it has is passed over and not counted.
     pub unreadable_fallback_fonts: u32,
     pub notices_cut: u32,
 }
@@ -297,6 +300,13 @@ struct LentFont {
 }
 
 impl LentFont {
+    fn new(bytes: &'static [u8], face_index: u32) -> Self {
+        Self {
+            bytes: Arc::new(CallerFontBytes(bytes)),
+            face_index,
+        }
+    }
+
     fn source(&self) -> FontSource {
         let shared: FontBytes = self.bytes.clone();
         FontSource {
@@ -378,10 +388,7 @@ unsafe fn with_caller_fonts(
                     TFII_DRAWN_PANEL_STATUS_PRIMARY_FONT_UNREADABLE,
                 )
             }?;
-            Ok(LentFont {
-                bytes: Arc::new(CallerFontBytes(bytes)),
-                face_index: font.face_index,
-            })
+            Ok(LentFont::new(bytes, font.face_index))
         })
         .collect::<Result<Vec<_>, i32>>()?;
     let fallbacks: Vec<FontSource> = lent[1..].iter().map(LentFont::source).collect();
@@ -823,13 +830,16 @@ pub unsafe extern "C" fn tfii_drawn_panel_face_index(
                 MAXIMUM_POSTSCRIPT_NAME_BYTES,
             );
             name.and_then(|name| {
-                let bytes = caller_slice(
+                // As in `with_caller_fonts`, the bytes are not static, and
+                // `lent` sees that nothing can reach them once it is dropped.
+                let bytes: &'static [u8] = caller_slice(
                     font_bytes,
                     font_length,
                     usize::try_from(isize::MAX).unwrap_or(0),
                     TFII_DRAWN_PANEL_STATUS_FACE_NOT_FOUND,
                 )?;
-                *face_index = tfii_drawn_panel::face_index_for_postscript_name(bytes, name)
+                let lent = LentFont::new(bytes, 0);
+                *face_index = face_index_for_postscript_name(&lent.source().bytes, name)
                     .ok_or(TFII_DRAWN_PANEL_STATUS_FACE_NOT_FOUND)?;
                 Ok(())
             })
@@ -1000,10 +1010,7 @@ mod tests {
 
     #[test]
     fn a_lent_font_is_returned_only_once_no_share_of_it_is_left() {
-        let mut lent = LentFont {
-            bytes: Arc::new(CallerFontBytes(b"a font")),
-            face_index: 0,
-        };
+        let mut lent = LentFont::new(b"a font", 0);
         assert!(lent.is_returned());
         let kept = lent.source();
         assert!(!lent.is_returned());
@@ -1044,10 +1051,7 @@ mod tests {
             }))
             .is_err_and(|ended| ended.downcast_ref() == Some(&ENDED))
         };
-        let mut lent = LentFont {
-            bytes: Arc::new(CallerFontBytes(b"a font")),
-            face_index: 0,
-        };
+        let mut lent = LentFont::new(b"a font", 0);
         let mut said = Vec::new();
         assert!(!ends(&mut lent, &mut said));
         assert_eq!(String::from_utf8_lossy(&said), "");

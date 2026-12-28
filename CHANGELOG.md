@@ -11,6 +11,11 @@ its own entries.
   is archived (T52). Shared code: the drawn panel's renderer; its C ABI is
   unchanged, and `unreadable_fallback_fonts` now also counts a font that
   failed to shape text it has the characters of.
+- The drawn panel draws text that was blank on macOS 27, and reads fonts with
+  `harfrust` too, in place of `ttf-parser`, which is unmaintained (T53).
+  Shared code: the drawn panel's renderer. Its C ABI is unchanged, but
+  `missing_glyphs` now counts a character no font can draw, even if one has
+  it, and `undrawable_glyphs` any glyph that should be seen and is not.
 
 ## v0.2.0, 26 December 2026
 

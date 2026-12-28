@@ -1,14 +1,17 @@
 //! Text: each character's font chosen from the theme's font and the
 //! fallbacks, each run shaped with harfrust, and the runs ordered in both
-//! directions with unicode-bidi (section 13). No title is drawn as empty
-//! boxes while any font supplied has its characters; a glyph no font has is
-//! counted as missing rather than hidden.
+//! directions with unicode-bidi (section 13). A character is drawn by the
+//! first font supplied that has a glyph for it of which something is seen.
+//! What shaping then makes of the glyphs is the font's own affair. A
+//! character no font can draw is an empty box counted as missing.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
-use harfrust::Direction;
-use unicode_bidi::BidiInfo;
+use harfrust::{Direction, GlyphId};
+use unicode_bidi::{BidiClass, BidiInfo, bidi_class};
 
+use crate::characters::{continues_cluster, is_seen, is_space_between_words};
 use crate::fonts::FontSet;
 use crate::{DrawnPanelError, PanelFonts};
 
@@ -22,9 +25,9 @@ pub(crate) struct PlacedGlyph {
     pub(crate) rise: f64,
     /// The byte offset in the text of the cluster the glyph draws.
     pub(crate) cluster: usize,
-    /// Whether the glyph takes room on the line for a character that is
-    /// seen, not a space or a control character: drawn blank, it is missed.
-    pub(crate) shows_ink: bool,
+    /// Whether the glyph is the font's own for a character that is seen:
+    /// drawn blank, it is counted as undrawable.
+    pub(crate) should_be_seen: bool,
 }
 
 /// A line of text shaped and ordered for drawing from left to right.
@@ -32,7 +35,7 @@ pub(crate) struct PlacedGlyph {
 pub(crate) struct ShapedLine {
     pub(crate) glyphs: Vec<PlacedGlyph>,
     pub(crate) width: f64,
-    /// Glyphs no font had, each of which draws as the theme font's empty box.
+    /// Characters no font could draw, each an empty box.
     pub(crate) missing: u32,
 }
 
@@ -40,99 +43,100 @@ pub(crate) struct ShapedLine {
 const THEME_FONT_INDEX: usize = 0;
 
 /// The first glyph of every font, drawn for a character it lacks.
-const EMPTY_BOX: ttf_parser::GlyphId = ttf_parser::GlyphId(0);
+const EMPTY_BOX: u16 = 0;
+
+/// What a mark with no letter stands on.
+const DOTTED_CIRCLE: char = '\u{25cc}';
 
 /// The character that ends a line cut short.
 const ELLIPSIS: &str = "\u{2026}";
 
-/// Characters that belong to the cluster before them, so they stay in the
-/// font of the character they modify when it has them: combining marks,
-/// joiners, variation selectors, emoji modifiers and tags. Without them a
-/// font that lacks an accent would split a letter from it.
-fn continues_cluster(character: char) -> bool {
-    matches!(
-        u32::from(character),
-        0x0300..=0x036f
-            | 0x0483..=0x0489
-            | 0x0591..=0x05c7
-            | 0x0610..=0x061a
-            | 0x064b..=0x065f
-            | 0x0670
-            | 0x06d6..=0x06ed
-            | 0x1ab0..=0x1aff
-            | 0x1dc0..=0x1dff
-            | 0x200c..=0x200d
-            | 0x20d0..=0x20ff
-            | 0xfe00..=0xfe0f
-            | 0xfe20..=0xfe2f
-            | 0x1_f3fb..=0x1_f3ff
-            | 0xe_0020..=0xe_007f
-            | 0xe_0100..=0xe_01ef
-    )
-}
-
-/// Spaces between words stay in the font around them, so a run of CJK or
-/// Arabic is shaped as one run rather than word by word.
-fn is_space_between_words(character: char) -> bool {
-    matches!(character, ' ' | '\u{a0}' | '\u{3000}')
-}
-
 const EMOJI_PRESENTATION_SELECTOR: char = '\u{fe0f}';
 const ZERO_WIDTH_JOINER: char = '\u{200d}';
 
-/// Splits a run of one direction into pieces of one font each, in logical
+/// Characters beside one another that one font draws, or that no font has
+/// anything to draw with.
+struct Segment {
+    range: Range<usize>,
+    /// `None` for empty boxes.
+    font_index: Option<usize>,
+}
+
+/// Whether the character stands on the one before it.
+fn is_mark(character: char) -> bool {
+    bidi_class(character) == BidiClass::NSM
+}
+
+/// The first font, the theme's then each fallback in order, that draws the
+/// character, and `also` too if one is given.
+fn first_drawing(fonts: &mut FontSet, character: char, also: Option<char>) -> Option<usize> {
+    (0..fonts.count()).find(|font_index| {
+        fonts.covers(*font_index, character)
+            && also.is_none_or(|also| fonts.covers(*font_index, also))
+    })
+}
+
+/// Splits a run of one direction into segments of one font each, in logical
 /// order.
-fn font_segments(
-    fonts: &mut FontSet,
-    text: &str,
-    direction_run: Range<usize>,
-) -> Vec<(Range<usize>, usize)> {
-    let mut segments = Vec::new();
-    let mut current: Option<(usize, usize)> = None;
+fn font_segments(fonts: &mut FontSet, text: &str, direction_run: Range<usize>) -> Vec<Segment> {
+    let mut segments: Vec<Segment> = Vec::new();
     let mut after_joiner = false;
+    let mut after_circle = false;
     let run_text = &text[direction_run.clone()];
     let mut characters = run_text.char_indices().peekable();
     while let Some((offset, character)) = characters.next() {
-        let position = direction_run.start + offset;
+        let start = direction_run.start + offset;
+        let end = start + character.len_utf8();
         let next_character = characters.peek().map(|(_, next)| *next);
+        let current = segments.last().and_then(|segment| segment.font_index);
         let stays =
             after_joiner || continues_cluster(character) || is_space_between_words(character);
-        let chosen = match current {
-            Some((_, current_font)) if stays && fonts.covers(current_font, character) => {
-                current_font
+        let stays = stays || (after_circle && is_mark(character));
+        let font_index = match current {
+            Some(current_font) if stays && fonts.covers(current_font, character) => {
+                Some(current_font)
             }
             _ => {
                 // An emoji presentation sequence goes to a font with both the
                 // base and the selector, so a keycap or a symbol drawn as an
-                // emoji is not split from its selector.
-                let presentation = (next_character == Some(EMOJI_PRESENTATION_SELECTOR))
-                    .then(|| fonts.first_covering_both(character, EMOJI_PRESENTATION_SELECTOR))
-                    .flatten();
-                presentation
-                    .or_else(|| fonts.first_covering(character))
-                    .unwrap_or_else(|| current.map_or(0, |(_, current_font)| current_font))
+                // emoji is not split from its selector. A dotted circle goes
+                // to a font with the mark on it too, which knows its place.
+                let with_next = next_character.filter(|next| {
+                    *next == EMOJI_PRESENTATION_SELECTOR
+                        || (character == DOTTED_CIRCLE && is_mark(*next))
+                });
+                with_next
+                    .and_then(|_| first_drawing(fonts, character, with_next))
+                    .or_else(|| first_drawing(fonts, character, None))
+                    .or_else(|| {
+                        // Shaping may still draw a letter from its parts, or
+                        // gives the font's own box. A glyph the font has and
+                        // that shows nothing would be neither.
+                        let font_index = current.unwrap_or(THEME_FONT_INDEX);
+                        (fonts.can_shape(font_index)
+                            && fonts.glyph_of(font_index, character).is_none())
+                        .then_some(font_index)
+                    })
             }
         };
-        match current {
-            Some((_, current_font)) if current_font == chosen => {}
-            Some((start, current_font)) => {
-                segments.push((start..position, current_font));
-                current = Some((position, chosen));
-            }
-            None => current = Some((position, chosen)),
+        match segments.last_mut() {
+            Some(segment) if segment.font_index == font_index => segment.range.end = end,
+            _ => segments.push(Segment {
+                range: start..end,
+                font_index,
+            }),
         }
         after_joiner = character == ZERO_WIDTH_JOINER;
-    }
-    if let Some((start, current_font)) = current {
-        segments.push((start..direction_run.end, current_font));
+        after_circle = character == DOTTED_CIRCLE;
     }
     segments
 }
 
-/// Shapes a run of one direction onto the end of the line, each piece with
-/// its font. When a font fails to shape a piece, what was placed of the run
+/// Shapes a run of one direction onto the end of the line, each segment with
+/// its font. When a font fails to shape a segment, what was placed of the run
 /// is taken back and all of it is split again among the fonts left, so the
-/// run is as it would be without that font.
+/// run is as it would be without that font there. A font fails once a frame
+/// at most, so this ends.
 fn shape_run(
     fonts: &mut FontSet,
     text: &str,
@@ -143,7 +147,7 @@ fn shape_run(
 ) {
     let (glyphs_before, width_before, missing_before) =
         (line.glyphs.len(), line.width, line.missing);
-    fonts.with_settled_fonts(|fonts| {
+    loop {
         line.glyphs.truncate(glyphs_before);
         line.width = width_before;
         line.missing = missing_before;
@@ -151,119 +155,116 @@ fn shape_run(
         if right_to_left {
             segments.reverse();
         }
-        for (segment, font_index) in segments {
-            // Only the theme's font is chosen once it has failed, for a
-            // character no font left has.
-            if !fonts.can_shape(font_index) {
-                place_empty_boxes(fonts, text, segment, right_to_left, size_pixels, line);
-            } else if !shape_segment(
-                fonts,
+        let all_are_shaped = segments.into_iter().all(|Segment { range, font_index }| {
+            let piece = Piece {
                 text,
-                segment,
-                font_index,
+                range,
                 right_to_left,
                 size_pixels,
-                line,
-            ) {
-                return;
+            };
+            let Some(font_index) = font_index else {
+                piece.place_empty_boxes(fonts, line);
+                return true;
+            };
+            piece.shape(fonts, font_index, line)
+        });
+        if all_are_shaped {
+            return;
+        }
+    }
+}
+
+/// A piece of a text, of one direction.
+struct Piece<'text> {
+    text: &'text str,
+    range: Range<usize>,
+    right_to_left: bool,
+    size_pixels: f64,
+}
+
+impl Piece<'_> {
+    /// Shapes the piece with a font onto the end of the line, or returns
+    /// false, the line unchanged, when the font fails to shape it. A blank
+    /// glyph that shaping puts in the place of one that shows something is
+    /// what the font means, as for the characters of a ligature.
+    fn shape(&self, fonts: &mut FontSet, font_index: usize, line: &mut ShapedLine) -> bool {
+        let direction = if self.right_to_left {
+            Direction::RightToLeft
+        } else {
+            Direction::LeftToRight
+        };
+        let piece_text = &self.text[self.range.clone()];
+        let Some(shaped) = fonts.shape(font_index, piece_text, direction) else {
+            return false;
+        };
+        let should_be_seen: HashSet<u32> = piece_text
+            .chars()
+            .filter(|character| is_seen(*character))
+            .filter_map(|character| fonts.glyph_of(font_index, character))
+            .collect();
+        let pixels_per_unit = self.size_pixels / f64::from(shaped.units_per_em);
+        let positions = shaped.glyphs.glyph_positions();
+        for (information, position) in shaped.glyphs.glyph_infos().iter().zip(positions) {
+            let glyph_id = u16::try_from(information.glyph_id).unwrap_or(EMPTY_BOX);
+            if glyph_id == EMPTY_BOX {
+                line.missing += 1;
+            }
+            line.glyphs.push(PlacedGlyph {
+                font_index,
+                glyph_id,
+                pen_x: line.width + f64::from(position.x_offset) * pixels_per_unit,
+                rise: f64::from(position.y_offset) * pixels_per_unit,
+                cluster: self.range.start + usize::try_from(information.cluster).unwrap_or(0),
+                should_be_seen: should_be_seen.contains(&information.glyph_id),
+            });
+            line.width += f64::from(position.x_advance) * pixels_per_unit;
+        }
+        fonts.take_back(shaped);
+        true
+    }
+
+    /// Stands the theme font's empty box for each character of the piece that
+    /// should be seen, counted as missing. A mark shares the box of the
+    /// character before it.
+    fn place_empty_boxes(&self, fonts: &mut FontSet, line: &mut ShapedLine) {
+        let Some(font) = fonts.font(THEME_FONT_INDEX) else {
+            return;
+        };
+        let pixels_per_unit = self.size_pixels / f64::from(font.units_per_em());
+        let advances = font.glyph_metrics();
+        let advance_of = |glyph| f64::from(advances.h_advance(glyph)) * pixels_per_unit;
+        let box_width = advance_of(GlyphId::from(EMPTY_BOX));
+        let space_width = font
+            .charmap()
+            .map_unicode(' ')
+            .map_or(box_width, advance_of);
+        let mut standing: Vec<(usize, char)> = self.text[self.range.clone()]
+            .char_indices()
+            .filter(|(offset, character)| {
+                character.is_whitespace()
+                    || character.is_control()
+                    || (is_seen(*character) && (*offset == 0 || !continues_cluster(*character)))
+            })
+            .collect();
+        if self.right_to_left {
+            standing.reverse();
+        }
+        for (offset, character) in standing {
+            if is_seen(character) {
+                line.missing += 1;
+                line.glyphs.push(PlacedGlyph {
+                    font_index: THEME_FONT_INDEX,
+                    glyph_id: EMPTY_BOX,
+                    pen_x: line.width,
+                    rise: 0.0,
+                    cluster: self.range.start + offset,
+                    should_be_seen: false,
+                });
+                line.width += box_width;
+            } else {
+                line.width += space_width;
             }
         }
-    });
-}
-
-/// Shapes one piece of one font and direction onto the end of the line, or
-/// returns false, the line unchanged, when the font fails to shape it.
-fn shape_segment(
-    fonts: &mut FontSet,
-    text: &str,
-    segment: Range<usize>,
-    font_index: usize,
-    right_to_left: bool,
-    size_pixels: f64,
-    line: &mut ShapedLine,
-) -> bool {
-    let direction = if right_to_left {
-        Direction::RightToLeft
-    } else {
-        Direction::LeftToRight
-    };
-    let Some((shaped, units_per_em)) = fonts.shape(font_index, &text[segment.clone()], direction)
-    else {
-        return false;
-    };
-    let pixels_per_unit = size_pixels / f64::from(units_per_em);
-    for (information, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
-        let glyph_id = u16::try_from(information.glyph_id).unwrap_or(0);
-        if glyph_id == 0 {
-            line.missing += 1;
-        }
-        let cluster = usize::try_from(information.cluster).unwrap_or(0);
-        let shows_ink = position.x_advance > 0
-            && text
-                .get(segment.start + cluster..)
-                .and_then(|rest| rest.chars().next())
-                .is_some_and(|character| !character.is_whitespace() && !character.is_control());
-        line.glyphs.push(PlacedGlyph {
-            font_index,
-            glyph_id,
-            pen_x: line.width + f64::from(position.x_offset) * pixels_per_unit,
-            rise: f64::from(position.y_offset) * pixels_per_unit,
-            cluster: segment.start + cluster,
-            shows_ink,
-        });
-        line.width += f64::from(position.x_advance) * pixels_per_unit;
-    }
-    true
-}
-
-/// Characters that are never seen, so no box stands for one: marks of
-/// direction and joining, and invisible operators.
-fn is_never_seen(character: char) -> bool {
-    matches!(
-        u32::from(character),
-        0xad | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x206f | 0xfeff
-    )
-}
-
-/// Stands the theme font's empty box for each character of a piece no font
-/// can shape, counted as missing, as for a character no font has.
-fn place_empty_boxes(
-    fonts: &mut FontSet,
-    text: &str,
-    segment: Range<usize>,
-    right_to_left: bool,
-    size_pixels: f64,
-    line: &mut ShapedLine,
-) {
-    let Some(face) = fonts.face(THEME_FONT_INDEX) else {
-        return;
-    };
-    let pixels_per_unit = size_pixels / f64::from(face.units_per_em());
-    let advance_of =
-        |glyph| f64::from(face.glyph_hor_advance(glyph).unwrap_or(0)) * pixels_per_unit;
-    let box_width = advance_of(EMPTY_BOX);
-    let space_width = face.glyph_index(' ').map_or(box_width, advance_of);
-    let mut seen: Vec<(usize, char)> = text[segment.clone()]
-        .char_indices()
-        .filter(|(_, character)| !continues_cluster(*character) && !is_never_seen(*character))
-        .collect();
-    if right_to_left {
-        seen.reverse();
-    }
-    for (offset, character) in seen {
-        let shows_ink = !character.is_whitespace() && !character.is_control();
-        if shows_ink {
-            line.missing += 1;
-            line.glyphs.push(PlacedGlyph {
-                font_index: THEME_FONT_INDEX,
-                glyph_id: EMPTY_BOX.0,
-                pen_x: line.width,
-                rise: 0.0,
-                cluster: segment.start + offset,
-                shows_ink,
-            });
-        }
-        line.width += if shows_ink { box_width } else { space_width };
     }
 }
 
@@ -279,10 +280,20 @@ pub(crate) fn runs_right_to_left(first: &str, then: &str) -> bool {
 
 /// Shapes a line of text at a size in pixels, ordered for drawing from left
 /// to right: each paragraph's runs in visual order, and within a right to
-/// left run its pieces from last to first.
+/// left run its pieces from last to first. A mark that starts the text has no
+/// letter to stand on, and alone would lie outside the line, so it stands on
+/// a dotted circle.
 pub(crate) fn shape_line(fonts: &mut FontSet, text: &str, size_pixels: f64) -> ShapedLine {
     let mut line = ShapedLine::default();
-    if text.is_empty() {
+    let Some(first) = text.chars().next() else {
+        return line;
+    };
+    if is_seen(first) && is_mark(first) {
+        let on_a_circle = format!("{DOTTED_CIRCLE}{text}");
+        line = shape_line(fonts, &on_a_circle, size_pixels);
+        for glyph in &mut line.glyphs {
+            glyph.cluster = glyph.cluster.saturating_sub(DOTTED_CIRCLE.len_utf8());
+        }
         return line;
     }
     let bidi = BidiInfo::new(text, None);

@@ -4,12 +4,18 @@
 //! their bytes where they are, usually in mapped files, and never copies
 //! them, so a font as large as `Apple Color Emoji` costs nothing to give.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use harfrust::font::name::NameId;
+use harfrust::font::{Font, Format, Kind};
 use harfrust::{Buffer, Direction, ShapeOptions, ShapePlan, ShaperFont};
 
 use crate::DrawnPanelError;
-use crate::bounds::MAXIMUM_FALLBACK_FONTS;
+use crate::bounds::{INK_WORK_OF_A_GLYPH, MAXIMUM_FALLBACK_FONTS, MAXIMUM_INK_WORK};
+use crate::characters::{continues_cluster, is_seen};
+use crate::glyph::{DrawnFace, shows_ink};
+use crate::image_records::image_table;
 
 /// Whatever owns a font file's bytes: a mapped file, a `Vec` or a static
 /// slice. `harfrust` keeps a share of the owner while it reads the font, and
@@ -74,116 +80,32 @@ impl PanelFonts<'_> {
 /// searched no further than this.
 const MAXIMUM_FACES_SEARCHED: u32 = 1024;
 
-/// The bytes of a collection's header before its table of face offsets.
-const COLLECTION_HEADER_BYTES: u64 = 12;
-
-/// Whether the bytes can hold the face at all, checked before `ttf-parser`
-/// reads them: OpenType's offsets are 32 bits, so a file past 4 GiB is not
-/// a font, and a collection's table of faces must lie within the file and
-/// hold the face asked for. `ttf-parser` asserts the first two in a debug
-/// build, so a collection whose header claims 2^32 - 1 faces would panic.
-fn face_is_addressable(bytes: &[u8], face_index: u32) -> bool {
-    let Ok(length) = u32::try_from(bytes.len()) else {
-        return false;
-    };
-    if !bytes.starts_with(b"ttcf") {
-        return true;
-    }
-    let Some(count_bytes) = bytes.get(8..12) else {
-        return false;
-    };
-    let face_count = u32::from_be_bytes([
-        count_bytes[0],
-        count_bytes[1],
-        count_bytes[2],
-        count_bytes[3],
-    ]);
-    let table_end = COLLECTION_HEADER_BYTES + u64::from(face_count) * 4;
-    face_index < face_count && table_end <= u64::from(length)
-}
-
-/// Reads one face for its tables, or `None` when the bytes cannot hold it.
-pub(crate) fn read_face(bytes: &[u8], face_index: u32) -> Option<ttf_parser::Face<'_>> {
-    if !face_is_addressable(bytes, face_index) {
-        return None;
-    }
-    ttf_parser::Face::parse(bytes, face_index).ok()
-}
-
-fn postscript_name_of(face: &ttf_parser::Face) -> Option<String> {
-    name_of(face, ttf_parser::name_id::POST_SCRIPT_NAME)
-}
-
-/// The face's name with this ID, as `postscript_name_of` reads it.
-fn name_of(face: &ttf_parser::Face, wanted_id: u16) -> Option<String> {
-    let names = face.names();
-    let records = || {
-        names
-            .into_iter()
-            .filter(move |name| name.name_id == wanted_id)
-    };
-    // A PostScript name is ASCII, so a Macintosh record is read as it is
-    // when the font has no Unicode one, as some of Apple's fonts do not.
-    records()
-        .filter(ttf_parser::name::Name::is_unicode)
-        .find_map(|name| name.to_string())
-        .or_else(|| {
-            records()
-                .find(|name| name.name.is_ascii())
-                .map(|name| name.name.iter().map(|byte| char::from(*byte)).collect())
-        })
-}
-
-/// The name IDs of the PostScript names a variable face's named instances
-/// carry in its `fvar` table, read with every offset checked.
-fn instance_postscript_name_ids(face: &ttf_parser::Face) -> Vec<u16> {
-    let Some(table) = face.raw_face().table(ttf_parser::Tag::from_bytes(b"fvar")) else {
-        return Vec::new();
-    };
-    let read_u16 = |offset: usize| {
-        table
-            .get(offset..offset + 2)
-            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
-    };
-    let (
-        Some(axes_offset),
-        Some(axis_count),
-        Some(axis_size),
-        Some(instance_count),
-        Some(instance_size),
-    ) = (
-        read_u16(4),
-        read_u16(8),
-        read_u16(10),
-        read_u16(12),
-        read_u16(14),
-    )
-    else {
-        return Vec::new();
-    };
-    let instance_size = usize::from(instance_size);
-    // An instance carries a PostScript name ID only when its record has
-    // room for one after its coordinates.
-    let name_offset_in_record = 4 + 4 * usize::from(axis_count);
-    if instance_size < name_offset_in_record + 2 {
-        return Vec::new();
-    }
-    let instances_start =
-        usize::from(axes_offset) + usize::from(axis_size) * usize::from(axis_count);
-    (0..usize::from(instance_count))
-        .filter_map(|instance| {
-            read_u16(instances_start + instance * instance_size + name_offset_in_record)
-        })
-        .collect()
+/// Reads one face, or `None` when the bytes cannot hold it, or lack a table
+/// every font has: `head`, with units per em within `OpenType`'s bounds,
+/// `hhea` and `maxp`. `harfrust` alone reads more, such as Type 1 fonts, and
+/// stands values of its own in for the tables that are not there.
+pub(crate) fn read_face(source: &FontSource) -> Option<Font> {
+    let font = Font::new(Arc::clone(&source.bytes), source.face_index)?;
+    let metrics = font.metrics();
+    let is_whole = metrics.raw_units_per_em == metrics.units_per_em
+        && metrics.num_glyphs > 0
+        && metrics.hhea_line.is_some();
+    (matches!(font.kind(), Kind::Sfnt(..)) && is_whole).then_some(font)
 }
 
 /// Whether the face carries the PostScript name, as its own or as one of
 /// its named instances'.
-fn carries_postscript_name(face: &ttf_parser::Face, postscript_name: &str) -> bool {
-    postscript_name_of(face).as_deref() == Some(postscript_name)
-        || instance_postscript_name_ids(face)
-            .into_iter()
-            .any(|name_id| name_of(face, name_id).as_deref() == Some(postscript_name))
+fn carries_postscript_name(font: &Font, postscript_name: &str) -> bool {
+    let names = font.names();
+    std::iter::once(NameId::POSTSCRIPT_NAME)
+        .chain(
+            font.named_instances()
+                .iter()
+                .filter_map(|instance| instance.postscript_name()),
+        )
+        .filter_map(|name_id| names.get(name_id))
+        .flat_map(|name| name.iter())
+        .any(|written| written.name().chars().eq(postscript_name.chars()))
 }
 
 /// Which face of a font file carries this PostScript name: CoreText names a
@@ -195,38 +117,72 @@ fn carries_postscript_name(face: &ttf_parser::Face, postscript_name: &str) -> bo
 /// its own. `None` when no face of a collection carries the name, or the
 /// bytes are not a font.
 #[must_use]
-pub fn face_index_for_postscript_name(bytes: &[u8], postscript_name: &str) -> Option<u32> {
-    let Some(face_count) = ttf_parser::fonts_in_collection(bytes) else {
-        return read_face(bytes, 0).map(|_| 0);
+pub fn face_index_for_postscript_name(bytes: &FontBytes, postscript_name: &str) -> Option<u32> {
+    let read = |face_index| {
+        read_face(&FontSource {
+            bytes: Arc::clone(bytes),
+            face_index,
+        })
+    };
+    let file = (**bytes).as_ref();
+    if !file.starts_with(b"ttcf") {
+        return read(0).map(|_| 0);
+    }
+    let Some(Format::Sfnt(face_count)) = Format::new(file) else {
+        return None;
     };
     (0..face_count.min(MAXIMUM_FACES_SEARCHED)).find(|face_index| {
-        read_face(bytes, *face_index)
-            .is_some_and(|face| carries_postscript_name(&face, postscript_name))
+        read(*face_index).is_some_and(|font| carries_postscript_name(&font, postscript_name))
     })
 }
 
 /// A face read once per frame, and only when needed.
 struct ReadFace<'font> {
-    tables: ttf_parser::Face<'font>,
-    /// The same face as `harfrust` reads it, sharing the font's bytes, with
-    /// what it works out about the font's layout tables.
-    shaping: harfrust::Font,
+    font: Font,
+    image_table: Option<&'font [u8]>,
     /// Whether shaping with it has failed in this frame. It is not tried
     /// again, since a font that fails can take long to do so.
     failed_to_shape: bool,
+    /// Whether anything is seen of each glyph asked about in this frame.
+    ink: HashMap<u32, bool>,
 }
 
 impl<'font> ReadFace<'font> {
-    /// `None` when the bytes cannot hold the face.
     fn read(source: &'font FontSource) -> Option<Self> {
-        let tables = read_face(source.font_bytes(), source.face_index)
-            .filter(|face| face.units_per_em() > 0)?;
-        let shaping = harfrust::Font::new(Arc::clone(&source.bytes), source.face_index)?;
         Some(Self {
-            tables,
-            shaping,
+            font: read_face(source)?,
+            image_table: image_table(source.font_bytes(), source.face_index),
             failed_to_shape: false,
+            ink: HashMap::new(),
         })
+    }
+
+    fn drawn(&self) -> DrawnFace<'_> {
+        DrawnFace {
+            font: &self.font,
+            image_table: self.image_table,
+        }
+    }
+
+    /// Whether anything is seen of the glyph. Past the bound on `work`, which
+    /// is that of the whole frame, it is taken as seen.
+    fn shows_ink(&mut self, glyph_id: u32, work: &mut usize) -> bool {
+        if let Some(known) = self.ink.get(&glyph_id) {
+            return *known;
+        }
+        if *work >= MAXIMUM_INK_WORK {
+            return true;
+        }
+        let (is_seen, points) = shows_ink(self.drawn(), glyph_id);
+        *work += points + INK_WORK_OF_A_GLYPH;
+        self.ink.insert(glyph_id, is_seen);
+        is_seen
+    }
+
+    /// The glyph the font has for the character, before any shaping.
+    fn glyph_of(&self, character: char) -> Option<u32> {
+        let glyph = self.font.charmap().map_unicode(character)?;
+        Some(glyph.to_u32())
     }
 }
 
@@ -252,6 +208,14 @@ pub(crate) struct FontSet<'font> {
     buffer: Buffer,
     /// How many fonts have failed to shape a text in this frame.
     failed_fonts: usize,
+    /// The work done in this frame to tell which glyphs are seen.
+    ink_work: usize,
+}
+
+/// A text shaped with one font.
+pub(crate) struct ShapedText {
+    pub(crate) glyphs: Buffer,
+    pub(crate) units_per_em: u16,
 }
 
 /// What a shaping plan depends on. The language is left out, since no text's
@@ -283,26 +247,26 @@ impl<'font> FontSet<'font> {
             plans: Vec::new(),
             buffer: Buffer::new(),
             failed_fonts: 0,
+            ink_work: 0,
         })
     }
 
     /// Shapes text of one direction with one font, through a plan kept for
-    /// the rest of the frame, and gives its glyphs with the font's units per
-    /// em. `None` when the font cannot be read, or cannot shape the text; a
-    /// font that fails so is left out for the rest of the frame.
+    /// the rest of the frame. `None` when the font cannot be read, or cannot
+    /// shape the text; a font that fails so is left out for the rest of the
+    /// frame. The glyphs' memory is used again once given to `take_back`.
     pub(crate) fn shape(
         &mut self,
         font_index: usize,
         text: &str,
         direction: Direction,
-    ) -> Option<(&Buffer, u16)> {
+    ) -> Option<ShapedText> {
         let face = self.read(font_index)?;
         if face.failed_to_shape {
             return None;
         }
-        let units_per_em = face.tables.units_per_em();
         // A share of the font, not a copy of it.
-        let font = face.shaping.clone();
+        let font = face.font.clone();
         self.buffer.clear();
         self.buffer.push_str(text);
         self.buffer.set_direction(direction);
@@ -337,7 +301,14 @@ impl<'font> FontSet<'font> {
             }
             return None;
         }
-        Some((&self.buffer, units_per_em))
+        Some(ShapedText {
+            glyphs: std::mem::take(&mut self.buffer),
+            units_per_em: font.units_per_em(),
+        })
+    }
+
+    pub(crate) fn take_back(&mut self, shaped: ShapedText) {
+        self.buffer = shaped.glyphs;
     }
 
     /// Does `work` until no font fails to shape a text during it, so that all
@@ -356,7 +327,7 @@ impl<'font> FontSet<'font> {
         }
     }
 
-    fn read(&mut self, font_index: usize) -> Option<&ReadFace<'font>> {
+    fn read(&mut self, font_index: usize) -> Option<&mut ReadFace<'font>> {
         let slot = self.faces.get_mut(font_index)?;
         if matches!(slot, FaceSlot::NotYetRead) {
             *slot = ReadFace::read(self.sources[font_index])
@@ -368,8 +339,8 @@ impl<'font> FontSet<'font> {
         }
     }
 
-    pub(crate) fn face(&mut self, font_index: usize) -> Option<&ttf_parser::Face<'font>> {
-        self.read(font_index).map(|face| &face.tables)
+    pub(crate) fn font(&mut self, font_index: usize) -> Option<&Font> {
+        self.read(font_index).map(|face| &face.font)
     }
 
     /// Whether the font was read and has not failed in this frame.
@@ -378,29 +349,36 @@ impl<'font> FontSet<'font> {
             .is_some_and(|face| !face.failed_to_shape)
     }
 
-    /// Whether text with the character can be drawn in the font, by the
-    /// character map it is shaped with: `ttf-parser` takes some fonts'
-    /// characters from a map that `harfrust` passes over.
+    /// The font as its glyphs are drawn from it.
+    pub(crate) fn drawn(&mut self, font_index: usize) -> Option<DrawnFace<'_>> {
+        self.read(font_index).map(|face| face.drawn())
+    }
+
+    /// Whether the font draws the character: it has a glyph for it, and
+    /// something is seen of the glyph, unless nothing is to be seen. A mark
+    /// is taken as drawn, since fonts have blank glyphs for marks that
+    /// shaping joins to their letters.
     pub(crate) fn covers(&mut self, font_index: usize, character: char) -> bool {
-        self.read(font_index).is_some_and(|face| {
+        let mut work = self.ink_work;
+        let covers = self.read(font_index).is_some_and(|face| {
             !face.failed_to_shape
-                && face
-                    .shaping
-                    .charmap()
-                    .map_unicode(u32::from(character))
-                    .is_some_and(|glyph| glyph.to_u32() != 0)
-        })
+                && face.glyph_of(character).is_some_and(|glyph| {
+                    !is_seen(character)
+                        || continues_cluster(character)
+                        || face.shows_ink(glyph, &mut work)
+                })
+        });
+        self.ink_work = work;
+        covers
     }
 
-    /// The first font, the theme's then each fallback in order, that has the
-    /// character.
-    pub(crate) fn first_covering(&mut self, character: char) -> Option<usize> {
-        (0..self.sources.len()).find(|font_index| self.covers(*font_index, character))
+    /// The glyph the font has for the character, before any shaping.
+    pub(crate) fn glyph_of(&mut self, font_index: usize, character: char) -> Option<u32> {
+        self.read(font_index)?.glyph_of(character)
     }
 
-    pub(crate) fn first_covering_both(&mut self, first: char, second: char) -> Option<usize> {
-        (0..self.sources.len())
-            .find(|font_index| self.covers(*font_index, first) && self.covers(*font_index, second))
+    pub(crate) fn count(&self) -> usize {
+        self.sources.len()
     }
 
     /// Every fallback font that could not be read as a font, or failed to
@@ -429,5 +407,38 @@ impl<'font> FontSet<'font> {
                 (bytes.as_ptr().addr(), bytes.len(), source.face_index)
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fonts of enormous outlines are not gone through for each character of
+    /// a frame: past the bound a glyph is taken as seen, and one drawn blank
+    /// is then counted. The bound is one for all the fonts of the frame.
+    #[test]
+    fn past_the_frames_bound_on_work_a_glyph_is_taken_as_seen() {
+        let bytes: &'static [u8] =
+            include_bytes!("../../../../third_party/jetbrainsmono/JetBrainsMono-Regular.ttf");
+        let source = FontSource::new(bytes, 0);
+        let [mut one, mut other] = [(); 2].map(|()| ReadFace::read(&source).expect("it reads"));
+        let [space, letter] = [' ', 'e'].map(|character| one.glyph_of(character).expect("mapped"));
+        let mut work = 0;
+        assert!(one.shows_ink(letter, &mut work));
+        assert!(work > INK_WORK_OF_A_GLYPH + 10);
+        work = MAXIMUM_INK_WORK - 1;
+        assert!(!one.shows_ink(space, &mut work));
+        assert!(work >= MAXIMUM_INK_WORK);
+        assert!(other.shows_ink(space, &mut work));
+        assert!(!one.shows_ink(space, &mut work), "what is known stays");
+
+        let fonts = PanelFonts {
+            primary: source.clone(),
+            fallbacks: std::slice::from_ref(&source),
+        };
+        let mut set = FontSet::new(&fonts).expect("it reads");
+        assert!(set.covers(0, 'e') && set.covers(1, 'e'));
+        assert!(set.ink_work > 2 * INK_WORK_OF_A_GLYPH);
     }
 }

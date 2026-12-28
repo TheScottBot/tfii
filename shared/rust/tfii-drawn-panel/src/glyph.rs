@@ -7,12 +7,18 @@
 
 use std::collections::HashMap;
 
-use ttf_parser::{GlyphId, OutlineBuilder, RasterImageFormat};
+use harfrust::GlyphId;
+use harfrust::font::Font;
+use harfrust::font::glyph::GlyphSourceOrder;
+use harfrust::font::glyph::bitmap::{BitmapGlyph, Origin, Pixels, Strike};
+use harfrust::font::glyph::outline::{DrawMemory, DrawOptions, PathSink};
 
 use crate::BYTES_PER_PIXEL;
 use crate::bounds::{
     MAXIMUM_CACHED_GLYPH_BYTES, MAXIMUM_EMBEDDED_IMAGE_SIDE_PIXELS, MAXIMUM_GLYPH_SIDE_PIXELS,
+    MAXIMUM_OUTLINE_LINES,
 };
+use crate::image_records::{ImageRecord, image_record};
 
 /// Glyphs are placed on quarter pixels across, so text is evenly spaced at
 /// any size, and on whole pixels down, since every baseline is whole.
@@ -24,7 +30,7 @@ const MAXIMUM_CURVE_LINES: usize = 16;
 /// A glyph drawn, placed relative to its pen position on the baseline.
 #[derive(Debug)]
 pub(crate) enum GlyphImage {
-    /// Nothing to draw, as for a space.
+    /// Nothing is seen of it, as of a space.
     Empty,
     /// Coverage from 0 to 255, drawn in the text's colour.
     Mask {
@@ -40,8 +46,8 @@ pub(crate) enum GlyphImage {
         width: usize,
         pixels: Vec<u8>,
     },
-    /// The font has the glyph but it could not be drawn: an image that would
-    /// not decode or was too large.
+    /// The font has the glyph but it could not be drawn: an outline that
+    /// could not be read or was too large, or an image that would not decode.
     Undrawable,
 }
 
@@ -121,6 +127,8 @@ impl GlyphCache {
 #[derive(Default)]
 struct FlattenedOutline {
     lines: Vec<[(f64, f64); 2]>,
+    /// The outline has more lines than the bound, and the rest are left out.
+    too_long: bool,
     start: (f64, f64),
     current: (f64, f64),
     scale: f64,
@@ -136,7 +144,11 @@ impl FlattenedOutline {
     }
 
     fn line_to_pixel(&mut self, to: (f64, f64)) {
-        self.lines.push([self.current, to]);
+        if self.lines.len() < MAXIMUM_OUTLINE_LINES {
+            self.lines.push([self.current, to]);
+        } else {
+            self.too_long = true;
+        }
         self.current = to;
     }
 
@@ -154,7 +166,7 @@ impl FlattenedOutline {
     }
 }
 
-impl OutlineBuilder for FlattenedOutline {
+impl PathSink for FlattenedOutline {
     fn move_to(&mut self, x: f32, y: f32) {
         self.start = self.to_pixels(x, y);
         self.current = self.start;
@@ -347,19 +359,113 @@ impl Accumulator {
     }
 }
 
+/// Whether an outline encloses anything: a contour does when it goes both
+/// across and up.
+#[derive(Default)]
+struct OutlineInk {
+    minimum: (f32, f32),
+    maximum: (f32, f32),
+    is_found: bool,
+    /// The points reached.
+    points: usize,
+}
+
+impl OutlineInk {
+    fn reach(&mut self, across: f32, up: f32) {
+        self.points += 1;
+        self.minimum = (self.minimum.0.min(across), self.minimum.1.min(up));
+        self.maximum = (self.maximum.0.max(across), self.maximum.1.max(up));
+        self.is_found |= self.maximum.0 > self.minimum.0 && self.maximum.1 > self.minimum.1;
+    }
+}
+
+impl PathSink for OutlineInk {
+    fn move_to(&mut self, across: f32, up: f32) {
+        self.minimum = (across, up);
+        self.maximum = (across, up);
+    }
+
+    fn line_to(&mut self, across: f32, up: f32) {
+        self.reach(across, up);
+    }
+
+    fn quad_to(&mut self, control_across: f32, control_up: f32, across: f32, up: f32) {
+        self.reach(control_across, control_up);
+        self.reach(across, up);
+    }
+
+    fn curve_to(
+        &mut self,
+        first_across: f32,
+        first_up: f32,
+        second_across: f32,
+        second_up: f32,
+        across: f32,
+        up: f32,
+    ) {
+        self.reach(first_across, first_up);
+        self.reach(second_across, second_up);
+        self.reach(across, up);
+    }
+
+    fn close(&mut self) {}
+}
+
+/// A glyph's outline that the font has and that cannot be read.
+struct UnreadableOutline;
+
+/// Draws the glyph's outline, in font units, or nothing when the font has
+/// none for it.
+fn draw_outline(
+    font: &Font,
+    glyph: GlyphId,
+    sink: &mut dyn PathSink,
+) -> Result<(), UnreadableOutline> {
+    let Some(outline) = font.outline_glyphs().get(glyph) else {
+        return Ok(());
+    };
+    outline
+        .draw(&DrawOptions::default(), DrawMemory::Scratch, sink)
+        .map(|_| ())
+        .map_err(|_| UnreadableOutline)
+}
+
+/// Whether anything is seen of the glyph, at any size: it has an image that
+/// may be decoded, or an outline that can be read and encloses something.
+/// `PingFang` on macOS 27 has outlines in a table of Apple's own alone, so it
+/// has every character and nothing is seen of any. Only drawing it tells
+/// whether the image decodes. Gives the points of the outline gone through
+/// too, by which the work is bounded.
+pub(crate) fn shows_ink(face: DrawnFace, glyph_id: u32) -> (bool, usize) {
+    let glyph = GlyphId::new(glyph_id);
+    let strikes = image_strikes(face.font);
+    if strikes
+        .iter()
+        .any(|strike| image_in(face, strike, glyph).is_some())
+    {
+        return (true, 0);
+    }
+    let mut ink = OutlineInk::default();
+    let is_read = draw_outline(face.font, glyph, &mut ink).is_ok();
+    (is_read && ink.is_found, ink.points)
+}
+
 fn rasterise_outline(
-    face: &ttf_parser::Face,
-    glyph_id: GlyphId,
+    font: &Font,
+    glyph: GlyphId,
     size_pixels: f64,
     offset_x: f64,
 ) -> Option<GlyphImage> {
-    let units_per_em = f64::from(face.units_per_em());
+    let units_per_em = f64::from(font.units_per_em());
     let mut outline = FlattenedOutline {
         scale: size_pixels / units_per_em,
         offset_x,
         ..FlattenedOutline::default()
     };
-    face.outline_glyph(glyph_id, &mut outline)?;
+    draw_outline(font, glyph, &mut outline).ok()?;
+    if outline.too_long {
+        return None;
+    }
     if outline.lines.is_empty() {
         return Some(GlyphImage::Empty);
     }
@@ -378,7 +484,7 @@ fn rasterise_outline(
         || width_pixels > side_bound
         || height_pixels > side_bound
     {
-        return Some(GlyphImage::Undrawable);
+        return None;
     }
     let width = usize::try_from(crate::frame::float_to_pixels(width_pixels)).ok()?;
     let height = usize::try_from(crate::frame::float_to_pixels(height_pixels)).ok()?;
@@ -386,11 +492,15 @@ fn rasterise_outline(
     for [from, to] in &outline.lines {
         accumulator.draw_line((from.0 - left, from.1 - top), (to.0 - left, to.1 - top));
     }
+    let coverage = accumulator.coverage();
+    if coverage.iter().all(|value| *value == 0) {
+        return Some(GlyphImage::Empty);
+    }
     Some(GlyphImage::Mask {
         left: float_to_offset(left),
         top: float_to_offset(top),
         width,
-        coverage: accumulator.coverage(),
+        coverage,
     })
 }
 
@@ -492,81 +602,98 @@ fn scale_image(
     target
 }
 
-/// The strikes of an `sbix` table tried for a size: the smallest at least
-/// as large first, then larger ones, then smaller ones from the largest
-/// down, so an image is scaled down where one can be.
-fn sbix_strike_order(strike_sizes: &[u16], pixels_per_em: u16) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..strike_sizes.len()).collect();
-    order.sort_by_key(|index| {
-        let size = strike_sizes[*index];
-        if size >= pixels_per_em {
+/// Strikes looked through for a glyph: real fonts have a handful.
+const MAXIMUM_STRIKES_SEARCHED: usize = 64;
+
+/// A font, and what of it only this crate reads.
+#[derive(Clone, Copy)]
+pub(crate) struct DrawnFace<'font> {
+    pub(crate) font: &'font Font,
+    /// From the start of its `sbix` table, if it has one.
+    pub(crate) image_table: Option<&'font [u8]>,
+}
+
+/// The font's colour images, from its `sbix` table or its `CBDT` one, each
+/// strike with its place in the table. Fonts with bitmaps of one colour, in
+/// `EBDT`, have outlines beside them.
+fn image_strikes(font: &Font) -> Vec<(usize, Strike<'_>)> {
+    let strikes = font.bitmap_strikes_with(GlyphSourceOrder::COLOR_BITMAPS);
+    (0..MAXIMUM_STRIKES_SEARCHED)
+        .zip(0..)
+        .filter_map(|(place, index)| Some((place, strikes.get(index)?)))
+        .collect()
+}
+
+/// A glyph's image and its PNG file.
+struct FoundImage<'font> {
+    image: BitmapGlyph<'font>,
+    file: &'font [u8],
+    is_mirrored: bool,
+}
+
+/// The glyph's image in the strike, if it has one within the bound on its
+/// side: its own, or the mirror image of one other glyph's.
+fn image_in<'font>(
+    face: DrawnFace<'font>,
+    (place, strike): &(usize, Strike<'font>),
+    glyph: GlyphId,
+) -> Option<FoundImage<'font>> {
+    let own = strike.get(glyph);
+    let is_mirrored = own.is_none();
+    let image = own.or_else(|| match image_record(face.image_table?, *place, glyph)? {
+        ImageRecord::Mirrored(other) => strike.get(other),
+        ImageRecord::Other => None,
+    })?;
+    let Pixels::Png(file) = image.pixels() else {
+        return None;
+    };
+    let sides = 1..=MAXIMUM_EMBEDDED_IMAGE_SIDE_PIXELS;
+    (sides.contains(&image.width()) && sides.contains(&image.height())).then_some(FoundImage {
+        image,
+        file,
+        is_mirrored,
+    })
+}
+
+/// The glyph's image nearest the size: the smallest at least as large, so it
+/// is scaled down where one can be, else the largest. A strike without the
+/// glyph is passed over, since a font such as `Apple Color Emoji` leaves
+/// some glyphs out of some strikes.
+fn nearest_image<'font>(
+    face: DrawnFace<'font>,
+    strikes: &mut [(usize, Strike<'font>)],
+    glyph: GlyphId,
+    size_pixels: f64,
+) -> Option<FoundImage<'font>> {
+    strikes.sort_by_key(|(_, strike)| {
+        let size = strike.ppem();
+        if f64::from(size) >= size_pixels {
             (0, size)
         } else {
             (1, u16::MAX - size)
         }
     });
-    order
+    strikes
+        .iter()
+        .find_map(|strike| image_in(face, strike, glyph))
 }
 
-/// The glyph's embedded image nearest the size: in an `sbix` table, from
-/// the nearest strike that has one, since a font such as `Apple Color
-/// Emoji` leaves some glyphs out of some strikes; in the other tables, as
-/// they choose.
-fn raster_image<'face>(
-    face: &'face ttf_parser::Face<'face>,
-    glyph_id: GlyphId,
-    pixels_per_em: u16,
-) -> Option<ttf_parser::RasterGlyphImage<'face>> {
-    let Some(sbix) = face.tables().sbix else {
-        return face.glyph_raster_image(glyph_id, pixels_per_em);
-    };
-    let strikes: Vec<_> = sbix
-        .strikes
-        .into_iter()
-        .take(MAXIMUM_STRIKES_SEARCHED)
-        .collect();
-    let strike_sizes: Vec<u16> = strikes.iter().map(|strike| strike.pixels_per_em).collect();
-    sbix_strike_order(&strike_sizes, pixels_per_em)
-        .into_iter()
-        .find_map(|index| strikes[index].get(glyph_id))
-}
-
-/// Strikes looked through for a glyph: real fonts have a handful.
-const MAXIMUM_STRIKES_SEARCHED: usize = 64;
-
-/// Whether the face draws glyphs as embedded images.
-pub(crate) fn has_raster_images(face: &ttf_parser::Face) -> bool {
-    let tables = face.tables();
-    tables.sbix.is_some() || tables.cbdt.is_some() || tables.ebdt.is_some() || tables.bdat.is_some()
-}
-
-fn colour_image(
-    face: &ttf_parser::Face,
-    glyph_id: GlyphId,
-    size_pixels: f64,
-) -> Option<GlyphImage> {
-    let pixels_per_em =
-        u16::try_from(crate::frame::float_to_pixels(size_pixels.ceil())).unwrap_or(u16::MAX);
-    let image = raster_image(face, glyph_id, pixels_per_em)?;
-    if image.format != RasterImageFormat::PNG || image.pixels_per_em == 0 {
-        return Some(GlyphImage::Undrawable);
+/// Draws the image, or returns `None` when it does not decode.
+fn draw_image(found: &FoundImage, size_pixels: f64) -> Option<GlyphImage> {
+    let image = &found.image;
+    let (source_width, source_height, mut pixels) = decode_png(found.file)?;
+    if found.is_mirrored {
+        for row in pixels.chunks_exact_mut(source_width * BYTES_PER_PIXEL) {
+            row.as_chunks_mut::<BYTES_PER_PIXEL>().0.reverse();
+        }
     }
-    let Some((source_width, source_height, pixels)) = decode_png(image.data) else {
-        return Some(GlyphImage::Undrawable);
+    let ratio = size_pixels / f64::from(image.ppem_x());
+    let scaled_side = |side: usize| {
+        let scaled = (crate::paint::to_float(side) * ratio).round().max(1.0);
+        usize::try_from(crate::frame::float_to_pixels(scaled)).ok()
     };
-    let ratio = size_pixels / f64::from(image.pixels_per_em);
-    let target_width = usize::try_from(crate::frame::float_to_pixels(
-        (crate::paint::to_float(source_width) * ratio)
-            .round()
-            .max(1.0),
-    ))
-    .ok()?;
-    let target_height = usize::try_from(crate::frame::float_to_pixels(
-        (crate::paint::to_float(source_height) * ratio)
-            .round()
-            .max(1.0),
-    ))
-    .ok()?;
+    let target_width = scaled_side(source_width)?;
+    let target_height = scaled_side(source_height)?;
     let scaled = scale_image(
         &pixels,
         source_width,
@@ -574,8 +701,15 @@ fn colour_image(
         target_width,
         target_height,
     );
-    let left = (f64::from(image.x) * ratio).round();
-    let bottom = (f64::from(image.y) * ratio).round();
+    if scaled.iter().all(|value| *value == 0) {
+        return Some(GlyphImage::Empty);
+    }
+    let bottom_row = match image.origin() {
+        Origin::BottomLeft => image.inner_y_bearing(),
+        Origin::TopLeft => image.inner_y_bearing() - i32::try_from(image.height()).ok()?,
+    };
+    let left = (f64::from(image.inner_x_bearing()) * ratio).round();
+    let bottom = (f64::from(bottom_row) * ratio).round();
     Some(GlyphImage::Colour {
         left: float_to_offset(left),
         top: float_to_offset(-bottom) - i64::try_from(target_height).ok()?,
@@ -587,15 +721,49 @@ fn colour_image(
 /// Draws a glyph at a size in pixels, shifted right by a fraction of a
 /// pixel: a colour image if the font has one, else its outline.
 pub(crate) fn draw_glyph(
-    face: &ttf_parser::Face,
+    face: DrawnFace,
     glyph_id: u16,
     size_pixels: f64,
     subpixel_step: u8,
 ) -> GlyphImage {
-    let glyph = GlyphId(glyph_id);
-    if let Some(image) = colour_image(face, glyph, size_pixels) {
-        return image;
+    let glyph = GlyphId::from(glyph_id);
+    let mut strikes = image_strikes(face.font);
+    let drawn = if let Some(found) = nearest_image(face, &mut strikes, glyph, size_pixels) {
+        draw_image(&found, size_pixels)
+    } else {
+        let offset_x = f64::from(subpixel_step) / f64::from(SUBPIXEL_STEPS);
+        let has_unread_image = || {
+            face.image_table.is_some_and(|table| {
+                strikes
+                    .iter()
+                    .any(|(place, _)| image_record(table, *place, glyph).is_some())
+            })
+        };
+        rasterise_outline(face.font, glyph, size_pixels, offset_x)
+            .filter(|image| !matches!(image, GlyphImage::Empty) || !has_unread_image())
+    };
+    drawn.unwrap_or(GlyphImage::Undrawable)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The curve of an OpenType font's outline, for which no vendored font
+    /// has a glyph: with these points it is the quarter of a circle.
+    #[test]
+    fn a_curve_of_two_control_points_follows_both() {
+        const NEAR_CIRCLE: f32 = 0.552_284_8;
+        let mut outline = FlattenedOutline {
+            scale: 100.0,
+            ..FlattenedOutline::default()
+        };
+        outline.move_to(1.0, 0.0);
+        outline.curve_to(1.0, NEAR_CIRCLE, NEAR_CIRCLE, 1.0, 0.0, 1.0);
+        assert!(outline.lines.len() >= 8);
+        for [_, (across, down)] in &outline.lines {
+            assert!((across.hypot(*down) - 100.0).abs() < 0.1, "{across} {down}");
+            assert!(*across >= 0.0 && *down <= 0.0);
+        }
     }
-    let offset_x = f64::from(subpixel_step) / f64::from(SUBPIXEL_STEPS);
-    rasterise_outline(face, glyph, size_pixels, offset_x).unwrap_or(GlyphImage::Empty)
 }

@@ -53,9 +53,6 @@ serde_json = "1.0.157"
 # The async runtime and Unix domain socket for the daemon, the client library
 # and the provider contract suite (WE5; Plan record section 7, area 5).
 tokio = { version = "=1.54.2", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
-# Reads fonts for the drawn panel: names, metrics, outlines and embedded
-# images (the tracker's T17 and T52).
-ttf-parser = "=0.25.1"
 typify = "=0.10.2"
 # The Unicode bidirectional algorithm for the drawn panel (section 13, WD21;
 # Plan record section 21).
@@ -92,11 +89,8 @@ opt-level = 3
 [profile.dev.package.harfrust]
 opt-level = 3
 
-# Reads the font's tables for `harfrust`.
+# Reads the fonts for `harfrust` and the drawn panel.
 [profile.dev.package.read-fonts]
-opt-level = 3
-
-[profile.dev.package.ttf-parser]
 opt-level = 3
 
 [profile.dev.package.png]

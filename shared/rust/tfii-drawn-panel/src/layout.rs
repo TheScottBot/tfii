@@ -1,6 +1,8 @@
 //! Where everything goes, from the theme's layout tokens alone (section 13:
 //! no size is written in the renderer), scaled to pixels.
 
+use harfrust::font::Font;
+
 use crate::PanelTheme;
 
 /// A frame's size in pixels: the panel and the clear margin around it that
@@ -65,10 +67,11 @@ pub(crate) struct LineMetrics {
 const LINE_ROUNDING_TOLERANCE: f64 = 0.01;
 
 impl LineMetrics {
-    pub(crate) fn of(face: &ttf_parser::Face) -> Self {
-        let units_per_em = f64::from(face.units_per_em().max(1));
-        let ascender = f64::from(face.ascender()) / units_per_em;
-        let descender = f64::from(face.descender()) / units_per_em;
+    pub(crate) fn of(font: &Font) -> Self {
+        let units_per_em = f64::from(font.units_per_em());
+        let line = font.metrics().h_line().unwrap_or_default();
+        let ascender = line.ascender.to_f64() / units_per_em;
+        let descender = line.descender.to_f64() / units_per_em;
         let line_height = (ascender - descender).clamp(1.0, 2.0);
         Self {
             ascender: ascender.clamp(0.0, line_height),

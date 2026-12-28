@@ -9,6 +9,13 @@ CHANGELOG.md says what applies to every product.
 
 - The drawn panel shapes text with `harfrust` (T52). A damaged font on which
   `rustybuzz` failed, so that the native panel was shown, is now drawn from.
+- The drawn panel no longer shows blank text on macOS 27 (T53). Most text in
+  the System theme was blank, and Chinese and Japanese in both built in
+  themes. Japanese is drawn with Hiragino Sans, and Chinese for readers of
+  Chinese with Hiragino Sans GB, since the outlines of PingFang there are in
+  a form only the system draws. Emoji that face right are drawn, and an icon
+  that no font has, as terminals put in titles, is one empty box and no
+  longer turns the text of later titles into boxes.
 
 ## v0.2.0, 26 December 2026
 

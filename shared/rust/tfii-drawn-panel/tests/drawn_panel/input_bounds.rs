@@ -9,7 +9,8 @@ use tfii_drawn_panel::{
     PanelColour, PanelFonts, PanelFrame, PanelRenderer, PanelRow, RowIcon, TextField,
 };
 
-use crate::support::{icon_side, thyme_theme, vendored_fonts};
+use crate::altered_fonts::{with_units_per_em, without_table};
+use crate::support::{icon_side, jetbrains_mono, thyme_theme, vendored_fonts};
 
 /// A frame of plain values, for each test to change one of.
 fn plain_frame<'text>(
@@ -350,6 +351,26 @@ fn a_theme_font_that_is_not_a_font_is_refused() {
         PanelRenderer::frame_size(&thyme_theme(), &past_the_collection, 1.0),
         Err(DrawnPanelError::PrimaryFontUnreadable)
     );
+}
+
+/// The reader itself stands values of its own in for what is not there.
+#[test]
+fn a_theme_font_without_a_table_every_font_has_or_a_sound_em_is_refused() {
+    let font = jetbrains_mono();
+    let refused = |font: Vec<u8>| {
+        let fonts = PanelFonts {
+            primary: FontSource::new(font, 0),
+            fallbacks: &[],
+        };
+        PanelRenderer::frame_size(&thyme_theme(), &fonts, 1.0)
+            == Err(DrawnPanelError::PrimaryFontUnreadable)
+    };
+    for table in [*b"head", *b"hhea", *b"maxp"] {
+        assert!(refused(without_table(font, table)));
+    }
+    for (units_per_em, is_refused) in [(0, true), (15, true), (16, false), (16_385, true)] {
+        assert_eq!(refused(with_units_per_em(font, units_per_em)), is_refused);
+    }
 }
 
 #[test]

@@ -65,8 +65,8 @@ fuzz_target!(|bytes: &[u8]| {
     });
     let name = reader.text(64).to_owned();
     let face_index = u32::from(reader.byte() % 4);
-    let font = font_from(&mut reader);
-    let _ = face_index_for_postscript_name(&font, &name);
+    let fallbacks = [FontSource::new(font_from(&mut reader), face_index)];
+    let _ = face_index_for_postscript_name(&fallbacks[0].bytes, &name);
     let rows: Vec<PanelRow> = TITLES
         .iter()
         .map(|title| PanelRow {
@@ -89,7 +89,6 @@ fuzz_target!(|bytes: &[u8]| {
         notices: &[],
         scale: 1.0,
     };
-    let fallbacks = [FontSource::new(font, face_index)];
     let as_fallback = PanelFonts {
         primary: FontSource::new(THEME_FONT, 0),
         fallbacks: &fallbacks,

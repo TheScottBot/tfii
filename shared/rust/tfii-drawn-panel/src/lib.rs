@@ -16,12 +16,14 @@
 #![forbid(unsafe_code)]
 
 mod bounds;
+mod characters;
 mod colour;
 mod error;
 mod fonts;
 mod frame;
 mod glow;
 mod glyph;
+mod image_records;
 mod layout;
 mod paint;
 mod render;

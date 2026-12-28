@@ -43,11 +43,11 @@ fn assert_close(actual: f64, expected: f64, what: &str) {
 
 /// The theme's font's ascender and line height, each per unit of font size.
 fn font_metrics() -> (f64, f64) {
-    let face = ttf_parser::Face::parse(jetbrains_mono(), 0).expect("the vendored font parses");
-    let units_per_em = f64::from(face.units_per_em());
-    let ascender = f64::from(face.ascender()) / units_per_em;
-    let descender = f64::from(face.descender()) / units_per_em;
-    (ascender, ascender - descender)
+    let font = harfrust::Font::new(jetbrains_mono(), 0).expect("the vendored font reads");
+    let line = font.metrics().h_line().expect("the font has a line");
+    let units_per_em = f64::from(font.units_per_em());
+    let ascender = line.ascender.to_f64() / units_per_em;
+    (ascender, ascender - line.descender.to_f64() / units_per_em)
 }
 
 /// The height of a row of three lines in design units: the theme's

@@ -234,6 +234,32 @@ pub fn thyme_theme() -> PanelTheme {
     theme_from_file("thyme.json", None)
 }
 
+/// A frame of Thyme with one row of one title, at a size in pixels, and a
+/// digit typed, so that a font may lack every letter but the title's.
+pub fn draw_one_title(fonts: &PanelFonts, size: f64, title: &str) -> RenderedFrame {
+    draw_one_title_with(&mut PanelRenderer::new(), fonts, size, title)
+}
+
+/// The same frame, drawn by a renderer that may have drawn others.
+pub fn draw_one_title_with(
+    renderer: &mut PanelRenderer,
+    fonts: &PanelFonts,
+    size: f64,
+    title: &str,
+) -> RenderedFrame {
+    let theme = PanelTheme {
+        title_font_size: size,
+        ..thyme_theme()
+    };
+    FrameFixture {
+        query: "7".to_owned(),
+        rows: vec![row(title, &[], None)],
+        ..FrameFixture::default()
+    }
+    .draw(renderer, &theme, fonts, 1.0)
+    .expect("the frame draws")
+}
+
 /// Every built in theme as the renderer is given it: Thyme, and System in
 /// macOS's light and dark appearances.
 pub fn built_in_themes() -> Vec<(&'static str, PanelTheme)> {

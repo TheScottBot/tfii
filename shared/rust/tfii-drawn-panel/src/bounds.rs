@@ -47,3 +47,19 @@ pub(crate) const MAXIMUM_GLYPH_SIDE_PIXELS: u32 = 4 * 72 * 3;
 /// says it is at most this many pixels on each side; `Apple Color Emoji`'s
 /// largest strike is 160.
 pub(crate) const MAXIMUM_EMBEDDED_IMAGE_SIDE_PIXELS: u32 = 512;
+
+/// An outline is refused, and its glyph counted as undrawable, past this many
+/// lines once its curves are flattened.
+pub(crate) const MAXIMUM_OUTLINE_LINES: usize = 1 << 16;
+
+/// The work done in one frame, over all its fonts, to tell which glyphs can
+/// be seen, in points of outlines gone through: more than a frame full of
+/// different Chinese characters takes. Past it glyphs are taken as seen until
+/// they are drawn.
+pub(crate) const MAXIMUM_INK_WORK: usize = 1 << 22;
+
+/// What each glyph asked about counts for besides its points, since an
+/// outline can take work and have none: `harfrust` lets one take about a
+/// millisecond. So at most 1,024 glyphs are asked about in a frame, for which
+/// fonts made to be slow take about a second.
+pub(crate) const INK_WORK_OF_A_GLYPH: usize = 1 << 12;

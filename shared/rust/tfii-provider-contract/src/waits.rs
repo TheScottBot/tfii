@@ -13,7 +13,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 
 #[cfg(unix)]
-use crate::spawned_child::stop_every_child;
+use crate::spawned_child::{kill_this_program, stop_every_child};
 
 /// How long a test waits for something that should come at once, before it
 /// is judged broken. Far beyond what a loaded machine needs, so that it
@@ -57,10 +57,13 @@ async fn within_real_time<Outcome>(
         }
         let _ = give_up.send(());
         if still_waiting.recv_timeout(time_to_say_so) == timed_out {
-            // Written past the test harness's capture, which an abort loses.
+            // Written past the test harness's capture, which is lost here.
             let _ = std::io::stderr().write_all(held_up.as_bytes());
             #[cfg(unix)]
-            stop_every_child();
+            {
+                stop_every_child();
+                kill_this_program();
+            }
             std::process::abort();
         }
     });
@@ -146,6 +149,10 @@ mod tests {
     use super::*;
     use crate::spawned_child::output_within_backstop;
 
+    /// `SIGKILL`, the same on every system with signals.
+    #[cfg(unix)]
+    const KILL_SIGNAL: i32 = 9;
+
     #[tokio::test]
     async fn an_event_that_comes_gives_its_outcome() {
         assert_eq!(within_backstop("a value", async { 7 }).await, 7);
@@ -198,6 +205,12 @@ mod tests {
             "waits::tests::a_thread_never_given_back",
         ]);
         assert!(!ended.status.success());
+        #[cfg(unix)]
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&ended.status),
+            Some(KILL_SIGNAL),
+            "anything else is a crash, which macOS files a report of"
+        );
         let said = String::from_utf8_lossy(&ended.stderr);
         assert!(
             said.contains("never given back, waiting for a turn"),

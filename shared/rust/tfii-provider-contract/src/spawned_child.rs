@@ -144,6 +144,15 @@ pub(crate) fn stop_every_child() {
         .status();
 }
 
+/// Ends this program at once, whatever its threads are doing. macOS files a
+/// crash report of a program that aborts, and none of one that is killed.
+#[cfg(unix)]
+pub(crate) fn kill_this_program() {
+    let _ = Command::new("/bin/kill")
+        .args(["-KILL", &std::process::id().to_string()])
+        .status();
+}
+
 /// Whether any process, a zombie not yet reaped included, has the
 /// identifier, as `kill -0` judges it. For tests that check a child they
 /// started is gone.

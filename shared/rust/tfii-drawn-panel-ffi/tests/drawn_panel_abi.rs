@@ -929,19 +929,15 @@ fn the_text_after_the_marked_text_is_drawn_with_the_caret_before_it() {
     assert!(destination.iter().all(|byte| *byte == UNTOUCHED));
 }
 
-/// The theme's font with two bytes changed at each of two places, found by
-/// the `font_bytes` fuzz target: shaping with it overflows a subtraction in
-/// `rustybuzz` 0.20.1 (`hb/set_digest.rs`), which panics where overflow is
-/// checked, as in a debug build, and wraps where it is not.
-fn font_that_panics_where_overflow_is_checked() -> Vec<u8> {
+/// The theme's font with two bytes changed, found by the `font_bytes` fuzz
+/// target: shaping with it panics in `rustybuzz` 0.20.1
+/// (`hb/ot_layout_gsubgpos.rs`) in every build, on a chained context whose
+/// coverage table is missing.
+fn font_that_panics_when_shaped() -> Vec<u8> {
     let mut font = theme_font();
-    let length = font.len();
-    for (place, replacement) in [(0x00_2ff6_u64, [0xf6, 0xf6]), (0xf6_6f21, [0x03, 0xd7])] {
-        let position =
-            usize::try_from((place * u64::try_from(length).expect("a font fits in u64")) >> 24)
-                .expect("within the font");
-        font[position..position + 2].copy_from_slice(&replacement);
-    }
+    let length = u64::try_from(font.len()).expect("a font fits in u64");
+    let position = usize::try_from((0xf5_1aff_u64 * length) >> 24).expect("within the font");
+    font[position..position + 2].copy_from_slice(&[0xbf, 0x00]);
     font
 }
 
@@ -950,7 +946,7 @@ fn font_that_panics_where_overflow_is_checked() -> Vec<u8> {
 /// the header says, and the renderer holds nothing afterwards.
 #[test]
 fn a_panic_while_drawing_returns_its_status_and_writes_no_report() {
-    let panicking_font = font_that_panics_where_overflow_is_checked();
+    let panicking_font = font_that_panics_when_shaped();
     let (fixture, _, rows, theme) = prepared();
     let fonts = [TfiiDrawnPanelFont {
         bytes: panicking_font.as_ptr(),
@@ -966,30 +962,23 @@ fn a_panic_while_drawing_returns_its_status_and_writes_no_report() {
         &Fixture::abi_frame(&rows, &[]),
         &mut destination,
     );
-    let expected = if cfg!(debug_assertions) {
-        TFII_DRAWN_PANEL_STATUS_INTERNAL_FAILURE
-    } else {
-        TFII_DRAWN_PANEL_STATUS_OK
-    };
-    assert_eq!(status, expected);
-    if status == TFII_DRAWN_PANEL_STATUS_INTERNAL_FAILURE {
-        assert_eq!(report, TfiiDrawnPanelReport::default());
-        // SAFETY: the renderer is live for the call.
-        assert_eq!(
-            unsafe { tfii_drawn_panel_renderer_held_bytes(renderer.0) },
-            0
-        );
-        let header = std::fs::read_to_string(crate_file("include/tfii_drawn_panel.h"))
-            .expect("reading include/tfii_drawn_panel.h")
-            .split_whitespace()
-            .filter(|word| *word != "*")
-            .collect::<Vec<_>>()
-            .join(" ");
-        assert!(
-            header.contains("after TFII_DRAWN_PANEL_STATUS_INTERNAL_FAILURE the destination may"),
-            "the header states the one status after which the destination may be written"
-        );
-    }
+    assert_eq!(status, TFII_DRAWN_PANEL_STATUS_INTERNAL_FAILURE);
+    assert_eq!(report, TfiiDrawnPanelReport::default());
+    // SAFETY: the renderer is live for the call.
+    assert_eq!(
+        unsafe { tfii_drawn_panel_renderer_held_bytes(renderer.0) },
+        0
+    );
+    let header = std::fs::read_to_string(crate_file("include/tfii_drawn_panel.h"))
+        .expect("reading include/tfii_drawn_panel.h")
+        .split_whitespace()
+        .filter(|word| *word != "*")
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        header.contains("after TFII_DRAWN_PANEL_STATUS_INTERNAL_FAILURE the destination may"),
+        "the header states the one status after which the destination may be written"
+    );
 }
 
 // The header agrees with the library.

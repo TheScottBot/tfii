@@ -1,6 +1,7 @@
 # Datum 0.10 analysis on a pinned nightly toolchain (decision D5): Miri and a
 # short fuzz run. It takes about fourteen minutes, so it runs once a night on
-# the default branch and on demand, not on every push.
+# the default branch and on demand, not on every push. Beside it, the lock files
+# are looked up in the RustSec advisories, which change without a push.
 name: nightly
 
 on:
@@ -16,6 +17,23 @@ permissions:
   contents: read
 
 jobs:
+  # Fails when a crate in any lock file has a vulnerability, is marked
+  # unmaintained or unsound, or is yanked. GitHub's own alerts say nothing of
+  # crates marked unmaintained (T55).
+  rust-advisories:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
+        with:
+          tool: cargo-audit@0.23.0
+          fallback: none
+      - run: |
+          refused=0
+          for lock_file in $(git ls-files '*Cargo.lock'); do
+            cargo audit --deny warnings --file "$lock_file" || refused=1
+          done
+          exit "$refused"
   # The date is pinned so a run is reproducible. Miri covers the codec and
   # grammar crates; the fuzz runs give the codec, the query grammar and the
   # drawn panel renderer one minute each.

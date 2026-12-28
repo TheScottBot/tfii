@@ -16,6 +16,8 @@ its own entries.
   Shared code: the drawn panel's renderer. Its C ABI is unchanged, but
   `missing_glyphs` now counts a character no font can draw, even if one has
   it, and `undrawable_glyphs` any glyph that should be seen and is not.
+- The nightly workflow fails for a crate that is vulnerable, unsound, yanked
+  or marked unmaintained in the RustSec advisories (T55).
 
 ## v0.2.0, 26 December 2026
 

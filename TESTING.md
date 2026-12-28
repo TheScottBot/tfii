@@ -29,7 +29,9 @@ recorded. Each product's TESTING.md names its own suites.
 | `commit-messages` | every commit message after the history baseline | CI `repository-checks` |
 
 The nightly workflow, `.github/workflows/nightly.yml`, runs Miri and the fuzz
-targets apart, since they take about fourteen minutes.
+targets apart, since they take about fourteen minutes. It also looks up every
+`Cargo.lock` in the RustSec advisories with `cargo-audit`, and fails for a
+crate that is vulnerable, unsound, yanked or marked unmaintained (T55).
 
 ## The test pyramid
 

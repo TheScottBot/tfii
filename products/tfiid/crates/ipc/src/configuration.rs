@@ -150,6 +150,10 @@ pub struct DaemonBounds {
     /// Places among `maximum_connections` that consumers may never take, so
     /// a restarting provider always finds one.
     pub reserved_provider_connections: usize,
+    /// Places among those that only the providers tfii owns may take, so
+    /// however many consumers and other providers are open, the window
+    /// provider finds one.
+    pub reserved_owned_connections: usize,
     /// How long a line begun after hello may take to finish before the
     /// connection is closed as stuck (a peer trickling bytes holds a place).
     pub line_completion_timeout: Duration,
@@ -165,6 +169,15 @@ pub struct DaemonBounds {
     /// Encoded bytes of the Things held across every session; further
     /// Things are refused and counted.
     pub maximum_thing_bytes_total: usize,
+    /// Things among `maximum_things_total` that only owned providers may
+    /// hold.
+    pub reserved_owned_things: usize,
+    /// Bytes among `maximum_thing_bytes_total` that only owned providers may
+    /// hold.
+    pub reserved_owned_thing_bytes: usize,
+    /// Subscriptions with a query open at once: each costs a search for
+    /// every report that changes anything.
+    pub maximum_filtered_subscriptions: usize,
     /// Events waiting for the event log's writer; past this, events are
     /// dropped from the log (never from the counters) and the drops counted.
     pub event_log_queue_events: usize,
@@ -212,6 +225,11 @@ impl DaemonBounds {
     /// - 64 MiB of Things across all sessions: 7,500 Things of about 3 KiB
     ///   is 22 MiB, so a typical load uses a third of it, while four sessions
     ///   at their 16 MiB budget fill it and no more.
+    /// - One of the 8 places, 500 Things and 4 MiB for owned providers
+    ///   alone: the window provider is the only one and holds a few hundred
+    ///   windows, so browsers with thousands of tabs never keep it out.
+    /// - 8 subscriptions with a query: the panel holds one and each
+    ///   `tfii watch` one more.
     /// - 4,096 events waiting for the log writer: a burst of a few thousand
     ///   events is absorbed, and a stderr that blocks costs only dropped log
     ///   lines, each counted.
@@ -225,11 +243,15 @@ impl DaemonBounds {
         subscriber_queue_events: EVENT_QUEUE_CAPACITY,
         pending_focus_requests_per_session: 16,
         reserved_provider_connections: 8,
+        reserved_owned_connections: 1,
         line_completion_timeout: Duration::from_secs(10),
         subscriber_queue_bytes: MAX_MESSAGE_BYTES,
         session_thing_bytes: 16 * 1024 * 1024,
         maximum_things_total: 7_500,
         maximum_thing_bytes_total: 64 * 1024 * 1024,
+        reserved_owned_things: 500,
+        reserved_owned_thing_bytes: 4 * 1024 * 1024,
+        maximum_filtered_subscriptions: 8,
         event_log_queue_events: 4_096,
     };
 
@@ -237,7 +259,8 @@ impl DaemonBounds {
     ///
     /// When a bound is zero, the session bound is past what the providers
     /// operation can report, the places held for providers leave none for
-    /// consumers, or a subscriber's queue cannot hold one largest message.
+    /// consumers, what is held for owned providers leaves none for others, or
+    /// a subscriber's queue cannot hold one largest message.
     pub fn validate(&self) -> Result<(), ConfigurationError> {
         let counts = [
             self.maximum_sessions_per_provider,
@@ -249,6 +272,7 @@ impl DaemonBounds {
             self.session_thing_bytes,
             self.maximum_things_total,
             self.maximum_thing_bytes_total,
+            self.maximum_filtered_subscriptions,
             self.event_log_queue_events,
         ];
         let durations = [
@@ -266,6 +290,12 @@ impl DaemonBounds {
         if self.reserved_provider_connections >= self.maximum_connections {
             return Err(ConfigurationError::NoPlaceForConsumers);
         }
+        if self.reserved_owned_connections >= self.maximum_connections
+            || self.reserved_owned_things >= self.maximum_things_total
+            || self.reserved_owned_thing_bytes >= self.maximum_thing_bytes_total
+        {
+            return Err(ConfigurationError::NoRoomBesideOwnedProviders);
+        }
         if self.subscriber_queue_bytes < MAX_MESSAGE_BYTES {
             return Err(ConfigurationError::SubscriberQueueBelowOneMessage);
         }
@@ -281,6 +311,7 @@ pub enum ConfigurationError {
     SessionBoundPastReportable,
     ZeroBound,
     NoPlaceForConsumers,
+    NoRoomBesideOwnedProviders,
     SubscriberQueueBelowOneMessage,
 }
 
@@ -296,6 +327,9 @@ impl std::fmt::Display for ConfigurationError {
             }
             Self::ZeroBound => "a bound is zero",
             Self::NoPlaceForConsumers => "the places held for providers leave none for consumers",
+            Self::NoRoomBesideOwnedProviders => {
+                "what is held for owned providers leaves nothing for others"
+            }
             Self::SubscriberQueueBelowOneMessage => {
                 "a subscriber's queue cannot hold one event of the largest message"
             }

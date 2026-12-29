@@ -45,6 +45,55 @@ async fn subscribed_with_query(test: &common::TestDaemon, query: &str) -> (RawPe
     (peer, snapshot)
 }
 
+#[tokio::test]
+async fn a_subscription_with_a_query_past_the_bound_is_refused_until_one_ends() {
+    let bounds = DaemonBounds {
+        maximum_filtered_subscriptions: 2,
+        ..test_bounds()
+    };
+    let test = start_daemon_with(bounds, None);
+    let (first, _) = subscribed_with_query(&test, "one").await;
+    let (mut second, _) = subscribed_with_query(&test, "two").await;
+    let mut third = test.consumer_raw_after_hello().await;
+    let request = filtered_subscription_request(3, "three");
+    third.send_json(&request).await.expect("sent");
+    let refusal = third.expect_message().await;
+    assert_eq!(refusal["error"]["data"]["reason"], "too_many_sessions");
+    assert_eq!(
+        test.daemon
+            .counters()
+            .refusals(RefusalCategory::FilteredSubscriptionsFull),
+        1
+    );
+    // One without a query costs no search and is not counted.
+    third
+        .send_json(&json!({"jsonrpc": "2.0", "id": 4, "method": "changes.subscribe", "params": {}}))
+        .await
+        .expect("sent");
+    assert_eq!(
+        third.expect_message().await["result"]["method"],
+        "changes.subscribe"
+    );
+    let _snapshot = third.expect_message().await;
+    // A new query on the same connection takes its own place again.
+    second
+        .send_json(&filtered_subscription_request(5, "again"))
+        .await
+        .expect("sent");
+    assert_eq!(
+        second.expect_message().await["result"]["method"],
+        "changes.subscribe"
+    );
+    let open = test.daemon.open_connections();
+    drop(first);
+    test.wait_for_open_connections(open - 1).await;
+    third.send_json(&request).await.expect("sent");
+    assert_eq!(
+        third.expect_message().await["result"]["method"],
+        "changes.subscribe"
+    );
+}
+
 fn sorted_titles_in_snapshot(snapshot: &Value) -> Vec<String> {
     let mut titles: Vec<String> = snapshot["params"]["change"]["things"]
         .as_array()

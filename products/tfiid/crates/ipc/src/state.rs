@@ -31,7 +31,9 @@ use tokio::sync::futures::Notified;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::clock::DaemonClock;
-use crate::configuration::{DaemonBounds, DaemonConfiguration, OwnedProviderTable};
+use crate::configuration::{
+    DaemonBounds, DaemonConfiguration, OwnedProviderTable, ProviderLifecycle,
+};
 use crate::events::{DaemonCounters, DaemonEvent, EventLog, RefusalCategory};
 use crate::filtered_feed::SubscriptionFilter;
 use crate::peer::PeerUserCheck;
@@ -127,6 +129,10 @@ pub(crate) struct DaemonState {
     /// Moves on with every change to the Things, so a listing cursor names
     /// the state it was given for.
     pub(crate) generation: u64,
+    /// The snapshot last made for a subscriber without a query, and the
+    /// generation it shows, shared by every subscriber still being sent it.
+    whole_snapshot: Weak<Vec<ChangesEventParams>>,
+    whole_snapshot_generation: u64,
     /// The display name each enabled provider last gave, so one that is down
     /// is listed by name. Only enabled ids are kept, so it is bounded.
     pub(crate) display_names: BTreeMap<ProviderId, DisplayName>,
@@ -220,6 +226,8 @@ impl DaemonShared {
                 open_consumers: 0,
                 thing_accounts: ThingAccounts::default(),
                 generation: 0,
+                whole_snapshot: Weak::new(),
+                whole_snapshot_generation: 0,
                 display_names: BTreeMap::new(),
             }),
             changed: Notify::new(),
@@ -241,6 +249,21 @@ impl DaemonShared {
             changed: &self.changed,
             written: false,
         }
+    }
+
+    /// Whether a place is open to a consumer, or to a provider tfii does not
+    /// own: together they never take those held for the owned ones.
+    pub(crate) fn has_place_beside_owned(&self, state: &DaemonState) -> bool {
+        let not_owned = state
+            .sessions
+            .values()
+            .filter(|session| {
+                self.owned_providers.lifecycle_of(&session.provider_id)
+                    == ProviderLifecycle::OwnedByAnotherApplication
+            })
+            .count();
+        state.open_consumers + not_owned
+            < self.bounds.maximum_connections - self.bounds.reserved_owned_connections
     }
 
     /// Ends at the first change to the state after this call.
@@ -359,6 +382,15 @@ impl DaemonState {
         self.subscribers.push(Arc::downgrade(queue));
     }
 
+    /// Live subscriptions with a query.
+    pub(crate) fn filtered_subscribers(&self) -> usize {
+        self.subscribers
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|queue| queue.filter().is_some())
+            .count()
+    }
+
     pub(crate) fn largest_subscriber_queue(&self) -> usize {
         self.subscribers
             .iter()
@@ -387,8 +419,27 @@ impl DaemonState {
     /// The registry as change events for a new or lagging subscriber: the
     /// snapshot parts, each fitting a message, all at the snapshot's sequence.
     /// A filtered subscriber's snapshot holds only the Things its query
-    /// matches, and from then on it is taken to hold exactly those.
+    /// matches, and from then on it is taken to hold exactly those. Without a
+    /// filter, subscribers to the same state share one copy of it.
     pub(crate) fn subscription_snapshot(
+        &mut self,
+        filter: Option<&SubscriptionFilter>,
+    ) -> Result<Arc<Vec<ChangesEventParams>>, RefusalCategory> {
+        if filter.is_some() {
+            return self.new_snapshot(filter).map(Arc::new);
+        }
+        if self.whole_snapshot_generation == self.generation
+            && let Some(shared) = self.whole_snapshot.upgrade()
+        {
+            return Ok(shared);
+        }
+        let snapshot = Arc::new(self.new_snapshot(None)?);
+        self.whole_snapshot = Arc::downgrade(&snapshot);
+        self.whole_snapshot_generation = self.generation;
+        Ok(snapshot)
+    }
+
+    fn new_snapshot(
         &mut self,
         filter: Option<&SubscriptionFilter>,
     ) -> Result<Vec<ChangesEventParams>, RefusalCategory> {
@@ -531,5 +582,55 @@ impl DaemonState {
         self.recently_focused.push_front(id);
         self.recently_focused.truncate(RECENTLY_FOCUSED_REMEMBERED);
         self.search_index = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+
+    use tfiid_registry::{AliasRuleSet, Registry, RegistryLimits};
+
+    use super::DaemonShared;
+    use crate::clock::ManualClock;
+    use crate::configuration::{
+        DaemonBounds, DaemonConfiguration, OwnedProviderTable, RecencyMode,
+    };
+    use crate::events::QuietEventLog;
+    use crate::peer::{PeerUserCheck, current_user};
+
+    fn shared() -> DaemonShared {
+        let bounds = DaemonBounds::PROPOSED;
+        DaemonShared::new(
+            Registry::new(
+                RegistryLimits {
+                    maximum_sessions_per_provider: bounds.maximum_sessions_per_provider,
+                    maximum_things_per_session: bounds.maximum_things_per_session,
+                },
+                AliasRuleSet::default(),
+            ),
+            DaemonConfiguration::new(BTreeSet::new(), RecencyMode::Off).expect("valid"),
+            OwnedProviderTable::default(),
+            bounds,
+            PeerUserCheck::new(current_user().expect("this process's user")),
+            Arc::new(ManualClock::new()),
+            Arc::new(QuietEventLog),
+        )
+    }
+
+    #[tokio::test]
+    async fn subscribers_to_one_state_share_its_snapshot_and_a_change_makes_a_new_one() {
+        let shared = shared();
+        let mut state = shared.lock();
+        let first = state.subscription_snapshot(None).expect("made");
+        let second = state.subscription_snapshot(None).expect("made");
+        assert!(Arc::ptr_eq(&first, &second));
+        state.generation += 1;
+        let changed = state.subscription_snapshot(None).expect("made");
+        assert!(!Arc::ptr_eq(&first, &changed));
+        // Only those being sent it keep a snapshot.
+        drop(changed);
+        assert_eq!(state.whole_snapshot.strong_count(), 0);
     }
 }

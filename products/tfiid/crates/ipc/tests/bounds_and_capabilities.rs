@@ -406,6 +406,35 @@ async fn things_past_the_byte_bound_across_all_sessions_are_refused_and_counted(
     );
 }
 
+#[tokio::test]
+async fn tabs_past_every_open_place_leave_the_window_providers_things_their_own() {
+    let bounds = DaemonBounds {
+        maximum_things_total: 5,
+        reserved_owned_things: 2,
+        ..test_bounds()
+    };
+    let (test, _browser) =
+        five_long_tabs_until_refused(bounds, RefusalCategory::TotalThingBoundReached).await;
+    test.wait_for_thing_count(3).await;
+    let _windows = test
+        .provider(
+            OWNED_SINGLE,
+            "Windows",
+            &[("w1", "One"), ("w2", "Two"), ("w3", "Three")],
+        )
+        .await
+        .expect("session");
+    // Two in the Things held for it; the third is past the whole total.
+    test.wait_for(|daemon| {
+        daemon
+            .counters()
+            .refusals(RefusalCategory::TotalThingBoundReached)
+            == 3
+    })
+    .await;
+    test.wait_for_thing_count(5).await;
+}
+
 /// A daemon under `bounds` and its provider, which reported five tabs with
 /// 1,000 character titles, once at least one was refused as `category`.
 async fn five_long_tabs_until_refused(
@@ -444,6 +473,23 @@ fn the_byte_and_place_bounds_are_validated() {
         },
         DaemonBounds {
             maximum_thing_bytes_total: 0,
+            ..DaemonBounds::PROPOSED
+        },
+        DaemonBounds {
+            maximum_filtered_subscriptions: 0,
+            ..DaemonBounds::PROPOSED
+        },
+        // What is held for owned providers must leave something for others.
+        DaemonBounds {
+            reserved_owned_connections: 64,
+            ..DaemonBounds::PROPOSED
+        },
+        DaemonBounds {
+            reserved_owned_things: DaemonBounds::PROPOSED.maximum_things_total,
+            ..DaemonBounds::PROPOSED
+        },
+        DaemonBounds {
+            reserved_owned_thing_bytes: DaemonBounds::PROPOSED.maximum_thing_bytes_total,
             ..DaemonBounds::PROPOSED
         },
         // The queue must hold at least one event of the largest message.

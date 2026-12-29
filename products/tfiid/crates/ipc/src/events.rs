@@ -30,6 +30,11 @@ pub enum RefusalCategory {
     TooManyConnections,
     /// A consumer's hello when every place not held for providers is taken.
     ConsumerPlacesFull,
+    /// A provider's hello, not an owned one, when every place but those held
+    /// for owned providers is taken.
+    ProviderPlacesFull,
+    /// A subscription with a query when as many as allowed are open.
+    FilteredSubscriptionsFull,
     /// A line begun after hello was not finished in time.
     LineNeverFinished,
     /// A Thing past its session's byte budget.

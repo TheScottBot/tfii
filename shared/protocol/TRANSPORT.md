@@ -272,7 +272,8 @@ The category names are accepted.
 
 ## 2. Who may connect
 
-The daemon accepts only peers running as its own user. On every accepted
+The daemon accepts only peers running as its own user, and a client talks
+only to a daemon running as its own. On every accepted
 connection it reads the peer's effective user id from the kernel
 (`getpeereid`, as captured at connection time) and compares it with its own.
 The process id is never used, because it can be reused.
@@ -292,6 +293,14 @@ another user's as `peer_user_mismatch`. A client of the same user running at
 low integrity, or in an AppContainer, is expected to be refused by the pipe's
 default integrity label, and an elevated client of the same user to connect;
 WE5's Windows tests check both.
+
+A client checks the other way before it sends anything. On Windows it does so
+as section 1 says. On macOS the Rust client reads the listening process's user
+with the same call, and the panel, whose networking library does not tell it,
+reads the owner of the socket's file; another user's is refused as
+`server_user_mismatch`. The socket's directory admits only the user, so this
+matters only if that is ever loosened, as by an access control list, which the
+daemon does not look for.
 
 - Another user's peer is refused.
 - A peer whose credentials cannot be read is refused, since it cannot be shown
@@ -333,6 +342,10 @@ connect and never say hello cannot keep out a provider that says hello
 promptly: each new connection displaces the oldest of them, and the hello
 timeout ends the rest.
 
+The last place is for the providers tfii owns, which is the window provider
+(section 5): consumers and other providers together take at most 63, so
+however many browsers are connected the window provider finds a place.
+
 Under a flood of connections the kernel's listen queue may fill before the
 daemon accepts, and a connect is then refused by the kernel
 (`ECONNREFUSED`) without the daemon seeing it. A refused connect looks the
@@ -365,8 +378,8 @@ written before it ends. In Rust,
 The browser bridge's native host is a provider that the browser starts and
 ends, so it waits with no bound of its own: it goes on until the browser
 closes its port, which it watches for meanwhile. A wait that fails is logged
-in one line that holds only the failure's category, `connect_failed` or, on
-Windows, `server_user_mismatch`, without the attempts or the length. A wait
+in one line that holds only the failure's category, `connect_failed` or
+`server_user_mismatch`, without the attempts or the length. A wait
 the browser ends is not logged as a wait.
 
 A consumer that stays open, as the macOS panel does, waits in the same way,
@@ -419,7 +432,9 @@ A consumer's hello is refused with `too_many_sessions`, and the connection
 closed, when the consumer places are full: 56 of the 64 places are open to
 consumers, and 8 are held so that a restarting provider always gets in
 (counted as `consumer_places_full`). Providers have no bound of their own
-beyond the 64 places and the per provider bounds in section 5. The number
+beyond the 64 places, the one of them held for an owned provider (a hello
+from any other then refused with `too_many_sessions` and counted as
+`provider_places_full`), and the per provider bounds in section 5. The number
 held for providers may be set to 0, which holds none back; it must be less
 than the 64 places, so consumers always keep at least one.
 
@@ -697,7 +712,11 @@ subscription is made.
 
 Each filtered subscriber costs the daemon one match of its query over every
 Thing for each provider report that changes anything, about the cost of one
-search, and holds one Thing id for each Thing it holds.
+search, and holds one Thing id for each Thing it holds. So at most 8 are open
+at once; the next is refused with `too_many_sessions`, counted as
+`filtered_subscriptions_full`, and the connection stays. Subscribers without a
+query cost no search, and those sent a snapshot of the same state share one
+copy of it.
 
 ## 5. Provider lifecycle
 
@@ -721,9 +740,9 @@ The daemon refuses the hello, answers once and closes the connection when:
 | The daemon has used every epoch the protocol can express | Refusal, `internal_error` | `epochs_exhausted` |
 
 Whether a provider is owned by tfii comes only from a table built into the
-daemon, never from its hello. Today the daemon enables `macos-windows`,
-`win32-windows` and `browser-bridge`, and owns the two window providers as
-single instances; the configuration file that will set this is not built
+daemon, never from its hello. Today the daemon enables `browser-bridge` and its
+own platform's window provider, `macos-windows` or `win32-windows`, which it
+owns as a single instance; the configuration file that will set this is not built
 (specification section 15). These ids are accepted.
 
 Otherwise the session opens with a new epoch, unique among every session the
@@ -789,7 +808,10 @@ point the provider at that socket.
 - The Things of each accepted part are added or changed at once.
 - Only the part marked last removes anything: every Thing of the session that
   no part of this snapshot and no change during it reported.
-- Abandoning a snapshot removes nothing itself.
+- Abandoning a snapshot removes nothing itself. While one is in progress the
+  Things it replaces are still held, so what a session and all sessions truly
+  hold is bounded at twice each bound of section 6, and a Thing past that is
+  refused as one past the bound is.
 
 ### What the daemon refuses or tolerates in a report
 
@@ -909,6 +931,7 @@ maximum message size, 4 MiB, is accepted.
 | Socket path length | 103 bytes, the whole joined path | No socket path; the daemon does not start, a client must not connect | `endpoint_unknown` at start | Accepted | macOS `sun_path` holds 104 bytes with its terminating zero |
 | Open connections, either role | 64 | A new connection takes the place of the one waiting longest for its hello, which is closed unanswered; with every place past hello, the new connection is closed unanswered | `place_taken_before_hello`; `too_many_connections` | Accepted | The panel, a few command line calls and a handful of providers and browser hosts need about twenty |
 | Places held for providers | 8 of the 64; 0 allowed, never all 64 | A consumer hello past the other 56 refused, `too_many_sessions`; connections not yet past hello may take any place, and are displaced as above | `consumer_places_full` | Accepted | The window provider and several browser hosts restarting at once always get in |
+| Places held for owned providers | 1 of those 8; may be 0 | Another provider's hello, or a consumer's, refused, `too_many_sessions` | `provider_places_full`; `consumer_places_full` | Proposed, revision 43 | The window provider is the only one owned, and runs as a single instance |
 | Hello timeout | 5 s from the connection's place being taken | Connection closed, unanswered | `hello_timed_out` | Accepted | A local peer that takes longer is hung, and it holds a place |
 | Line completion timeout | 10 s from a line's first byte, after hello | Connection closed, unanswered | `line_never_finished` | Accepted | A local peer writes 4 MiB in milliseconds, so only a stuck or hostile peer is slower; twice the write timeout |
 | Accept retry pause | 100 ms | The daemon waits before accepting again after a failed accept | `accept_failed` | Accepted | A lasting failure, such as no file descriptors, is retried at a bounded rate, not in a tight loop |
@@ -922,6 +945,9 @@ maximum message size, 4 MiB, is accepted.
 | Thing bytes per session | 16 MiB | The Thing refused | `session_byte_budget_reached` | Accepted | 5,000 Things of about 3 KiB each |
 | Things across all sessions | 7,500 | The Thing refused | `total_thing_bound_reached` | Accepted | Half again the search target of 5,000, room for several browsers |
 | Thing bytes across all sessions | 64 MiB | The Thing refused | `total_thing_bytes_reached` | Accepted | 7,500 Things of about 3 KiB is 22 MiB; four sessions at their budget fill it |
+| Things held for owned providers | 500 Things and 4 MiB of the two totals; may be 0 | Another provider's Thing past the rest refused | As the total it passes | Proposed, revision 43 | A few hundred windows; browsers with thousands of tabs never keep them out |
+| Things truly held | Twice each of the four bounds above on Things | The Thing refused | As the bound it doubles; the registry's counter for a session's count | Proposed, revision 43 | A set and the one replacing it |
+| Subscriptions with a query | 8 | The subscription refused, `too_many_sessions` | `filtered_subscriptions_full` | Proposed, revision 43 | The panel holds one and each `tfii watch` one more; each costs a search per report |
 | Subscriber queue, events | 1,024 | The subscriber's queue dropped and a fresh snapshot sent | `subscriber_resnapshot` | Accepted | The same as the Rust client holds, so neither side lags first |
 | Subscriber queue, bytes | 4 MiB | As above | `subscriber_resnapshot` | Accepted | One largest message, the least that always holds one event |
 | Message byte budget for a list | 4 MiB less 4,096 bytes | The page, result list or snapshot part is cut, and the rest follows in the next | Not counted | Accepted | The largest envelope around a list is under a kilobyte |
@@ -929,8 +955,9 @@ maximum message size, 4 MiB, is accepted.
 | Snapshot after the welcome, in the contract suite | 5 s | The suite records a breach | Not counted by the daemon | Accepted | Far beyond what reading a few hundred windows or tabs takes |
 | Close after a refused hello, in the contract suite | 2 s | The suite records a breach | Not counted by the daemon | Accepted | A refused provider has nothing left to do |
 
-The daemon refuses to start with a bound of zero (except the places held for
-providers, which may be 0), with more sessions per provider than a listing
+The daemon refuses to start with a bound of zero (except the places and Things
+held for providers, which may be 0), with what is held for owned providers
+leaving nothing for others, with more sessions per provider than a listing
 reports (16), with no place left for consumers, or with a subscriber queue
 smaller than one largest message.
 

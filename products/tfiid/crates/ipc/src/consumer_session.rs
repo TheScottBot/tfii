@@ -53,7 +53,7 @@ impl ConsumerPlace {
             .maximum_connections
             .saturating_sub(shared.bounds.reserved_provider_connections);
         let mut state = shared.lock();
-        if state.open_consumers >= open_to_consumers {
+        if state.open_consumers >= open_to_consumers || !shared.has_place_beside_owned(&state) {
             return None;
         }
         state.open_consumers += 1;
@@ -608,14 +608,30 @@ async fn subscribe<Stream: TransportStream>(
         let mut state = shared.lock();
         let capacity = shared.bounds.subscriber_queue_events;
         let byte_budget = shared.bounds.subscriber_queue_bytes;
-        let queue = Arc::new(match filter {
-            Some(filter) => SubscriberQueue::filtered(capacity, byte_budget, filter),
-            None => SubscriberQueue::new(capacity, byte_budget),
-        });
-        state.subscription_snapshot(queue.filter()).map(|snapshot| {
-            state.add_subscriber(&queue);
-            (queue, snapshot)
-        })
+        if filter.is_some()
+            && state.filtered_subscribers() >= shared.bounds.maximum_filtered_subscriptions
+        {
+            None
+        } else {
+            let queue = Arc::new(match filter {
+                Some(filter) => SubscriberQueue::filtered(capacity, byte_budget, filter),
+                None => SubscriberQueue::new(capacity, byte_budget),
+            });
+            Some(state.subscription_snapshot(queue.filter()).map(|snapshot| {
+                state.add_subscriber(&queue);
+                (queue, snapshot)
+            }))
+        }
+    };
+    let Some(started) = started else {
+        return link
+            .refuse_request(
+                request_id,
+                RefusalCategory::FilteredSubscriptionsFull,
+                RefusalReason::TooManySessions,
+                "as many subscriptions with a query are open as are allowed",
+            )
+            .await;
     };
     match started {
         Ok((queue, snapshot)) => {
@@ -627,7 +643,7 @@ async fn subscribe<Stream: TransportStream>(
                 return false;
             }
             let filter = subscription.as_deref().and_then(SubscriberQueue::filter);
-            send_events(link, snapshot, filter, negotiated_minor).await
+            send_events(link, snapshot.iter().cloned(), filter, negotiated_minor).await
         }
         Err(category) => {
             link.refuse_request(
@@ -664,7 +680,15 @@ async fn deliver_queued<Stream: TransportStream>(
                 snapshot
             };
             match snapshot {
-                Ok(events) => send_events(link, events, queue.filter(), negotiated_minor).await,
+                Ok(events) => {
+                    send_events(
+                        link,
+                        events.iter().cloned(),
+                        queue.filter(),
+                        negotiated_minor,
+                    )
+                    .await
+                }
                 Err(category) => {
                     // Without a snapshot the subscriber cannot be brought up
                     // to date, and a feed with a gap would mislead it.
@@ -679,10 +703,11 @@ async fn deliver_queued<Stream: TransportStream>(
 /// Sends change events, numbered by a filtered subscription's own count
 /// when it has a filter. A filtered subscription that has used every number
 /// `Sequence` holds is ended rather than send a number twice, counted as a
-/// feed too large to number.
+/// feed too large to number. A snapshot's parts are copied one at a time, as
+/// each is sent.
 async fn send_events<Stream: TransportStream>(
     link: &mut PeerLink<Stream>,
-    events: Vec<ChangesEventParams>,
+    events: impl IntoIterator<Item = ChangesEventParams, IntoIter: Send> + Send,
     filter: Option<&SubscriptionFilter>,
     negotiated_minor: i64,
 ) -> bool {

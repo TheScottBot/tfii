@@ -30,8 +30,15 @@ use tfiid_ipc::transport::BindError;
 /// The providers tfii owns, each with whether it runs as a single instance
 /// (section 15). Built into the daemon, never read from a hello. The window
 /// providers run one per user session, so a second claiming the same id is
-/// refused.
-pub const OWNED_PROVIDERS: [(&str, bool); 2] = [("macos-windows", true), ("win32-windows", true)];
+/// refused. Only this platform's own, so the other's id is nobody's to take.
+pub const OWNED_PROVIDERS: [(&str, bool); 1] = [(
+    if cfg!(windows) {
+        "win32-windows"
+    } else {
+        "macos-windows"
+    },
+    true,
+)];
 
 /// The browser bridge's native host. Each browser and profile starts its own,
 /// so its lifecycle belongs to the browser and it is not in the owned table.
@@ -77,7 +84,7 @@ pub fn in_memory_configuration() -> DaemonConfiguration {
         .map(provider_id_of)
         .collect();
     DaemonConfiguration::new(enabled, RecencyMode::Off)
-        .unwrap_or_else(|_| unreachable!("three providers are within the enabled bound"))
+        .unwrap_or_else(|_| unreachable!("two providers are within the enabled bound"))
 }
 
 /// Why the daemon could not start.

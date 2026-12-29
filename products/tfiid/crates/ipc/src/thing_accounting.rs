@@ -7,7 +7,10 @@
 //! progress, what counts is the set the snapshot will leave, so the Things
 //! it replaces are measured as already released, by count and by bytes;
 //! they leave the registry when its last part arrives. Otherwise what counts
-//! is what the session holds. After each report, the Things the registry
+//! is what the session holds. What is truly held is bounded too, at twice
+//! each bound: the replaced set and its replacement, so a snapshot started
+//! again and again, never finished, cannot pile up Things. Providers tfii
+//! does not own share the totals less what is held for the owned ones. After each report, the Things the registry
 //! refused or evicted are given back; only at a snapshot's completion is the
 //! session's set checked against the registry, one lookup per Thing of that
 //! session.
@@ -106,11 +109,67 @@ struct TouchedThing {
     offerings: Vec<Offering>,
 }
 
+/// Things by count and by bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Size {
+    things: usize,
+    bytes: usize,
+}
+
+impl Size {
+    fn of(things: &CountedThings) -> Self {
+        Self {
+            things: things.len(),
+            bytes: things.bytes_total,
+        }
+    }
+
+    fn exchange(&mut self, before: Self, after: Self) {
+        self.things = self.things - before.things + after.things;
+        self.bytes = self.bytes - before.bytes + after.bytes;
+    }
+
+    /// The size once a Thing of `earlier` bytes, if any, has become one of
+    /// `bytes`.
+    fn with(self, earlier: Option<usize>, bytes: usize) -> Self {
+        Self {
+            things: self.things + usize::from(earlier.is_none()),
+            bytes: (self.bytes - earlier.unwrap_or(0)).saturating_add(bytes),
+        }
+    }
+}
+
+/// The sums the bounds across all sessions are checked against.
+#[derive(Debug, Default, Clone, Copy)]
+struct Totals {
+    /// What counts toward the bounds.
+    counted: Size,
+    /// The part of it from providers tfii does not own.
+    counted_not_owned: Size,
+    /// What the registry holds, the Things a snapshot is replacing included.
+    held: Size,
+}
+
+impl Totals {
+    fn exchange(&mut self, before: Self, after: Self) {
+        self.counted.exchange(before.counted, after.counted);
+        self.counted_not_owned
+            .exchange(before.counted_not_owned, after.counted_not_owned);
+        self.held.exchange(before.held, after.held);
+    }
+}
+
+/// How many times a bound the Things truly held may reach: a set and the one
+/// replacing it.
+const HELD_WHILE_REPLACING: usize = 2;
+
 /// One session's Things.
 #[derive(Debug, Default)]
 struct SessionAccount {
     held: CountedThings,
     snapshot: Option<SnapshotAccount>,
+    /// Whether the session's provider is one tfii owns.
+    owned: bool,
     /// What the current report touched, settled from what the registry
     /// kept. Bounded by the Things one report carries.
     touched: BTreeMap<LocalId, TouchedThing>,
@@ -124,9 +183,14 @@ impl SessionAccount {
             .map_or(&self.held, |snapshot| &snapshot.reported)
     }
 
-    fn counted_size(&self) -> (usize, usize) {
-        let counted = self.counted();
-        (counted.len(), counted.bytes_total)
+    /// What this session adds to the totals.
+    fn totals(&self) -> Totals {
+        let counted = Size::of(self.counted());
+        Totals {
+            counted,
+            counted_not_owned: if self.owned { Size::default() } else { counted },
+            held: Size::of(&self.held),
+        }
     }
 
     fn is_reported(&self, local_id: &LocalId) -> bool {
@@ -184,36 +248,40 @@ impl SessionAccount {
     }
 }
 
+const fn twice(bound: usize) -> usize {
+    bound.saturating_mul(HELD_WHILE_REPLACING)
+}
+
 /// Every session's account, and the totals across them.
 #[derive(Debug, Default)]
 pub(crate) struct ThingAccounts {
     sessions: BTreeMap<SessionEpoch, SessionAccount>,
-    things_total: usize,
-    bytes_total: usize,
+    totals: Totals,
 }
 
 impl ThingAccounts {
-    pub(crate) fn open(&mut self, session: SessionEpoch) {
-        self.sessions.entry(session).or_default();
+    pub(crate) fn open(&mut self, session: SessionEpoch, owned: bool) {
+        self.sessions.entry(session).or_insert(SessionAccount {
+            owned,
+            ..SessionAccount::default()
+        });
     }
 
     /// Releases every Thing of a session that ended.
     pub(crate) fn close(&mut self, session: SessionEpoch) {
         if let Some(account) = self.sessions.remove(&session) {
-            let (things, bytes) = account.counted_size();
-            self.things_total -= things;
-            self.bytes_total -= bytes;
+            self.totals.exchange(account.totals(), Totals::default());
         }
     }
 
     #[cfg(test)]
     pub(crate) const fn things_total(&self) -> usize {
-        self.things_total
+        self.totals.counted.things
     }
 
     #[cfg(test)]
     pub(crate) const fn bytes_total(&self) -> usize {
-        self.bytes_total
+        self.totals.counted.bytes
     }
 
     /// Whether the session holds, or this report has already counted, a
@@ -231,11 +299,9 @@ impl ThingAccounts {
         change: impl FnOnce(&mut SessionAccount) -> Outcome,
     ) -> Option<Outcome> {
         let account = self.sessions.get_mut(&session)?;
-        let (things_before, bytes_before) = account.counted_size();
+        let before = account.totals();
         let outcome = change(account);
-        let (things_after, bytes_after) = account.counted_size();
-        self.things_total = self.things_total - things_before + things_after;
-        self.bytes_total = self.bytes_total - bytes_before + bytes_after;
+        self.totals.exchange(before, account.totals());
         Some(outcome)
     }
 
@@ -281,7 +347,7 @@ impl ThingAccounts {
         bounds: &DaemonBounds,
     ) -> Admission {
         let bytes = offering.bytes;
-        let (things_total, bytes_total) = (self.things_total, self.bytes_total);
+        let totals = self.totals;
         let Some(account) = self.sessions.get_mut(&session) else {
             return Admission::LeftToRegistry;
         };
@@ -293,15 +359,43 @@ impl ThingAccounts {
             account.note_touched(local_id, Some(offering));
             return Admission::LeftToRegistry;
         }
-        let earlier_bytes = earlier.unwrap_or(0);
-        if (counted.bytes_total - earlier_bytes).saturating_add(bytes) > bounds.session_thing_bytes
+        let held_earlier = account.held.bytes_of(local_id);
+        let session_counted = Size::of(counted).with(earlier, bytes);
+        let session_held = Size::of(&account.held).with(held_earlier, bytes);
+        if session_counted.bytes > bounds.session_thing_bytes
+            || session_held.bytes > twice(bounds.session_thing_bytes)
         {
             return Admission::Refused(RefusalCategory::SessionByteBudgetReached);
         }
-        if earlier.is_none() && things_total >= bounds.maximum_things_total {
+        // An owned provider's Things answer to the whole of each total, any
+        // other's to what is not held for the owned ones.
+        let (shared, things_open, bytes_open) = if account.owned {
+            (
+                totals.counted,
+                bounds.maximum_things_total,
+                bounds.maximum_thing_bytes_total,
+            )
+        } else {
+            (
+                totals.counted_not_owned,
+                bounds.maximum_things_total - bounds.reserved_owned_things,
+                bounds.maximum_thing_bytes_total - bounds.reserved_owned_thing_bytes,
+            )
+        };
+        let all_counted = totals.counted.with(earlier, bytes);
+        let shared_counted = shared.with(earlier, bytes);
+        let all_held = totals.held.with(held_earlier, bytes);
+        if earlier.is_none()
+            && (shared_counted.things > things_open
+                || all_counted.things > bounds.maximum_things_total)
+            || held_earlier.is_none() && all_held.things > twice(bounds.maximum_things_total)
+        {
             return Admission::Refused(RefusalCategory::TotalThingBoundReached);
         }
-        if (bytes_total - earlier_bytes).saturating_add(bytes) > bounds.maximum_thing_bytes_total {
+        if shared_counted.bytes > bytes_open
+            || all_counted.bytes > bounds.maximum_thing_bytes_total
+            || all_held.bytes > twice(bounds.maximum_thing_bytes_total)
+        {
             return Admission::Refused(RefusalCategory::TotalThingBytesReached);
         }
         self.change(session, |account| {
@@ -387,6 +481,8 @@ mod tests {
             maximum_things_per_session: per_session,
             maximum_things_total: total,
             session_thing_bytes: session_bytes,
+            reserved_owned_things: 0,
+            reserved_owned_thing_bytes: 0,
             ..DaemonBounds::PROPOSED
         }
     }
@@ -411,7 +507,7 @@ mod tests {
         names: &[&str],
         limits: &DaemonBounds,
     ) {
-        accounts.open(session);
+        accounts.open(session, false);
         accounts.begin_report(session);
         for name in names {
             assert_eq!(
@@ -466,6 +562,80 @@ mod tests {
             accounts.admit(firefox, &local("e"), offer(20, 0), &limits),
             Admission::Refused(RefusalCategory::SessionByteBudgetReached)
         );
+    }
+
+    /// Starts a snapshot of `count` new Things of 10 bytes, never finished,
+    /// and returns how many were counted.
+    fn unfinished_snapshot(
+        accounts: &mut ThingAccounts,
+        round: usize,
+        count: usize,
+        limits: &DaemonBounds,
+    ) -> usize {
+        let firefox = epoch(1);
+        accounts.begin_report(firefox);
+        assert_eq!(accounts.begin_snapshot_part(firefox, 0), PartOrder::InOrder);
+        let counted = (0..count)
+            .filter(|index| {
+                let name = local(&format!("{round}-{index}"));
+                accounts.admit(firefox, &name, offer(10, 0), limits) == Admission::Counted
+            })
+            .count();
+        // The registry keeps what it was offered.
+        accounts.settle_report(
+            firefox,
+            std::iter::empty(),
+            |name| name.as_str().contains('-').then_some(0),
+            false,
+        );
+        counted
+    }
+
+    #[test]
+    fn snapshots_never_finished_hold_at_most_twice_each_bound() {
+        for limits in [
+            // By the session's bytes, the bytes of all, and the count of all.
+            bounds(100, 100, 30),
+            DaemonBounds {
+                maximum_thing_bytes_total: 30,
+                ..bounds(100, 100, 1_000)
+            },
+            bounds(100, 3, 1_000),
+        ] {
+            let mut accounts = ThingAccounts::default();
+            accounts.open(epoch(1), false);
+            let counted: Vec<usize> = (0..4)
+                .map(|round| unfinished_snapshot(&mut accounts, round, 3, &limits))
+                .collect();
+            assert_eq!(counted, [3, 3, 0, 0], "{limits:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_held_for_owned_providers_is_refused_to_others_and_open_to_them() {
+        for limits in [
+            DaemonBounds {
+                reserved_owned_things: 1,
+                ..bounds(10, 3, 1_000)
+            },
+            DaemonBounds {
+                maximum_thing_bytes_total: 30,
+                reserved_owned_thing_bytes: 10,
+                ..bounds(10, 100, 1_000)
+            },
+        ] {
+            let mut accounts = ThingAccounts::default();
+            let (browser, windows) = (epoch(1), epoch(2));
+            holding(&mut accounts, browser, &["a", "b"], &limits);
+            accounts.open(windows, true);
+            let mut admitted = |session, name: &str| {
+                accounts.admit(session, &local(name), offer(10, 0), &limits) == Admission::Counted
+            };
+            assert!(!admitted(browser, "c"), "{limits:?}");
+            assert!(admitted(browser, "a"), "one already held is kept");
+            assert!(admitted(windows, "w1"), "{limits:?}");
+            assert!(!admitted(windows, "w2"), "past the whole total");
+        }
     }
 
     #[test]

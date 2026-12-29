@@ -44,6 +44,10 @@ pub fn test_bounds() -> DaemonBounds {
         // No places held back for providers, so a test may fill every place
         // with consumers; the reservation has its own test.
         reserved_provider_connections: 0,
+        // Nor anything for owned providers, for the same reason.
+        reserved_owned_connections: 0,
+        reserved_owned_things: 0,
+        reserved_owned_thing_bytes: 0,
         ..DaemonBounds::PROPOSED
     }
 }

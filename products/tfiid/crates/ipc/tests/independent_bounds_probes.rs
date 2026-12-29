@@ -14,7 +14,9 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{BROWSER_LIKE, OWNED_MULTIPLE, raw_provider_hello, start_daemon, start_daemon_with};
+use common::{
+    BROWSER_LIKE, OWNED_MULTIPLE, OWNED_SINGLE, raw_provider_hello, start_daemon, start_daemon_with,
+};
 use serde_json::{Value, json};
 use tfii_client::{CallError, ClientError, ConsumerClient, DaemonEndpoint};
 use tfii_protocol::generated::{
@@ -320,8 +322,7 @@ fn consumer_refused_for_places(outcome: &Result<ConsumerClient, ClientError>) ->
 }
 
 #[tokio::test]
-async fn with_the_proposed_bounds_fifty_six_consumers_fill_their_places_and_providers_still_get_in()
-{
+async fn with_the_proposed_bounds_the_window_provider_gets_in_past_every_consumer_and_browser() {
     let bounds = DaemonBounds::PROPOSED;
     assert_eq!(
         bounds.maximum_connections - bounds.reserved_provider_connections,
@@ -339,15 +340,30 @@ async fn with_the_proposed_bounds_fifty_six_consumers_fill_their_places_and_prov
             .refusals(RefusalCategory::ConsumerPlacesFull),
         1
     );
-    // Every held place is a provider's: eight sessions get in.
+    // Every held place is a provider's, the last of them an owned one's.
     let mut providers = Vec::new();
-    for index in 0..8 {
+    for index in 0..7 {
         providers.push(
             test.provider(BROWSER_LIKE, &format!("Browser {index}"), &[])
                 .await
                 .expect("a provider takes a held place"),
         );
     }
+    assert!(
+        test.provider(BROWSER_LIKE, "Browser 7", &[]).await.is_err(),
+        "a browser took the window provider's place"
+    );
+    assert_eq!(
+        test.daemon
+            .counters()
+            .refusals(RefusalCategory::ProviderPlacesFull),
+        1
+    );
+    test.wait_for_open_connections(63).await;
+    let _window = test
+        .provider(OWNED_SINGLE, "Windows", &[])
+        .await
+        .expect("the last place is the window provider's");
     test.wait_for_session_count(8).await;
     // Every place is now taken, by role or not.
     let mut past_every_place = test.raw_peer().await;
@@ -363,7 +379,7 @@ async fn with_the_proposed_bounds_fifty_six_consumers_fill_their_places_and_prov
     drop(consumers.pop());
     test.wait_for_open_connections(open - 1).await;
     let _welcomed = test.consumer().await;
-    assert_eq!(test.session_count_of(BROWSER_LIKE), 8);
+    assert_eq!(test.session_count_of(BROWSER_LIKE), 7);
 }
 
 /// A `things.list` request as one line of exactly `length` bytes before its

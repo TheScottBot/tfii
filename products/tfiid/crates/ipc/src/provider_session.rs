@@ -167,6 +167,15 @@ fn admit<Stream>(
             "this provider runs as a single instance, and one is live",
         ));
     }
+    if lifecycle == ProviderLifecycle::OwnedByAnotherApplication
+        && !shared.has_place_beside_owned(&state)
+    {
+        return Err(HelloRefusal::with_reason(
+            RefusalCategory::ProviderPlacesFull,
+            RefusalReason::TooManySessions,
+            "every place not held for the providers tfii owns is taken",
+        ));
+    }
     let session_hello = ProviderSessionHello::try_from(hello.clone())
         .unwrap_or_else(|_| unreachable!("the hello is a provider's"));
     let epoch = state
@@ -191,7 +200,10 @@ fn admit<Stream>(
                 .and_then(|process_id| ProcessId::new(i64::from(process_id))),
         },
     );
-    state.thing_accounts.open(epoch);
+    state.thing_accounts.open(
+        epoch,
+        lifecycle != ProviderLifecycle::OwnedByAnotherApplication,
+    );
     state
         .display_names
         .insert(provider_id.clone(), display_name.clone());

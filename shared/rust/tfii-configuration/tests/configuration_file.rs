@@ -529,6 +529,7 @@ fn a_host_rule_the_url_parser_would_read_as_a_number_or_cut_short_is_refused() {
         "1",
         "a.0x1f",
         "a.0X",
+        "é.0x",
     ] {
         assert_eq!(
             host_rule_problem(numeric),
@@ -636,8 +637,10 @@ proptest! {
         }
     }
 
+    // The last label ends in no hexadecimal digit and no x, so it is never a
+    // number such as 0x or 0xbad, which is refused.
     #[test]
-    fn a_rule_accepted_alone_is_accepted_in_a_file_and_kept_as_written(rule in "[a-z0-9é-]{0,19}[a-zé](\\.[a-z0-9é_-]{0,19}[a-zé_-]){0,3}") {
+    fn a_rule_accepted_alone_is_accepted_in_a_file_and_kept_as_written(rule in "([a-z0-9é_-]{0,19}[a-zé_-]\\.){0,3}[a-z0-9é-]{0,19}[g-wyzé]") {
         prop_assert_eq!(host_rule_problem(&rule), None);
         let configuration = parsed(&with_rules(std::slice::from_ref(&rule)));
         prop_assert_eq!(configuration.map(|kept| kept.browser.excluded_url_hosts), Ok(vec![rule]));

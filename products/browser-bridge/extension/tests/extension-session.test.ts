@@ -27,7 +27,7 @@ const hostileUrls = [
   "https://example.org/\uDBFF/lone",
   "https://example.org/" + "\u{1F600}".repeat(stringLengthBounds.MetadataValue.maximum),
   "https://user:secret@example.org/with-credentials",
-  "about:blank",
+  "about:config",
   "data:text/html,<title>x</title>",
   "https://example.org/\u0000control",
 ];

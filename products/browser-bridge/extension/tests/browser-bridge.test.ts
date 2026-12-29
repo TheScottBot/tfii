@@ -252,6 +252,49 @@ test("a tab navigating to an excluded host is reported removed, and back again a
   assert.ok(tabId !== second);
 });
 
+// Firefox gives a tab whose first page is still loading the URL `about:blank`
+// and the address it is going to as its title.
+const loadingAddress = "user:secret@online.bank.example/accounts?number=1234";
+
+for (const blankUrl of ["about:blank", "about:blank#blocked", "ABOUT:BLANK", ""]) {
+  test(`a tab at ${JSON.stringify(blankUrl)} is sent without the address it is titled with`, async () => {
+    const browser = new FakeBrowser("firefox", "mac");
+    const windowId = browser.openWindow({ quietly: true });
+    const loading = browser.openTab(windowId, loadingAddress, blankUrl, { active: true, quietly: true });
+    const running = await startWelcomedBridge(browser, { indexPrivateWindows: false, excludedUrlHosts: ["bank.example"] });
+    const things = snapshotThings(currentPort(running));
+    assert.equal(thingByLocalId(things, `tab-${String(loading)}`)?.details.title, "New tab");
+    assert.equal(thingByLocalId(things, `window-${String(windowId)}`)?.details.title, "New tab");
+    assert.ok(!JSON.stringify(postedMessages(currentPort(running))).includes("bank.example"));
+  });
+}
+
+test("a tab opened on an excluded host never has its address sent, while it loads or after", async () => {
+  const { browser, windowId } = browserWithOneWindow();
+  const running = await startWelcomedBridge(browser, { indexPrivateWindows: false, excludedUrlHosts: ["bank.example"] });
+  const loading = browser.openTab(windowId, loadingAddress, "about:blank", { active: true });
+  await afterCoalescing(running);
+  browser.navigateTab(loading, "https://online.bank.example/accounts?number=1234");
+  browser.retitleTab(loading, "Your balance");
+  await afterCoalescing(running);
+  const sent = JSON.stringify(postedMessages(currentPort(running)));
+  assert.ok(!sent.includes("bank.example") && !sent.includes("Your balance"), sent);
+  assert.deepEqual(sentChanges(currentPort(running)).at(-1), { change: "removed", local_id: `tab-${String(loading)}` });
+});
+
+test("a tab whose page has loaded is sent with the page's title", async () => {
+  const { browser, windowId } = browserWithOneWindow();
+  const running = await startWelcomedBridge(browser);
+  const loading = browser.openTab(windowId, "news.example/today", "about:blank");
+  await afterCoalescing(running);
+  browser.navigateTab(loading, "https://news.example/today");
+  browser.retitleTab(loading, "Today's news");
+  await afterCoalescing(running);
+  const last = sentChanges(currentPort(running)).at(-1);
+  assert.ok(last?.change === "changed");
+  assert.equal(last.thing.details.title, "Today's news");
+});
+
 test("a title or URL longer than the schema allows is cut to its bound, not refused", async () => {
   const browser = new FakeBrowser("firefox", "mac");
   const windowId = browser.openWindow({ quietly: true });

@@ -81,6 +81,19 @@ function boundsOf(window: BrowserWindow): Bounds | undefined {
   return { x: left, y: top, width, height };
 }
 
+/** The title sent for a tab that shows no page of its own. */
+const blankTabTitle = "New tab";
+
+/**
+ * The title a tab is sent with. While Firefox opens a page in a new tab, the
+ * tab's URL is `about:blank` and its title is the address it is going to,
+ * which no rule has judged and which may hold a password. So the title of a
+ * tab with no URL, or a blank one, is never sent.
+ */
+function sentTitleOf(tab: MirroredTab): string {
+  return tab.url === "" || /^about:blank(?:[?#]|$)/iu.test(tab.url) ? blankTabTitle : tab.title;
+}
+
 export class BrowserMirror {
   private readonly windows = new Map<number, MirroredWindow>();
   private readonly tabs = new Map<number, MirroredTab>();
@@ -302,7 +315,7 @@ export class BrowserMirror {
     const focusable = { state: "focusable" } as const;
     for (const [windowId, window] of windows) {
       const activeTab = includedTabs.find(({ tab }) => tab.windowId === windowId && tab.active);
-      const title = activeTab === undefined ? `${identity.instanceLabel} window` : activeTab.tab.title;
+      const title = activeTab === undefined ? `${identity.instanceLabel} window` : sentTitleOf(activeTab.tab);
       things.set(windowLocalId(windowId), {
         local_id: windowLocalId(windowId),
         details: {
@@ -320,7 +333,7 @@ export class BrowserMirror {
         local_id: tabLocalId(tabId),
         parent_local_id: windowLocalId(tab.windowId),
         details: {
-          title: protocolText(tab.title, stringLengthBounds.Title.maximum),
+          title: protocolText(sentTitleOf(tab), stringLengthBounds.Title.maximum),
           kind: bridgeValues.tabKind,
           application: identity.application,
           focusable,

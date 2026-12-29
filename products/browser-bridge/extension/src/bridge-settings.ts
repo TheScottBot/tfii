@@ -43,6 +43,9 @@ const keptWithoutUrl: UrlVerdict = { verdict: "included", sentUrl: undefined };
  */
 const schemesJudgedByHost = new Set(["http:", "https:", "ws:", "wss:", "ftp:"]);
 
+/** Schemes whose rest is the page itself, not an address: a link written in it is not the page shown. */
+const schemesOfContents = new Set(["data:", "javascript:"]);
+
 /** Schemes whose rest is a whole URL, the one shown: `view-source:URL` and `blob:ORIGIN/ID`. */
 const wrappingSchemes = ["view-source:", "blob:"];
 
@@ -92,6 +95,23 @@ function parsed(url: string): URL | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether a URL whose own host is no site holds the address of a page on an
+ * excluded host, as written or percent encoded. A browser's reader view and
+ * an extension's viewer name the page they show so (`read:`,
+ * `chrome-distiller:`, `chrome-extension:`), and give the tab its title.
+ */
+function namesExcludedPage(url: string, settings: BridgeSettings): boolean {
+  const readable = url.replace(/%(?:3a|2f|40)/giu, (encoded) => decodeURIComponent(encoded));
+  for (const [address] of readable.matchAll(/(?:https?|wss?|ftp):\/\/[^\s/?#&]+/giu)) {
+    const page = parsed(address);
+    if (page !== undefined && isHostExcluded(page.hostname, settings)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -151,7 +171,7 @@ function judgeAtDepth(url: string, settings: BridgeSettings, depth: number): Url
     return wrappingVerdict(url, shown, settings, depth);
   }
   if (!schemesJudgedByHost.has(scheme)) {
-    return keptWithoutUrl;
+    return !schemesOfContents.has(scheme) && namesExcludedPage(url, settings) ? excluded : keptWithoutUrl;
   }
   if (isHostExcluded(page.hostname, settings)) {
     return excluded;

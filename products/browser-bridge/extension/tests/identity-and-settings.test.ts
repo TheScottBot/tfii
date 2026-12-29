@@ -103,6 +103,29 @@ test("a URL that wraps another is judged by the URL it wraps", () => {
   });
 });
 
+test("a page that shows another and names its address is judged by that address", () => {
+  const settings = { indexPrivateWindows: false, excludedUrlHosts: ["bank.example"] };
+  const encoded = "https%3A%2F%2Fonline.bank.example%2Faccount%3Fnumber%3D1";
+  for (const viewer of [
+    `read://https_online.bank.example/?url=${encoded}`,
+    `chrome-distiller://0f0f_1/?title=Your%20balance&url=${encoded.toLowerCase()}`,
+    "chrome-extension://0f0f/https://bank.example/statement.pdf",
+    `chrome-extension://0f0f/viewer.html?file=${encoded}`,
+    "moz-extension://0f0f/suspended.html#title=Your balance&uri=HTTPS://user:secret@BANK.example:8443/a",
+    "filesystem:https://bank.example/temporary/statement.pdf",
+  ]) {
+    assert.deepEqual(judgeUrl(viewer, settings), { verdict: "excluded" }, viewer);
+    assert.deepEqual(
+      judgeUrl(viewer.replace(/bank\.example/giu, "news.example"), settings),
+      { verdict: "included", sentUrl: undefined },
+      viewer,
+    );
+  }
+  for (const contents of ['data:text/html,<a href="https://bank.example/">a link</a>', "javascript:open('https://bank.example/')"]) {
+    assert.deepEqual(judgeUrl(contents, settings), { verdict: "included", sentUrl: undefined }, contents);
+  }
+});
+
 test("a URL of a scheme that cannot be read safely is kept but sent without its URL", () => {
   const settings = { indexPrivateWindows: false, excludedUrlHosts: ["bank.example"] };
   for (const unreadable of [

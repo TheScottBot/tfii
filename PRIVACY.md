@@ -24,7 +24,8 @@ Page titles are held back for the browsers tfii knows: Safari, Firefox,
 Chrome, Edge, Brave, Arc, Vivaldi, Opera and others, listed in each window
 provider's `provider_values.rs`. A browser not listed, and a web page
 installed as an app of its own on macOS, are listed with their titles, as
-any other application is.
+any other application is. So is a page in a viewer of an extension's own that
+does not name the page's address.
 
 ## What is stored
 

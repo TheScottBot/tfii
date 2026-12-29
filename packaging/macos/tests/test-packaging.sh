@@ -244,7 +244,17 @@ prepare_release() {
     stand_in_panel="$scratch_root/panel"
     mkdir -p "$stand_in_panel/$panel_resource_bundle/Contents/Resources"
     printf 'resource\n' >"$stand_in_panel/$panel_resource_bundle/Contents/Resources/marker.txt"
-    cp /usr/bin/true "$stand_in_panel/$panel_executable"
+    # Built here, since the system's own programs are for several
+    # architectures, which a release never is.
+    printf 'int main(void) { return 0; }\n' |
+        cc -x c -o "$stand_in_panel/$panel_executable" - ||
+        fail "the stand in panel could not be built"
+    # As a debug build of the panel is, signed so that a debugger may attach.
+    entitlements="$scratch_root/debugged.plist"
+    plutil -create xml1 "$entitlements"
+    plutil -insert 'com\.apple\.security\.get-task-allow' -bool true "$entitlements"
+    codesign --force --entitlements "$entitlements" --sign - \
+        "$stand_in_panel/$panel_executable" 2>/dev/null
     release_folder="$scratch_root/release"
     assemble_into "$release_folder" >/dev/null ||
         fail "the release for the tests could not be assembled"
@@ -578,9 +588,6 @@ test_install_refuses_an_executable_signed_with_another_identifier() {
 # entitlement, is refused, whichever artefact it is.
 test_install_refuses_a_release_without_the_hardened_runtime() {
     new_home
-    entitlements="$scratch_root/debugged.plist"
-    plutil -create xml1 "$entitlements"
-    plutil -insert 'com\.apple\.security\.get-task-allow' -bool true "$entitlements"
     before=$(snapshot "$test_home")
     for planted in "bin/$command_line_executable" "bin/$native_host_executable" \
         "bin/$daemon_executable.app" "bin/$provider_executable.app" "$panel_bundle_name"; do
@@ -606,6 +613,71 @@ test_install_refuses_a_release_without_the_hardened_runtime() {
         done
     done
     check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
+}
+
+# The LaunchAgent runs the program by its own name, so one hidden behind
+# another that the bundle names is refused.
+test_install_refuses_a_bundle_holding_another_program() {
+    new_home
+    planted_release="$scratch_root/planted-release-$current_test"
+    rm -rf "$planted_release"
+    ditto "$release_folder" "$planted_release"
+    planted_bundle="$planted_release/bin/$provider_executable.app"
+    cp "$stand_in_panel/$panel_executable" "$planted_bundle/Contents/MacOS/decoy"
+    plutil -replace CFBundleExecutable -string decoy "$planted_bundle/Contents/Info.plist"
+    codesign --force --sign - "$planted_bundle/Contents/MacOS/$provider_executable" 2>/dev/null
+    codesign --force --options runtime --sign - \
+        --identifier "$(identifier_for_executable "$provider_executable")" "$planted_bundle" 2>/dev/null
+    before=$(snapshot "$test_home")
+    if refusal=$(in_test_home sh "$packaging_folder/install.sh" --from "$planted_release" 2>&1); then
+        record_failure "install accepted a bundle holding another program"
+    fi
+    check_contains "the refusal" "$refusal" "holds a program other than the one it names"
+    check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
+}
+
+# What codesign prints of a signature is read line by line, and an
+# identifier may hold a line break.
+test_a_forged_signature_line_is_not_taken_for_the_hardened_runtime() {
+    forged="$scratch_root/forged"
+    cp "$stand_in_panel/$panel_executable" "$forged"
+    codesign --force --sign - --identifier "io.github.thescottbot.tfii
+CodeDirectory v=1 flags=0x1(runtime)" "$forged" 2>/dev/null
+    if has_hardened_runtime "$forged"; then
+        record_failure "a forged line passed for the hardened runtime"
+    fi
+}
+
+test_an_executable_of_several_architectures_is_refused() {
+    universal="$scratch_root/universal"
+    cp /usr/bin/true "$universal"
+    codesign --force --options runtime --sign - "$universal" 2>/dev/null
+    check_contains "the system's own is universal" "$(signature_description "$universal")" "universal"
+    if has_hardened_runtime "$universal"; then
+        record_failure "an executable of several architectures passed"
+    fi
+}
+
+# codesign stands in for one that signs badly: the assembly must notice.
+test_assembly_refuses_what_was_signed_without_the_hardened_runtime() {
+    careless="$scratch_root/careless"
+    mkdir -p "$careless"
+    cat >"$careless/codesign" <<'CARELESS'
+#!/bin/sh
+for argument in "$@"; do
+    shift
+    case $argument in
+        --options | runtime) ;;
+        *) set -- "$@" "$argument" ;;
+    esac
+done
+exec /usr/bin/codesign "$@"
+CARELESS
+    chmod +x "$careless/codesign"
+    if refusal=$(PATH="$careless:$PATH" assemble_into "$scratch_root/careless-release" 2>&1); then
+        record_failure "the assembly accepted executables without the hardened runtime"
+    fi
+    check_contains "the refusal" "$refusal" "without the hardened runtime"
 }
 
 # A release assembled before the background executables had bundles holds
@@ -706,14 +778,22 @@ release_whose_registration_meets_the_daemon() {
     rm -rf "$racing_release"
     ditto "$release_folder" "$racing_release"
     racing_host="$racing_release/bin/$native_host_executable"
-    cat >"$racing_host" <<RACING_HOST
-#!/bin/sh
+    racing_script="$scratch_root/racing-host.sh"
+    cat >"$racing_script" <<RACING_HOST
 if [ "\${1:-}" = register ]; then
     mkdir -p -m 0700 "\$HOME/Library/Application Support/tfii/socket"
 fi
 exec "$executables_source/$native_host_executable" "\$@"
 RACING_HOST
-    chmod +x "$racing_host"
+    # The installer takes no script for an executable, so a program runs it.
+    cc -x c -o "$racing_host" - <<RACING_PROGRAM || fail "the racing host could not be built"
+#include <unistd.h>
+int main(int count, char **arguments) {
+    char *command[16] = {"sh", "$racing_script"};
+    for (int index = 1; index < count && index < 14; index++) command[index + 1] = arguments[index];
+    return execv("/bin/sh", command);
+}
+RACING_PROGRAM
     codesign --force --options runtime --sign - --identifier "$(identifier_for_executable "$native_host_executable")" \
         "$racing_host" 2>/dev/null
 }

@@ -184,20 +184,40 @@ check_applications_folder() {
 
 # The identifier an artefact is signed with, or nothing if it is unsigned.
 signed_identifier() {
-    codesign --display --verbose=1 "$1" 2>&1 | sed -n 's/^Identifier=//p'
+    signature_description "$1" | sed -n 's/^Identifier=//p'
+}
+
+# What codesign says of an artefact's signature. A line an identifier or a
+# folder's name could forge with a line break is refused by the checks below,
+# which take each line only when it is there once.
+signature_description() {
+    codesign --display --verbose=1 "$1" 2>&1
 }
 
 # Whether an artefact is signed with the hardened runtime: without it, any
 # program of the same user can start it with a library of its own loaded, and
-# use the Accessibility grant macOS gave it.
+# use the Accessibility grant macOS gave it. codesign describes one
+# architecture of several, so one built for more than one is refused.
 has_hardened_runtime() {
-    codesign --display --verbose=1 "$1" 2>&1 |
+    description=$(signature_description "$1") || return 1
+    [ "$(printf '%s\n' "$description" | grep -c '^CodeDirectory ')" -eq 1 ] &&
+        [ "$(printf '%s\n' "$description" | grep -c '^Format=')" -eq 1 ] &&
+        printf '%s\n' "$description" | grep -q '^Format=.*Mach-O thin (' &&
+        printf '%s\n' "$description" |
         grep -q '^CodeDirectory .* flags=0x[0-9a-f]*([a-z,-]*runtime[a-z,-]*)'
 }
 
-# The entitlements an artefact is signed with, or nothing.
+# The entitlements an artefact is signed with, or nothing. Fails when they
+# cannot be read.
 signed_entitlements() {
     codesign --display --entitlements - "$1" 2>/dev/null
+}
+
+# Whether an app bundle holds one program and no more, the one its information
+# property list names: the one codesign describes for the bundle.
+holds_only_its_own_program() {
+    named_program=$(plutil -extract CFBundleExecutable raw -o - "$1/Contents/Info.plist" 2>/dev/null) &&
+        [ "$(ls -A "$1/Contents/MacOS")" = "$named_program" ]
 }
 
 check_signed_with_identifier() {
@@ -209,9 +229,13 @@ check_signed_with_identifier() {
     [ "$found_identifier" = "$expected_identifier" ] ||
         fail "$checked_path is signed as '$found_identifier', not $expected_identifier (WD12)"
     has_hardened_runtime "$checked_path" ||
-        fail "$checked_path is signed without the hardened runtime (WD12): build the release again"
-    [ -z "$(signed_entitlements "$checked_path")" ] ||
+        fail "$checked_path is signed without the hardened runtime, or for several architectures (WD12): build the release again"
+    found_entitlements=$(signed_entitlements "$checked_path") ||
+        fail "the entitlements of $checked_path cannot be read"
+    [ -z "$found_entitlements" ] ||
         fail "$checked_path is signed with entitlements, and tfii asks for none (WD12)"
+    [ ! -d "$checked_path" ] || holds_only_its_own_program "$checked_path" ||
+        fail "$checked_path holds a program other than the one it names"
 }
 
 # The identifier in a bundle's information property list, or nothing.

@@ -160,7 +160,11 @@ prepare_release() {
         mkdir -p "$stand_in_panel/$panel_resource_bundle/Contents/Resources"
         printf 'resource\n' >"$stand_in_panel/$panel_resource_bundle/Contents/Resources/marker.txt"
     fi
-    cp /usr/bin/true "$stand_in_panel/$panel_executable"
+    # Built here, since the system's own programs are for several
+    # architectures, which a release never is.
+    printf 'int main(void) { return 0; }\n' |
+        cc -x c -o "$stand_in_panel/$panel_executable" - ||
+        fail "the stand in panel could not be built"
     release_folder="$scratch_root/release with space"
     sh "$packaging_folder/assemble-release.sh" --identity - \
         --executables "$executables_source" --app-icon "$app_icon" \

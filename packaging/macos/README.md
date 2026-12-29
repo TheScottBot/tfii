@@ -107,7 +107,9 @@ own loaded, through `DYLD_INSERT_LIBRARIES`, and use its Accessibility
 grant. With it, macOS loads only Apple's own libraries and those signed by
 the same team, and no debugger can attach. No entitlement is asked for. The
 assembly and the installer both refuse an artefact signed without the
-hardened runtime, or with an entitlement.
+hardened runtime, or with an entitlement, one built for more than one
+architecture, since `codesign` describes one of them, and a bundle holding a
+program other than the one it names.
 
 The certificate and identifiers are the same as before, so an older build
 without the hardened runtime still meets the requirement a grant is keyed

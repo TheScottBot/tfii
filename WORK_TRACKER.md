@@ -1541,6 +1541,8 @@ Specification revision 40, WD12 and section 22. Files: `packaging/macos/`, `SECU
 - 2026-12-29, test-T56: passed, with five low findings. The real release build has the hardened runtime and no entitlements on all five, and its client and daemon run. A library named in the environment is loaded by unhardened copies of three executables and by none of the hardened. Not checked: the real certificate, and the panel and window provider running.
 - 2026-12-29: the five closed. The checks now refuse a bundle holding a program besides the one it names, an executable for several architectures, a signature line repeated by a line break in an identifier, and entitlements that cannot be read, and a test covers the assembly's own refusal.
 
+- 2026-12-29: the first run in continuous integration failed the test that a released executable loads no library named in its environment, though every signature was right. macOS enforces the hardened runtime only while System Integrity Protection is on; the test now reads its state, and with it off says the check was not made.
+
 ### T57: browser windows without page titles
 
 Specification revision 41, sections 9 and 10. Files: both window providers, `shared/rust/tfii-provider-support/src/window_title.rs`, `PRIVACY.md`.

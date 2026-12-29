@@ -69,6 +69,8 @@ the code signature checks of WD6 are built:
   build came from whoever holds that certificate's key, not who that is.
 - On macOS every executable is signed with the hardened runtime, so another
   program cannot load its code into the holders of the Accessibility grant.
+  macOS enforces that only while System Integrity Protection is on, as it is
+  unless someone has turned it off.
   A build from before 29 December 2026 was not, and is signed by the same
   certificate, so an old copy kept on disk can still be used that way:
   delete it.

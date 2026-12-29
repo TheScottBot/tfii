@@ -299,7 +299,9 @@ test_assembly_signs_everything_with_the_hardened_runtime() {
 # What the hardened runtime is for: a library named in the environment is
 # loaded into the build's own client, and not into the release's. Both are
 # started from this shell itself, since a system program between them, such
-# as env, would drop the variable.
+# as env, would drop the variable. macOS enforces it only while System
+# Integrity Protection is on, which it is not on every machine that runs the
+# tests: with it off, only the signature itself can be checked, as above.
 test_a_released_executable_loads_no_library_named_in_its_environment() {
     new_home
     inserted_library="$scratch_root/inserted.dylib"
@@ -320,7 +322,17 @@ INSERTED
     HOME="$test_home" DYLD_INSERT_LIBRARIES="$inserted_library" \
         TFII_TEST_LOADED_MARKER="$scratch_root/loaded-by-release" \
         "$release_folder/bin/$command_line_executable" --help >/dev/null
-    check "the released client does not" test ! -e "$scratch_root/loaded-by-release"
+    integrity_protection=$(csrutil status)
+    case "$integrity_protection" in
+        *"status: disabled"*)
+            printf '  note: %s Not checked: that the released client does not load it\n' \
+                "$integrity_protection"
+            ;;
+        *)
+            check "the released client does not ($integrity_protection)" \
+                test ! -e "$scratch_root/loaded-by-release"
+            ;;
+    esac
 }
 
 test_assembly_wraps_each_background_executable_in_an_app_bundle() {

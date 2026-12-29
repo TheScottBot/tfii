@@ -12,6 +12,9 @@
 //! reports itself minimised, which is rare, is published like any other
 //! titled minimised window.
 //!
+//! A browser's window is published without its title, which names the page in
+//! front ([`BROWSER_BUNDLE_IDENTIFIERS`]).
+//!
 //! A value past its bound is refused, never truncated (datum 0.10): a
 //! shortened title would be a title the window never had.
 
@@ -19,12 +22,13 @@ use tfii_protocol::bounded::BoundedInteger;
 use tfii_protocol::generated::{
     Anchors, Application, Bounds, BundleIdentifier, Continuity, DisplayName, Focusability, Icon,
     Kind, KindDeclaration, LocalId, MetadataEntry, MetadataList, ProvidedThing, ThingDetails,
-    Title,
 };
 
+use tfii_provider_support::window_title::PublishedTitle;
+
 use crate::provider_values::{
-    MINIMISED_METADATA_NAME, MINIMISED_VALUE, NOT_MINIMISED_VALUE, STANDARD_WINDOW_SUBROLE,
-    WINDOW_KIND, WINDOW_KIND_DISPLAY_NAME,
+    BROWSER_BUNDLE_IDENTIFIERS, MINIMISED_METADATA_NAME, MINIMISED_VALUE, NOT_MINIMISED_VALUE,
+    STANDARD_WINDOW_SUBROLE, WINDOW_KIND, WINDOW_KIND_DISPLAY_NAME,
 };
 use crate::window_system::{ProcessIdentifier, RunningApplication, WindowFrame, WindowReading};
 
@@ -82,7 +86,7 @@ pub struct WholeFrame {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowFacts {
     pub application: PublishedApplication,
-    pub title: Title,
+    pub title: PublishedTitle,
     pub minimised: bool,
     /// Absent when the frame could not be read or lies past the schema's
     /// coordinate bounds; the frame is an optional anchor, so the window is
@@ -154,7 +158,13 @@ pub fn window_facts<Window>(
         .as_deref()
         .filter(|title| shows_anything(title))
         .ok_or(Unpublishable::Untitled)?;
-    let title = Title::try_from(title).map_err(|_| Unpublishable::TitlePastBound)?;
+    let title = PublishedTitle::of_window(
+        title,
+        &application.bundle_identifier,
+        &application.display_name,
+        BROWSER_BUNDLE_IDENTIFIERS,
+    )
+    .ok_or(Unpublishable::TitlePastBound)?;
     Ok(WindowFacts {
         application: application.clone(),
         title,
@@ -221,7 +231,7 @@ pub fn provided_thing(local_id: &LocalId, facts: &WindowFacts) -> ProvidedThing 
             bounds: facts.frame.and_then(schema_bounds),
             process_id: BoundedInteger::new(i64::from(facts.application.process_id)),
             window_number: None,
-            window_title: Some(facts.title.clone()),
+            window_title: facts.title.anchor(),
         }),
         application: Application {
             bundle_identifier: facts.application.bundle_identifier.clone(),
@@ -234,7 +244,7 @@ pub fn provided_thing(local_id: &LocalId, facts: &WindowFacts) -> ProvidedThing 
         kind: constant_text(WINDOW_KIND),
         metadata,
         position: None,
-        title: facts.title.clone(),
+        title: facts.title.shown().clone(),
     };
     ProvidedThing {
         details,

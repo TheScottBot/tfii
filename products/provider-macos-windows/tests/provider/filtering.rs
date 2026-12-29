@@ -7,7 +7,9 @@
 //! `AXDialog`.
 
 use tfii_protocol::generated::{FocusOutcome, LocalId, ProvidedThing, ProviderChange};
-use tfii_provider_macos_windows::provider_values::STANDARD_WINDOW_SUBROLE;
+use tfii_provider_macos_windows::provider_values::{
+    BROWSER_BUNDLE_IDENTIFIERS, STANDARD_WINDOW_SUBROLE,
+};
 use tfii_provider_macos_windows::publishing_rule::Unpublishable;
 use tfii_provider_macos_windows::window_provider::{Outgoing, WindowProvider};
 use tfii_provider_macos_windows::window_system::{PlatformSignal, RunningApplication};
@@ -552,4 +554,73 @@ fn focusing_a_minimised_window_of_another_subrole_unminimises_raises_then_activa
         ]
     );
     assert!(!double.minimised(1), "the minimised window is restored");
+}
+
+/// A browser titles its window after the page in front, so nothing sent about
+/// one holds any of its title, whichever browser it is and however its
+/// identifier is written.
+#[test]
+fn a_browser_s_window_is_published_without_its_title() {
+    for bundle_identifier in BROWSER_BUNDLE_IDENTIFIERS
+        .iter()
+        .map(|identifier| (*identifier).to_owned())
+        .chain(["ORG.MOZILLA.FIREFOX".to_owned()])
+    {
+        let double = WindowSystemDouble::trusted();
+        double.launch(BROWSER, &bundle_identifier, "Fjord");
+        double.open(BROWSER, 1, "Savings at Example Bank (Private Browsing)");
+        double.open(BROWSER, 2, "Weather");
+        double.set_minimised(2, true);
+        let (_, _, snapshot) = started_with_snapshot(&double);
+        assert_eq!(
+            titles_of(&snapshot),
+            ["Fjord window", "Fjord window"],
+            "{bundle_identifier}"
+        );
+        let sent = serde_json::to_string(&snapshot).expect("JSON");
+        assert!(
+            !sent.contains("Savings") && !sent.contains("Weather"),
+            "{sent}"
+        );
+        for thing in &snapshot {
+            let anchors = thing.details.anchors.as_ref().expect("anchors");
+            assert_eq!(anchors.window_title, None, "a withheld title is no anchor");
+            assert!(anchors.process_id.is_some());
+        }
+    }
+}
+
+/// The page in front changing is not a change to what is published.
+#[test]
+fn a_browser_s_window_whose_page_changes_sends_nothing() {
+    let double = WindowSystemDouble::trusted();
+    double.launch(BROWSER, "org.mozilla.firefox", "Fjord");
+    double.open(BROWSER, 1, "Weather");
+    let (mut provider, clock, _) = started_with_snapshot(&double);
+    double.retitle(1, Some("Savings at Example Bank"));
+    provider.note_signals(
+        vec![PlatformSignal::WindowsChanged(BROWSER)],
+        clock.at(5_000),
+    );
+    assert_eq!(changes_in(&provider.due_work(clock.at(5_200))), vec![]);
+    assert_eq!(changes_in(&provider.due_work(clock.at(25_000))), vec![]);
+}
+
+/// An application whose identifier only starts like a browser's keeps its
+/// title, which is an anchor too.
+#[test]
+fn an_application_that_is_no_browser_keeps_its_titles() {
+    let double = WindowSystemDouble::trusted();
+    double.launch(EDITOR, "org.mozilla.firefox.notes", EDITOR_NAME);
+    double.open(EDITOR, 1, "Plan of the week");
+    let (_, _, snapshot) = started_with_snapshot(&double);
+    assert_eq!(titles_of(&snapshot), ["Plan of the week"]);
+    let anchors = snapshot[0].details.anchors.as_ref().expect("anchors");
+    assert_eq!(
+        anchors
+            .window_title
+            .as_ref()
+            .map(|title| title.as_str().to_owned()),
+        Some("Plan of the week".to_owned())
+    );
 }

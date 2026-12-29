@@ -8,14 +8,23 @@ PRIVACY.md says what that product itself handles.
 Only metadata needed to find and focus what is already open:
 
 - windows: their titles and the application each belongs to, from the macOS
-  Accessibility interface;
+  Accessibility interface. A browser's window is listed under the browser's
+  name alone, such as "Firefox window", since its title is the page in
+  front;
 - browser tabs and windows: titles and, for web pages only, URLs, from the
   browser extension;
 - for each, the identifiers needed to focus it again.
 
-Private browsing windows are excluded by default, and configuration can
-exclude applications, kinds and URL hosts. The contents of a page, a
-document or a window are never read.
+The browser extension leaves out private windows by default, and tabs of the
+URL hosts excluded in the configuration. A private window can still be found
+as "Firefox window", with nothing of what is in it. The contents of a page,
+a document or a window are never read.
+
+Page titles are held back for the browsers tfii knows: Safari, Firefox,
+Chrome, Edge, Brave, Arc, Vivaldi, Opera and others, listed in each window
+provider's `provider_values.rs`. A browser not listed, and a web page
+installed as an app of its own on macOS, are listed with their titles, as
+any other application is.
 
 ## What is stored
 

@@ -14,6 +14,9 @@
 //! described, after every reading predicate: the executable is read only for
 //! a window that passes the rest, and is known once per process.
 //!
+//! A browser's window is published without its title, which names the page in
+//! front ([`BROWSER_EXECUTABLES`]).
+//!
 //! A value past its bound is refused, never truncated (datum 0.10): a
 //! shortened title would be a title the window never had.
 
@@ -21,12 +24,14 @@ use tfii_protocol::bounded::BoundedInteger;
 use tfii_protocol::generated::{
     Anchors, Application, Bounds, BundleIdentifier, Continuity, Coordinate, DisplayName, Extent,
     Focusability, Icon, KindDeclaration, LocalId, MetadataEntry, MetadataList, ProvidedThing,
-    ThingDetails, Title,
+    ThingDetails,
 };
 
+use tfii_provider_support::window_title::PublishedTitle;
+
 use crate::provider_values::{
-    MINIMISED_ENTRY, MINIMISED_NO, MINIMISED_YES, TFII_EXECUTABLES, WINDOW_KIND,
-    WINDOW_KIND_DISPLAY_NAME,
+    BROWSER_EXECUTABLES, MINIMISED_ENTRY, MINIMISED_NO, MINIMISED_YES, TFII_EXECUTABLES,
+    WINDOW_KIND, WINDOW_KIND_DISPLAY_NAME,
 };
 use crate::window_system::{
     Cloaking, ProcessDescription, ProcessIdentifier, WindowHandle, WindowReading,
@@ -243,7 +248,7 @@ pub struct ScreenBounds {
 pub struct WindowFacts {
     pub application: PublishedApplication,
     pub window: WindowHandle,
-    pub title: Title,
+    pub title: PublishedTitle,
     pub minimised: bool,
     /// Absent while minimised, since the rectangle Windows parks a
     /// minimised window in is not where it shows, or when unreadable or past
@@ -263,8 +268,13 @@ pub fn window_facts(
     if let Some(reason) = exclusion(reading) {
         return Err(reason);
     }
-    let title = Title::try_from(reading.title.as_deref().unwrap_or_default())
-        .map_err(|_| Unpublishable::TitlePastBound)?;
+    let title = PublishedTitle::of_window(
+        reading.title.as_deref().unwrap_or_default(),
+        &application.executable_name,
+        &application.display_name,
+        BROWSER_EXECUTABLES,
+    )
+    .ok_or(Unpublishable::TitlePastBound)?;
     let bounds = if reading.minimised {
         None
     } else {
@@ -305,7 +315,7 @@ pub fn provided_thing(local_id: &LocalId, facts: &WindowFacts) -> ProvidedThing 
         window_number: i64::try_from(facts.window)
             .ok()
             .and_then(BoundedInteger::new),
-        window_title: Some(facts.title.clone()),
+        window_title: facts.title.anchor(),
     };
     let minimised_value = fixed_text(if facts.minimised {
         MINIMISED_YES
@@ -317,7 +327,7 @@ pub fn provided_thing(local_id: &LocalId, facts: &WindowFacts) -> ProvidedThing 
         parent_local_id: None,
         details: ThingDetails {
             kind: fixed_text(WINDOW_KIND),
-            title: facts.title.clone(),
+            title: facts.title.shown().clone(),
             application: Application {
                 display_name: facts.application.display_name.clone(),
                 bundle_identifier: executable_name.clone(),

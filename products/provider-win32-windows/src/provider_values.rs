@@ -46,6 +46,28 @@ pub const TFII_EXECUTABLES: [&str; 5] = [
     "tfii-browser-native-host.exe",
 ];
 
+/// The executables of web browsers, whose windows are published
+/// without their titles, compared without regard to ASCII case. A browser
+/// titles its window after the page in front, and nothing on the window tells
+/// a private one, or a page of a host excluded in the configuration, from any
+/// other. The browser bridge knows both, so it alone supplies page titles.
+/// A browser not listed here is published with its titles.
+pub const BROWSER_EXECUTABLES: &[&str] = &[
+    "arc.exe",
+    "brave.exe",
+    "chrome.exe",
+    "chromium.exe",
+    "duckduckgo.exe",
+    "firefox.exe",
+    "iexplore.exe",
+    "librewolf.exe",
+    "msedge.exe",
+    "opera.exe",
+    "vivaldi.exe",
+    "waterfox.exe",
+    "zen.exe",
+];
+
 /// The metadata entry that says whether a window is minimised; not
 /// searchable, since it is context rather than something to match.
 pub const MINIMISED_ENTRY: &str = "minimised";

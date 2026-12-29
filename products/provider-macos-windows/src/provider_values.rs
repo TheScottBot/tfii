@@ -35,6 +35,45 @@ pub const WINDOW_KIND_DISPLAY_NAME: &str = "Window";
 /// reporting `AXDialog` (T7a).
 pub const STANDARD_WINDOW_SUBROLE: &str = "AXStandardWindow";
 
+/// The bundle identifiers of web browsers, whose windows are published
+/// without their titles, compared without regard to ASCII case. A browser
+/// titles its window after the page in front, and nothing on the window tells
+/// a private one, or a page of a host excluded in the configuration, from any
+/// other. The browser bridge knows both, so it alone supplies page titles.
+/// A browser not listed here is published with its titles.
+pub const BROWSER_BUNDLE_IDENTIFIERS: &[&str] = &[
+    "app.zen-browser.zen",
+    "com.apple.Safari",
+    "com.apple.SafariTechnologyPreview",
+    "com.brave.Browser",
+    "com.brave.Browser.beta",
+    "com.brave.Browser.nightly",
+    "com.duckduckgo.macos.browser",
+    "com.google.Chrome",
+    "com.google.Chrome.beta",
+    "com.google.Chrome.canary",
+    "com.google.Chrome.dev",
+    "com.google.chrome.for.testing",
+    "com.kagi.kagimacOS",
+    "com.microsoft.edgemac",
+    "com.microsoft.edgemac.Beta",
+    "com.microsoft.edgemac.Canary",
+    "com.microsoft.edgemac.Dev",
+    "com.operasoftware.Opera",
+    "com.operasoftware.OperaGX",
+    "com.vivaldi.Vivaldi",
+    "com.vivaldi.Vivaldi.snapshot",
+    "company.thebrowser.Browser",
+    "company.thebrowser.dia",
+    "io.gitlab.librewolf-community",
+    "net.waterfox.waterfox",
+    "org.chromium.Chromium",
+    "org.mozilla.firefox",
+    "org.mozilla.firefoxdeveloperedition",
+    "org.mozilla.nightly",
+    "org.torproject.torbrowser",
+];
+
 /// The metadata entry that says whether a window is minimised. Not searchable:
 /// it is context for the user, not something to match a query against.
 pub const MINIMISED_METADATA_NAME: &str = "minimised";

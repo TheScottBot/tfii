@@ -5,7 +5,7 @@
 use tfii_protocol::bounded::BoundedInteger;
 use tfii_protocol::generated::Icon;
 use tfii_provider_win32_windows::observability::category;
-use tfii_provider_win32_windows::provider_values::TFII_EXECUTABLES;
+use tfii_provider_win32_windows::provider_values::{BROWSER_EXECUTABLES, TFII_EXECUTABLES};
 use tfii_provider_win32_windows::publishing_rule::{Unpublishable, is_tfii_executable};
 use tfii_provider_win32_windows::window_system::{
     APP_WINDOW_STYLE, CHILD_STYLE, Cloaking, Elevation, FrameHost, NO_ACTIVATE_STYLE,
@@ -466,4 +466,68 @@ fn a_minimised_window_is_sent_without_bounds() {
     let things = snapshot(&opening);
     let anchors = things[0].details.anchors.as_ref().expect("anchors");
     assert!(anchors.bounds.is_none());
+}
+
+const BROWSER: u32 = 4_300;
+
+/// A browser titles its window after the page in front, so nothing sent about
+/// one holds any of its title, whichever browser it is and however its
+/// executable's name is written.
+#[test]
+fn a_browser_s_window_is_published_without_its_title() {
+    for executable in BROWSER_EXECUTABLES
+        .iter()
+        .map(|executable| (*executable).to_owned())
+        .chain(["MSEdge.EXE".to_owned()])
+    {
+        let double = Win32Double::default();
+        double.launch(BROWSER, &executable, Some("Fjord"));
+        double.open(41, BROWSER, "Savings at Example Bank - InPrivate");
+        double.open(42, BROWSER, "Weather");
+        double.change(42, |reading| reading.minimised = true);
+        let (_, _, opening) = started(&double);
+        let things = snapshot(&opening);
+        assert_eq!(
+            titles(&things),
+            ["Fjord window", "Fjord window"],
+            "{executable}"
+        );
+        let sent = serde_json::to_string(&things).expect("JSON");
+        assert!(
+            !sent.contains("Savings") && !sent.contains("Weather"),
+            "{sent}"
+        );
+        for thing in &things {
+            let anchors = thing.details.anchors.as_ref().expect("anchors");
+            assert_eq!(anchors.window_title, None, "a withheld title is no anchor");
+            assert!(anchors.window_number.is_some());
+        }
+    }
+}
+
+/// The page in front changing is not a change to what is published.
+#[test]
+fn a_browser_s_window_whose_page_changes_sends_nothing() {
+    let double = Win32Double::default();
+    double.launch(BROWSER, "msedge.exe", Some("Fjord"));
+    double.open(41, BROWSER, "Weather");
+    let (mut provider, moments, _) = started(&double);
+    double.retitle(41, Some("Savings at Example Bank"));
+    provider.note_signal(PlatformSignal::WindowChanged(41), moments.after(5_000));
+    assert!(changed_things(&provider.due_work(moments.after(5_200))).is_empty());
+    assert!(changed_things(&provider.due_work(moments.after(60_000))).is_empty());
+}
+
+/// An executable whose name only holds a browser's keeps its title, which is
+/// an anchor too.
+#[test]
+fn an_application_that_is_no_browser_keeps_its_titles() {
+    let double = Win32Double::default();
+    double.launch(NOTES, "firefox.exe.notes.exe", None);
+    double.open(41, NOTES, "Garden plan");
+    let (_, _, opening) = started(&double);
+    let things = snapshot(&opening);
+    assert_eq!(titles(&things), ["Garden plan"]);
+    let anchors = things[0].details.anchors.as_ref().expect("anchors");
+    assert!(anchors.window_title.is_some());
 }

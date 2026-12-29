@@ -9,7 +9,7 @@
 
 import type { BrowserTab, BrowserWindow, TabDetachInfo, TabMoveInfo } from "./browser-api.js";
 import type { BrowserIdentity } from "./browser-identity.js";
-import { judgeUrl, type BridgeSettings } from "./bridge-settings.js";
+import { judgeUrl, titleWithoutQuery, type BridgeSettings } from "./bridge-settings.js";
 import { protocolText } from "./bounded-text.js";
 import { bridgeValues } from "./generated/bridge-values.js";
 import type { Bounds, LocalId, ProvidedThing } from "./generated/protocol.js";
@@ -88,10 +88,11 @@ const blankTabTitle = "New tab";
  * The title a tab is sent with. While Firefox opens a page in a new tab, the
  * tab's URL is `about:blank` and its title is the address it is going to,
  * which no rule has judged and which may hold a password. So the title of a
- * tab with no URL, or a blank one, is never sent.
+ * tab with no URL, or a blank one, is never sent. A title that is the tab's
+ * own address is cut as the address is.
  */
 function sentTitleOf(tab: MirroredTab): string {
-  return tab.url === "" || /^about:blank(?:[?#]|$)/iu.test(tab.url) ? blankTabTitle : tab.title;
+  return tab.url === "" || /^about:blank(?:[?#]|$)/iu.test(tab.url) ? blankTabTitle : titleWithoutQuery(tab.title, tab.url);
 }
 
 export class BrowserMirror {

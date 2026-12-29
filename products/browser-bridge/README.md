@@ -141,6 +141,15 @@ rules an earlier one sent, and the bridge reports itself degraded, reason
 logs it once per change of the file, as `native_host_configuration_refused`
 with its category, field and a rule's position.
 
+## Addresses
+
+A tab's address is sent without its `?` or `#` and anything after them,
+whatever the form it comes in: `view-source:` keeps its prefix, a reader view
+is sent as the address of the page it shows, and an address that cannot be
+cut safely is not sent, though the tab is. Exclusion is judged first, on the
+whole address. So a tab cannot be found by text after the `?` or `#`, such as
+a video's id or a search, unless its title holds it too.
+
 ## Where it came from
 
 Written for WE8, with Firefox's presence on macOS corrected by T8a. The Plan

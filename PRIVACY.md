@@ -12,9 +12,10 @@ Only metadata needed to find and focus what is already open:
   name alone, such as "Firefox window", since its title is the page in
   front;
 - browser tabs and windows: titles and URLs, from the browser extension. A
-  URL is sent whole, with anything after a `?` or `#`, which on some sites
-  names what was searched for or carries a sign in token; a user name or
-  password in it is taken out. Web addresses (`http`, `https`, `ws`, `wss`
+  URL is sent without anything from its first `?` or `#` on, which on some
+  sites names what was searched for or carries a sign in token, and without a
+  user name or password. Its path is sent, with any token a site puts there,
+  and a page's title may still name what was searched for. Web addresses (`http`, `https`, `ws`, `wss`
   and `ftp`), Firefox's own `about:` pages, and the source or reader view of
   a web page are sent with their URL; a file or any other page by its title
   alone;

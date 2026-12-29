@@ -142,7 +142,7 @@ test("a URL of a scheme that cannot be read safely is kept but sent without its 
   ]) {
     assert.deepEqual(judgeUrl(unreadable, settings), { verdict: "included", sentUrl: undefined }, unreadable);
   }
-  for (const kept of ["about:blank", "https://example.org/a?b=c", "wss://example.org/socket"]) {
+  for (const kept of ["about:blank", "https://example.org/a", "wss://example.org/socket"]) {
     assert.deepEqual(judgeUrl(kept, settings), { verdict: "included", sentUrl: kept }, kept);
   }
 });
@@ -198,14 +198,59 @@ test("a wrapped, mixed case or repeated form of an excluded URL excludes the tab
   }
 });
 
-test("a reader view of a kept page is sent whole, and a jar of one too", () => {
+/** Each form judgeUrl can send, holding a secret after a `?` or `#`, and what is sent of it. */
+const trimmedForms: readonly (readonly [url: string, sentUrl: string | undefined])[] = [
+  ["https://safe.example/search?q=secret", "https://safe.example/search"],
+  ["https://safe.example/a#access_token=secret", "https://safe.example/a"],
+  ["https://safe.example/a?q=secret#secret", "https://safe.example/a"],
+  ["https://safe.example/a#secret?q=secret", "https://safe.example/a"],
+  ["https://safe.example?q=secret", "https://safe.example"],
+  ["https://safe.example/a?", "https://safe.example/a"],
+  ["https://safe.example/a#", "https://safe.example/a"],
+  ["wss://safe.example/socket?token=secret", "wss://safe.example/socket"],
+  ["ftp://safe.example/file?secret", "ftp://safe.example/file"],
+  ["https://someone:secret@safe.example/a?q=secret", "https://safe.example/a"],
+  ["view-source:https://safe.example/a?q=secret#secret", "view-source:https://safe.example/a"],
+  ["VIEW-SOURCE:https://safe.example/a?q=secret", "view-source:https://safe.example/a"],
+  ["view-source:view-source:https://safe.example/?secret", "view-source:view-source:https://safe.example/"],
+  ["view-source:https://someone:secret@safe.example/a?q=secret", "view-source:https://safe.example/a"],
+  ["blob:https://safe.example/0f0f#secret", "blob:https://safe.example/0f0f"],
+  ["blob:https://safe.example/0f0f?secret", "blob:https://safe.example/0f0f"],
+  ["about:reader?url=https%3A%2F%2Fsafe.example%2Fa%3Fq%3Dsecret%23secret", "https://safe.example/a"],
+  ["about:reader?url=https%3A%2F%2Fsomeone%3Asecret%40safe.example%2Fa", "https://safe.example/a"],
+  ["about:reader?url=https%3A%2F%2Fsafe.example%2F&theme=secret#secret", "https://safe.example/"],
+  ["about:reader?url=https%3A%2F%2Fsafe.example%2F&url=https%3A%2F%2Fother.example%2Fsecret", undefined],
+  ["view-source:about:reader?url=https%3A%2F%2Fsafe.example%2F%3Fsecret", "view-source:https://safe.example/"],
+  ["about:neterror?e=dnsNotFound&u=https%3A//safe.example/secret", "about:neterror"],
+  ["about:blank#secret", "about:blank"],
+  ["about:preferences#secret", "about:preferences"],
+  ["jar:https://safe.example/x.jar!/y", "jar:https://safe.example/x.jar!/y"],
+  ["jar:https://safe.example/x.jar!/y?secret", "jar:https://safe.example/x.jar!/y"],
+  ["jar:https://safe.example/x.jar!/y#secret", "jar:https://safe.example/x.jar!/y"],
+  // What follows the last separator is only the file while nothing before it opened a query.
+  ["jar:https://safe.example/x.jar?token=secret!/secret", "jar:https://safe.example/x.jar"],
+  ["jar:https://safe.example/x.jar!/y?next=!/secret", "jar:https://safe.example/x.jar!/y"],
+  ["jar:jar:https://safe.example/x.jar?secret!/b!/secret", "jar:jar:https://safe.example/x.jar"],
+  ["jar:https://someone:secret@safe.example/x.jar!/y", "jar:https://safe.example/x.jar!/y"],
+];
+
+test("no form of address is sent with anything after its ? or #, nor with the mark itself", () => {
   const settings = { indexPrivateWindows: false, excludedUrlHosts: ["bank.example"] };
-  for (const kept of [
-    "about:reader?url=https%3A%2F%2Fsafe.example%2F",
-    "jar:https://safe.example/x.jar!/y",
-    "view-source:https://safe.example/",
+  for (const [url, sentUrl] of trimmedForms) {
+    assert.deepEqual(judgeUrl(url, settings), { verdict: "included", sentUrl }, url);
+    assert.ok(sentUrl === undefined || !/[?#]|secret/u.test(sentUrl), url);
+  }
+});
+
+test("an address naming an excluded page only after its ? is still excluded, not trimmed and sent", () => {
+  const settings = { indexPrivateWindows: false, excludedUrlHosts: ["bank.example"] };
+  for (const url of [
+    "about:reader?url=https%3A%2F%2Fbank.example%2Fa%3Fq%3D1",
+    "view-source:about:reader?url=https%3A%2F%2Fbank.example%2F",
+    "chrome-extension://0f0f/viewer.html?file=https://bank.example/statement.pdf",
+    "moz-extension://0f0f/suspended.html#uri=https://bank.example/",
   ]) {
-    assert.deepEqual(judgeUrl(kept, settings), { verdict: "included", sentUrl: kept }, kept);
+    assert.deepEqual(judgeUrl(url, settings), { verdict: "excluded" }, url);
   }
 });
 

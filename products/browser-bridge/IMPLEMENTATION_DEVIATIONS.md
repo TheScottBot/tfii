@@ -203,7 +203,9 @@ Recorded 13 December 2026.
 `https:`, `ws:`, `wss:` or `ftp:`, whose host is the site shown and is
 checked against the exclusion rules. `view-source:`, `blob:`, `jar:` and
 Firefox's `about:reader` are unwrapped and judged by every URL they wrap,
-case aside. Other `about:` pages are sent as they are. Every other scheme,
+case aside. Every URL sent is cut before its first `?` or `#` (T70, section
+10), a reader view being sent as the page it shows, and one wrapping several
+pages without a URL. Other `about:` pages are sent, cut so too. Every other scheme,
 those with no host (`file:`, `data:`, `javascript:`) and those whose host is
 not a site (`chrome:`, `edge:`, `moz-extension:`, `chrome-extension:`), keeps
 the tab and its title but sends no URL. A URL wrapped more than four deep

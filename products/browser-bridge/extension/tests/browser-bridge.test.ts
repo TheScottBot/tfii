@@ -295,6 +295,44 @@ test("a tab whose page has loaded is sent with the page's title", async () => {
   assert.equal(last.thing.details.title, "Today's news");
 });
 
+test("a tab that moves only within its query or fragment sends no change", async () => {
+  const { browser, windowId } = browserWithOneWindow();
+  const results = browser.openTab(windowId, "Results", "https://example.org/search?q=first", { quietly: true });
+  const running = await startWelcomedBridge(browser);
+  for (const url of ["https://example.org/search?q=second", "https://example.org/search?q=second#third", "https://example.org/search"]) {
+    browser.navigateTab(results, url);
+    await afterCoalescing(running);
+  }
+  assert.equal(changeMessageCount(currentPort(running)), 0);
+  assert.equal(urlOf(reportedThings(currentPort(running)).get(`tab-${String(results)}`)), "https://example.org/search");
+  assert.ok(!JSON.stringify(currentPort(running).posted).includes("q="));
+});
+
+// A browser titles a page that gives no title with the page's own address.
+const addressTitles: readonly (readonly [title: string, url: string, sentTitle: string])[] = [
+  ["example.org/a?token=secret", "https://example.org/a?token=secret", "example.org/a"],
+  ["https://example.org/a?token=secret#secret", "https://example.org/a?token=secret#secret", "https://example.org/a"],
+  ["example.org/#secret", "https://www.example.org/#secret", "example.org/"],
+  ["example.org/a b?q=secret é", "https://example.org/a%20b?q=secret%20%C3%A9", "example.org/a b"],
+  ["view-source:example.org/a?q=secret", "view-source:https://example.org/a?q=secret", "view-source:example.org/a"],
+  // The title of the page before, while the next one loads at the same path.
+  ["example.org/a?q=secret", "https://example.org/a", "example.org/a"],
+  // Titles a page chose are sent as they are.
+  ["Issue #1", "https://example.org/issues#1", "Issue #1"],
+  ["What is 100%? A guide", "https://example.org/a?b", "What is 100%? A guide"],
+];
+
+for (const [title, url, sentTitle] of addressTitles) {
+  test(`a tab at ${url} titled ${JSON.stringify(title)} is sent titled ${JSON.stringify(sentTitle)}`, async () => {
+    const browser = new FakeBrowser("firefox", "mac");
+    const windowId = browser.openWindow({ quietly: true });
+    browser.openTab(windowId, title, url, { active: true, quietly: true });
+    const running = await startWelcomedBridge(browser);
+    const titles = snapshotThings(currentPort(running)).map((thing) => thing.details.title);
+    assert.deepEqual(titles, [sentTitle, sentTitle]);
+  });
+}
+
 test("a title or URL longer than the schema allows is cut to its bound, not refused", async () => {
   const browser = new FakeBrowser("firefox", "mac");
   const windowId = browser.openWindow({ quietly: true });

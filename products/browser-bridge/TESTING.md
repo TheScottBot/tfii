@@ -9,8 +9,8 @@ sh .githooks/checks.sh typescript
 
 | Suite | What it covers |
 |---|---|
-| `extension/tests/browser-bridge.test.ts` | the hello, the snapshot, and tabs added, retitled, moved and closed, against a fake browser, with private windows left out; each tab's position kept equal to the fake browser's index through opening, closing, moving within a window, and detaching and attaching, also when the tab event arrives after a resync has already read its result, a gap for a tab never reported, no positions for a daemon at protocol 0.2, and a replaced tab moving no other |
-| `extension/tests/identity-and-settings.test.ts` | each browser's identity, URL exclusion rules, and URLs sent for web schemes only |
+| `extension/tests/browser-bridge.test.ts` | the hello, the snapshot, and tabs added, retitled, moved and closed, against a fake browser, with private windows left out; each tab's position kept equal to the fake browser's index through opening, closing, moving within a window, and detaching and attaching, also when the tab event arrives after a resync has already read its result, a gap for a tab never reported, no positions for a daemon at protocol 0.2, a replaced tab moving no other, a tab moving only within its query sending nothing, and a title that is the tab's own address cut as the address is (T70) |
+| `extension/tests/identity-and-settings.test.ts` | each browser's identity, URL exclusion rules, URLs sent for web schemes only, and every form of URL cut before its `?` or `#` once it is judged whole (T70) |
 | `extension/tests/focus-and-session.test.ts`, `extension/tests/extension-session.test.ts` | focus answers and the session the host decodes |
 | `extension/tests/extension-manifests.test.ts` | each family's manifest: the ids the host allows, and only the `tabs` and `nativeMessaging` permissions; Firefox's declared `browsingActivity` collection and its minimum version, 140 |
 | `extension/tests/generated-protocol.test.ts` | the generated protocol types and validators |

@@ -24,7 +24,8 @@ export const defaultBridgeSettings: BridgeSettings = { indexPrivateWindows: fals
 /**
  * What the bridge does with a tab's URL: excluded by a rule; unknowable,
  * wrapped too deep to tell which site it shows, so the tab is not sent at
- * all; or included, with the URL to send, if any.
+ * all; or included, with the URL to send, if any, cut before its first `?`
+ * or `#`.
  */
 export type UrlVerdict =
   | { readonly verdict: "excluded" }
@@ -115,26 +116,37 @@ function namesExcludedPage(url: string, settings: BridgeSettings): boolean {
 }
 
 /**
- * The verdict on a URL wrapping others: excluded or unknowable if any
- * wrapped URL is; otherwise the wrapping URL sent whole when every wrapped
- * one would be sent as it is, and no URL when any would be changed or not
- * sent.
+ * An address without its query and fragment, the `?` or `#` included: what
+ * follows them may be a search or a sign in token, and never leaves the
+ * browser.
  */
-function wrappingVerdict(url: string, wrapped: readonly string[], settings: BridgeSettings, depth: number): UrlVerdict {
-  if (wrapped.length === 0) {
-    return keptWithoutUrl;
-  }
-  const verdicts = wrapped.map((inner) => ({ inner, judged: judgeAtDepth(inner, settings, depth + 1) }));
-  if (verdicts.some(({ judged }) => judged.verdict === "excluded")) {
+function withoutQueryAndFragment(address: string): string {
+  return address.replace(/[?#].*$/su, "");
+}
+
+/**
+ * The verdict on a URL wrapping others: excluded or unknowable if any
+ * wrapped URL is, each judged whole; otherwise, when it wraps exactly one
+ * that is itself sent, what `sentFor` makes of that one's sent address, and
+ * no URL when it wraps none, several, or one that is not sent.
+ */
+function wrappingVerdict(
+  wrapped: readonly string[],
+  sentFor: (sentAddress: string) => string,
+  settings: BridgeSettings,
+  depth: number,
+): UrlVerdict {
+  const verdicts = wrapped.map((inner) => judgeAtDepth(inner, settings, depth + 1));
+  if (verdicts.some((judged) => judged.verdict === "excluded")) {
     return excluded;
   }
-  if (verdicts.some(({ judged }) => judged.verdict === "unknowable")) {
+  if (verdicts.some((judged) => judged.verdict === "unknowable")) {
     return unknowable;
   }
-  const allSentAsTheyAre = verdicts.every(
-    ({ inner, judged }) => judged.verdict === "included" && judged.sentUrl === inner,
-  );
-  return allSentAsTheyAre ? { verdict: "included", sentUrl: url } : keptWithoutUrl;
+  const [only] = verdicts;
+  return verdicts.length === 1 && only?.verdict === "included" && only.sentUrl !== undefined
+    ? { verdict: "included", sentUrl: sentFor(only.sentUrl) }
+    : keptWithoutUrl;
 }
 
 function judgeAtDepth(url: string, settings: BridgeSettings, depth: number): UrlVerdict {
@@ -148,27 +160,32 @@ function judgeAtDepth(url: string, settings: BridgeSettings, depth: number): Url
   // The parser gives the scheme in lower case; the rest is compared so too.
   const scheme = page.protocol;
   if (wrappingSchemes.includes(scheme)) {
-    return wrappingVerdict(url, [url.slice(scheme.length)], settings, depth);
+    return wrappingVerdict([url.slice(scheme.length)], (address) => `${scheme}${address}`, settings, depth);
   }
   if (scheme === "jar:") {
     // jar:ARCHIVE_URL!/PATH shows a file inside the archive at ARCHIVE_URL.
     const rest = url.slice(scheme.length);
     const separator = rest.lastIndexOf("!/");
-    return wrappingVerdict(url, [separator === -1 ? rest : rest.slice(0, separator)], settings, depth);
+    const archive = separator === -1 ? rest : rest.slice(0, separator);
+    // After a `?` or `#` in the archive's URL, a later `!/` may be part of
+    // the query, so what follows it is sent only when there is none.
+    const file = /[?#]/u.test(archive) ? "" : withoutQueryAndFragment(rest.slice(archive.length));
+    return wrappingVerdict([archive], (address) => `${scheme}${address}${file}`, settings, depth);
   }
   if (scheme === "about:") {
     if (page.pathname.toLowerCase() !== "reader") {
-      return { verdict: "included", sentUrl: url };
+      return { verdict: "included", sentUrl: withoutQueryAndFragment(url) };
     }
     // Firefox's reader view shows the page named by its url parameter;
-    // every one, whatever its case, is judged.
+    // every one, whatever its case, is judged. The parameter is in the
+    // query, so the page's own address is sent in the reader view's place.
     const shown: string[] = [];
     page.searchParams.forEach((value, name) => {
       if (name.toLowerCase() === "url") {
         shown.push(value);
       }
     });
-    return wrappingVerdict(url, shown, settings, depth);
+    return wrappingVerdict(shown, (address) => address, settings, depth);
   }
   if (!schemesJudgedByHost.has(scheme)) {
     return !schemesOfContents.has(scheme) && namesExcludedPage(url, settings) ? excluded : keptWithoutUrl;
@@ -179,19 +196,56 @@ function judgeAtDepth(url: string, settings: BridgeSettings, depth: number): Url
   if (page.username !== "" || page.password !== "") {
     page.username = "";
     page.password = "";
-    return { verdict: "included", sentUrl: page.href };
+    return { verdict: "included", sentUrl: withoutQueryAndFragment(page.href) };
   }
-  return { verdict: "included", sentUrl: url };
+  return { verdict: "included", sentUrl: withoutQueryAndFragment(url) };
 }
 
 /**
  * Whether a tab at this URL is indexed, and the URL it is indexed with: a
- * URL wrapping another is judged by the one it wraps, a user name and
- * password are never sent, and a URL that cannot be judged safely is not
- * sent at all, though the tab and its title still are.
+ * URL wrapping another is judged by the one it wraps, and always whole. A
+ * user name and password, and anything from the first `?` or `#` on, are
+ * never sent, and a URL that cannot be judged or cut safely is not sent at
+ * all, though the tab and its title still are.
  */
 export function judgeUrl(url: string, settings: BridgeSettings): UrlVerdict {
   return judgeAtDepth(url, settings, 0);
+}
+
+function percentDecoded(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    // Text that only looks encoded is compared as it is written.
+    return text;
+  }
+}
+
+/**
+ * A title without the query and fragment of the tab's own address: a
+ * browser titles a page that gives no title with its address, encoded or
+ * not and often without its scheme. Such a title is known by the address's
+ * path with a `?` or `#` straight after it, and is cut there. Any other is
+ * the page's own and is kept as it is.
+ */
+export function titleWithoutQuery(title: string, url: string): string {
+  const path = parsed(url.replace(/^(?:view-source:)+/iu, ""))?.pathname;
+  if (path?.startsWith("/") !== true) {
+    return title;
+  }
+  for (const [shownTitle, shownPath] of [
+    [title, path],
+    [percentDecoded(title), percentDecoded(path)],
+  ] as const) {
+    for (const mark of ["?", "#"]) {
+      const pathStart = shownTitle.indexOf(`${shownPath}${mark}`);
+      // An address has its host before its path, with no space between.
+      if (pathStart > 0 && !/\s/u.test(shownTitle.charAt(pathStart - 1))) {
+        return shownTitle.slice(0, pathStart + shownPath.length);
+      }
+    }
+  }
+  return title;
 }
 
 /** Whether a tab at this URL is excluded by an exclusion rule. */

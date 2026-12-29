@@ -24,7 +24,8 @@ there, or keep sites out of it with `excluded_url_hosts`
 ## What tfii holds
 
 The registry holds sensitive metadata: window titles, document names, tab
-titles and URLs. It is held in the daemon's memory only, never written to
+titles and URLs, without anything after a URL's `?` or `#`, which the browser
+extension never sends. It is held in the daemon's memory only, never written to
 disk and never logged. Thing contents are never collected.
 
 ## Trust boundaries

@@ -21,6 +21,9 @@ its own entries.
   window is listed without its page's title, a tab still loading is sent
   without its address, and clients refuse a daemon that is another user's.
   Every document that says what tfii keeps, sends and trusts is corrected.
+- A browser tab's address is listed without its `?` or `#` and anything after
+  them, so a tab is no longer found by text there (T70, specification revision
+  46).
 - The nightly workflow fails for a crate that is vulnerable, unsound, yanked
   or marked unmaintained in the RustSec advisories (T55).
 

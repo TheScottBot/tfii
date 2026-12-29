@@ -7,6 +7,11 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+- The extension sends no address with anything from its first `?` or `#` on
+  (T70, specification revision 46). A tab can no longer be found by text
+  there, though its title may hold the same. A reader view is sent as the
+  address of the page it shows, and `view-source:` of a page whose address
+  holds a password as that page without it; before, that one had no address.
 - The signed 0.3.1 holds the build of commit ba426a7; its SHA-256 is
   `ecebbeb5f93cf8080e8f8a36e9f506445fe633871a52b2a90b1ebd790f640c28`.
 - The extension sends a loading tab as "New tab" rather than by its address

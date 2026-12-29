@@ -3,14 +3,15 @@
 The browser bridge (section 10, WE8): a WebExtension for Chromium browsers
 and Firefox, in TypeScript, and a native messaging host in Rust. The
 extension mirrors each browser's windows and tabs, leaving out private
-windows and excluded hosts as the configuration file says, and focuses a
-tab when asked; the host, which the browser starts
+windows and excluded hosts as its own options and the configuration file say,
+and focuses a tab when asked; the host, which the browser starts
 when the extension connects, relays between the extension and the daemon as
 the provider `browser-bridge`. It is the only source of browser tabs, on
 both platforms (WD22).
 
-- `extension/`: the extension, with `tabs` and `nativeMessaging` permissions
-  only, and every protocol type generated from `shared/protocol`.
+- `extension/`: the extension, with `tabs`, `nativeMessaging` and `storage`
+  permissions only, and every protocol type generated from `shared/protocol`.
+  `pages/` holds its options page.
 - `native-host/`: the host, `tfii-browser-native-host`.
 - `bridge-values.json`: the values both share, such as the extension ids and
   the host's name, written once.
@@ -82,8 +83,31 @@ mend that.
 
 ## Configuration
 
-The bridge's two settings come from the configuration file of section 15,
-`configuration.json` in the `tfii` folder (`shared/configuration/README.md`):
+The bridge has two settings, the hosts never reported and whether private
+windows are, and each is set in two places. What either place leaves out is
+left out.
+
+**The extension's own options** are kept by the extension in its browser's
+storage (T71). Open them from the extension's entry in the browser's list of
+extensions. Hosts are written one on each
+line, and a line that is not a host name is refused by its number. Until they
+are first saved, no host is left out by them and private windows are. Each
+browser, and each profile, has its own.
+
+**The configuration file** can only leave out more. Its hosts are added to
+the extension's, and the options page lists them, with a button that copies
+them into the extension's own list, so that they stay left out if the file is
+changed. Private windows are reported only when the extension's option and
+the file's `index_private_windows` are both on, and the browser lets the
+extension run in private windows. Someone who had them on in the file before
+extension 0.4.0 must now turn them on in the options too.
+
+If the extension's own settings cannot be read, it reports no window or tab,
+and shows itself degraded with the reason, which names a host by its position
+and never by its text. Saving them again on the options page mends it.
+
+The file is that of section 15, `configuration.json` in the `tfii` folder
+(`shared/configuration/README.md`):
 
 ```json
 {
@@ -95,8 +119,8 @@ The bridge's two settings come from the configuration file of section 15,
 }
 ```
 
-Private windows are left out unless `index_private_windows` is `true`, and a
-tab whose host is a rule, or a subdomain of one, is never reported. The
+Private windows are left out unless `index_private_windows` is `true` and the
+extension's own option is on, and a tab whose host is a rule, or a subdomain of one, is never reported. The
 native host reads the file as it starts, and again whenever it may have
 changed, and applies it when its bytes differ from the last read. On macOS
 it is told of a change to the file, to its folder, or, where the file is a
@@ -127,9 +151,10 @@ read as a host matches nothing, every other rule still applies, and the
 bridge reports itself degraded naming that rule's position.
 
 The extension reports nothing in a session until that session's settings
-arrive, so an excluded tab or a private window is never sent before the rules.
+arrive and its own are read, so an excluded tab or a private window is never sent before the rules.
 A host that sends none within 2 seconds, one from before the file existed,
-leaves the last settings the extension has had, the defaults if none. A refused
+leaves the last settings the extension has had, the defaults if none, beside
+its own. A refused
 file, or settings the extension cannot read, before it has ever had good ones
 leaves it reporting no window or tab until good ones come. A change of settings
 re-judges every window and tab at once: newly excluded tabs are removed and

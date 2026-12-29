@@ -4,12 +4,17 @@
 // numbering each window's tabs from 0 in tab strip order as a browser does, and
 // hands out fake native ports a test speaks to as the native host would.
 
+import { storedSettingsFor, storedSettingsKey } from "../src/extension-settings.js";
+import type { BridgeSettings } from "../src/bridge-settings.js";
 import type {
   BrowserApi,
   BrowserEvent,
   BrowserTab,
   BrowserWindow,
+  ExtensionPort,
+  ExtensionStorage,
   NativePort,
+  StorageChange,
   TabActiveInfo,
   TabAttachInfo,
   TabDetachInfo,
@@ -68,6 +73,91 @@ export class FakePort implements NativePort {
 
   hostCloses(): void {
     this.onDisconnect.fire();
+  }
+}
+
+const fakeExtensionId = "tfii-under-test";
+const fakeExtensionRoot = `extension://${fakeExtensionId}/`;
+export const optionsPageUrl = `${fakeExtensionRoot}pages/options.html`;
+
+/** The background's end of a port a page opened; the test plays the page. */
+export class FakeExtensionPort extends FakePort implements ExtensionPort {
+  constructor(
+    readonly name: string,
+    readonly sender: { readonly id?: string; readonly url?: string } = { id: fakeExtensionId, url: optionsPageUrl },
+  ) {
+    super();
+  }
+}
+
+/** What a read of the fake storage does. */
+export type StorageReadBehaviour = "succeeds" | "fails" | "settles-when-released";
+
+/** The extension's storage, holding copies as a browser does. */
+export class FakeStorage implements ExtensionStorage {
+  readBehaviour: StorageReadBehaviour = "succeeds";
+  writesFail = false;
+  private values: Record<string, unknown> = {};
+  private readonly heldReads: (() => void)[] = [];
+  readonly onChanged = new FakeEvent<[Readonly<Record<string, StorageChange>>, string]>();
+
+  readonly local = {
+    get: (key: string): Promise<Readonly<Record<string, unknown>>> => {
+      const found = Object.hasOwn(this.values, key) ? { [key]: structuredClone(this.values[key]) } : {};
+      switch (this.readBehaviour) {
+        case "succeeds":
+          return Promise.resolve(found);
+        case "fails":
+          return Promise.reject(new Error("the storage is damaged"));
+        case "settles-when-released":
+          return new Promise((resolve) => {
+            this.heldReads.push(() => {
+              resolve(found);
+            });
+          });
+      }
+    },
+    set: (values: Readonly<Record<string, unknown>>): Promise<void> => {
+      if (this.writesFail) {
+        return Promise.reject(new Error("the disk is full"));
+      }
+      for (const [key, value] of Object.entries(values)) {
+        this.store(key, value);
+      }
+      return Promise.resolve();
+    },
+  };
+
+  /** Puts a value there before the extension starts, with no event. */
+  holdQuietly(key: string, value: unknown): void {
+    this.values = { ...this.values, [key]: structuredClone(value) };
+  }
+
+  /** Changes a value and fires the event, as another page of the extension would. */
+  store(key: string, value: unknown): void {
+    this.holdQuietly(key, value);
+    this.onChanged.fire({ [key]: { newValue: structuredClone(value) } }, "local");
+  }
+
+  held(key: string): unknown {
+    return this.values[key];
+  }
+
+  /** Holds the extension's own settings before it starts. */
+  holdSettings(settings: BridgeSettings): void {
+    this.holdQuietly(storedSettingsKey, storedSettingsFor(settings));
+  }
+
+  /** Changes the extension's own settings, as its options page does. */
+  changeSettings(settings: BridgeSettings): void {
+    this.store(storedSettingsKey, storedSettingsFor(settings));
+  }
+
+  /** Lets every read held by `settles-when-released` finish with what was there when it began. */
+  releaseReads(): void {
+    for (const release of this.heldReads.splice(0)) {
+      release();
+    }
   }
 }
 
@@ -139,6 +229,8 @@ export class FakeBrowser implements BrowserApi {
     },
   };
 
+  readonly storage = new FakeStorage();
+  readonly onConnect = new FakeEvent<[ExtensionPort]>();
   readonly runtime: BrowserApi["runtime"];
 
   constructor(
@@ -146,6 +238,9 @@ export class FakeBrowser implements BrowserApi {
     readonly operatingSystem: "mac" | "win",
   ) {
     const common = {
+      id: fakeExtensionId,
+      getURL: (path: string): string => `${fakeExtensionRoot}${path}`,
+      onConnect: this.onConnect,
       connectNative: (application: string): NativePort => {
         this.connectedHostNames.push(application);
         const port = new FakePort();

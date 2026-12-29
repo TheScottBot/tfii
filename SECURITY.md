@@ -11,8 +11,9 @@ does not protect what it lists from other programs you run: your own account
 is the boundary, on macOS and on Windows. If a program you run is hostile, it
 can read the titles and addresses tfii lists, add false entries, and replace
 tfii's own files. If that is not acceptable on a computer, do not run tfii
-there, or keep sites out of it with `excluded_url_hosts`
-(shared/configuration/README.md).
+there, or keep sites out of it in the browser extension's options
+(products/browser-bridge/README.md). The configuration file can keep out more
+sites, but not let back in one the extension leaves out.
 
 | Who | Reads the list | Adds false entries | Changes tfii itself |
 |---|---|---|---|
@@ -41,7 +42,8 @@ disk and never logged. Thing contents are never collected.
   are refused, and a provider id is accepted only if it is enabled.
 - The browser extension's messages to the native host, which accepts only
   the extension ids it was built with.
-- The configuration file.
+- The configuration file. It can add to what the browser extension leaves out
+  and never take from it.
 - On macOS, the `tfii://summon` link, which any web page or application can
   open. It carries nothing: no search text, no Thing id and no action; any
   other form is refused and counted without its text.
@@ -93,6 +95,11 @@ what to do about it (WD6) is weighed:
   gives only with a permission, browser tabs' titles and URLs, and the means
   to have a window that is open brought to the front. It gives no contents,
   no keystrokes and nothing that is not listed.
+- What the browser extension leaves out is kept in the browser's own storage.
+  That limits what there is to read; it does not stop a program of the user
+  from reading what is sent. On Windows such a program may be able to alter
+  that storage. Whether macOS's protection of other applications' files
+  covers it was not tested.
 - The signing certificate is self signed (WD12), so the signatures prove a
   build came from whoever holds that certificate's key, not who that is.
 - On macOS every executable is signed with the hardened runtime, so another

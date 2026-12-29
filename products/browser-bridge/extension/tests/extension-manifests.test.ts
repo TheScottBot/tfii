@@ -1,6 +1,7 @@
 // The extension's own manifests (WD14): one per browser family, each pinning
 // the id the native host's manifest allows, and asking for nothing beyond
-// tabs and native messaging (section 10: title, URL and favicon only).
+// tabs, native messaging and its own storage (section 10: title, URL and
+// favicon only).
 
 import * as assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
@@ -33,14 +34,15 @@ test("the Firefox manifest's add-on id is the one the native host allows, and it
   assert.equal(manifest["key"], undefined);
 });
 
-test("both manifests ask for tabs and native messaging only, with no page access", () => {
+test("both manifests ask for tabs, native messaging and their own storage only, with no page access", () => {
   for (const manifest of [chromiumManifest(), firefoxManifest()]) {
     assert.equal(manifest["manifest_version"], 3);
     assert.equal(manifest["version"], bridgeValues.extensionVersion);
-    assert.deepEqual(manifest["permissions"], ["tabs", "nativeMessaging"]);
-    for (const absent of ["host_permissions", "optional_permissions", "content_scripts", "incognito", "web_accessible_resources"]) {
+    assert.deepEqual(manifest["permissions"], ["tabs", "nativeMessaging", "storage"]);
+    for (const absent of ["host_permissions", "optional_permissions", "content_scripts", "incognito", "web_accessible_resources", "externally_connectable"]) {
       assert.equal(manifest[absent], undefined, absent);
     }
+    assert.deepEqual(manifest["options_ui"], { page: "pages/options.html", open_in_tab: true });
   }
 });
 

@@ -1,18 +1,32 @@
 // The browser bridge: a tfii provider session (section 5) carried over the
 // native messaging port, which the native host relays to the daemon
 // (section 10, WD14). It says hello, sends a snapshot of every window and
-// tab once welcomed and given the native host's settings from the
-// configuration file, then the changes as the browser reports them, gathered
-// over a short interval, and focuses a window or tab when the daemon asks.
-// A change of settings re-judges every window and tab at once.
+// tab once welcomed and given both the native host's settings from the
+// configuration file and the extension's own, then the changes as the
+// browser reports them, gathered over a short interval, and focuses a window
+// or tab when the daemon asks. A change of either settings re-judges every
+// window and tab at once.
 // It corrects its copy of the browser by a periodic resync, reconnects after
 // a growing wait when the host goes, and checks every message it sends or
 // receives against the schema. Every failure is logged (datum 0.15).
 
-import type { BrowserApi, NativePort } from "./browser-api.js";
+import type { BrowserApi, ExtensionPort, NativePort } from "./browser-api.js";
 import { identifyBrowser, type BrowserIdentity } from "./browser-identity.js";
 import { BrowserMirror, parseLocalId } from "./browser-mirror.js";
-import { defaultBridgeSettings, isSettingsMessage, readSettingsMessage, rulePositionsText } from "./bridge-settings.js";
+import {
+  defaultBridgeSettings,
+  isSettingsMessage,
+  readSettingsMessage,
+  rulePositionsText,
+  type BridgeSettings,
+} from "./bridge-settings.js";
+import {
+  readStoredSettings,
+  settingsTogether,
+  storedSettingsKey,
+  type StoredSettingsReading,
+} from "./extension-settings.js";
+import { isFileSettingsPort, type FileSettingsReport } from "./file-settings-channel.js";
 import { bridgeValues } from "./generated/bridge-values.js";
 import type {
   FocusOutcome,
@@ -62,7 +76,8 @@ export const bridgeTimings = {
    * How long a session waits for the native host's settings before it
    * reports with the last settings it knows, the defaults if none: a host
    * from before the configuration file sends none. The host sends them as
-   * it starts, so a current host is never this slow.
+   * it starts, so a current host is never this slow. The extension's own
+   * settings have as long; without them nothing is reported but that.
    */
   settingsDeadlineMilliseconds: 2_000,
   /** A session still open this long after its snapshot was accepted by the daemon. */
@@ -133,16 +148,29 @@ class BrowserBridge {
    * message beside the reason the file is refused never replaces them.
    */
   private hasGoodSettings = false;
+  /** The configuration file's settings in force, the defaults until a host sends any. */
+  private fileSettings: BridgeSettings = defaultBridgeSettings;
+  /** Whether a host's settings were refused with no good ones held, so nothing may be reported. */
+  private fileSettingsMissing = false;
+  /** The extension's own settings as last read; none until the storage answers. */
+  private ownSettings: StoredSettingsReading | undefined;
+  /** Counts the reads and changes of the storage, so an answer older than a change is dropped. */
+  private ownSettingsTurn = 0;
+  /** The open options pages, each told the file's settings. */
+  private readonly optionsPorts = new Set<ExtensionPort>();
   /** Rules held that the browser cannot read, each matching nothing. */
   private unreadableRulePositions: readonly number[] = [];
 
   constructor(private readonly environment: BridgeEnvironment) {
     this.mirror = new BrowserMirror(defaultBridgeSettings);
+    // Until the extension's own settings are read.
+    this.mirror.withholdAll();
   }
 
   /** Adds every listener at once, before any wait, as a service worker must. */
   start(): void {
     this.addBrowserListeners();
+    this.readOwnSettings();
     this.scheduleResync();
     void this.connect();
   }
@@ -156,7 +184,19 @@ class BrowserBridge {
   }
 
   private addBrowserListeners(): void {
-    const { tabs, windows } = this.api;
+    const { runtime, storage, tabs, windows } = this.api;
+    storage.onChanged.addListener((changes, areaName) => {
+      const change = areaName === "local" ? changes[storedSettingsKey] : undefined;
+      if (change !== undefined) {
+        this.ownSettingsTurn += 1;
+        this.takeOwnSettings(
+          readStoredSettings(change.newValue === undefined ? {} : { [storedSettingsKey]: change.newValue }),
+        );
+      }
+    });
+    runtime.onConnect.addListener((port) => {
+      this.optionsPageOpened(port);
+    });
     tabs.onCreated.addListener((tab) => {
       this.mirror.tabCreated(tab);
       this.changed();
@@ -232,8 +272,101 @@ class BrowserBridge {
     this.mirror.replaceAll(await this.api.windows.getAll({ populate: true }));
   }
 
+  /** Reads the extension's own settings; a change heard meanwhile is newer than the answer. */
+  private readOwnSettings(): void {
+    this.ownSettingsTurn += 1;
+    const turn = this.ownSettingsTurn;
+    const take = (reading: StoredSettingsReading): void => {
+      if (turn === this.ownSettingsTurn) {
+        this.takeOwnSettings(reading);
+      }
+    };
+    this.api.storage.local.get(storedSettingsKey).then(
+      (stored) => {
+        take(readStoredSettings(stored));
+      },
+      () => {
+        take({ kind: "refused", reason: "the browser could not read its storage" });
+      },
+    );
+  }
+
+  /**
+   * The extension's own settings, applied at once beside the file's. Ones
+   * that cannot be read withhold every window and tab: what they left out
+   * is not known.
+   */
+  private takeOwnSettings(reading: StoredSettingsReading): void {
+    const earlier = this.ownSettings;
+    this.ownSettings = reading;
+    if (reading.kind === "refused" && (earlier?.kind !== "refused" || earlier.reason !== reading.reason)) {
+      this.log.error(
+        `${logPrefix} the extension's own settings cannot be read; no window or tab is reported until they are mended`,
+        reading.reason,
+      );
+    }
+    this.settingsChanged();
+  }
+
+  /**
+   * Judges every window and tab by the settings now in force, those of the
+   * extension and of the file together. A session already reporting sends
+   * what changed straight away; one not yet reporting may now begin.
+   */
+  private settingsChanged(): void {
+    if (this.ownSettings?.kind !== "settings" || this.fileSettingsMissing) {
+      this.mirror.withholdAll();
+    } else {
+      this.mirror.applySettings(settingsTogether(this.ownSettings.settings, this.fileSettings));
+    }
+    const session = this.session;
+    if (session === undefined) {
+      return;
+    }
+    if (session.snapshotSent) {
+      this.flush();
+      this.sendStatusIfChanged(session);
+    } else {
+      this.reportWhenReady(session);
+    }
+  }
+
+  /** Tells an options page the file's settings, now and at each change; any other caller is refused. */
+  private optionsPageOpened(port: ExtensionPort): void {
+    if (!isFileSettingsPort(port, this.api.runtime)) {
+      this.log.warn(`${logPrefix} a connection that is not the options page's was refused`);
+      port.disconnect();
+      return;
+    }
+    this.optionsPorts.add(port);
+    port.onDisconnect.addListener(() => {
+      this.optionsPorts.delete(port);
+    });
+    this.tellOptionsPage(port);
+  }
+
+  private tellOptionsPage(port: ExtensionPort): void {
+    try {
+      port.postMessage(this.fileSettingsReport());
+    } catch (reason: unknown) {
+      this.log.info(`${logPrefix} an options page had already closed`, failureKind(reason));
+      this.optionsPorts.delete(port);
+    }
+  }
+
+  private fileSettingsReport(): FileSettingsReport {
+    if (this.hasGoodSettings) {
+      const fileRefused = this.configurationProblem !== undefined || this.settingsProblem !== undefined;
+      return { state: "known", settings: this.fileSettings, fileRefused };
+    }
+    return { state: this.fileSettingsMissing ? "none-good" : "unknown" };
+  }
+
   private scheduleResync(): void {
     this.environment.scheduler.schedule(() => {
+      if (this.ownSettings?.kind === "refused") {
+        this.readOwnSettings();
+      }
       this.resync().then(
         () => {
           this.flush();
@@ -306,6 +439,10 @@ class BrowserBridge {
         this.log.warn(`${logPrefix} the native host sent no settings in time; reporting by the last settings known`);
         session.settingsSettled = true;
         this.reportWhenReady(session);
+      }
+      if (this.ownSettings === undefined) {
+        // An answer that still comes is taken in its place.
+        this.takeOwnSettings({ kind: "refused", reason: "the browser has not answered for its storage" });
       }
     });
     this.scheduleFor(session, bridgeTimings.welcomeDeadlineMilliseconds, () => {
@@ -441,9 +578,8 @@ class BrowserBridge {
   /**
    * The settings from the configuration file, which the native host sends
    * as it starts and again on each change. They are applied to every
-   * window and tab at once: a session already reporting sends the changes
-   * straight away, so a newly excluded tab goes and a newly allowed one
-   * comes, and one not yet reporting may now send its snapshot. Settings
+   * window and tab at once, beside the extension's own, which they can add
+   * to and never loosen. Settings
    * the bridge cannot read leave the last ones in force, and so does the
    * reason a file is refused: the last good settings it comes with are
    * taken only by a bridge holding none, so a new native host whose file
@@ -456,7 +592,7 @@ class BrowserBridge {
     if (reading.kind === "settings") {
       const takesSettings = reading.configurationProblem === undefined || !this.hasGoodSettings;
       if (reading.settings !== undefined && takesSettings) {
-        this.mirror.applySettings(reading.settings);
+        this.fileSettings = reading.settings;
         this.hasGoodSettings = true;
         this.unreadableRulePositions = reading.unreadableRulePositions;
         if (reading.unreadableRulePositions.length > 0) {
@@ -477,15 +613,11 @@ class BrowserBridge {
       this.settingsProblem = `The native host's settings were refused, so ${this.settingsInForce()}: ${reading.reason}`;
       this.log.error(`${logPrefix} the native host's settings were refused`, reading.reason);
     }
-    if (!this.hasGoodSettings) {
-      this.mirror.withholdAll();
-    }
+    this.fileSettingsMissing = !this.hasGoodSettings;
     session.settingsSettled = true;
-    if (session.snapshotSent) {
-      this.flush();
-      this.sendStatusIfChanged(session);
-    } else {
-      this.reportWhenReady(session);
+    this.settingsChanged();
+    for (const port of this.optionsPorts) {
+      this.tellOptionsPage(port);
     }
   }
 
@@ -496,7 +628,8 @@ class BrowserBridge {
 
   /** Sends the first report once the session is welcomed and the settings are known, and never before. */
   private reportWhenReady(session: Session): void {
-    if (session.ended || session.stage !== "welcomed" || !session.settingsSettled || session.snapshotSent) {
+    const settingsKnown = session.settingsSettled && this.ownSettings !== undefined;
+    if (session.ended || session.stage !== "welcomed" || !settingsKnown || session.snapshotSent) {
       return;
     }
     session.snapshotSent = true;
@@ -507,8 +640,12 @@ class BrowserBridge {
     }
   }
 
-  /** Healthy, or degraded while the configuration file or the host's settings are refused. */
+  /** Healthy, or degraded while the extension's own settings, the configuration file or the host's settings are refused. */
   private currentStatus(): ProviderStatus {
+    const ownProblem =
+      this.ownSettings?.kind === "refused"
+        ? `The extension's own settings cannot be read, so no window or tab is reported until they are mended on its options page: ${this.ownSettings.reason}`
+        : undefined;
     const configurationProblem =
       this.configurationProblem === undefined
         ? undefined
@@ -517,7 +654,7 @@ class BrowserBridge {
       this.unreadableRulePositions.length === 0
         ? undefined
         : `The configuration's excluded_url_hosts: ${rulePositionsText(this.unreadableRulePositions)} not a host name the browser reads, so matching nothing`;
-    const detail = this.settingsProblem ?? configurationProblem ?? unreadableRules;
+    const detail = ownProblem ?? this.settingsProblem ?? configurationProblem ?? unreadableRules;
     return detail === undefined ? { state: "healthy" } : { state: "degraded", reason: "other", detail };
   }
 

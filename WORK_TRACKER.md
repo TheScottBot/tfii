@@ -113,6 +113,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T63 | A first configuration with a mistake reports nothing | T58 | coordinator | Complete, 29 December 2026 |
 | T64 | The security and privacy documents say what is so, and a signed add-on is compared with its build | T61 to T63 | coordinator | Complete, 29 December 2026 |
 | T70 | A browser tab's address leaves the browser without its query and fragment | T58, T64 | dev-T70 | Dev complete, 29 December 2026: awaits test |
+| T71 | The browser extension holds its own exclusions and private window choice, which the configuration file can only tighten | T70, T28 | dev-T70 | Dev complete, 29 December 2026: awaits test |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1613,3 +1614,12 @@ Specification revision 46, section 10. Files: `products/browser-bridge/extension
 - 2026-12-29, dev-T70: every URL is cut before its first `?` or `#`, after it has been judged whole. A reader view of one page is sent as that page's address; a reader view of several has none. In a `jar:` address with a query before its last `!/`, what follows is left out too, since it may be part of the query. A password in a wrapped address is taken out and the rest sent, where before no address was.
 - 2026-12-29, dev-T70: a browser titles a page that gives no title with its address, so the query would still have left in the title. A title holding the address's path with a `?` or `#` straight after it is cut there. The forms browsers give such titles were not tried in the browsers themselves.
 - 2026-12-29, dev-T70: nothing after the extension reads a query: the host, the daemon, the panels and their tests pass the URL through or search it as text.
+
+### T71: settings held by the extension
+
+Specification revision 47, sections 10, 15 and 22. Files: `products/browser-bridge/extension`, `products/browser-bridge/bridge-values.json`, `shared/configuration/README.md`.
+
+- 2026-12-29, dev-T70: excluded hosts and the private window choice are kept in `storage.local` and set on an options page. A host either place names is left out, and private windows need both. The native host, its message and the file's format are unchanged. The extension is 0.4.0 and has to be signed again for Firefox.
+- 2026-12-29, dev-T70: nothing is reported until the storage has answered. Settings that cannot be read, or no answer within the 2 seconds the host's settings have, report nothing but a degraded status; they are read again at each resync until they are good. Settings wiped from the storage cannot be told from ones never saved, so they are the defaults.
+- 2026-12-29, dev-T70: the browser's URL parser takes `*.bank.example`, or two hosts with a comma between, for a host, and such a rule would have left out nothing without a word. `ruleHost` now reads them as no host. The file's format refused them already.
+- 2026-12-29, dev-T70: the options page is tested on a stand in for its document, and was not opened in a browser.

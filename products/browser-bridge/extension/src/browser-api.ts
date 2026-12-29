@@ -1,5 +1,6 @@
 // The part of the WebExtension API the bridge uses, declared by hand: the
-// tab and window events and calls of section 10, and the native port. Both
+// tab and window events and calls of section 10, the native port, the
+// extension's own storage, and the port to its options page. Both
 // browser families offer it with promises in Manifest V3, as `browser` in
 // Firefox and `chrome` in Chromium browsers (Plan record, browser reading,
 // section 10). Declaring only these keeps the extension from reaching for
@@ -69,7 +70,36 @@ export interface NativePort {
   readonly onDisconnect: BrowserEvent<() => void>;
 }
 
+/** The change of one stored value; one removed has no new value. */
+export interface StorageChange {
+  readonly newValue?: unknown;
+}
+
+/** The extension's own storage, which outlives the browser's session. */
+export interface ExtensionStorage {
+  readonly local: {
+    /** The value under `key`, by its name; nothing when none was ever stored. */
+    get(key: string): Promise<Readonly<Record<string, unknown>>>;
+    set(values: Readonly<Record<string, unknown>>): Promise<void>;
+  };
+  readonly onChanged: BrowserEvent<(changes: Readonly<Record<string, StorageChange>>, areaName: string) => void>;
+}
+
+/** A connection between the extension's own background and its options page. */
+export interface ExtensionPort extends NativePort {
+  readonly name: string;
+  /** Who opened it, as the browser says; given only to the side it was opened to. */
+  readonly sender?: { readonly id?: string; readonly url?: string };
+}
+
+/** What the options page uses. */
+export interface OptionsPageApi {
+  readonly storage: ExtensionStorage;
+  readonly runtime: { connect(options: { readonly name: string }): ExtensionPort };
+}
+
 export interface BrowserApi {
+  readonly storage: ExtensionStorage;
   readonly tabs: {
     readonly onCreated: BrowserEvent<(tab: BrowserTab) => void>;
     readonly onUpdated: BrowserEvent<(tabId: number, changeInfo: object, tab: BrowserTab) => void>;
@@ -89,6 +119,11 @@ export interface BrowserApi {
     update(windowId: number, properties: { readonly focused: true }): Promise<unknown>;
   };
   readonly runtime: {
+    /** This extension's own id. */
+    readonly id: string;
+    /** The whole address of one of the extension's own files. */
+    getURL(path: string): string;
+    readonly onConnect: BrowserEvent<(port: ExtensionPort) => void>;
     connectNative(application: string): NativePort;
     getPlatformInfo(): Promise<{ readonly os: string }>;
     /** Firefox only. */

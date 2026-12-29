@@ -1,10 +1,10 @@
-// What the configuration decides for the bridge (section 15): whether
-// private windows are indexed, and which URL hosts are never indexed
-// (section 10). The native host reads the configuration file
-// (`shared/configuration/README.md`) and sends these settings in a message
-// of its own, first and again on each change; the bridge reports nothing
-// until it has them. Until then, and when the file is missing, the
-// defaults hold: private windows excluded, and no host excluded.
+// What the settings decide for the bridge (section 10): whether private
+// windows are indexed, and which URL hosts are never indexed. The native
+// host reads the configuration file (`shared/configuration/README.md`) and
+// sends its settings in a message of its own, first and again on each
+// change; the extension holds its own beside them (`extension-settings.ts`).
+// The bridge reports nothing until it has both. When either was never
+// written, its defaults hold: private windows excluded, no host excluded.
 
 import { codePointCount } from "./bounded-text.js";
 import { bridgeValues } from "./generated/bridge-values.js";
@@ -61,9 +61,11 @@ function withoutDots(host: string): string {
  * A rule as a host in the form URLs give it: lower case, punycode, no outer
  * dots. A rule the URL parser reads as anything but a host alone, such as
  * one it maps to a host and a path or a port, is not a host name and
- * matches nothing, rather than matching the host before the cut.
+ * matches nothing, rather than matching the host before the cut. Nor is one
+ * no page's host could be, which the parser lets through: `*.bank.example`,
+ * two hosts with a comma between, or two dots together.
  */
-function ruleHost(rule: string): string | undefined {
+export function ruleHost(rule: string): string | undefined {
   const trimmed = withoutDots(rule.trim());
   if (trimmed === "") {
     return undefined;
@@ -72,7 +74,7 @@ function ruleHost(rule: string): string | undefined {
     const url = new URL(`http://${trimmed}/`);
     const host = withoutDots(url.hostname);
     const hostAlone = url.href === `http://${url.hostname}/` && !/[:/?#@\\%]/u.test(trimmed);
-    return host === "" || !hostAlone ? undefined : host;
+    return hostAlone && /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/u.test(host) ? host : undefined;
   } catch {
     // A rule that is not a host name matches nothing.
     return undefined;
@@ -280,11 +282,11 @@ export type SettingsMessageReading =
   /** The reason names a field and a rule's position, never a rule. */
   | { readonly kind: "refused"; readonly reason: string };
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function hasOnly(record: Readonly<Record<string, unknown>>, names: readonly string[]): boolean {
+export function hasOnly(record: Readonly<Record<string, unknown>>, names: readonly string[]): boolean {
   return Object.keys(record).every((name) => names.includes(name));
 }
 
@@ -295,6 +297,30 @@ function isWholeNumber(value: unknown): value is number {
 /** Whether a message from the native host is its settings message, rather than the daemon's. */
 export function isSettingsMessage(message: unknown): boolean {
   return isRecord(message) && message["method"] === bridgeValues.settingsMessageMethod;
+}
+
+/** A list of host rules within its bounds, with the positions, counting from 1, the browser cannot read as a host. */
+export type HostRulesReading =
+  | { readonly kind: "rules"; readonly hosts: readonly string[]; readonly unreadablePositions: readonly number[] }
+  | { readonly kind: "refused"; readonly reason: string };
+
+/** Reads a list of host rules strictly; a refusal names a rule by its position alone. */
+export function readHostRules(rules: unknown): HostRulesReading {
+  if (!Array.isArray(rules) || rules.length > settingsBounds.maximumExcludedUrlHosts) {
+    return { kind: "refused", reason: "excluded_url_hosts is not a list within its bound" };
+  }
+  const hosts: string[] = [];
+  const unreadablePositions: number[] = [];
+  for (const [index, rule] of (rules as unknown[]).entries()) {
+    if (typeof rule !== "string" || codePointCount(rule) > settingsBounds.maximumHostRuleScalars) {
+      return { kind: "refused", reason: `excluded_url_hosts: rule ${String(index + 1)} is not text within its bound` };
+    }
+    if (ruleHost(rule) === undefined) {
+      unreadablePositions.push(index + 1);
+    }
+    hosts.push(rule);
+  }
+  return { kind: "rules", hosts, unreadablePositions };
 }
 
 function refusedSettings(reason: string): SettingsMessageReading {
@@ -334,42 +360,32 @@ export function readSettingsMessage(message: unknown): SettingsMessageReading {
     return refusedSettings("configuration_problem is not text within its bound");
   }
   const indexPrivateWindows = params["index_private_windows"];
-  const rules = params["excluded_url_hosts"];
-  if (problem !== undefined && indexPrivateWindows === undefined && rules === undefined) {
+  const listedHosts = params["excluded_url_hosts"];
+  if (problem !== undefined && indexPrivateWindows === undefined && listedHosts === undefined) {
     return { kind: "settings", settings: undefined, configurationProblem: problem, unreadableRulePositions: [] };
   }
   if (typeof indexPrivateWindows !== "boolean") {
     return refusedSettings("index_private_windows is not true or false");
   }
-  if (!Array.isArray(rules) || rules.length > settingsBounds.maximumExcludedUrlHosts) {
-    return refusedSettings("excluded_url_hosts is not a list within its bound");
-  }
-  const excludedUrlHosts: string[] = [];
-  const unreadableRulePositions: number[] = [];
-  for (const [index, rule] of (rules as unknown[]).entries()) {
-    if (typeof rule !== "string" || codePointCount(rule) > settingsBounds.maximumHostRuleScalars) {
-      return refusedSettings(`excluded_url_hosts: rule ${String(index + 1)} is not text within its bound`);
-    }
-    if (ruleHost(rule) === undefined) {
-      unreadableRulePositions.push(index + 1);
-    }
-    excludedUrlHosts.push(rule);
+  const rules = readHostRules(listedHosts);
+  if (rules.kind === "refused") {
+    return rules;
   }
   return {
     kind: "settings",
-    settings: { indexPrivateWindows, excludedUrlHosts },
+    settings: { indexPrivateWindows, excludedUrlHosts: rules.hosts },
     configurationProblem: problem,
-    unreadableRulePositions,
+    unreadableRulePositions: rules.unreadablePositions,
   };
 }
 
 /** Rule positions named in a status detail; past this many, only how many more. */
 const maximumPositionsNamed = 20;
 
-/** Names rule positions, counting from 1, by number alone, never by the rule. */
-export function rulePositionsText(positions: readonly number[]): string {
+/** Names rules, or the lines they are typed on, by position counting from 1 alone, never by the rule. */
+export function rulePositionsText(positions: readonly number[], counted: "rule" | "line" = "rule"): string {
   const named = positions.slice(0, maximumPositionsNamed).map(String).join(", ");
   const more = positions.length - maximumPositionsNamed;
-  const word = positions.length === 1 ? "rule" : "rules";
+  const word = positions.length === 1 ? counted : `${counted}s`;
   return more > 0 ? `${word} ${named} and ${String(more)} more` : `${word} ${named}`;
 }

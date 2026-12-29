@@ -6,9 +6,26 @@
 - **The extension's messages.** Each native message is bounded at 1 MiB
   before it is read, and everything it carries is checked against the
   generated protocol types before it reaches the daemon.
-- **What the extension may touch.** Only the `tabs` and `nativeMessaging`
-  permissions: no page content, no host permissions, no scripts in pages.
-  Private windows are left out unless the configuration file enables them.
+- **What the extension may touch.** Only the `tabs`, `nativeMessaging` and
+  `storage` permissions: no page content, no host permissions, no scripts in
+  pages.
+- **The extension's own settings.** The hosts it never reports, and whether
+  private windows may be, are held in its own storage. The configuration file
+  and the native host's messages can add to what is left out and never take
+  from it: private windows need both to allow them. So a program that changes
+  the file, or stands in for the native host, does not get what the extension
+  leaves out. Nothing is reported until the settings are read, and ones that
+  cannot be read report nothing but that. Settings that were never saved, or
+  were wiped, are the defaults: no host left out, private windows left out.
+- **What that does not do.** It limits what there is to take. It does not
+  stop another program of the same user from reading what is sent. On Windows
+  such a program may be able to alter the extension's storage; whether
+  macOS's protection of other applications' files covers it was not tested.
+  An unpacked extension's own files can be changed as well.
+- **The options page.** Its script and style are the extension's own, none
+  inline and none from elsewhere, and hosts are shown as text, never as
+  markup. The background answers only the extension's own pages, takes no
+  message from them, and the page reads what it is sent strictly.
 - **What leaves the browser.** Titles, and URLs cut before their first `?` or
   `#`, with no user name or password. The cut is made in the extension, so it
   holds whatever receives them; it does not stop another program of the same

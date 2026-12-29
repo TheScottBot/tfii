@@ -21,8 +21,9 @@ Only metadata needed to find and focus what is already open:
   alone;
 - for each, the identifiers needed to focus it again.
 
-The browser extension leaves out private windows by default, and tabs of the
-URL hosts excluded in the configuration. A private window can still be found
+The browser extension leaves out private windows unless its own options and
+the configuration both allow them, and tabs of the URL hosts that either
+excludes. A private window can still be found
 as "Firefox window", with nothing of what is in it. The contents of a page,
 a document or a window are never read.
 
@@ -48,7 +49,9 @@ of it (products/tfiid/TESTING.md).
 The logs, in `~/Library/Logs/tfii`, hold event names, counts and reason
 categories, never a title, URL, path or query (section 21). The panel keeps
 its settings, such as the trigger and theme, in its own user defaults; user
-themes are read from `~/Library/Application Support/tfii/themes`.
+themes are read from `~/Library/Application Support/tfii/themes`. The
+browser extension keeps the hosts and the private window choice set on its
+options page in the browser's own storage, and nothing of what is browsed.
 
 ## What leaves the machine
 

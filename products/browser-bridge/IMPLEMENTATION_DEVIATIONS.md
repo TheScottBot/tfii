@@ -37,8 +37,10 @@ reason in the specification, which is the author's to give.
 ## DB2: configuration at its defaults until the configuration file exists
 
 Recorded 13 December 2026. Resolved 16 December 2026 by T28: the bridge's
-two settings now come from the section 15 configuration file, so nothing
+two settings come from the section 15 configuration file, so nothing
 departs from section 10's configuration rules; the history is kept below.
+Since T71 (revision 47) the extension holds the same two settings itself, and
+the file's only add to what they leave out.
 
 **Rule departed from:** section 10: private windows are indexed when
 configuration enables it, and URL hosts are excluded by configuration.
@@ -69,9 +71,9 @@ and a rule's position; the extension never replaces the rules it holds
 because a message carries the reason, and reports itself degraded with it,
 so `tfii providers` shows it. A rule the browser cannot read matches nothing
 while the others apply, and is reported by position. The extension reports nothing until a
-session's settings arrive; a host that sends none within 2 seconds of the
-port opening leaves the last settings the extension knows, the defaults if
-none. A change re-judges every window and tab and sends the changes at
+session's settings arrive and its own are read; a host that sends none within 2 seconds
+of the port opening leaves the last settings the extension knows, the
+defaults if none, beside its own. A change re-judges every window and tab and sends the changes at
 once.
 
 **Covering test:** `the_schema_and_the_reader_accept_and_refuse_the_same_sample_files`

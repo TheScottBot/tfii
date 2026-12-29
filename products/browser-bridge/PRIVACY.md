@@ -8,13 +8,19 @@ search or a sign in token; this is fixed in the extension and is no setting.
 The path is sent, with any token a site puts in it, and so is the title,
 which may name what was searched for. A title that is only the page's own
 address, as a browser gives a page with none, is cut in the same way. It never reads
-a page's contents, and leaves out every private window unless the
-configuration file enables them, and every tab on a host the file excludes
-(`shared/configuration/README.md`); it reports nothing until the native host
-has given it those settings. It sends this only to the native host, which sends it
-only to the daemon; neither keeps anything, and the host's log holds event
+a page's contents, and leaves out every private window unless both
+its own options and the configuration file enable them, and every tab on a
+host that either excludes (README.md); it reports nothing until it has both
+settings. It sends this only to the native host, which sends it
+only to the daemon; neither keeps anything of it, and the host's log holds event
 names and categories only, naming a refused host rule by its position,
 never its text.
+
+The extension keeps the hosts and the choice set on its options page in its
+browser's own storage, on this computer, and sends them to nothing: not to
+the native host, and not to the log. They may say which bank its user has.
+Of the browsing itself it stores nothing. The options page also shows the
+hosts the configuration file names, and stores them only if they are copied.
 
 In Firefox the extension declares this as the browsing activity data
 collection Firefox names (`data_collection_permissions`, required:

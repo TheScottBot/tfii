@@ -24,6 +24,10 @@ its own entries.
 - A browser tab's address is listed without its `?` or `#` and anything after
   them, so a tab is no longer found by text there (T70, specification revision
   46).
+- The browser extension, now 0.4.0, holds excluded hosts and the private window
+  choice itself, on an options page, and the configuration file can only leave
+  out more (T71, specification revision 47). **Private windows turned on in
+  the file must now be turned on in the extension as well.**
 - The nightly workflow fails for a crate that is vulnerable, unsound, yanked
   or marked unmaintained in the RustSec advisories (T55).
 

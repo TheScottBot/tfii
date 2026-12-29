@@ -1,8 +1,9 @@
 // The extension's manifest for each browser family (WD14), built from the
 // bridge values the native host reads, so the id one allows is the id the
 // other declares. Both are Manifest V3 and ask for `tabs`, which gives a
-// tab's title and URL, and `nativeMessaging`; nothing reaches page content,
-// and no host permission is asked for (section 10). Neither says anything
+// tab's title and URL, `nativeMessaging`, and `storage`, for the settings the
+// extension keeps itself and its options page sets; nothing reaches page
+// content, and no host permission is asked for (section 10). Neither says anything
 // about private windows: the browser's own default keeps the extension out
 // of them, and the bridge excludes them besides unless configured.
 
@@ -18,7 +19,8 @@ function sharedManifest(): Record<string, unknown> {
     name: "tfii browser bridge",
     description: "Lets tfii find and focus your browser windows and tabs.",
     version: bridgeValues.extensionVersion,
-    permissions: ["tabs", "nativeMessaging"],
+    permissions: ["tabs", "nativeMessaging", "storage"],
+    options_ui: { page: "pages/options.html", open_in_tab: true },
   };
 }
 

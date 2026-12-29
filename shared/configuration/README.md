@@ -43,8 +43,13 @@ Format version 1:
 |---|---|---|---|
 | `format_version` | yes | `1` | |
 | `browser` | no | An object holding the two keys below | every key's default |
-| `browser.index_private_windows` | no | `true` or `false`: whether private and incognito windows and their tabs are indexed (section 10) | `false` |
-| `browser.excluded_url_hosts` | no | A list of at most 256 host rules: tabs on these hosts are never indexed (section 10) | `[]` |
+| `browser.index_private_windows` | no | `true` or `false`: whether private and incognito windows and their tabs may be indexed; the browser extension's own option must be on as well (section 10) | `false` |
+| `browser.excluded_url_hosts` | no | A list of at most 256 host rules: tabs on these hosts are never indexed, nor are those on the hosts the browser extension's own options name (section 10) | `[]` |
+
+The browser extension holds these same two settings of its own, set on its
+options page and kept in its browser (`products/browser-bridge/README.md`).
+The file can only leave out more: it cannot bring back a host the extension
+leaves out, and alone it does not turn private windows on.
 
 A host rule matches its own host and every subdomain, whatever the case, and
 may be written in Unicode or punycode: `bank.example` excludes
@@ -140,4 +145,4 @@ made by another computer to a shared disk.
 A file found gone after it was there is taken as gone only when it is still
 gone a second later, so an editor that saves by renaming does not drop the
 rules for a moment. The host sends the browser settings to the extension,
-which reports no tab until it has them (`products/browser-bridge/README.md`).
+which reports no tab until it has them and its own (`products/browser-bridge/README.md`).

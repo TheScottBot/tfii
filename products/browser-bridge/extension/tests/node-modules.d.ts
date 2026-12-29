@@ -30,9 +30,12 @@ declare module "node:buffer" {
 }
 
 declare module "node:fs" {
+  export function existsSync(path: URL): boolean;
   export function readFileSync(path: URL, encoding: "utf8"): string;
   export function writeFileSync(path: URL, text: string): void;
 }
+
+declare function structuredClone<Value>(value: Value): Value;
 
 interface ImportMeta {
   readonly url: string;

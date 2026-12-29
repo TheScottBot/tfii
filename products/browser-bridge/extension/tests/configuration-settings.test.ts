@@ -14,7 +14,8 @@ import {
   afterCoalescing,
   currentPort,
   hostWelcomes,
-  postedMessages,
+  lastStatus,
+  methodsPosted,
   sentChanges,
   settingsMessageFor,
   snapshotThings,
@@ -66,15 +67,6 @@ function problemOnly(configurationProblem: string): unknown {
     method: "bridge.settings",
     params: { version: { major: 1, minor: 0 }, configuration_problem: configurationProblem },
   };
-}
-
-function methodsPosted(running: RunningBridge): unknown[] {
-  return postedMessages(currentPort(running)).map((message) => message["method"]);
-}
-
-function lastStatus(running: RunningBridge): Record<string, unknown> | undefined {
-  const statuses = postedMessages(currentPort(running)).filter((message) => message["method"] === "provider.status");
-  return (statuses.at(-1)?.["params"] as { status: Record<string, unknown> } | undefined)?.status;
 }
 
 test("nothing is reported after the welcome until the native host's settings arrive, and then by them", async () => {
@@ -142,6 +134,8 @@ test("private windows enabled by a change are added, and removed again when disa
     active: true,
     quietly: true,
   });
+  // The extension's own setting must allow them too.
+  browser.storage.holdSettings(privateWindowsIndexed);
   const running = await startWelcomedBridge(browser, noRules);
   assert.equal(snapshotThings(currentPort(running)).length, 2);
   currentPort(running).hostSends(settingsMessageFor(privateWindowsIndexed));

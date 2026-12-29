@@ -212,8 +212,9 @@ test("a private window and its tabs are never reported by default", async () => 
   assert.equal(changeMessageCount(currentPort(running)), 0);
 });
 
-test("a private window is reported when the configuration enables it", async () => {
+test("a private window is reported when the extension and the configuration both enable it", async () => {
   const browser = new FakeBrowser("chrome", "mac");
+  browser.storage.holdSettings({ indexPrivateWindows: true, excludedUrlHosts: [] });
   const privateWindow = browser.openWindow({ incognito: true, quietly: true });
   browser.openTab(privateWindow, "Private page", "https://example.org/private", { active: true, quietly: true });
   const running = await startWelcomedBridge(browser, { indexPrivateWindows: true, excludedUrlHosts: [] });

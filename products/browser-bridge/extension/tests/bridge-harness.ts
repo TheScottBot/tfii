@@ -149,6 +149,17 @@ export function reportedThings(port: FakePort): Map<LocalId, ProvidedThing> {
   return held;
 }
 
+/** The method of every message on the current port, in order. */
+export function methodsPosted(running: RunningBridge): unknown[] {
+  return postedMessages(currentPort(running)).map((message) => message["method"]);
+}
+
+/** The status last sent on the current port. */
+export function lastStatus(running: RunningBridge): Record<string, unknown> | undefined {
+  const statuses = postedMessages(currentPort(running)).filter((message) => message["method"] === "provider.status");
+  return (statuses.at(-1)?.["params"] as { status: Record<string, unknown> } | undefined)?.status;
+}
+
 export function thingByLocalId(things: readonly ProvidedThing[], localId: string): ProvidedThing | undefined {
   return things.find((thing) => thing.local_id === localId);
 }

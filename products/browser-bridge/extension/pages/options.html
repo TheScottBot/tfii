@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <title>tfii browser bridge: settings</title>
+    <link rel="stylesheet" href="options.css">
+    <script type="module" src="../src/options-main.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>tfii browser bridge</h1>
+      <p>
+        What this browser never tells tfii. These settings are kept by the
+        extension. The tfii configuration file can leave out more, and can
+        never bring back what is left out here.
+      </p>
+      <form id="settings">
+        <h2><label for="excluded-hosts">Hosts to leave out</label></h2>
+        <p id="excluded-hosts-note">
+          One on each line, such as bank.example, which leaves out
+          online.bank.example too. Tabs on these hosts are not listed at all.
+        </p>
+        <textarea id="excluded-hosts" rows="10" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="excluded-hosts-note outcome"></textarea>
+        <h2>Private windows</h2>
+        <p class="choice">
+          <input type="checkbox" id="private-windows" aria-describedby="private-windows-note file-private-windows">
+          <label for="private-windows">List private windows and their tabs</label>
+        </p>
+        <p id="private-windows-note">
+          This alone lists none. The configuration file must allow it as well,
+          with index_private_windows, and the browser must let this extension
+          run in private windows, which is set where the browser lists its
+          extensions.
+        </p>
+        <p id="file-private-windows"></p>
+        <p><button type="submit" id="save" disabled>Save</button></p>
+        <p id="outcome" role="status"></p>
+      </form>
+      <section aria-labelledby="file-hosts-heading">
+        <h2 id="file-hosts-heading">Hosts left out by the configuration file</h2>
+        <p id="file-hosts-note"></p>
+        <ul id="file-hosts" aria-labelledby="file-hosts-heading"></ul>
+        <p id="copy-file-hosts-note">
+          Copy them to have the extension go on leaving them out if the file is
+          changed.
+        </p>
+        <p>
+          <button type="button" id="copy-file-hosts" aria-describedby="copy-file-hosts-note" disabled>Copy to the extension's own list and save</button>
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

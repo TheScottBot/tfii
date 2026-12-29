@@ -7,6 +7,17 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+- **Someone who has private windows on in the configuration file must now
+  also turn them on in the extension's options.** Until then they are left
+  out.
+- The extension holds excluded hosts and the private window choice of its own,
+  set on an options page (T71, specification revision 47). The configuration
+  file adds to what is left out and can no longer loosen it. Hosts already in
+  the file stay left out with nothing to do; the page can copy them into the
+  extension's list. The extension asks for one more permission, `storage`,
+  and is 0.4.0. The native host and its settings message are unchanged.
+- A rule holding ASCII punctuation no host name has, or two dots together, is
+  read as no host. The configuration file refused both already.
 - The extension sends no address with anything from its first `?` or `#` on
   (T70, specification revision 46). A tab can no longer be found by text
   there, though its title may hold the same. A reader view is sent as the

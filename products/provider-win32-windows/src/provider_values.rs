@@ -51,18 +51,27 @@ pub const TFII_EXECUTABLES: [&str; 5] = [
 /// titles its window after the page in front, and nothing on the window tells
 /// a private one, or a page of a host excluded in the configuration, from any
 /// other. The browser bridge knows both, so it alone supplies page titles.
-/// A browser not listed here is published with its titles.
+/// A browser not listed here is published with its titles. A web page
+/// installed as an app runs as its browser's executable, so it is withheld too.
 pub const BROWSER_EXECUTABLES: &[&str] = &[
     "arc.exe",
+    "basilisk.exe",
     "brave.exe",
     "chrome.exe",
     "chromium.exe",
+    "comet.exe",
     "duckduckgo.exe",
     "firefox.exe",
+    "floorp.exe",
     "iexplore.exe",
     "librewolf.exe",
+    "min.exe",
     "msedge.exe",
+    "mullvadbrowser.exe",
     "opera.exe",
+    "palemoon.exe",
+    "seamonkey.exe",
+    "thorium.exe",
     "vivaldi.exe",
     "waterfox.exe",
     "zen.exe",

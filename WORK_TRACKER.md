@@ -104,7 +104,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T54 | An audit of every dependency: whether each is maintained, and what to move | T53 | coordinator | Complete, 28 December 2026 |
 | T55 | A nightly check that tells of Rust crates marked unmaintained | T54 | coordinator | Complete, 28 December 2026 |
 | T56 | The macOS executables are signed with the hardened runtime, so no other program's code can be loaded into them | WE10 | coordinator, test-T56 | Complete, 29 December 2026 |
-| T57 | The window providers publish a browser's window without its page title | WE7, WE11, T28 | coordinator, test-T57 | In progress |
+| T57 | The window providers publish a browser's window without its page title | WE7, WE11, T28 | coordinator, test-T57 | Complete, 29 December 2026 |
 | T58 | The browser bridge holds back the address in a loading tab's title, and judges reader and viewer pages by the page they show | WE8, T28 | coordinator | Complete, 29 December 2026 |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
@@ -1539,9 +1539,11 @@ Specification revision 40, WD12 and section 22. Files: `packaging/macos/`, `SECU
 
 Specification revision 41, sections 9 and 10. Files: both window providers, `shared/rust/tfii-provider-support/src/window_title.rs`, `PRIVACY.md`.
 
-- 2026-12-29: a known browser's window is published as its application's name and `window`, and its title is no anchor either. The bridge never sent a window title as an anchor, so its windows are matched to the providers' by frame and process as before.
+- 2026-12-29: a known browser's window is published as its application's name and `window`, and its title is no anchor either. The bridge never sent a window title as an anchor, so on macOS its windows are matched to the providers' by frame and process as before. On Windows the bridge sends no anchors and they are not matched (DB1).
 - 2026-12-29: a page changing in a browser no longer sends a change from the window provider.
 - 2026-12-29: without the browser bridge, as in Safari, a browser's windows are found by the browser's name and not by their pages. A browser not in the list, and a web page installed as an app on macOS, keep their titles.
+- 2026-12-29, test-T57: passed with findings. No route sends a listed browser's title, and the same windows are matched as before in eight cases on the registry. LibreWolf's identifier was wrong, some known browsers were missing, no test noticed Safari or Chrome leaving the lists, and installed web apps on Windows lose their names, which nothing said.
+- 2026-12-29: the lists corrected and extended from Homebrew's and Scoop's records, the most used browsers named in the tests, and the effect on Windows written down. Floorp's and Min's identifiers on macOS, and Pale Moon's name on Windows, are likely and not confirmed. Yandex on Windows is left out, as its `browser.exe` is a name others use.
 
 ### T58: addresses in the titles of loading tabs, and viewer pages
 

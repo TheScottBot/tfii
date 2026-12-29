@@ -24,7 +24,8 @@ Page titles are held back for the browsers tfii knows: Safari, Firefox,
 Chrome, Edge, Brave, Arc, Vivaldi, Opera and others, listed in each window
 provider's `provider_values.rs`. A browser not listed, and a web page
 installed as an app of its own on macOS, are listed with their titles, as
-any other application is. So is a page in a viewer of an extension's own that
+any other application is. On Windows such an app runs as its browser, and is
+listed under the browser's name. So is a page in a viewer of an extension's own that
 does not name the page's address.
 
 ## What is stored
@@ -59,8 +60,8 @@ Recording, Input Monitoring and Full Disk Access are never requested.
 
 - Any program running as the same user can connect to the daemon and read
   the registry, as SECURITY.md states.
-- A Thing's title is whatever its application chose to show, and tfii shows
-  it as given, so a title holding something private is searchable while that
+- A Thing's title is whatever its application chose to show. Apart from a
+  known browser's window, tfii shows it as given, so a title holding something private is searchable while that
   window is open.
 - Removing tfii does not remove its permission grants: macOS keeps them until
   the user removes them in System Settings (docs/TROUBLESHOOTING.md).

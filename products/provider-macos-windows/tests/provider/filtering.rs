@@ -590,6 +590,35 @@ fn a_browser_s_window_is_published_without_its_title() {
     }
 }
 
+/// Named here one by one, so that none leaves the list unnoticed.
+#[test]
+fn the_browsers_most_used_are_listed() {
+    for browser in [
+        "com.apple.Safari",
+        "com.brave.Browser",
+        "com.google.Chrome",
+        "com.microsoft.edgemac",
+        "com.operasoftware.Opera",
+        "com.vivaldi.Vivaldi",
+        "company.thebrowser.Browser",
+        "net.librewolf.librewolf",
+        "org.chromium.Chromium",
+        "org.mozilla.firefox",
+        "org.torproject.torbrowser",
+    ] {
+        assert!(BROWSER_BUNDLE_IDENTIFIERS.contains(&browser), "{browser}");
+    }
+}
+
+/// The bound is on what is sent, and a withheld title is not.
+#[test]
+fn a_browser_s_window_whose_own_title_is_past_the_bound_is_published() {
+    let double = WindowSystemDouble::trusted();
+    double.launch(BROWSER, "org.mozilla.firefox", "Fjord");
+    double.open(BROWSER, 1, &"p".repeat(5_000));
+    assert_eq!(published_titles(&double), ["Fjord window"]);
+}
+
 /// The page in front changing is not a change to what is published.
 #[test]
 fn a_browser_s_window_whose_page_changes_sends_nothing() {

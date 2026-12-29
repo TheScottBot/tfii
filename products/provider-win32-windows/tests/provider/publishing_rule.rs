@@ -505,6 +505,21 @@ fn a_browser_s_window_is_published_without_its_title() {
     }
 }
 
+/// Named here one by one, so that none leaves the list unnoticed.
+#[test]
+fn the_browsers_most_used_are_listed() {
+    for browser in [
+        "brave.exe",
+        "chrome.exe",
+        "firefox.exe",
+        "msedge.exe",
+        "opera.exe",
+        "vivaldi.exe",
+    ] {
+        assert!(BROWSER_EXECUTABLES.contains(&browser), "{browser}");
+    }
+}
+
 /// The page in front changing is not a change to what is published.
 #[test]
 fn a_browser_s_window_whose_page_changes_sends_nothing() {

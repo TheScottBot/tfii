@@ -82,6 +82,11 @@ public sealed class PanelWin32Tests
         using WindowsIdentity current = WindowsIdentity.GetCurrent();
         Assert.IsNotNull(current.User);
         Assert.AreEqual(current.User.Value, pipe.ServerUserSecurityIdentifier());
+        // Made with no descriptor of its own, the pipe belongs to whatever
+        // this token gives what it makes to: the user, or for an administrator
+        // the Administrators group.
+        Assert.IsNotNull(current.Owner);
+        Assert.AreEqual(current.Owner.Value, pipe.OwnerSecurityIdentifier());
 
         // The opened handle carries bytes to the server. The server has no
         // buffer, so a write completes only as it is read: the read starts

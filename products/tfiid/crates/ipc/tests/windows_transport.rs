@@ -19,9 +19,9 @@ mod win32_support;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use tfii_client::named_pipe::{pipe_name_for, security_descriptor_for};
-use tfii_client::transport::{TransportStream, connect};
-use tfii_client::win32::{current_process_user, current_session_id};
+use tfii_client::named_pipe::{ServerUserMismatch, pipe_name_for, security_descriptor_for};
+use tfii_client::transport::{ConnectError, TransportStream, connect};
+use tfii_client::win32::{current_process_user, current_session_id, pipe_owner};
 use tfii_client::{ConsumerClient, DaemonEndpoint};
 use tfii_protocol::generated::ClientName;
 use tfiid_ipc::clock::RuntimeClock;
@@ -35,7 +35,7 @@ use tfiid_ipc::transport::{
     AcceptedConnection, BindError, ConnectionListener, NamedPipeListener, PeerCredentials,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
 
 use win32_support::{
     RefusedToken, access_list_of, client_impersonation_level, elevated, full_sid_string, open_as,
@@ -141,7 +141,7 @@ async fn the_first_instance_carries_the_protected_descriptor_naming_only_the_use
     // pipe is made, so either may be read back, and it writes a well known
     // user by its alias, such as LA for the built in administrator; either
     // way one protected entry, for the user alone.
-    assert!(security_descriptor_for(&user).starts_with("D:P(A;;GA;;;"));
+    assert!(security_descriptor_for(&user).contains("D:P(A;;GA;;;"));
     let (rights, trustee) = read_back
         .strip_prefix("D:P(A;;")
         .and_then(|entry| entry.strip_suffix(')'))
@@ -153,6 +153,49 @@ async fn the_first_instance_carries_the_protected_descriptor_naming_only_the_use
         full_sid_string(trustee).expect("the entry names an identifier"),
         user.to_string(),
         "{read_back}"
+    );
+}
+
+/// Named in the descriptor, so it is the user even where this process's
+/// token would give what it makes to the Administrators group.
+#[tokio::test]
+async fn the_pipe_is_owned_by_the_user() {
+    let endpoint = test_endpoint("owner");
+    let _listener = NamedPipeListener::bind(&endpoint, own_user())
+        .await
+        .expect("binds");
+    let client = ClientOptions::new()
+        .open(endpoint.pipe_name())
+        .expect("opens");
+    let user = current_process_user().expect("this process's user");
+    assert_eq!(pipe_owner(&client).expect("the owner reads"), user);
+}
+
+/// A pipe owned by another identity is refused though this very process
+/// serves it, as when an ended server's process id has come to be the user's.
+#[tokio::test]
+async fn a_client_refuses_a_pipe_the_user_does_not_own() {
+    let endpoint = test_endpoint("owned-by-another");
+    let holder = ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(endpoint.pipe_name())
+        .expect("the test holds the name");
+    let user = current_process_user().expect("this process's user");
+    let owner = pipe_owner(&holder).expect("the owner reads");
+    if owner == user {
+        // Only an administrator's token gives its pipes to another identity.
+        eprintln!("windows transport test: this user owns its pipes, so no refusal to see");
+        return;
+    }
+    let refusal = connect(&endpoint).await.err();
+    assert!(
+        matches!(
+            refusal,
+            Some(ConnectError::ServerUserMismatch(
+                ServerUserMismatch::AnotherUser
+            ))
+        ),
+        "{refusal:?}"
     );
 }
 

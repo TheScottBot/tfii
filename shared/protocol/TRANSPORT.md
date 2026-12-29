@@ -160,7 +160,7 @@ The daemon listens on a named pipe, local to the machine.
 | Value | Content | Status |
 |---|---|---|
 | Pipe name | `\\.\pipe\tfii-<user SID>-<session id>`: the user's security identifier in its string form, and the Remote Desktop Services session id of the daemon's process (`ProcessIdToSessionId`) in decimal | Accepted (author, 15 December 2026) |
-| Security descriptor | `D:P(A;;GA;;;<user SID>)`: protected, so nothing is inherited, with one entry granting the user full access | Accepted (author, 15 December 2026; WD15) |
+| Security descriptor | `O:<user SID>D:P(A;;GA;;;<user SID>)`: owned by the user, and protected, so nothing is inherited, with one entry granting the user full access | Accepted (author, 15 December 2026; WD15), but for the owner, which specification revision 42 adds |
 | Remote clients | Refused, with `PIPE_REJECT_REMOTE_CLIENTS` on every instance | Accepted (author, 15 December 2026; WD15) |
 | First instance | Created with `FILE_FLAG_FIRST_PIPE_INSTANCE` | Accepted (author, 15 December 2026; WD15) |
 | Client impersonation level | `SECURITY_SQOS_PRESENT` with `SECURITY_IDENTIFICATION` | Accepted (author, 15 December 2026; WD15) |
@@ -217,10 +217,18 @@ How a client connects:
    experiment 11 confirmed, and a client may then reach that process instead
    of the daemon. That is inside WD15's boundary, the user's own processes,
    and the identification level keeps it from becoming more.
-3. Before it sends anything, reads the server's process id with
+3. Before it sends anything, reads the owner of the pipe with
+   `GetSecurityInfo` and compares it with its own user. An owner is set when
+   the pipe is made, to an identity of the maker's own, so another user's pipe
+   shows another user. The daemon names the user as owner in its descriptor,
+   since Windows may otherwise give an administrator's pipe to the
+   Administrators group (specification revision 42).
+   Then reads the server's process id with
    `GetNamedPipeServerProcessId`, opens that process for limited query, reads
    the user's security identifier from its process token, and compares it
-   with its own. If they differ, or either cannot be read, it closes the
+   with its own. The owner is checked as well since a process id can come to
+   mean another process once the server has ended. If any differ, or cannot be
+   read, it closes the
    connection and fails with `server_user_mismatch`, a client failure that
    says another user may hold the pipe's name. It never retries that
    connection as if the daemon were missing. In Rust, `tfii-client` reports

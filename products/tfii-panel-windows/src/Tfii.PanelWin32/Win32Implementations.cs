@@ -109,6 +109,33 @@ public sealed class Win32DaemonPipe : IDaemonPipe
         }
     }
 
+    public string? OwnerSecurityIdentifier()
+    {
+        uint status = NativeMethods.GetSecurityInfo(
+            handle,
+            NativeMethods.KernelObject,
+            NativeMethods.OwnerSecurityInformation,
+            out IntPtr owner,
+            IntPtr.Zero,
+            IntPtr.Zero,
+            IntPtr.Zero,
+            out IntPtr descriptor);
+        if (status != 0)
+        {
+            return null;
+        }
+
+        // The owner points into the descriptor, which is freed once copied from.
+        try
+        {
+            return owner == IntPtr.Zero ? null : new SecurityIdentifier(owner).Value;
+        }
+        finally
+        {
+            _ = NativeMethods.LocalFree(descriptor);
+        }
+    }
+
     public Task WriteAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellation)
     {
         return stream.WriteAsync(bytes, cancellation).AsTask();

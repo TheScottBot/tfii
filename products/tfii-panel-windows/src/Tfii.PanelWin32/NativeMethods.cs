@@ -25,6 +25,12 @@ internal static class NativeMethods
     internal const uint ProcessQueryLimitedInformation = 0x1000;
     internal const uint TokenQuery = 0x0008;
 
+    /// <summary>SE_KERNEL_OBJECT, of SE_OBJECT_TYPE: what a pipe is.</summary>
+    internal const int KernelObject = 6;
+
+    /// <summary>OWNER_SECURITY_INFORMATION.</summary>
+    internal const uint OwnerSecurityInformation = 0x00000001;
+
     internal const int ErrorFileNotFound = 2;
     internal const int ErrorPipeBusy = 231;
 
@@ -61,6 +67,23 @@ internal static class NativeMethods
         SafeProcessHandle process,
         uint desiredAccess,
         out SafeAccessTokenHandle token);
+
+    /// <summary>Its result is the error itself, 0 for success; the descriptor is freed with LocalFree.</summary>
+    [DllImport("advapi32.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    internal static extern uint GetSecurityInfo(
+        SafeFileHandle handle,
+        int objectType,
+        uint securityInformation,
+        out IntPtr owner,
+        IntPtr group,
+        IntPtr discretionaryList,
+        IntPtr systemList,
+        out IntPtr descriptor);
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    internal static extern IntPtr LocalFree(IntPtr memory);
 
     [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

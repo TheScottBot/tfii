@@ -80,13 +80,20 @@ public sealed class DaemonConnectorTests
     [TestMethod]
     public async Task APipeHeldByAnotherUserIsClosedBeforeAnythingIsWrittenAndNotRetried()
     {
-        foreach (string? serverUser in new[] { "S-1-5-21-9-9-9-1002", null })
+        foreach ((string? serverUser, string? owner) in new[]
         {
-            ScriptedDaemonPipe pipe = new(DaemonLines.Healthy, serverUser);
+            ("S-1-5-21-9-9-9-1002", OwnUser),
+            (null, OwnUser),
+            (OwnUser, "S-1-5-21-9-9-9-1002"),
+            (OwnUser, "S-1-5-32-544"),
+            (OwnUser, (string?)null),
+        })
+        {
+            ScriptedDaemonPipe pipe = new(DaemonLines.Healthy, serverUser, owner);
             RecordingOpener opener = new(() => new PipeOpening(PipeOpenStatus.Opened, pipe, 0));
             DaemonAnswer<DaemonSession> answer = await Connector(opener).ConnectAsync(CancellationToken.None);
             DaemonCallFailure.ServerUserMismatch mismatch = (DaemonCallFailure.ServerUserMismatch)answer.Failure!;
-            Assert.AreEqual(serverUser is not null, mismatch.AnotherUser);
+            Assert.AreEqual(serverUser is not null && owner is not null, mismatch.AnotherUser);
             Assert.AreEqual(0, pipe.WrittenLines.Count);
             Assert.IsTrue(pipe.IsDisposed);
             Assert.AreEqual(1, opener.Names.Count);

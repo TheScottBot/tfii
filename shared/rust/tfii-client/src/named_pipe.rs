@@ -172,11 +172,14 @@ pub fn pipe_name_for(user: &SecurityIdentifier, session_id: u32) -> String {
 }
 
 /// The pipe's security descriptor in the security descriptor definition
-/// language: protected, so nothing is inherited, with one entry granting the
-/// user full access (`D:P(A;;GA;;;<user SID>)`).
+/// language: owned by the user, protected, so nothing is inherited, with one
+/// entry granting the user full access
+/// (`O:<user SID>D:P(A;;GA;;;<user SID>)`). The owner is named since Windows
+/// may otherwise make it the Administrators group, for an administrator, and
+/// clients check it.
 #[must_use]
 pub fn security_descriptor_for(user: &SecurityIdentifier) -> String {
-    format!("D:P(A;;GA;;;{user})")
+    format!("O:{user}D:P(A;;GA;;;{user})")
 }
 
 /// Why a pipe name is refused.
@@ -288,9 +291,9 @@ pub fn other_end_gone(error: &std::io::Error) -> bool {
 /// is written, and never retried as if the daemon were missing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServerUserMismatch {
-    /// The server process's user is another user.
+    /// The pipe's owner, or the server process's user, is another user.
     AnotherUser,
-    /// The server process's user, or the client's own, could not be read,
+    /// One of them, or the client's own user, could not be read,
     /// so the server cannot be shown to be the user's.
     Unreadable,
 }
@@ -313,8 +316,8 @@ impl std::fmt::Display for ServerUserMismatch {
 impl std::error::Error for ServerUserMismatch {}
 
 /// The client's check of the server's user (TRANSPORT.md, section 1,
-/// Windows, step 3): the server process's token user must be the client's
-/// own, and both must have been read.
+/// Windows, step 3): the user read, the pipe's owner or the server process's
+/// token user, must be the client's own, and both must have been read.
 ///
 /// # Errors
 ///
@@ -457,10 +460,11 @@ mod tests {
     }
 
     #[test]
-    fn the_security_descriptor_is_protected_and_names_only_the_user() {
+    fn the_security_descriptor_is_owned_by_the_user_and_admits_only_them() {
         assert_eq!(
             security_descriptor_for(&a_user()),
-            "D:P(A;;GA;;;S-1-5-21-1004336348-1177238915-682003330-1001)"
+            "O:S-1-5-21-1004336348-1177238915-682003330-1001\
+             D:P(A;;GA;;;S-1-5-21-1004336348-1177238915-682003330-1001)"
         );
     }
 

@@ -39,11 +39,13 @@ public sealed class DaemonConnector(IAccountIdentity identity, IPipeOpener opene
         }
 
         IDaemonPipe pipe = opened.Value!;
-        string? serverUser = pipe.ServerUserSecurityIdentifier();
-        if (serverUser is null || !string.Equals(serverUser, ownUser, StringComparison.Ordinal))
+        foreach (string? found in new[] { pipe.OwnerSecurityIdentifier(), pipe.ServerUserSecurityIdentifier() })
         {
-            pipe.Dispose();
-            return DaemonAnswer<DaemonSession>.Failed(new DaemonCallFailure.ServerUserMismatch(AnotherUser: serverUser is not null));
+            if (found is null || !string.Equals(found, ownUser, StringComparison.Ordinal))
+            {
+                pipe.Dispose();
+                return DaemonAnswer<DaemonSession>.Failed(new DaemonCallFailure.ServerUserMismatch(AnotherUser: found is not null));
+            }
         }
 
         return await DaemonSession.OpenAsync(pipe, new ClientName(DaemonContract.ClientName), clock, cancellation)

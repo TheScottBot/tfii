@@ -19,9 +19,10 @@ use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_NO_DATA, ERROR_PIPE_BUSY,
     ERROR_PIPE_NOT_CONNECTED, HANDLE, LocalFree,
 };
+use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
 use windows_sys::Win32::Security::{
-    GetLengthSid, GetTokenInformation, IsValidSid, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER,
-    TokenUser,
+    GetLengthSid, GetTokenInformation, IsValidSid, OWNER_SECURITY_INFORMATION, PSID,
+    SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
 use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
@@ -137,10 +138,21 @@ fn token_user(token: &OwnedHandle) -> std::io::Result<SecurityIdentifier> {
     // SAFETY: the call succeeded, so the buffer starts with a `TOKEN_USER`,
     // which the buffer's alignment suits.
     let token_user = unsafe { buffer.as_ptr().cast::<TOKEN_USER>().read() };
-    let identifier = token_user.User.Sid;
     // SAFETY: the identifier points into `buffer`, still alive, where
-    // Windows wrote it; it is checked valid before its length is read.
-    if unsafe { IsValidSid(identifier) } == 0 {
+    // Windows wrote it.
+    unsafe { copied_identifier(token_user.User.Sid) }
+}
+
+/// A copy of an identifier Windows wrote.
+///
+/// # Safety
+///
+/// `identifier` is null, or points at memory Windows wrote an identifier to,
+/// alive for the call.
+unsafe fn copied_identifier(identifier: PSID) -> std::io::Result<SecurityIdentifier> {
+    // SAFETY: as the caller promises; it is checked valid before its length
+    // is read.
+    if identifier.is_null() || unsafe { IsValidSid(identifier) } == 0 {
         return Err(std::io::ErrorKind::InvalidData.into());
     }
     // SAFETY: a valid identifier, as just checked.
@@ -150,7 +162,7 @@ fn token_user(token: &OwnedHandle) -> std::io::Result<SecurityIdentifier> {
         return Err(std::io::ErrorKind::InvalidData.into());
     }
     // SAFETY: `length` bytes of a valid identifier, at most the largest one,
-    // all inside `buffer`, which outlives this borrow.
+    // which the caller keeps alive for the call.
     let bytes = unsafe { std::slice::from_raw_parts(identifier.cast::<u8>(), length) };
     SecurityIdentifier::from_bytes(bytes).map_err(std::io::Error::other)
 }
@@ -210,18 +222,57 @@ pub fn server_process_id(pipe: &impl AsRawHandle) -> std::io::Result<u32> {
     Ok(process_id)
 }
 
+/// The owner of the pipe itself, which only its creator could set, and only
+/// to an identity of its own. Unlike the server's process id it cannot come
+/// to mean another process once the server has ended.
+///
+/// # Errors
+///
+/// When the pipe's owner cannot be read.
+pub fn pipe_owner(pipe: &impl AsRawHandle) -> std::io::Result<SecurityIdentifier> {
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut descriptor: *mut c_void = std::ptr::null_mut();
+    // SAFETY: `pipe` is an open pipe handle for the borrow's length, `owner`
+    // and `descriptor` are valid places for the results, and nothing else is
+    // asked for.
+    let status = unsafe {
+        GetSecurityInfo(
+            pipe.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &raw mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &raw mut descriptor,
+        )
+    };
+    if status != 0 {
+        return Err(std::io::Error::from_raw_os_error(status.cast_signed()));
+    }
+    // SAFETY: Windows allocated the descriptor with `LocalAlloc` for the
+    // caller to free.
+    let _descriptor = unsafe { LocalMemory::from_local_alloc(descriptor) };
+    // SAFETY: the owner points into the descriptor, alive until the end of
+    // this function.
+    unsafe { copied_identifier(owner) }
+}
+
 /// Opens the pipe at the identification level, so whatever process holds
 /// the instance reached can learn who the client is but never act as it,
-/// then checks that process runs as the client's own user before anything
-/// is written (TRANSPORT.md, section 1, Windows, steps 2 and 3).
+/// then checks the pipe is owned by the client's own user, and that process
+/// runs as it, before anything is written (TRANSPORT.md, section 1, Windows,
+/// steps 2 and 3).
 pub(crate) fn connect_checked(pipe_name: &str) -> Result<NamedPipeClient, ConnectError> {
     let client = ClientOptions::new()
         .security_qos_flags(SECURITY_IDENTIFICATION)
         .open(pipe_name)
         .map_err(ConnectError::Io)?;
     let server_user = server_process_id(&client).and_then(process_user);
-    check_server_user(current_process_user(), server_user)
-        .map_err(ConnectError::ServerUserMismatch)?;
+    for found in [pipe_owner(&client), server_user] {
+        check_server_user(current_process_user(), found)
+            .map_err(ConnectError::ServerUserMismatch)?;
+    }
     Ok(client)
 }
 

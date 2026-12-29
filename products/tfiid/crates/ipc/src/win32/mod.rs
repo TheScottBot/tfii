@@ -23,8 +23,8 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
 
-/// The pipe's security descriptor, `D:P(A;;GA;;;<user SID>)`, made once and
-/// given to every instance.
+/// The pipe's security descriptor, `O:<user SID>D:P(A;;GA;;;<user SID>)`, made
+/// once and given to every instance.
 pub struct PipeSecurity {
     descriptor: LocalMemory,
 }

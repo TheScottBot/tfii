@@ -109,9 +109,11 @@ internal sealed class ManualClock(bool jumps = false) : IPanelClock
 /// nothing to read and the pipe still open, a read never ends, as a daemon
 /// that does not answer.
 /// </summary>
-internal sealed class ScriptedDaemonPipe(Func<JsonElement, IEnumerable<string>> responder, string? serverUser = "S-1-5-21-1-2-3-1001")
+internal sealed class ScriptedDaemonPipe(Func<JsonElement, IEnumerable<string>> responder, string? serverUser = ScriptedDaemonPipe.User, string? owner = ScriptedDaemonPipe.User)
     : IDaemonPipe
 {
+    internal const string User = "S-1-5-21-1-2-3-1001";
+
     private readonly Queue<byte> incoming = new();
 
     public List<string> WrittenLines { get; } = [];
@@ -124,6 +126,8 @@ internal sealed class ScriptedDaemonPipe(Func<JsonElement, IEnumerable<string>> 
     public bool NeverReads { get; set; }
 
     public string? ServerUserSecurityIdentifier() => serverUser;
+
+    public string? OwnerSecurityIdentifier() => owner;
 
     public List<string> WrittenMethods => WrittenLines
         .Select(line => JsonDocument.Parse(line).RootElement.GetProperty("method").GetString()!)

@@ -19,6 +19,13 @@ public interface IDaemonPipe : IDisposable
     /// </summary>
     string? ServerUserSecurityIdentifier();
 
+    /// <summary>
+    /// The SID, in its string form, of the owner of the pipe itself, or null
+    /// when it cannot be read. Unlike a process id it cannot come to mean
+    /// another process once the server has ended.
+    /// </summary>
+    string? OwnerSecurityIdentifier();
+
     Task WriteAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellation);
 
     /// <summary>Reads what has arrived; 0 when the other end has closed.</summary>

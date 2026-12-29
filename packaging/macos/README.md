@@ -82,7 +82,8 @@ switching the entry off would stop the daemon and the provider together
 with no sign of which is which. Tried by hand on a real install, with the
 key naming the panel, it changed nothing in Login Items.
 
-Each is signed with `codesign --force --sign IDENTITY --identifier IDENTIFIER`:
+Each is signed with
+`codesign --force --options runtime --sign IDENTITY --identifier IDENTIFIER`:
 
 | Artefact | Identifier |
 |---|---|
@@ -98,8 +99,20 @@ signing with it may ask once to use its key. With it, macOS keys each grant
 to the identifier and the certificate, so a rebuild keeps its grants (WF7,
 experiment 4). `--identity -` signs ad hoc instead, as the tests and
 continuous integration do, since the certificate is only on the author's
-Mac; an ad hoc grant lasts for one exact build. No hardened runtime or
-entitlement is asked for, as the specification names neither.
+Mac; an ad hoc grant lasts for one exact build.
+
+`--options runtime` is the hardened runtime. Without it, any program of the
+same user could start the window provider or the panel with a library of its
+own loaded, through `DYLD_INSERT_LIBRARIES`, and use its Accessibility
+grant. With it, macOS loads only Apple's own libraries and those signed by
+the same team, and no debugger can attach. No entitlement is asked for. The
+assembly and the installer both refuse an artefact signed without the
+hardened runtime, or with an entitlement.
+
+The certificate and identifiers are the same as before, so an older build
+without the hardened runtime still meets the requirement a grant is keyed
+to. Installing replaces the installed copies and building replaces
+`target/tfii-macos-release`; delete any other old copy.
 
 ## Installing
 

@@ -103,6 +103,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T53 | The drawn panel reads fonts with `harfrust`'s own reader, so one is shipped and not two, and text that was blank on macOS 27 is drawn | T52 | dev-T53, test-T53 | Complete, 28 December 2026 |
 | T54 | An audit of every dependency: whether each is maintained, and what to move | T53 | coordinator | Complete, 28 December 2026 |
 | T55 | A nightly check that tells of Rust crates marked unmaintained | T54 | coordinator | Complete, 28 December 2026 |
+| T56 | The macOS executables are signed with the hardened runtime, so no other program's code can be loaded into them | WE10 | coordinator, test-T56 | In progress |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1522,3 +1523,10 @@ Closes the gap T54 found. Files: `.github/workflows/nightly.yml`, `TESTING.md`.
 Dependency record (datum 0.13). `cargo-audit` 0.23.0, from the RustSec project, Apache 2.0 or MIT, released 10 November 2026. It runs in one job of the nightly workflow alone, installed by the action that installs `cargo-nextest`, which checks what it downloads. Nothing shipped or built uses it. It reads the lock files and downloads the advisory database, so needs no build. Replacement cost: one job.
 
 - 2026-12-28: `cargo audit --deny warnings` passes all four lock files of today. On those of 10a4109, before T52, it fails the workspace's and the drawn panel's fuzz target's, naming `rustybuzz` (RUSTSEC-2026-0206) and `ttf-parser` (RUSTSEC-2026-0192) in each. With its database out of reach it fails, and does not pass unchecked. Every lock file is looked up before the job fails. npm and NuGet packages are left to GitHub's alerts.
+
+### T56: the hardened runtime on macOS
+
+Specification revision 40, WD12 and section 22. Files: `packaging/macos/`, `SECURITY.md`.
+
+- 2026-12-29: every artefact is signed with `--options runtime` and no entitlements. The assembly and the installer refuse one signed without it, or with an entitlement. No code uses what the hardened runtime closes: there are no Apple Events, no library loaded at run time, no code made at run time, and every library linked is macOS's own.
+- 2026-12-29: a test starts the build's own client and the released one with a library named in the environment. The first loads it and the second does not.

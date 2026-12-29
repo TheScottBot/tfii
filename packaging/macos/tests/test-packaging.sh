@@ -275,6 +275,44 @@ test_assembly_signs_every_executable_with_its_own_identifier() {
         "$panel_identifier"
 }
 
+test_assembly_signs_everything_with_the_hardened_runtime() {
+    for executable in $command_line_executables; do
+        signed_path=$(signed_artefact_in "$release_folder/bin" "$executable")
+        check "$executable has the hardened runtime" has_hardened_runtime "$signed_path"
+        check_equal "$executable entitlements" "$(signed_entitlements "$signed_path")" ""
+    done
+    check "the panel has the hardened runtime" \
+        has_hardened_runtime "$release_folder/$panel_bundle_name"
+    check_equal "panel entitlements" "$(signed_entitlements "$release_folder/$panel_bundle_name")" ""
+}
+
+# What the hardened runtime is for: a library named in the environment is
+# loaded into the build's own client, and not into the release's. Both are
+# started from this shell itself, since a system program between them, such
+# as env, would drop the variable.
+test_a_released_executable_loads_no_library_named_in_its_environment() {
+    new_home
+    inserted_library="$scratch_root/inserted.dylib"
+    cat >"$scratch_root/inserted.c" <<'INSERTED'
+#include <fcntl.h>
+#include <stdlib.h>
+__attribute__((constructor)) static void mark_loaded(void) {
+    const char *path = getenv("TFII_TEST_LOADED_MARKER");
+    if (path) open(path, O_CREAT | O_WRONLY, 0600);
+}
+INSERTED
+    cc -dynamiclib -o "$inserted_library" "$scratch_root/inserted.c" ||
+        fail "the library for the test could not be built"
+    HOME="$test_home" DYLD_INSERT_LIBRARIES="$inserted_library" \
+        TFII_TEST_LOADED_MARKER="$scratch_root/loaded-by-build" \
+        "$executables_source/$command_line_executable" --help >/dev/null
+    check "the build's own client loads it" test -e "$scratch_root/loaded-by-build"
+    HOME="$test_home" DYLD_INSERT_LIBRARIES="$inserted_library" \
+        TFII_TEST_LOADED_MARKER="$scratch_root/loaded-by-release" \
+        "$release_folder/bin/$command_line_executable" --help >/dev/null
+    check "the released client does not" test ! -e "$scratch_root/loaded-by-release"
+}
+
 test_assembly_wraps_each_background_executable_in_an_app_bundle() {
     for executable in $launch_agent_executables; do
         bundle="$release_folder/bin/$executable.app"
@@ -527,12 +565,46 @@ test_install_refuses_an_executable_signed_with_another_identifier() {
     planted_release="$scratch_root/planted-release"
     rm -rf "$planted_release"
     ditto "$release_folder" "$planted_release"
-    codesign --force --sign - --identifier io.github.thescottbot.not-tfiid \
+    codesign --force --options runtime --sign - --identifier io.github.thescottbot.not-tfiid \
         "$planted_release/bin/$daemon_executable.app" 2>/dev/null
     before=$(snapshot "$test_home")
     if in_test_home sh "$packaging_folder/install.sh" --from "$planted_release" >/dev/null 2>&1; then
         record_failure "install accepted a daemon signed as another identifier"
     fi
+    check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
+}
+
+# A release from before the hardened runtime, or one signed with an
+# entitlement, is refused, whichever artefact it is.
+test_install_refuses_a_release_without_the_hardened_runtime() {
+    new_home
+    entitlements="$scratch_root/debugged.plist"
+    plutil -create xml1 "$entitlements"
+    plutil -insert 'com\.apple\.security\.get-task-allow' -bool true "$entitlements"
+    before=$(snapshot "$test_home")
+    for planted in "bin/$command_line_executable" "bin/$native_host_executable" \
+        "bin/$daemon_executable.app" "bin/$provider_executable.app" "$panel_bundle_name"; do
+        for fault in plain entitled; do
+            planted_release="$scratch_root/planted-release-$current_test"
+            rm -rf "$planted_release"
+            ditto "$release_folder" "$planted_release"
+            planted_identifier=$(signed_identifier "$planted_release/$planted")
+            if [ "$fault" = plain ]; then
+                codesign --force --sign - --identifier "$planted_identifier" \
+                    "$planted_release/$planted" 2>/dev/null
+                expected_reason="without the hardened runtime"
+            else
+                codesign --force --options runtime --entitlements "$entitlements" --sign - \
+                    --identifier "$planted_identifier" "$planted_release/$planted" 2>/dev/null
+                expected_reason="with entitlements"
+            fi
+            if refusal=$(in_test_home sh "$packaging_folder/install.sh" \
+                --from "$planted_release" 2>&1); then
+                record_failure "install accepted $planted, $fault"
+            fi
+            check_contains "the refusal of $planted, $fault" "$refusal" "$expected_reason"
+        done
+    done
     check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
 }
 
@@ -545,7 +617,7 @@ test_install_refuses_a_release_of_the_former_layout() {
     ditto "$release_folder" "$former_release"
     rm -rf "$former_release/bin/$provider_executable.app"
     cp "$executables_source/$provider_executable" "$former_release/bin/$provider_executable"
-    codesign --force --sign - --identifier "$(identifier_for_executable "$provider_executable")" \
+    codesign --force --options runtime --sign - --identifier "$(identifier_for_executable "$provider_executable")" \
         "$former_release/bin/$provider_executable" 2>/dev/null
     before=$(snapshot "$test_home")
     if in_test_home sh "$packaging_folder/install.sh" --from "$former_release" >/dev/null 2>&1; then
@@ -642,7 +714,7 @@ fi
 exec "$executables_source/$native_host_executable" "\$@"
 RACING_HOST
     chmod +x "$racing_host"
-    codesign --force --sign - --identifier "$(identifier_for_executable "$native_host_executable")" \
+    codesign --force --options runtime --sign - --identifier "$(identifier_for_executable "$native_host_executable")" \
         "$racing_host" 2>/dev/null
 }
 
@@ -748,7 +820,7 @@ test_install_refuses_a_bundle_whose_information_list_names_another_identifier() 
     ditto "$release_folder" "$planted_release"
     planted_bundle="$planted_release/bin/$provider_executable.app"
     plutil -replace CFBundleIdentifier -string com.example.other "$planted_bundle/Contents/Info.plist"
-    codesign --force --sign - --identifier "$(identifier_for_executable "$provider_executable")" \
+    codesign --force --options runtime --sign - --identifier "$(identifier_for_executable "$provider_executable")" \
         "$planted_bundle" 2>/dev/null
     check_equal "the signature still names the WD12 identifier" "$(signed_identifier "$planted_bundle")" \
         "$(identifier_for_executable "$provider_executable")"

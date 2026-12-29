@@ -15,9 +15,10 @@
 #
 # The identity defaults to WD12's certificate; `--identity -` signs ad hoc,
 # for tests and continuous integration, which do not hold the certificate.
-# No hardened runtime and no entitlements are asked for, since the
-# specification names neither. The output folder is replaced whole, so no
-# file from an earlier assembly is carried into this one.
+# Each is signed with the hardened runtime and no entitlements, so macOS lets
+# no other program's code be loaded into it (WD12). The output folder is
+# replaced whole, so no file from an earlier assembly is carried into this
+# one.
 
 set -eu
 
@@ -162,9 +163,10 @@ assembled_executables="$output_folder/bin"
 assembled_panel="$output_folder/$panel_bundle_name"
 
 # --force replaces the signature the linker already gave each executable,
-# whose identifier is only the file name.
+# whose identifier is only the file name. Entitlements the build gave it, such
+# as the one that lets a debugger attach, are not carried over.
 sign_with_identifier() {
-    codesign --force --sign "$signing_identity" --identifier "$2" "$1"
+    codesign --force --options runtime --sign "$signing_identity" --identifier "$2" "$1"
 }
 
 assemble_panel_bundle() {

@@ -187,6 +187,19 @@ signed_identifier() {
     codesign --display --verbose=1 "$1" 2>&1 | sed -n 's/^Identifier=//p'
 }
 
+# Whether an artefact is signed with the hardened runtime: without it, any
+# program of the same user can start it with a library of its own loaded, and
+# use the Accessibility grant macOS gave it.
+has_hardened_runtime() {
+    codesign --display --verbose=1 "$1" 2>&1 |
+        grep -q '^CodeDirectory .* flags=0x[0-9a-f]*([a-z,-]*runtime[a-z,-]*)'
+}
+
+# The entitlements an artefact is signed with, or nothing.
+signed_entitlements() {
+    codesign --display --entitlements - "$1" 2>/dev/null
+}
+
 check_signed_with_identifier() {
     checked_path=$1
     expected_identifier=$2
@@ -195,6 +208,10 @@ check_signed_with_identifier() {
     found_identifier=$(signed_identifier "$checked_path")
     [ "$found_identifier" = "$expected_identifier" ] ||
         fail "$checked_path is signed as '$found_identifier', not $expected_identifier (WD12)"
+    has_hardened_runtime "$checked_path" ||
+        fail "$checked_path is signed without the hardened runtime (WD12): build the release again"
+    [ -z "$(signed_entitlements "$checked_path")" ] ||
+        fail "$checked_path is signed with entitlements, and tfii asks for none (WD12)"
 }
 
 # The identifier in a bundle's information property list, or nothing.

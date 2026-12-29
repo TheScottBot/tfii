@@ -39,6 +39,8 @@ disk and never logged. Thing contents are never collected.
   and never by the daemon. On Windows it asks for none, and never for
   administrator rights.
 - Its installer and uninstaller never change a privacy setting.
+- On macOS its executables are signed with the hardened runtime and no
+  entitlements, and the installer refuses any that is not.
 
 ## Accepted risks
 
@@ -55,6 +57,11 @@ the code signature checks of WD6 are built:
   admits one session at a time (section 15).
 - The signing certificate is self signed (WD12), so the signatures prove a
   build came from whoever holds that certificate's key, not who that is.
+- On macOS every executable is signed with the hardened runtime, so another
+  program cannot load its code into the holders of the Accessibility grant.
+  A build from before 29 December 2026 was not, and is signed by the same
+  certificate, so an old copy kept on disk can still be used that way:
+  delete it.
 - The daemon's and window provider's logs, in `~/Library/Logs/tfii`, grow
   without rotation. They hold event names, counts and reason categories,
   never titles, URLs, paths or queries (section 21). A daemon or provider

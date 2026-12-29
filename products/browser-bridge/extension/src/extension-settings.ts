@@ -12,6 +12,7 @@ import {
   hasOnly,
   isRecord,
   readHostRules,
+  isLikelyHost,
   ruleHost,
   rulePositionsText,
   settingsBounds,
@@ -44,7 +45,7 @@ export function storedSettingsFor(settings: BridgeSettings): unknown {
 /**
  * Reads what the storage gave for `storedSettingsKey`. Nothing stored under
  * it means the options page was never used, so the defaults hold. A rule
- * the browser cannot read refuses the whole, since the options page stores
+ * that is not likely to be a site's host refuses the whole, since the options page stores
  * none.
  */
 export function readStoredSettings(stored: unknown): StoredSettingsReading {
@@ -69,8 +70,8 @@ export function readStoredSettings(stored: unknown): StoredSettingsReading {
   if (rules.kind === "refused") {
     return rules;
   }
-  if (rules.unreadablePositions.length > 0) {
-    return refused(`excluded_url_hosts: ${rulePositionsText(rules.unreadablePositions)} not a host name the browser reads`);
+  if (rules.doubtfulPositions.length > 0) {
+    return refused(`excluded_url_hosts: ${rulePositionsText(rules.doubtfulPositions)} not a host name`);
   }
   return { kind: "settings", settings: { indexPrivateWindows, excludedUrlHosts: rules.hosts } };
 }
@@ -107,7 +108,7 @@ export function readHostLines(text: string): HostLinesReading {
     .map((line, index) => ({ host: line.trim(), lineNumber: index + 1 }))
     .filter(({ host }) => host !== "");
   const unreadable = typed
-    .filter(({ host }) => codePointCount(host) > settingsBounds.maximumHostRuleScalars || ruleHost(host) === undefined)
+    .filter(({ host }) => codePointCount(host) > settingsBounds.maximumHostRuleScalars || !isLikelyHost(host))
     .map(({ lineNumber }) => lineNumber);
   if (unreadable.length > 0) {
     const verb = unreadable.length === 1 ? "is not a host name" : "are not host names";

@@ -202,7 +202,7 @@ test("a rule the browser cannot read matches nothing, the rest apply, and only i
 test("a rule the URL parser reads as a host and more matches nothing rather than the host alone", () => {
   const read = readSettingsMessage(settingsMessageFor({ indexPrivateWindows: false, excludedUrlHosts: ["a/b", "a:1", "a／b.example"] }));
   assert.ok(read.kind === "settings");
-  assert.deepEqual(read.unreadableRulePositions, [1, 2, 3]);
+  assert.deepEqual(read.doubtfulRulePositions, [1, 2, 3]);
   assert.ok(read.settings !== undefined);
   assert.ok(!isUrlExcluded("https://a/", read.settings));
 });
@@ -282,13 +282,13 @@ test("a settings message is read strictly: its version, every name and every bou
     kind: "settings",
     settings: { indexPrivateWindows: false, excludedUrlHosts: ["bank.example"] },
     configurationProblem: undefined,
-    unreadableRulePositions: [],
+    doubtfulRulePositions: [],
   });
   assert.deepEqual(readSettingsMessage(problemOnly("a reason")), {
     kind: "settings",
     settings: undefined,
     configurationProblem: "a reason",
-    unreadableRulePositions: [],
+    doubtfulRulePositions: [],
   });
   const withParams = (params: Record<string, unknown>): unknown => ({ ...valid, params: { ...valid.params, ...params } });
   assert.deepEqual(readSettingsMessage(withParams({ version: { major: 2, minor: 0 } })), { kind: "unsupported-version" });
@@ -338,19 +338,19 @@ test("the format's host rule pattern judges the shared rules as listed, and the 
     accepted_but_unreadable: string[];
     refused: string[];
   };
-  const unreadablePositions = (candidate: string): unknown => {
+  const doubtfulPositions = (candidate: string): unknown => {
     const read = readSettingsMessage(settingsMessageFor({ indexPrivateWindows: false, excludedUrlHosts: [candidate] }));
-    return read.kind === "settings" ? read.unreadableRulePositions : read.kind;
+    return read.kind === "settings" ? read.doubtfulRulePositions : read.kind;
   };
   for (const accepted of rules.accepted) {
     assert.ok(schemaAccepts(accepted), accepted);
-    assert.deepEqual(unreadablePositions(accepted), [], accepted);
+    assert.deepEqual(doubtfulPositions(accepted), [], accepted);
   }
   // Accepted by the format, which has no Unicode tables, but not a host
   // the browser reads: such a rule matches nothing and is reported.
   for (const unreadable of rules.accepted_but_unreadable) {
     assert.ok(schemaAccepts(unreadable), unreadable);
-    assert.deepEqual(unreadablePositions(unreadable), [1], unreadable);
+    assert.deepEqual(doubtfulPositions(unreadable), [1], unreadable);
   }
   for (const refused of rules.refused) {
     assert.ok(!schemaAccepts(refused), JSON.stringify(refused));

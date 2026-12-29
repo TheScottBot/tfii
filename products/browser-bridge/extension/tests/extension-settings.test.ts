@@ -215,6 +215,16 @@ test("a change of the extension's settings re-judges every window and tab at onc
   assert.deepEqual(lastStatus(running), { state: "healthy" });
 });
 
+test("the stored settings removed are the defaults at once, beside the file's", async () => {
+  const browser = browserWithSites();
+  browser.storage.holdSettings({ indexPrivateWindows: true, excludedUrlHosts: ["bank.example"] });
+  const running = await startWelcomedBridge(browser, { indexPrivateWindows: true, excludedUrlHosts: ["news.example"] });
+  assert.deepEqual(tabTitles(running), ["Secret", "Shop"]);
+  browser.storage.remove(storedSettingsKey);
+  assert.deepEqual(tabTitles(running), ["Balance", "Shop"]);
+  assert.deepEqual(lastStatus(running), { state: "healthy" });
+});
+
 test("a change heard while the storage is still being read is not undone by the older answer", async () => {
   const browser = browserWithSites();
   browser.storage.readBehaviour = "settles-when-released";
@@ -276,6 +286,7 @@ test("hosts typed one per line are read by the bridge's own rule, and a refusal 
     "bank.example,news.example",
     "someone@bank.example",
     "bank..example",
+    "a⁺b.example",
     "a".repeat(settingsBounds.maximumHostRuleScalars + 1),
   ]) {
     const reading = readHostLines(`good.example\n\n${unreadable}\n`);

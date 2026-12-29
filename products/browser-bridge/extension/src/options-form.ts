@@ -6,8 +6,8 @@
 // replace ones that are damaged. The background hears of a save from the
 // storage, not from here.
 
-import type { ExtensionStorage, StorageChange } from "./browser-api.js";
-import { ruleHost, rulePositionsText, type BridgeSettings } from "./bridge-settings.js";
+import type { ExtensionStorage } from "./browser-api.js";
+import { isLikelyHost, rulePositionsText, type BridgeSettings } from "./bridge-settings.js";
 import {
   hostsTogether,
   readHostLines,
@@ -32,19 +32,23 @@ export interface OptionsView {
   showOutcome(outcome: string): void;
 }
 
-/** A change is known by what it stores, whatever order its names come back in. */
-function settingsText(settings: BridgeSettings): string {
-  return JSON.stringify(storedSettingsFor(settings));
+const changedElsewhere = "The settings were changed elsewhere. Open this page again to see them and to change them.";
+
+/** What the storage holds, as text to compare: the settings, whatever order their names come back in, or else as they are. */
+function storedText(stored: unknown): string {
+  const reading = readStoredSettings(stored);
+  return JSON.stringify(reading.kind === "settings" ? storedSettingsFor(reading.settings) : { damaged: stored });
 }
 
 export class OptionsForm {
   /** The settings last read or saved; none while the stored ones are damaged. */
   private saved: BridgeSettings | undefined;
-  /** Whether a save may replace what is stored. */
-  private maySave = false;
-  private writing = false;
-  /** Saves of this page whose change the storage has still to tell. */
-  private readonly ownChanges: string[] = [];
+  /** What the storage held when this page last read or wrote it; none when a save may not replace what is there. */
+  private lastStored: string | undefined;
+  /** Counts the changes heard, so one heard during the first read has it read again. */
+  private changesHeard = 0;
+  /** What the page does with the storage, one thing after another. */
+  private turn: Promise<void> = Promise.resolve();
   private report: FileSettingsReport = { state: "unknown" };
 
   constructor(
@@ -53,45 +57,27 @@ export class OptionsForm {
   ) {}
 
   /** Reads the stored settings and shows them. */
-  async open(): Promise<void> {
+  open(): Promise<void> {
     this.showReport();
     this.showAllowed();
     this.storage.onChanged.addListener((changes, areaName) => {
-      const change = areaName === "local" ? changes[storedSettingsKey] : undefined;
-      if (change !== undefined) {
-        this.storedElsewhere(change);
+      if (areaName === "local" && changes[storedSettingsKey] !== undefined) {
+        this.changesHeard += 1;
+        void this.next(() => this.lookAgain());
       }
     });
-    let stored: unknown;
-    try {
-      stored = await this.storage.local.get(storedSettingsKey);
-    } catch {
-      this.view.showOutcome(
-        "The browser could not read the saved settings, so nothing is reported to tfii and nothing can be saved here. Open this page again.",
-      );
-      return;
-    }
-    const reading = readStoredSettings(stored);
-    this.maySave = true;
-    if (reading.kind === "settings") {
-      this.saved = reading.settings;
-      this.view.showHosts(reading.settings.excludedUrlHosts);
-      this.view.showPrivateWindows(reading.settings.indexPrivateWindows);
-    } else {
-      this.view.showOutcome(
-        `The saved settings cannot be read, so nothing is reported to tfii: ${reading.reason}. Saving replaces them, so first write every host to leave out.`,
-      );
-    }
-    this.showAllowed();
+    return this.next(() => this.readFirst());
   }
 
-  /** Saves what is typed, or says which lines are no hosts. */
-  async save(): Promise<void> {
-    const { hostLines, indexPrivateWindows } = this.view.typed();
-    const excludedUrlHosts = this.maySave ? this.typedHosts(hostLines) : undefined;
-    if (excludedUrlHosts !== undefined) {
-      await this.store({ indexPrivateWindows, excludedUrlHosts }, "Saved.");
-    }
+  /** Saves what is typed when its turn comes, or says which lines are no hosts. */
+  save(): Promise<void> {
+    return this.next(async () => {
+      const { hostLines, indexPrivateWindows } = this.view.typed();
+      const excludedUrlHosts = this.lastStored === undefined ? undefined : this.typedHosts(hostLines);
+      if (excludedUrlHosts !== undefined) {
+        await this.store({ indexPrivateWindows, excludedUrlHosts }, "Saved.");
+      }
+    });
   }
 
   /**
@@ -99,27 +85,33 @@ export class OptionsForm {
    * ever adds: a host taken out of the page, or private windows ticked, but
    * not saved, are left to a save.
    */
-  async copyFileHosts(): Promise<void> {
-    if (!this.maySave || this.saved === undefined || this.report.state !== "known") {
-      return;
-    }
-    const typed = this.typedHosts(this.view.typed().hostLines);
-    if (typed === undefined) {
-      return;
-    }
-    const fileHosts = this.report.settings.excludedUrlHosts;
-    const unreadable = fileHosts.flatMap((rule, index) => (ruleHost(rule) === undefined ? [index + 1] : []));
-    const readable = fileHosts.filter((rule) => ruleHost(rule) !== undefined);
-    const together = this.typedHosts(hostsTogether(typed, this.saved.excludedUrlHosts, readable).join("\n"));
-    if (together === undefined) {
-      return;
-    }
-    const leftOut =
-      unreadable.length === 0 ? "" : ` The file's ${rulePositionsText(unreadable)} cannot be read as a host, so not copied.`;
-    await this.store(
-      { indexPrivateWindows: this.saved.indexPrivateWindows, excludedUrlHosts: together },
-      `Saved, with the file's hosts among the extension's own.${leftOut}`,
-    );
+  copyFileHosts(): Promise<void> {
+    return this.next(async () => {
+      if (this.lastStored === undefined || this.saved === undefined || this.report.state !== "known") {
+        return;
+      }
+      const { hostLines, indexPrivateWindows } = this.view.typed();
+      const typed = this.typedHosts(hostLines);
+      if (typed === undefined) {
+        return;
+      }
+      const fileHosts = this.report.settings.excludedUrlHosts;
+      const doubtful = fileHosts.flatMap((rule, index) => (isLikelyHost(rule) ? [] : [index + 1]));
+      const together = this.typedHosts(
+        hostsTogether(typed, this.saved.excludedUrlHosts, fileHosts.filter(isLikelyHost)).join("\n"),
+      );
+      if (together === undefined) {
+        return;
+      }
+      const leftOut =
+        doubtful.length === 0 ? "" : ` Not copied, as not likely to be a site's host name: the file's ${rulePositionsText(doubtful)}.`;
+      const choiceUnsaved =
+        indexPrivateWindows === this.saved.indexPrivateWindows ? "" : " The choice for private windows is not saved yet.";
+      await this.store(
+        { indexPrivateWindows: this.saved.indexPrivateWindows, excludedUrlHosts: together },
+        `Saved, with the file's hosts among the extension's own.${leftOut}${choiceUnsaved}`,
+      );
+    });
   }
 
   /** Takes the background's word of the file's settings; anything else is passed over. */
@@ -150,54 +142,104 @@ export class OptionsForm {
     return reading.hosts;
   }
 
-  private async store(settings: BridgeSettings, outcome: string): Promise<void> {
-    if (this.writing) {
+  /** Does one thing with the storage once all before it are done; none of them throws. */
+  private next(act: () => Promise<void>): Promise<void> {
+    this.turn = this.turn.then(act);
+    return this.turn;
+  }
+
+  private async readFirst(): Promise<void> {
+    let stored: unknown;
+    let heardBefore: number;
+    try {
+      do {
+        heardBefore = this.changesHeard;
+        stored = await this.storage.local.get(storedSettingsKey);
+      } while (heardBefore !== this.changesHeard);
+    } catch {
+      this.view.showOutcome(
+        "The browser could not read the saved settings, so nothing is reported to tfii and nothing can be saved here. Open this page again.",
+      );
       return;
     }
-    this.writing = true;
-    const ownChange = settingsText(settings);
-    this.ownChanges.push(ownChange);
-    try {
-      await this.storage.local.set({ [storedSettingsKey]: storedSettingsFor(settings) });
-      this.saved = settings;
-      this.view.showHosts(settings.excludedUrlHosts);
-      this.view.showOutcome(outcome);
-    } catch {
-      this.forgetOwnChange(ownChange);
-      this.view.showOutcome("Not saved: the browser could not store the settings. The former ones stay.");
-    } finally {
-      this.writing = false;
-      this.showAllowed();
-    }
-  }
-
-  private forgetOwnChange(ownChange: string): boolean {
-    const place = this.ownChanges.indexOf(ownChange);
-    if (place === -1) {
-      return false;
-    }
-    this.ownChanges.splice(place, 1);
-    return true;
-  }
-
-  /** A change this page did not make: what it shows is old, so it saves nothing more. */
-  private storedElsewhere(change: StorageChange): void {
-    const reading = readStoredSettings(change.newValue === undefined ? {} : { [storedSettingsKey]: change.newValue });
+    this.lastStored = storedText(stored);
+    const reading = readStoredSettings(stored);
     if (reading.kind === "settings") {
-      const changed = settingsText(reading.settings);
-      if (this.forgetOwnChange(changed) || (this.saved !== undefined && settingsText(this.saved) === changed)) {
+      this.saved = reading.settings;
+      this.view.showHosts(reading.settings.excludedUrlHosts);
+      this.view.showPrivateWindows(reading.settings.indexPrivateWindows);
+    } else {
+      this.view.showOutcome(
+        `The saved settings cannot be read, so nothing is reported to tfii: ${reading.reason}. Saving replaces them, so first write every host to leave out.`,
+      );
+    }
+    this.showAllowed();
+  }
+
+  /**
+   * Stores the settings, if the storage still holds what this page last
+   * knew. What is typed meanwhile stays as it is, and is said not to be saved.
+   */
+  private async store(settings: BridgeSettings, outcome: string): Promise<void> {
+    const before = this.view.typed();
+    try {
+      if (storedText(await this.storage.local.get(storedSettingsKey)) !== this.lastStored) {
+        this.stopSaving();
         return;
       }
+    } catch {
+      this.view.showOutcome("Not saved: the browser could not read what is stored now. The former settings stay.");
+      return;
     }
-    this.maySave = false;
-    this.view.showOutcome("The settings were changed elsewhere. Open this page again to see them and to change them.");
+    const values = { [storedSettingsKey]: storedSettingsFor(settings) };
+    try {
+      await this.storage.local.set(values);
+    } catch {
+      this.view.showOutcome("Not saved: the browser could not store the settings. The former ones stay.");
+      return;
+    }
+    this.saved = settings;
+    this.lastStored = storedText(values);
+    const after = this.view.typed();
+    if (after.hostLines === before.hostLines && after.indexPrivateWindows === before.indexPrivateWindows) {
+      this.view.showHosts(settings.excludedUrlHosts);
+      this.view.showOutcome(outcome);
+    } else {
+      this.view.showOutcome("What was changed on this page since the save began is not saved yet.");
+    }
+    this.showAllowed();
+  }
+
+  /**
+   * After a change is heard, this page's own or another's: when the storage
+   * no longer holds what this page last knew, what it shows is old, and it
+   * saves nothing more.
+   */
+  private async lookAgain(): Promise<void> {
+    if (this.lastStored === undefined) {
+      return;
+    }
+    let held: string | undefined;
+    try {
+      held = storedText(await this.storage.local.get(storedSettingsKey));
+    } catch {
+      // What is there now is not known, so it is not to be written over.
+    }
+    if (held !== this.lastStored) {
+      this.stopSaving();
+    }
+  }
+
+  private stopSaving(): void {
+    this.lastStored = undefined;
+    this.view.showOutcome(changedElsewhere);
     this.showAllowed();
   }
 
   private showAllowed(): void {
-    this.view.allowSaving(this.maySave);
+    this.view.allowSaving(this.lastStored !== undefined);
     this.view.allowCopying(
-      this.maySave &&
+      this.lastStored !== undefined &&
         this.saved !== undefined &&
         this.report.state === "known" &&
         this.report.settings.excludedUrlHosts.length > 0,

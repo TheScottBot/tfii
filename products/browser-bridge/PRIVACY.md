@@ -6,8 +6,16 @@ what is needed to focus the tab again. A user name or password in a URL is
 never sent, nor is anything from its first `?` or `#` on, which may be a
 search or a sign in token; this is fixed in the extension and is no setting.
 The path is sent, with any token a site puts in it, and so is the title,
-which may name what was searched for. A title that is only the page's own
-address, as a browser gives a page with none, is cut in the same way. It never reads
+which may name what was searched for. A title a page writes itself is sent
+as it is, whatever it holds. A browser gives a page with no title an address
+as one. A title that reads as an address, starting with a scheme or a host,
+is cut before its first `?` or `#` and loses a user name and password, as a
+URL does, and is sent as "New tab" when it is an excluded page's address. How
+each browser writes such titles was not tried in the browsers, so one written
+in another way is sent as it is. A page's own title that reads as one, such
+as `java.util.List#add`, is cut too. When a tab moves on from an excluded page,
+its title is sent as "New tab" until it has another or the next page has
+loaded. The extension never reads
 a page's contents, and leaves out every private window unless both
 its own options and the configuration file enable them, and every tab on a
 host that either excludes (README.md); it reports nothing until it has both

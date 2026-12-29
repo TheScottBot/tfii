@@ -21,6 +21,8 @@ export interface BrowserTab {
   readonly index: number;
   readonly title?: string;
   readonly url?: string;
+  /** `loading` until its page has loaded, then `complete`. */
+  readonly status?: string;
   readonly active: boolean;
   readonly incognito: boolean;
 }

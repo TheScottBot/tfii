@@ -16,13 +16,19 @@ CHANGELOG.md says what applies to every product.
   the file stay left out with nothing to do; the page can copy them into the
   extension's list. The extension asks for one more permission, `storage`,
   and is 0.4.0. The native host and its settings message are unchanged.
-- A rule holding ASCII punctuation no host name has, or two dots together, is
-  read as no host. The configuration file refused both already.
+- The options page refuses a line with punctuation no host name has, such as
+  `*.bank.example`, or with two dots together. A few rules the configuration
+  file accepts are read by the browser as such a host, as one with a
+  superscript plus is; they match as before, and the bridge now reports itself
+  degraded naming their positions.
 - The extension sends no address with anything from its first `?` or `#` on
   (T70, specification revision 46). A tab can no longer be found by text
   there, though its title may hold the same. A reader view is sent as the
   address of the page it shows, and `view-source:` of a page whose address
   holds a password as that page without it; before, that one had no address.
+  A title that reads as an address loses the same parts, or is sent as
+  "New tab" when the address is an excluded page's. An excluded page's title
+  is not sent with the address its tab moves on to.
 - The signed 0.3.1 holds the build of commit ba426a7; its SHA-256 is
   `ecebbeb5f93cf8080e8f8a36e9f506445fe633871a52b2a90b1ebd790f640c28`.
 - The extension sends a loading tab as "New tab" rather than by its address

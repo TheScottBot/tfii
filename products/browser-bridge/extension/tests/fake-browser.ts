@@ -97,6 +97,11 @@ export type StorageReadBehaviour = "succeeds" | "fails" | "settles-when-released
 export class FakeStorage implements ExtensionStorage {
   readBehaviour: StorageReadBehaviour = "succeeds";
   writesFail = false;
+  /** Whether storing a value already there tells of a change: Firefox may, Chromium does not. */
+  tellsOfUnchanged = true;
+  /** While set, a write waits until `releaseWrites`. */
+  holdsWrites = false;
+  private readonly heldWrites: (() => void)[] = [];
   private values: Record<string, unknown> = {};
   private readonly heldReads: (() => void)[] = [];
   readonly onChanged = new FakeEvent<[Readonly<Record<string, StorageChange>>, string]>();
@@ -121,9 +126,20 @@ export class FakeStorage implements ExtensionStorage {
       if (this.writesFail) {
         return Promise.reject(new Error("the disk is full"));
       }
-      for (const [key, value] of Object.entries(values)) {
-        this.store(key, value);
+      const write = (): void => {
+        for (const [key, value] of Object.entries(values)) {
+          this.store(key, value);
+        }
+      };
+      if (this.holdsWrites) {
+        return new Promise((resolve) => {
+          this.heldWrites.push(() => {
+            write();
+            resolve();
+          });
+        });
       }
+      write();
       return Promise.resolve();
     },
   };
@@ -135,8 +151,24 @@ export class FakeStorage implements ExtensionStorage {
 
   /** Changes a value and fires the event, as another page of the extension would. */
   store(key: string, value: unknown): void {
+    const unchanged = JSON.stringify(this.values[key]) === JSON.stringify(value);
     this.holdQuietly(key, value);
-    this.onChanged.fire({ [key]: { newValue: structuredClone(value) } }, "local");
+    if (!unchanged || this.tellsOfUnchanged) {
+      this.onChanged.fire({ [key]: { newValue: structuredClone(value) } }, "local");
+    }
+  }
+
+  /** Removes a value and fires the event, which then has no new value. */
+  remove(key: string): void {
+    this.values = Object.fromEntries(Object.entries(this.values).filter(([held]) => held !== key));
+    this.onChanged.fire({ [key]: {} }, "local");
+  }
+
+  /** Lets every write held by `holdsWrites` happen. */
+  releaseWrites(): void {
+    for (const release of this.heldWrites.splice(0)) {
+      release();
+    }
   }
 
   held(key: string): unknown {
@@ -172,6 +204,7 @@ interface FakeTabState {
   windowId: number;
   title: string;
   url: string;
+  status: "loading" | "complete";
   active: boolean;
   readonly incognito: boolean;
 }
@@ -380,6 +413,7 @@ export class FakeBrowser implements BrowserApi {
       windowId,
       title,
       url,
+      status: "complete",
       active: options.active ?? false,
       incognito: options.incognito ?? window.incognito,
     };
@@ -411,10 +445,18 @@ export class FakeBrowser implements BrowserApi {
     this.tabs.onUpdated.fire(tabId, { title }, this.describeTab(tab));
   }
 
+  /** Moves a tab to an address; its page is loading until `finishLoading`. */
   navigateTab(tabId: number, url: string): void {
     const tab = this.existingTab(tabId);
     tab.url = url;
-    this.tabs.onUpdated.fire(tabId, { url }, this.describeTab(tab));
+    tab.status = "loading";
+    this.tabs.onUpdated.fire(tabId, { url, status: tab.status }, this.describeTab(tab));
+  }
+
+  finishLoading(tabId: number): void {
+    const tab = this.existingTab(tabId);
+    tab.status = "complete";
+    this.tabs.onUpdated.fire(tabId, { status: tab.status }, this.describeTab(tab));
   }
 
   activateTab(tabId: number): void {

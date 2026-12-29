@@ -5,6 +5,8 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
 import { bridgeTimings } from "../src/browser-bridge.js";
+import { BrowserMirror } from "../src/browser-mirror.js";
+import { defaultBridgeSettings } from "../src/bridge-settings.js";
 import { protocolVersion, stringLengthBounds } from "../src/generated/protocol.js";
 import {
   afterCoalescing,
@@ -309,18 +311,80 @@ test("a tab that moves only within its query or fragment sends no change", async
   assert.ok(!JSON.stringify(currentPort(running).posted).includes("q="));
 });
 
-// A browser titles a page that gives no title with the page's own address.
+// A browser titles a page that gives no title with the page's own address,
+// written in one of several ways.
+const readerView = "about:reader?url=https%3A%2F%2Fe.example%2Fp%3Fq%3Dsecret";
 const addressTitles: readonly (readonly [title: string, url: string, sentTitle: string])[] = [
   ["example.org/a?token=secret", "https://example.org/a?token=secret", "example.org/a"],
   ["https://example.org/a?token=secret#secret", "https://example.org/a?token=secret#secret", "https://example.org/a"],
   ["example.org/#secret", "https://www.example.org/#secret", "example.org/"],
+  ["example.org?q=secret", "https://example.org/?q=secret", "example.org"],
+  ["example.org#secret", "https://example.org/#secret", "example.org"],
+  ["app.example/#/reset/secret/?next=1", "https://app.example/#/reset/secret/?next=1", "app.example/"],
+  ["example.org/a#secret/a?y", "https://example.org/a#secret/a?y", "example.org/a"],
+  // More, less or other than the tab's own address holds now.
+  ["example.org/a?token=secret", "https://example.org/a", "example.org/a"],
+  ["example.org/a?token=secret", "https://example.org/a?token=secret#part", "example.org/a"],
+  ["example.org/a?q=secret", "https://example.org/a?q=secret%20", "example.org/a"],
+  ["example.org/a?token=sss…", "https://example.org/a?token=ssssssssssss", "example.org/a"],
+  ["https://other.example/a?token=secret", "https://example.org/b", "https://other.example/a"],
+  ["localhost:8080/a?token=secret", "http://localhost:8080/a?token=secret", "localhost:8080/a"],
+  ["intranet/a?token=secret", "http://intranet/a?token=secret", "intranet/a"],
+  ["[::1]:80/a?token=secret", "http://[::1]:80/a?token=secret", "[::1]:80/a"],
+  ["localhost/a?token=secret", "https://example.org/b", "localhost/a"],
+  ["[::1]/a?token=secret", "https://example.org/b", "[::1]/a"],
+  ["Intranet/a?token=secret", "http://intranet/a", "Intranet/a"],
+  [" example.org?token=secret ", "https://example.org/b", "example.org"],
+  // As Chromium writes them: no `www.`, spaces decoded, and marks round one written right to left.
+  ["example.org/my report.txt?token=secret", "https://www.example.org/my%20report.txt?token=secret", "example.org/my report.txt"],
+  ["example.org:8080/my report.txt?token=secret", "https://example.org:8080/my%20report.txt?token=secret", "example.org:8080/my report.txt"],
+  ["bücher.example/my report.txt?token=secret", new URL("https://bücher.example/my%20report.txt?token=secret").href, "bücher.example/my report.txt"],
+  ["\u202aexample.org/דוח א?token=secret\u202c", "https://example.org/%D7%93%D7%95%D7%97%20%D7%90?token=secret", "example.org/דוח א"],
+  ["view-source:example.org/a b?secret", "view-source:https://www.example.org/a%20b?secret", "view-source:example.org/a b"],
+  ["/Users/a/my b.html?secret", "file:///Users/a/my%20b.html?secret", "/Users/a/my b.html"],
+  ["C:/a/my b.html?secret", "file:///C:/a/my%20b.html?secret", "C:/a/my b.html"],
+  // Decoded whole, in part, and beside an escape that is no character.
   ["example.org/a b?q=secret é", "https://example.org/a%20b?q=secret%20%C3%A9", "example.org/a b"],
+  ["example.org/é?q=secret%", "https://example.org/%C3%A9?q=secret%", "example.org/é"],
+  ["example.org/é x?q=secret%E9é", "https://example.org/%C3%A9%20x?q=secret%e9%C3%A9", "example.org/é x"],
+  ["example.org/é%20x?q=é%20secret", "https://example.org/%C3%A9%20x?q=%C3%A9%20secret", "example.org/é%20x"],
+  ["example.org/a?q=%41secret", "https://example.org/a?q=%2541secret", "example.org/a"],
+  ["example.org/a ?q=secret", "https://example.org/a%20?q=secret", "example.org/a "],
   ["view-source:example.org/a?q=secret", "view-source:https://example.org/a?q=secret", "view-source:example.org/a"],
-  // The title of the page before, while the next one loads at the same path.
-  ["example.org/a?q=secret", "https://example.org/a", "example.org/a"],
+  [readerView, readerView, "about:reader"],
+  ["https://e.example/p?q=secret", readerView, "https://e.example/p"],
+  ["https://e.example/p?q=secret", `${readerView}&theme=dark`, "https://e.example/p"],
+  ["https://e.example/p#secret", "about:reader?url=https://e.example/p#secret", "https://e.example/p"],
+  ["https://e.example/?secret", "about:neterror?e=x&u=https%3A//e.example/%3Fsecret", "https://e.example/"],
+  ["about:config?filter=secret", "about:config?filter=secret", "about:config"],
+  ["blob:https://e.example/1-2#secret", "blob:https://e.example/1-2#secret", "blob:https://e.example/1-2"],
+  ["jar:https://e.example/a.jar!/b.html?secret", "jar:https://e.example/a.jar!/b.html?secret", "jar:https://e.example/a.jar!/b.html"],
+  ["b.html?secret", "file:///a/b.html?secret", "b.html"],
+  ["x.pdf?secret", "chrome-extension://abc/v.html?file=https%3A%2F%2Fe.example%2Fx.pdf%3Fsecret", "x.pdf"],
+  ["data:text/html,x?secret", "data:text/html,x?secret", "data:text/html,x"],
+  ["mailto:a@b?subject=secret", "mailto:a@b?subject=secret", "mailto:a@b"],
+  ["someone:secret@example.org/a", "https://someone:secret@example.org/a", "example.org/a"],
+  ["https://someone:s ecret@example.org/a?x", "https://someone:s%20ecret@example.org/a?x", "https://example.org/a"],
   // Titles a page chose are sent as they are.
   ["Issue #1", "https://example.org/issues#1", "Issue #1"],
+  ["#general", "https://example.org/channels#general", "#general"],
   ["What is 100%? A guide", "https://example.org/a?b", "What is 100%? A guide"],
+  ["What is C/C++?", "https://example.org/C++", "What is C/C++?"],
+  ["Is it n/a? Read on", "https://example.org/a", "Is it n/a? Read on"],
+  ["Live TV/#1 for news", "https://example.org/", "Live TV/#1 for news"],
+  ["Rated#1 in town", "https://example.org/#1", "Rated#1 in town"],
+  ["Issue (#12) crash", "https://example.org/x#12", "Issue (#12) crash"],
+  ["foo#top - Docs", "https://example.org/#top", "foo#top - Docs"],
+  ["me@mail.example inbox", "https://example.org/?u=https://me@mail.example/", "me@mail.example inbox"],
+  ["Node.js? What it is", "https://example.org/a", "Node.js? What it is"],
+  ["Node.js in 2026: what's new?", "https://example.org/a", "Node.js in 2026: what's new?"],
+  ["1.5/2.0 review, part #3", "https://example.org/a", "1.5/2.0 review, part #3"],
+  ["ASP.NET/C# developer guide", "https://example.org/a", "ASP.NET/C# developer guide"],
+  ["Is it 3.5?", "https://example.org/a", "Is it 3.5?"],
+  ["/r/news? Read on", "https://example.org/r/news", "/r/news? Read on"],
+  ["Re:Zero? Part 2", "https://example.org/a", "Re:Zero? Part 2"],
+  ["example.org: is it down?", "https://example.org/", "example.org: is it down?"],
+  ["What is C/C++?", "https://example.org/C++?", "What is C/C++?"],
 ];
 
 for (const [title, url, sentTitle] of addressTitles) {
@@ -333,6 +397,60 @@ for (const [title, url, sentTitle] of addressTitles) {
     assert.deepEqual(titles, [sentTitle, sentTitle]);
   });
 }
+
+// A browser tells of a tab's new address before its new title.
+const bankExcluded = { indexPrivateWindows: false, excludedUrlHosts: ["bank.example"] };
+
+for (const resyncs of [false, true]) {
+  test(`an excluded page's title is not sent with the address the tab moves on to${resyncs ? ", after a resync too" : ""}`, async () => {
+    const { browser, windowId } = browserWithOneWindow();
+    const moving = browser.openTab(windowId, "Your balance", "https://bank.example/", { quietly: true });
+    const running = await startWelcomedBridge(browser, bankExcluded);
+    const titleHeld = (): string | undefined => reportedThings(currentPort(running)).get(`tab-${String(moving)}`)?.details.title;
+    browser.navigateTab(moving, "https://news.example/");
+    await (resyncs ? running.scheduler.advance(bridgeTimings.resyncIntervalMilliseconds) : afterCoalescing(running));
+    assert.equal(titleHeld(), "New tab");
+    browser.retitleTab(moving, "Today's news");
+    await afterCoalescing(running);
+    assert.equal(titleHeld(), "Today's news");
+    assert.ok(!JSON.stringify(currentPort(running).posted).includes("balance"));
+  });
+}
+
+test("a page with the same title as the excluded one before it has its title once it has loaded", async () => {
+  const { browser, windowId } = browserWithOneWindow();
+  const moving = browser.openTab(windowId, "Acme", "https://bank.example/", { quietly: true });
+  const running = await startWelcomedBridge(browser, bankExcluded);
+  const titleHeld = (): string | undefined => reportedThings(currentPort(running)).get(`tab-${String(moving)}`)?.details.title;
+  browser.navigateTab(moving, "https://www.acme.example/");
+  await afterCoalescing(running);
+  assert.equal(titleHeld(), "New tab");
+  browser.finishLoading(moving);
+  await afterCoalescing(running);
+  assert.equal(titleHeld(), "Acme");
+});
+
+for (const title of ["https://bank.example/login?t=secret", "bank.example/login", "online.bank.example", "view-source:bank.example/", "\u202abank.example/דוח", `${"blob:".repeat(6)}https://news.example/`, "about:reader?url=https%3A%2F%2Fbank.example%2F"]) {
+  test(`a title that is an excluded page's address, or one that cannot be judged, ${JSON.stringify(title)}, is not sent at another`, async () => {
+    const { browser, windowId } = browserWithOneWindow();
+    const redirected = browser.openTab(windowId, title, "about:blank", { active: true, quietly: true });
+    const running = await startWelcomedBridge(browser, bankExcluded);
+    browser.navigateTab(redirected, "https://sso.example/");
+    await afterCoalescing(running);
+    assert.equal(reportedThings(currentPort(running)).get(`tab-${String(redirected)}`)?.details.title, "New tab");
+    assert.ok(!JSON.stringify(currentPort(running).posted).includes("bank.example"));
+  });
+}
+
+test("a mirror gives nothing until settings are applied", () => {
+  const identity = { instanceLabel: "Firefox", application: { bundle_identifier: "org.mozilla.firefox", display_name: "Firefox" } };
+  const mirror = new BrowserMirror();
+  mirror.windowOpened({ id: 1, incognito: false });
+  mirror.tabChanged({ id: 2, windowId: 1, index: 0, title: "News", url: "https://news.example/", active: true, incognito: false });
+  assert.equal(mirror.things(identity, true).size, 0);
+  mirror.applySettings(defaultBridgeSettings);
+  assert.equal(mirror.things(identity, true).size, 2);
+});
 
 test("a title or URL longer than the schema allows is cut to its bound, not refused", async () => {
   const browser = new FakeBrowser("firefox", "mac");

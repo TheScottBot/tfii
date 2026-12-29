@@ -9,9 +9,10 @@
 
 import type { BrowserTab, BrowserWindow, TabDetachInfo, TabMoveInfo } from "./browser-api.js";
 import type { BrowserIdentity } from "./browser-identity.js";
-import { judgeUrl, titleWithoutQuery, type BridgeSettings } from "./bridge-settings.js";
+import { defaultBridgeSettings, judgeUrl, type BridgeSettings } from "./bridge-settings.js";
 import { protocolText } from "./bounded-text.js";
 import { bridgeValues } from "./generated/bridge-values.js";
+import { sendableTitle } from "./tab-title.js";
 import type { Bounds, LocalId, ProvidedThing } from "./generated/protocol.js";
 import { integerBounds, stringLengthBounds } from "./generated/protocol.js";
 
@@ -24,6 +25,12 @@ interface MirroredTab {
   readonly windowId: number;
   readonly index: number;
   readonly title: string;
+  /**
+   * The address of the page the title is known to be of. A browser tells of
+   * a new address before the new title, so until the page has loaded an
+   * unchanged title may still be that of the page before.
+   */
+  readonly titleUrl: string;
   readonly url: string;
   readonly active: boolean;
   readonly incognito: boolean;
@@ -86,22 +93,27 @@ const blankTabTitle = "New tab";
 
 /**
  * The title a tab is sent with. While Firefox opens a page in a new tab, the
- * tab's URL is `about:blank` and its title is the address it is going to,
- * which no rule has judged and which may hold a password. So the title of a
- * tab with no URL, or a blank one, is never sent. A title that is the tab's
- * own address is cut as the address is.
+ * tab's URL is `about:blank` and its title is the address it is going to. So
+ * the title of a tab with no URL, or a blank one, is never sent. Nor is one
+ * that may still be an excluded page's, or is an excluded page's address.
  */
-function sentTitleOf(tab: MirroredTab): string {
-  return tab.url === "" || /^about:blank(?:[?#]|$)/iu.test(tab.url) ? blankTabTitle : titleWithoutQuery(tab.title, tab.url);
+function sentTitleOf(tab: MirroredTab, settings: BridgeSettings): string {
+  if (tab.url === "" || /^about:blank(?:[?#]|$)/iu.test(tab.url)) {
+    return blankTabTitle;
+  }
+  if (tab.titleUrl !== tab.url && judgeUrl(tab.titleUrl, settings).verdict !== "included") {
+    return blankTabTitle;
+  }
+  return sendableTitle(tab.title, tab.url, settings) ?? blankTabTitle;
 }
 
 export class BrowserMirror {
   private readonly windows = new Map<number, MirroredWindow>();
   private readonly tabs = new Map<number, MirroredTab>();
   private unknowableTabs = 0;
-  private withholdsAll = false;
-
-  constructor(private settings: BridgeSettings) {}
+  private settings: BridgeSettings = defaultBridgeSettings;
+  /** Everything is left out until settings are first applied. */
+  private withholdsAll = true;
 
   /** The settings every window and tab is judged by from now on; the copy itself is unchanged. */
   applySettings(settings: BridgeSettings): void {
@@ -116,12 +128,13 @@ export class BrowserMirror {
 
   /** Replaces the whole copy with what the browser reports now. */
   replaceAll(windows: readonly BrowserWindow[]): void {
+    const earlierTabs = new Map(this.tabs);
     this.windows.clear();
     this.tabs.clear();
     for (const window of windows) {
       this.windowOpened(window);
       for (const tab of window.tabs ?? []) {
-        this.tabChanged(tab);
+        this.tabRead(tab, tab.id === undefined ? undefined : earlierTabs.get(tab.id));
       }
     }
   }
@@ -159,17 +172,24 @@ export class BrowserMirror {
 
   /** A tab opened, or changed in any way the browser reports with the whole tab. */
   tabChanged(tab: BrowserTab): void {
+    this.tabRead(tab, tab.id === undefined ? undefined : this.tabs.get(tab.id));
+  }
+
+  private tabRead(tab: BrowserTab, earlier: MirroredTab | undefined): void {
     if (tab.id === undefined) {
       return;
     }
+    const title = tab.title ?? "";
+    const url = tab.url ?? "";
     if (tab.active) {
       this.deactivateTabsOf(tab.windowId);
     }
     this.tabs.set(tab.id, {
       windowId: tab.windowId,
       index: tab.index,
-      title: tab.title ?? "",
-      url: tab.url ?? "",
+      title,
+      titleUrl: earlier?.title === title && tab.status !== "complete" ? earlier.titleUrl : url,
+      url,
       active: tab.active,
       incognito: tab.incognito,
     });
@@ -323,7 +343,7 @@ export class BrowserMirror {
     const focusable = { state: "focusable" } as const;
     for (const [windowId, window] of windows) {
       const activeTab = includedTabs.find(({ tab }) => tab.windowId === windowId && tab.active);
-      const title = activeTab === undefined ? `${identity.instanceLabel} window` : sentTitleOf(activeTab.tab);
+      const title = activeTab === undefined ? `${identity.instanceLabel} window` : sentTitleOf(activeTab.tab, this.settings);
       things.set(windowLocalId(windowId), {
         local_id: windowLocalId(windowId),
         details: {
@@ -341,7 +361,7 @@ export class BrowserMirror {
         local_id: tabLocalId(tabId),
         parent_local_id: windowLocalId(tab.windowId),
         details: {
-          title: protocolText(sentTitleOf(tab), stringLengthBounds.Title.maximum),
+          title: protocolText(sentTitleOf(tab, this.settings), stringLengthBounds.Title.maximum),
           kind: bridgeValues.tabKind,
           application: identity.application,
           focusable,

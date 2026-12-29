@@ -69,8 +69,11 @@ port, a path, a wildcard or any other punctuation is refused, never trimmed.
 The format has no Unicode tables, so a few rules it accepts are still not a
 host name a browser reads: one holding an unassigned character, or mixing
 right to left and left to right letters against the bidirectional rule. The
-browser bridge keeps every other rule, treats such a rule as matching
-nothing, and reports itself degraded naming the rule's position.
+browser bridge keeps every other rule, such a rule matches nothing, and the
+bridge reports itself degraded naming the rule's position. It names in the
+same way a rule the browser reads as a host no site is likely to have, such
+as one with a superscript plus, read as `+`; that rule still matches the host
+the browser reads.
 
 Section 15 lists more settings: the summon trigger, enabled providers, alias
 rules, recency, the panel theme, and exclusions by application or kind. They

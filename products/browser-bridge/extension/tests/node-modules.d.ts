@@ -29,10 +29,27 @@ declare module "node:buffer" {
   };
 }
 
+declare module "node:os" {
+  export function tmpdir(): string;
+}
+
+declare module "node:path" {
+  export function join(...parts: readonly string[]): string;
+}
+
+declare module "node:url" {
+  export function fileURLToPath(url: string): string;
+}
+
 declare module "node:fs" {
-  export function existsSync(path: URL): boolean;
-  export function readFileSync(path: URL, encoding: "utf8"): string;
-  export function writeFileSync(path: URL, text: string): void;
+  export function existsSync(path: URL | string): boolean;
+  export function readFileSync(path: URL | string, encoding: "utf8"): string;
+  export function writeFileSync(path: URL | string, text: string): void;
+  export function readdirSync(path: string, options: { readonly recursive: true }): string[];
+  export function mkdtempSync(prefix: string): string;
+  export function mkdirSync(path: string, options: { readonly recursive: true }): void;
+  export function rmSync(path: string, options: { readonly recursive: true; readonly force: true }): void;
+  export function cpSync(source: string, destination: string, options: { readonly recursive: true }): void;
 }
 
 declare function structuredClone<Value>(value: Value): Value;

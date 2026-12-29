@@ -158,13 +158,11 @@ class BrowserBridge {
   private ownSettingsTurn = 0;
   /** The open options pages, each told the file's settings. */
   private readonly optionsPorts = new Set<ExtensionPort>();
-  /** Rules held that the browser cannot read, each matching nothing. */
-  private unreadableRulePositions: readonly number[] = [];
+  /** Rules held that are not likely to be a site's host, each probably matching nothing. */
+  private doubtfulRulePositions: readonly number[] = [];
 
   constructor(private readonly environment: BridgeEnvironment) {
-    this.mirror = new BrowserMirror(defaultBridgeSettings);
-    // Until the extension's own settings are read.
-    this.mirror.withholdAll();
+    this.mirror = new BrowserMirror();
   }
 
   /** Adds every listener at once, before any wait, as a service worker must. */
@@ -594,10 +592,10 @@ class BrowserBridge {
       if (reading.settings !== undefined && takesSettings) {
         this.fileSettings = reading.settings;
         this.hasGoodSettings = true;
-        this.unreadableRulePositions = reading.unreadableRulePositions;
-        if (reading.unreadableRulePositions.length > 0) {
+        this.doubtfulRulePositions = reading.doubtfulRulePositions;
+        if (reading.doubtfulRulePositions.length > 0) {
           this.log.warn(
-            `${logPrefix} excluded_url_hosts: ${rulePositionsText(reading.unreadableRulePositions)} not a host name the browser reads, so matching nothing`,
+            `${logPrefix} excluded_url_hosts: ${rulePositionsText(reading.doubtfulRulePositions)} not likely to be the host name of a site, so probably matching nothing`,
           );
         }
       }
@@ -650,11 +648,11 @@ class BrowserBridge {
       this.configurationProblem === undefined
         ? undefined
         : `The configuration file is refused, so ${this.settingsInForce()}: ${this.configurationProblem}`;
-    const unreadableRules =
-      this.unreadableRulePositions.length === 0
+    const doubtfulRules =
+      this.doubtfulRulePositions.length === 0
         ? undefined
-        : `The configuration's excluded_url_hosts: ${rulePositionsText(this.unreadableRulePositions)} not a host name the browser reads, so matching nothing`;
-    const detail = ownProblem ?? this.settingsProblem ?? configurationProblem ?? unreadableRules;
+        : `The configuration's excluded_url_hosts: ${rulePositionsText(this.doubtfulRulePositions)} not likely to be the host name of a site, so probably matching nothing`;
+    const detail = ownProblem ?? this.settingsProblem ?? configurationProblem ?? doubtfulRules;
     return detail === undefined ? { state: "healthy" } : { state: "degraded", reason: "other", detail };
   }
 

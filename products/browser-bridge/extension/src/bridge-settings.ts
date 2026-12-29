@@ -61,9 +61,7 @@ function withoutDots(host: string): string {
  * A rule as a host in the form URLs give it: lower case, punycode, no outer
  * dots. A rule the URL parser reads as anything but a host alone, such as
  * one it maps to a host and a path or a port, is not a host name and
- * matches nothing, rather than matching the host before the cut. Nor is one
- * no page's host could be, which the parser lets through: `*.bank.example`,
- * two hosts with a comma between, or two dots together.
+ * matches nothing, rather than matching the host before the cut.
  */
 export function ruleHost(rule: string): string | undefined {
   const trimmed = withoutDots(rule.trim());
@@ -74,11 +72,23 @@ export function ruleHost(rule: string): string | undefined {
     const url = new URL(`http://${trimmed}/`);
     const host = withoutDots(url.hostname);
     const hostAlone = url.href === `http://${url.hostname}/` && !/[:/?#@\\%]/u.test(trimmed);
-    return hostAlone && /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/u.test(host) ? host : undefined;
+    return host === "" || !hostAlone ? undefined : host;
   } catch {
     // A rule that is not a host name matches nothing.
     return undefined;
   }
+}
+
+/**
+ * Whether a rule reads as a host a site is likely to have: labels of
+ * letters, digits, hyphens and underscores. The URL parser lets more
+ * through, such as `*.bank.example` or two hosts with a comma between, which
+ * would leave out nothing its writer meant. The options page refuses such a
+ * rule, and one from the file is named as doubtful; it still matches
+ * whatever the parser makes of it, so no rule of the file loses its effect.
+ */
+export function isLikelyHost(rule: string): boolean {
+  return /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/u.test(ruleHost(rule) ?? "");
 }
 
 function isHostExcluded(host: string, settings: BridgeSettings): boolean {
@@ -214,42 +224,6 @@ export function judgeUrl(url: string, settings: BridgeSettings): UrlVerdict {
   return judgeAtDepth(url, settings, 0);
 }
 
-function percentDecoded(text: string): string {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    // Text that only looks encoded is compared as it is written.
-    return text;
-  }
-}
-
-/**
- * A title without the query and fragment of the tab's own address: a
- * browser titles a page that gives no title with its address, encoded or
- * not and often without its scheme. Such a title is known by the address's
- * path with a `?` or `#` straight after it, and is cut there. Any other is
- * the page's own and is kept as it is.
- */
-export function titleWithoutQuery(title: string, url: string): string {
-  const path = parsed(url.replace(/^(?:view-source:)+/iu, ""))?.pathname;
-  if (path?.startsWith("/") !== true) {
-    return title;
-  }
-  for (const [shownTitle, shownPath] of [
-    [title, path],
-    [percentDecoded(title), percentDecoded(path)],
-  ] as const) {
-    for (const mark of ["?", "#"]) {
-      const pathStart = shownTitle.indexOf(`${shownPath}${mark}`);
-      // An address has its host before its path, with no space between.
-      if (pathStart > 0 && !/\s/u.test(shownTitle.charAt(pathStart - 1))) {
-        return shownTitle.slice(0, pathStart + shownPath.length);
-      }
-    }
-  }
-  return title;
-}
-
 /** Whether a tab at this URL is excluded by an exclusion rule. */
 export function isUrlExcluded(url: string, settings: BridgeSettings): boolean {
   return judgeUrl(url, settings).verdict === "excluded";
@@ -275,8 +249,8 @@ export type SettingsMessageReading =
       readonly settings: BridgeSettings | undefined;
       /** Why the configuration file was refused, while it is; any settings are then the last good ones. */
       readonly configurationProblem: string | undefined;
-      /** Rules, counting from 1, the browser cannot read as a host: each matches nothing. */
-      readonly unreadableRulePositions: readonly number[];
+      /** Rules, counting from 1, not likely to be a site's host: each probably matches nothing. */
+      readonly doubtfulRulePositions: readonly number[];
     }
   | { readonly kind: "unsupported-version" }
   /** The reason names a field and a rule's position, never a rule. */
@@ -299,9 +273,9 @@ export function isSettingsMessage(message: unknown): boolean {
   return isRecord(message) && message["method"] === bridgeValues.settingsMessageMethod;
 }
 
-/** A list of host rules within its bounds, with the positions, counting from 1, the browser cannot read as a host. */
+/** A list of host rules within its bounds, with the positions, counting from 1, of any not likely to be a site's host. */
 export type HostRulesReading =
-  | { readonly kind: "rules"; readonly hosts: readonly string[]; readonly unreadablePositions: readonly number[] }
+  | { readonly kind: "rules"; readonly hosts: readonly string[]; readonly doubtfulPositions: readonly number[] }
   | { readonly kind: "refused"; readonly reason: string };
 
 /** Reads a list of host rules strictly; a refusal names a rule by its position alone. */
@@ -310,17 +284,17 @@ export function readHostRules(rules: unknown): HostRulesReading {
     return { kind: "refused", reason: "excluded_url_hosts is not a list within its bound" };
   }
   const hosts: string[] = [];
-  const unreadablePositions: number[] = [];
+  const doubtfulPositions: number[] = [];
   for (const [index, rule] of (rules as unknown[]).entries()) {
     if (typeof rule !== "string" || codePointCount(rule) > settingsBounds.maximumHostRuleScalars) {
       return { kind: "refused", reason: `excluded_url_hosts: rule ${String(index + 1)} is not text within its bound` };
     }
-    if (ruleHost(rule) === undefined) {
-      unreadablePositions.push(index + 1);
+    if (!isLikelyHost(rule)) {
+      doubtfulPositions.push(index + 1);
     }
     hosts.push(rule);
   }
-  return { kind: "rules", hosts, unreadablePositions };
+  return { kind: "rules", hosts, doubtfulPositions };
 }
 
 function refusedSettings(reason: string): SettingsMessageReading {
@@ -330,10 +304,10 @@ function refusedSettings(reason: string): SettingsMessageReading {
 /**
  * Reads the native host's settings message strictly, as the host reads the
  * configuration file: every object closed, every value of its type and
- * within its bound. A host rule the browser's URL parser cannot read as a
- * host, which the format, having no Unicode tables, may still accept, is
- * kept to match nothing and its position given, so the rules around it
- * still apply. The settings are absent only beside the reason the file is
+ * within its bound. A host rule that is not likely to be a site's host,
+ * which the format, having no Unicode tables, may still accept, is kept to
+ * match whatever the browser's URL parser reads it as, if anything, and its
+ * position given, so the rules around it still apply. The settings are absent only beside the reason the file is
  * refused, when the host has no good settings to send. A major version
  * other than this bridge's is reported as such, whatever else it holds.
  */
@@ -362,7 +336,7 @@ export function readSettingsMessage(message: unknown): SettingsMessageReading {
   const indexPrivateWindows = params["index_private_windows"];
   const listedHosts = params["excluded_url_hosts"];
   if (problem !== undefined && indexPrivateWindows === undefined && listedHosts === undefined) {
-    return { kind: "settings", settings: undefined, configurationProblem: problem, unreadableRulePositions: [] };
+    return { kind: "settings", settings: undefined, configurationProblem: problem, doubtfulRulePositions: [] };
   }
   if (typeof indexPrivateWindows !== "boolean") {
     return refusedSettings("index_private_windows is not true or false");
@@ -375,7 +349,7 @@ export function readSettingsMessage(message: unknown): SettingsMessageReading {
     kind: "settings",
     settings: { indexPrivateWindows, excludedUrlHosts: rules.hosts },
     configurationProblem: problem,
-    unreadableRulePositions: rules.unreadablePositions,
+    doubtfulRulePositions: rules.doubtfulPositions,
   };
 }
 

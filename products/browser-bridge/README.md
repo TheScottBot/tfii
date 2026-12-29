@@ -147,8 +147,9 @@ holds `configuration_problem`, the reason, which names a rule by its
 position and never by its text; the settings beside it are the last good
 ones, from this host or from `configuration.last-good.json`, and are left
 out when there are none. A rule the format accepts but the browser cannot
-read as a host matches nothing, every other rule still applies, and the
-bridge reports itself degraded naming that rule's position.
+read as a host matches nothing, and every other rule still applies. The
+bridge reports itself degraded naming that rule's position, and that of any
+rule read as a host no site is likely to have, which still matches that host.
 
 The extension reports nothing in a session until that session's settings
 arrive and its own are read, so an excluded tab or a private window is never sent before the rules.

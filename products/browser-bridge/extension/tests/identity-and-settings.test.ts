@@ -2,7 +2,7 @@
 
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
-import { isUrlExcluded, judgeUrl } from "../src/bridge-settings.js";
+import { isUrlExcluded, judgeUrl, readHostRules } from "../src/bridge-settings.js";
 import { identifyBrowser } from "../src/browser-identity.js";
 
 test("each supported browser is named by its own application on each platform", () => {
@@ -147,6 +147,27 @@ test("a URL of a scheme that cannot be read safely is kept but sent without its 
   }
 });
 
+test("a rule the file accepts keeps its effect though no site is likely to have its host, and is named", () => {
+  // The browser reads the superscript plus as `+`, as a page's address may too.
+  for (const [rule, page] of [
+    ["a⁺b.example", "https://a+b.example/"],
+    ["a⁺b.example", "https://online.a⁺b.example/"],
+    ["a‼b.example", "https://a!!b.example/"],
+  ] as const) {
+    assert.ok(isUrlExcluded(page, { indexPrivateWindows: false, excludedUrlHosts: [rule] }), rule);
+    const rules = readHostRules(["bank.example", rule]);
+    assert.deepEqual(rules.kind === "rules" ? rules.doubtfulPositions : rules, [2]);
+  }
+});
+
+test("a list of rules is refused by a rule's position, never by its text", () => {
+  for (const rule of ["secret".repeat(60), { secret: "secret" }, ["secret"]]) {
+    const rules = readHostRules(["bank.example", rule]);
+    assert.ok(rules.kind === "refused");
+    assert.ok(rules.reason.includes("rule 2 ") && !rules.reason.includes("secret"), rules.reason);
+  }
+});
+
 test("rules and hosts written in Unicode or punycode match each other", () => {
   // The punycode form, read from the URL parser rather than written here,
   // since it holds a run of hyphens the typography check refuses in text.
@@ -206,6 +227,7 @@ const trimmedForms: readonly (readonly [url: string, sentUrl: string | undefined
   ["https://safe.example/a#secret?q=secret", "https://safe.example/a"],
   ["https://safe.example?q=secret", "https://safe.example"],
   ["https://safe.example/a?", "https://safe.example/a"],
+  ["https://safe.example/a?q=\nsecret", "https://safe.example/a"],
   ["https://safe.example/a#", "https://safe.example/a"],
   ["wss://safe.example/socket?token=secret", "wss://safe.example/socket"],
   ["ftp://safe.example/file?secret", "ftp://safe.example/file"],

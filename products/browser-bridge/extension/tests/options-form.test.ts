@@ -196,9 +196,110 @@ test("a storage that cannot be read is never written over", async () => {
   assert.deepEqual(storage.held(storedSettingsKey), storedSettingsFor(bankExcluded));
 });
 
+test("a change heard while the page first reads is shown, and a save keeps it", async () => {
+  const storage = storageHolding({ indexPrivateWindows: false, excludedUrlHosts: [] });
+  storage.readBehaviour = "settles-when-released";
+  const page = await openPage(storage);
+  storage.changeSettings(bankExcluded);
+  assert.equal(page.element("save").disabled, true);
+  storage.readBehaviour = "succeeds";
+  storage.releaseReads();
+  await settled();
+  assert.equal(page.element("hosts").value, "bank.example");
+  page.element("privateWindows").checked = true;
+  await page.save();
+  assert.deepEqual(storage.held(storedSettingsKey), storedSettingsFor({ indexPrivateWindows: true, excludedUrlHosts: ["bank.example"] }));
+});
+
+for (const tellsOfUnchanged of [true, false]) {
+  test(`a page left open never writes over newer settings where the browser ${tellsOfUnchanged ? "tells" : "does not tell"} of an unchanged save`, async () => {
+    const storage = storageHolding(bankExcluded);
+    storage.tellsOfUnchanged = tellsOfUnchanged;
+    const older = await openPage(storage);
+    await older.save();
+    older.element("hosts").value = "";
+    await older.save();
+    assert.match(outcome(older), /^Saved/u);
+    const newer = await openPage(storage);
+    newer.element("hosts").value = "bank.example";
+    await newer.save();
+    assert.deepEqual(storage.held(storedSettingsKey), storedSettingsFor(bankExcluded));
+    assert.equal(older.element("save").disabled, true);
+    await older.save();
+    assert.deepEqual(storage.held(storedSettingsKey), storedSettingsFor(bankExcluded));
+  });
+}
+
+test("settings changed with no event heard are found before a save or a copy, and kept", async () => {
+  for (const act of ["save", "copy"] as const) {
+    const page = await openPage(storageHolding(bankExcluded));
+    page.port.hostSends(known(["news.example"]));
+    const newer: BridgeSettings = { indexPrivateWindows: false, excludedUrlHosts: ["bank.example", "shop.example"] };
+    page.storage.holdSettings(newer);
+    await page[act]();
+    assert.match(outcome(page), /changed elsewhere/u);
+    assert.deepEqual(page.storage.held(storedSettingsKey), storedSettingsFor(newer));
+  }
+});
+
+test("a save whose first look at the storage fails writes nothing, and can be tried again", async () => {
+  const page = await openPage(storageHolding(bankExcluded));
+  page.element("hosts").value = "news.example";
+  page.storage.readBehaviour = "fails";
+  await page.save();
+  assert.match(outcome(page), /^Not saved/u);
+  assert.deepEqual(page.storage.held(storedSettingsKey), storedSettingsFor(bankExcluded));
+  page.storage.readBehaviour = "succeeds";
+  await page.save();
+  assert.match(outcome(page), /^Saved/u);
+});
+
+/** A page whose save of one host is still being stored when a second is typed. */
+async function pageTypedInDuringASave(): Promise<OpenPage> {
+  const page = await openPage();
+  page.storage.holdsWrites = true;
+  page.element("hosts").value = "a.example";
+  await page.save();
+  page.element("hosts").value = "a.example\nb.example";
+  return page;
+}
+
+test("what is typed while a save is stored stays, and is not said to be saved until it is", async () => {
+  const page = await pageTypedInDuringASave();
+  page.element("privateWindows").checked = true;
+  page.storage.releaseWrites();
+  await settled();
+  assert.deepEqual(page.storage.held(storedSettingsKey), storedSettingsFor({ indexPrivateWindows: false, excludedUrlHosts: ["a.example"] }));
+  assert.equal(page.element("hosts").value, "a.example\nb.example");
+  assert.match(outcome(page), /not saved yet/u);
+  await page.save();
+  page.storage.releaseWrites();
+  await settled();
+  assert.match(outcome(page), /^Saved\.$/u);
+  assert.deepEqual(
+    page.storage.held(storedSettingsKey),
+    storedSettingsFor({ indexPrivateWindows: true, excludedUrlHosts: ["a.example", "b.example"] }),
+  );
+});
+
+test("a second save chosen while the first is stored saves what is typed by then", async () => {
+  const page = await pageTypedInDuringASave();
+  await page.save();
+  page.storage.releaseWrites();
+  await settled();
+  page.storage.releaseWrites();
+  await settled();
+  assert.match(outcome(page), /^Saved\.$/u);
+  assert.deepEqual(
+    page.storage.held(storedSettingsKey),
+    storedSettingsFor({ indexPrivateWindows: false, excludedUrlHosts: ["a.example", "b.example"] }),
+  );
+});
+
 test("settings changed elsewhere are never written over by a page showing older ones", async () => {
   const page = await openPage(storageHolding(bankExcluded));
   page.storage.changeSettings({ indexPrivateWindows: false, excludedUrlHosts: ["bank.example", "news.example"] });
+  await settled();
   assert.match(outcome(page), /changed elsewhere/u);
   assert.equal(page.element("save").disabled, true);
   await page.save();
@@ -250,7 +351,7 @@ test("copying saves the file's hosts beside the extension's own, and only ever a
     storedSettingsFor({ indexPrivateWindows: false, excludedUrlHosts: ["typed.example", "bank.example", "news.example"] }),
   );
   assert.equal(page.element("hosts").value, "typed.example\nbank.example\nnews.example");
-  assert.match(outcome(page), /^Saved.*rule 3 /u);
+  assert.match(outcome(page), /^Saved.*rule 3\..*private windows is not saved yet/u);
   assert.ok(!outcome(page).includes("a b.example"));
 });
 

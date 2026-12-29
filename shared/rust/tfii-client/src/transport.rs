@@ -9,6 +9,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::endpoint::DaemonEndpoint;
 use crate::named_pipe::ServerUserMismatch;
+#[cfg(unix)]
+use crate::named_pipe::check_server_user;
 
 /// A connected byte stream to or from the daemon, whatever carries it.
 pub trait TransportStream: AsyncRead + AsyncWrite + Send + Unpin + 'static {}
@@ -56,18 +58,66 @@ impl std::fmt::Display for ConnectError {
 
 impl std::error::Error for ConnectError {}
 
-/// Connects to the daemon's Unix domain socket.
+/// Connects to the daemon's Unix domain socket and, before anything is
+/// written, checks the process listening on it runs as the client's own user
+/// (TRANSPORT.md, section 2).
 ///
 /// # Errors
 ///
-/// When nothing is listening, or the socket cannot be reached.
+/// When nothing is listening, the socket cannot be reached, or it is another
+/// user's ([`ConnectError::ServerUserMismatch`]).
 #[cfg(unix)]
 pub async fn connect(
     endpoint: &DaemonEndpoint,
 ) -> Result<impl TransportStream + use<>, ConnectError> {
-    tokio::net::UnixStream::connect(endpoint.socket_path())
+    let stream = tokio::net::UnixStream::connect(endpoint.socket_path())
         .await
-        .map_err(ConnectError::Io)
+        .map_err(ConnectError::Io)?;
+    let listening_user = stream.peer_cred().map(|credentials| credentials.uid());
+    check_listening_user(current_user_id(), listening_user)
+        .map_err(ConnectError::ServerUserMismatch)?;
+    Ok(stream)
+}
+
+/// A daemon that has already closed the connection has no user to read, and
+/// nothing sent can reach anybody, so the hello finds the connection ended.
+#[cfg(unix)]
+fn check_listening_user(
+    own_user: std::io::Result<u32>,
+    listening_user: std::io::Result<u32>,
+) -> Result<(), ServerUserMismatch> {
+    if listening_user.as_ref().is_err_and(is_peer_gone) {
+        return Ok(());
+    }
+    check_server_user(own_user, listening_user)
+}
+
+/// Whether reading a peer's user failed since the peer has gone.
+#[must_use]
+pub fn is_peer_gone(read_error: &std::io::Error) -> bool {
+    matches!(
+        read_error.kind(),
+        std::io::ErrorKind::NotConnected
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::BrokenPipe
+    )
+}
+
+/// This process's user, as the kernel reports it on a socket.
+///
+/// It is read from a connected socket pair, so it is exactly the value a
+/// peer's credentials are compared with: the effective user id that
+/// `getpeereid` reports, through the same safe call. This needs no `unsafe`
+/// and no further dependency (Plan record, section 7, runtime and socket).
+///
+/// # Errors
+///
+/// When the socket pair cannot be made, or its credentials read. Must be
+/// called inside the runtime.
+#[cfg(unix)]
+pub fn current_user_id() -> std::io::Result<u32> {
+    let (one_end, _other_end) = tokio::net::UnixStream::pair()?;
+    Ok(one_end.peer_cred()?.uid())
 }
 
 /// Opens the daemon's named pipe at the identification level, then, before
@@ -89,6 +139,33 @@ pub async fn connect(
 mod tests {
     use super::ConnectError;
     use crate::named_pipe::ServerUserMismatch;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_of_another_user_is_refused_and_one_already_closed_is_left_to_the_hello() {
+        use super::check_listening_user;
+        use std::io::ErrorKind;
+
+        assert_eq!(check_listening_user(Ok(501), Ok(501)), Ok(()));
+        for other in [502, 0] {
+            assert_eq!(
+                check_listening_user(Ok(501), Ok(other)),
+                Err(ServerUserMismatch::AnotherUser)
+            );
+        }
+        assert_eq!(
+            check_listening_user(Ok(501), Err(ErrorKind::PermissionDenied.into())),
+            Err(ServerUserMismatch::Unreadable)
+        );
+        assert_eq!(
+            check_listening_user(Err(ErrorKind::OutOfMemory.into()), Ok(501)),
+            Err(ServerUserMismatch::Unreadable)
+        );
+        assert_eq!(
+            check_listening_user(Ok(501), Err(ErrorKind::NotConnected.into())),
+            Ok(())
+        );
+    }
 
     #[test]
     fn a_server_user_mismatch_is_reported_by_its_own_category() {

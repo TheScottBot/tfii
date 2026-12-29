@@ -5,17 +5,16 @@ use tfii_client::ClientError;
 use tfii_client::transport::{ConnectError, SERVER_USER_MISMATCH};
 
 /// Why the session ended. Each provider ends in some of these: only the
-/// macOS provider has an engine to stop, and only a Windows client refuses
-/// a pipe held by another user, which a Unix socket never gives.
+/// macOS provider has an engine to stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionEnd {
     /// The daemon could not be reached: it was still not listening when the
     /// wait for it gave up, or the connect failed in a way waiting cannot
     /// mend.
     DaemonUnreachable,
-    /// The pipe was held by a process that is not the user's, or whose user
+    /// The daemon's pipe or socket was held by a process that is not the user's, or whose user
     /// could not be read, so nothing was sent (TRANSPORT.md, section 1,
-    /// Windows, step 3); its category is the client library's. Windows only.
+    /// Windows, step 3, and section 2); its category is the client library's.
     ServerUserMismatch,
     /// The daemon refused the hello.
     HelloRefused,

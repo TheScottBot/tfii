@@ -72,14 +72,7 @@ impl PeerUserCheck {
     pub fn credentials_from(read: std::io::Result<UserId>) -> PeerCredentials {
         match read {
             Ok(user_id) => PeerCredentials::User(PeerUser { user_id }),
-            Err(read_error)
-                if matches!(
-                    read_error.kind(),
-                    std::io::ErrorKind::NotConnected
-                        | std::io::ErrorKind::ConnectionReset
-                        | std::io::ErrorKind::BrokenPipe
-                ) =>
-            {
+            Err(read_error) if tfii_client::transport::is_peer_gone(&read_error) => {
                 PeerCredentials::ClosedBeforeCheck
             }
             Err(_) => PeerCredentials::Unreadable,
@@ -89,20 +82,14 @@ impl PeerUserCheck {
 
 /// The daemon's own user, as the kernel reports it on a socket.
 ///
-/// It is read from a connected socket pair, so it is exactly the value a
-/// peer's credentials will be compared with: the effective user id that
-/// `getpeereid` reports, through the same safe call. This needs no `unsafe`
-/// and no further dependency (Plan record, section 7, runtime and socket).
-///
 /// # Errors
 ///
 /// When the socket pair cannot be made, or its credentials read. Must be
 /// called inside the runtime.
 #[cfg(unix)]
 pub fn current_user() -> std::io::Result<PeerUser> {
-    let (one_end, _other_end) = tokio::net::UnixStream::pair()?;
     Ok(PeerUser {
-        user_id: one_end.peer_cred()?.uid(),
+        user_id: tfii_client::transport::current_user_id()?,
     })
 }
 

@@ -199,7 +199,9 @@ oversized one ends the connection, which is logged as
 Unix socket, or none because `HOME` is not set, is refused before connecting
 and logged once as `socket_path_refused`, apart from a daemon that is not
 running. The path cannot change while the panel runs, so it does not wait or
-try again, except when a search or a focus asks.
+try again, except when a search or a focus asks. A socket another user owns
+is not connected to; that is logged as `server_user_mismatch`, and tried
+again as any refusal is.
 
 ## Settings
 

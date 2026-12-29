@@ -14,6 +14,8 @@ public enum TransportFailureReason: Sendable, Equatable {
   /// one too long for a Unix socket: a fault of the setup, not a missing
   /// daemon, so it is logged apart.
   case socketPathRefused
+  /// The socket belongs to another user, so nothing was sent on it.
+  case serverUserMismatch
 }
 
 public struct TransportFailure: Error, Equatable, Sendable {

@@ -429,6 +429,8 @@ public actor ReconnectingDaemonClient: PanelDaemonClient {
       switch error.reason {
       case .connectFailed: return .failure(.unreachable(explanation: error.explanation))
       case .socketPathRefused: return .failure(.socketPathRefused(explanation: error.explanation))
+      case .serverUserMismatch:
+        return .failure(.serverUserMismatch(explanation: error.explanation))
       }
     }
     do {

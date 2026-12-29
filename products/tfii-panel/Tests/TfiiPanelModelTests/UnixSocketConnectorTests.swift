@@ -53,6 +53,16 @@ final class UnixSocketConnectorTests: XCTestCase {
     await session.close()
   }
 
+  func testASocketAnotherUserOwnsIsRefusedBeforeAnyConnection() async throws {
+    try listenAndWelcome()
+    do {
+      _ = try await UnixSocketConnector(socketPath: socketPath, ownUser: geteuid() + 1).connect()
+      XCTFail("connected to another user's socket")
+    } catch {
+      XCTAssertEqual(error.reason, .serverUserMismatch)
+    }
+  }
+
   func testNoListenerIsUnreachableWithTheSystemsReasonAndNoWait() async {
     do {
       _ = try await UnixSocketConnector.patient(socketPath).connect()

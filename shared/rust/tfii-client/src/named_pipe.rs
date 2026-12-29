@@ -284,8 +284,8 @@ pub fn other_end_gone(error: &std::io::Error) -> bool {
     )
 }
 
-/// The client found the pipe held by a process that is not its own user's,
-/// or one whose user could not be read. The pipe namespace is machine wide
+/// The client found the pipe, or on macOS the socket, held by a process that
+/// is not its own user's, or one whose user could not be read. The pipe namespace is machine wide
 /// and the name predictable, so another user may have created the name first
 /// to read what the client sends. The connection is closed before anything
 /// is written, and never retried as if the daemon were missing.
@@ -303,11 +303,11 @@ impl std::fmt::Display for ServerUserMismatch {
         match self {
             Self::AnotherUser => write!(
                 formatter,
-                "the pipe is held by another user's process, which may be keeping tfii out"
+                "another user's process answers in the daemon's place, which may be keeping tfii out"
             ),
             Self::Unreadable => write!(
                 formatter,
-                "the user holding the pipe could not be read; it may be another user's"
+                "the user answering in the daemon's place could not be read; it may be another's"
             ),
         }
     }
@@ -322,9 +322,9 @@ impl std::error::Error for ServerUserMismatch {}
 /// # Errors
 ///
 /// As [`ServerUserMismatch`].
-pub fn check_server_user<ReadError>(
-    own_user: Result<SecurityIdentifier, ReadError>,
-    server_user: Result<SecurityIdentifier, ReadError>,
+pub fn check_server_user<User: PartialEq, ReadError>(
+    own_user: Result<User, ReadError>,
+    server_user: Result<User, ReadError>,
 ) -> Result<(), ServerUserMismatch> {
     match (own_user, server_user) {
         (Ok(own), Ok(server)) if own == server => Ok(()),
@@ -562,7 +562,7 @@ mod tests {
             &[21, 1_004_336_348, 1_177_238_915, 682_003_330, 1002],
         );
         assert_eq!(
-            check_server_user::<()>(Ok(a_user()), Ok(same_domain)),
+            check_server_user::<_, ()>(Ok(a_user()), Ok(same_domain)),
             Err(ServerUserMismatch::AnotherUser)
         );
         // And one of another domain with the same relative identifier.
@@ -571,13 +571,16 @@ mod tests {
             &[21, 1_004_336_348, 1_177_238_915, 682_003_331, 1001],
         );
         assert_eq!(
-            check_server_user::<()>(Ok(a_user()), Ok(other_domain)),
+            check_server_user::<_, ()>(Ok(a_user()), Ok(other_domain)),
             Err(ServerUserMismatch::AnotherUser)
         );
         let other = identifier(NT_AUTHORITY, &[18]);
-        assert_eq!(check_server_user::<()>(Ok(a_user()), Ok(a_user())), Ok(()));
         assert_eq!(
-            check_server_user::<()>(Ok(a_user()), Ok(other)),
+            check_server_user::<_, ()>(Ok(a_user()), Ok(a_user())),
+            Ok(())
+        );
+        assert_eq!(
+            check_server_user::<_, ()>(Ok(a_user()), Ok(other)),
             Err(ServerUserMismatch::AnotherUser)
         );
         assert_eq!(
@@ -589,7 +592,7 @@ mod tests {
             Err(ServerUserMismatch::Unreadable)
         );
         assert_eq!(
-            check_server_user::<()>(Err(()), Err(())),
+            check_server_user::<SecurityIdentifier, ()>(Err(()), Err(())),
             Err(ServerUserMismatch::Unreadable)
         );
     }

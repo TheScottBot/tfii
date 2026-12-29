@@ -28,6 +28,9 @@ public enum DaemonCallFailure: Error, Equatable, Sendable {
   /// The socket path was refused before connecting: a setup fault, logged
   /// apart from a daemon that is not there.
   case socketPathRefused(explanation: String)
+  /// The socket is another user's, who may be answering in the daemon's
+  /// place.
+  case serverUserMismatch(explanation: String)
 
   /// Words fit to show the person; the daemon's own message only where it
   /// sent one.
@@ -43,6 +46,7 @@ public enum DaemonCallFailure: Error, Equatable, Sendable {
     case .requestIdsExhausted: "this connection has used every request id"
     case .requestUnencodable: "the request was too large to send"
     case .socketPathRefused(let explanation): explanation
+    case .serverUserMismatch(let explanation): explanation
     }
   }
 
@@ -58,6 +62,7 @@ public enum DaemonCallFailure: Error, Equatable, Sendable {
     case .requestIdsExhausted: "request_ids_exhausted"
     case .requestUnencodable: "request_unencodable"
     case .socketPathRefused: "socket_path_refused"
+    case .serverUserMismatch: "server_user_mismatch"
     }
   }
 }

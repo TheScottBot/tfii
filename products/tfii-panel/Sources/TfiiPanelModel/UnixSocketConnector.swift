@@ -15,10 +15,16 @@ public struct UnixSocketConnector: DaemonConnector {
   static let receiveChunkBytes = 65_536
 
   public let socketPath: String
+  private let ownUser: uid_t
   private let sleep: PanelSleep
 
-  public init(socketPath: String, sleep: @escaping PanelSleep = sleepInRealTime) {
+  /// `ownUser` is the user the socket must belong to: this process's own.
+  public init(
+    socketPath: String, ownUser: uid_t = geteuid(),
+    sleep: @escaping PanelSleep = sleepInRealTime
+  ) {
     self.socketPath = socketPath
+    self.ownUser = ownUser
     self.sleep = sleep
   }
 
@@ -31,10 +37,25 @@ public struct UnixSocketConnector: DaemonConnector {
         explanation: DaemonSocketPathRefusal.tooLong(bytes: pathBytes).explanation,
         reason: .socketPathRefused)
     }
+    try refuseAnotherUsersSocket()
     let connection = NWConnection(to: .unix(path: socketPath), using: .tcp)
     let stream = NetworkByteStream(connection: connection)
     try await stream.waitUntilReady(timeout: Self.connectTimeout, sleep: sleep)
     return stream
+  }
+
+  /// Refuses a socket another user owns, before anything is sent on it
+  /// (TRANSPORT.md, section 2). Network.framework does not say which user is
+  /// at the other end, so the socket's own file is read, a link itself and not
+  /// what it leads to. One that is not there is left to the connection, which
+  /// fails with the system's reason.
+  private func refuseAnotherUsersSocket() throws(TransportFailure) {
+    let attributes = try? FileManager.default.attributesOfItem(atPath: socketPath)
+    guard let owner = attributes?[.ownerAccountID] as? NSNumber, owner.uint32Value != ownUser
+    else { return }
+    throw TransportFailure(
+      explanation: "the daemon's socket belongs to another user, who may be keeping tfii out",
+      reason: .serverUserMismatch)
   }
 
   /// Watches the socket's directory: the socket takes its name there only

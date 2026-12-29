@@ -10,7 +10,7 @@ CHANGELOG.md says what applies to every product.
 - The extension sends a loading tab as "New tab" rather than by its address
   (T58), leaves out a viewer of a page on an excluded host, and reports
   nothing while the configuration file is refused and it has had no good one
-  (T63). It needs a new signed add-on, whose version is still to be set.
+  (T63). The extension is 0.3.1.
 - `extension/scripts/check-signed-addon.sh` compares a signed add-on with the
   build (T64). The signed 0.3.0 holds the build of commit 465fe62; its
   SHA-256 is

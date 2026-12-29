@@ -1599,3 +1599,4 @@ Files: `products/browser-bridge/extension`, `shared/configuration/README.md`.
 Files: `SECURITY.md`, `PRIVACY.md`, `products/browser-bridge`, `shared/experiments/windows/test-build/README.md`.
 
 - 2026-12-29: `check-signed-addon.sh` run on the signed 0.3.0 against a build of 465fe62: the same, but for the last line feed of `manifest.json`, which the signing tool drops and the script allows for. The signed 0.2.0 against that build is refused.
+- 2026-12-29: the extension is 0.3.1, for the changes of T58 and T63, which reach Firefox only in a newly signed add-on.

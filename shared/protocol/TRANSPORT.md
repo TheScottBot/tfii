@@ -309,8 +309,8 @@ daemon does not look for.
 
 A refused peer is sent nothing: the daemon closes the connection at once and
 counts the refusal (`peer_user_mismatch`, `peer_user_unknown` or
-`connection_closed_before_check`). Same user is the boundary WD6 settles on;
-code signature checks are later hardening. Any process of the user can
+`connection_closed_before_check`). Same user is the boundary: nothing here
+tells one program of the user from another (WD6). Any process of the user can
 therefore connect as a consumer and read every Thing, an accepted risk the
 specification states in section 22.
 

@@ -4,6 +4,23 @@ The threat model for tfii as a whole, from section 22 of the specification.
 Each product's SECURITY.md adds only its own boundary and refers here for the
 rest.
 
+## In short
+
+tfii keeps other users of the computer, web pages and the network out. It
+does not protect what it lists from other programs you run: your own account
+is the boundary, on macOS and on Windows. If a program you run is hostile, it
+can read the titles and addresses tfii lists, add false entries, and replace
+tfii's own files. If that is not acceptable on a computer, do not run tfii
+there, or keep sites out of it with `excluded_url_hosts`
+(shared/configuration/README.md).
+
+| Who | Reads the list | Adds false entries | Changes tfii itself |
+|---|---|---|---|
+| Someone on the network, or a web page | No | No, but a page chooses its own title | No |
+| Another user of the computer, not an administrator | No | No | No |
+| A program running as you | **Yes** | **Yes** | **Yes** |
+| An administrator | **Yes** | **Yes** | **Yes** |
+
 ## What tfii holds
 
 The registry holds sensitive metadata: window titles, document names, tab
@@ -45,10 +62,10 @@ disk and never logged. Thing contents are never collected.
 
 ## Accepted risks
 
-Recorded in the author's words, from section 22 of the specification, until
-the code signature checks of WD6 are built:
+Recorded in the author's words, from section 22 of the specification, while
+what to do about it (WD6) is weighed:
 
-> any process running as the same user can connect as a consumer and read the registry. On macOS that can give it window titles it would otherwise need a permission to read, and browser tab titles and addresses. This is accepted until the WD6 hardening.
+> any process running as the same user can read everything tfii lists, and ask it to bring a window or tab to the front, by connecting to the daemon or by running the command line. On macOS that can give it window titles it would otherwise need a permission to read, and on both platforms browser tab titles and addresses. tfii does not stop this today.
 
 ## Limitations
 
@@ -58,8 +75,18 @@ the code signature checks of WD6 are built:
   the same window number or frame, and holds more Things, is shown in the
   window's place, and choosing it tells that process so. The owned window
   provider's id admits one session at a time (section 15), but goes to
-  whichever process asks first. Telling a real provider from another process
-  of the user needs the code signature checks of WD6.
+  whichever process asks first. The daemon cannot tell a real provider from
+  another process of the user.
+- A process of the user can stop the daemon and listen in its place, and can
+  replace tfii's programs and LaunchAgents, which are in the user's own
+  folders. The programs then send what they find to the impostor.
+- Checking the code signature of whatever connects would not by itself end
+  this. Any process can run the genuine command line and read its output, or
+  the genuine native host and send it false tabs, and on macOS a socket shows
+  only which program last used it, not which wrote to it.
+- On Windows tfii's programs are not signed (WD20), so nothing shows whether
+  a copy is genuine. Windows lets any program of the user read other windows'
+  titles without tfii.
 - On macOS, connecting as a consumer gives such a process more than it may
   have by itself: other applications' window titles, which macOS otherwise
   gives only with a permission, browser tabs' titles and URLs, and the means

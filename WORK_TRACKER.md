@@ -106,6 +106,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T56 | The macOS executables are signed with the hardened runtime, so no other program's code can be loaded into them | WE10 | coordinator, test-T56 | Complete, 29 December 2026 |
 | T57 | The window providers publish a browser's window without its page title | WE7, WE11, T28 | coordinator, test-T57 | Complete, 29 December 2026 |
 | T58 | The browser bridge holds back the address in a loading tab's title, and judges reader and viewer pages by the page they show | WE8, T28 | coordinator | Complete, 29 December 2026 |
+| T59 | The git hooks run from git's own folder, so a branch cannot add one | T15 | coordinator | Complete, 29 December 2026 |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1552,3 +1553,10 @@ Section 10. Files: `products/browser-bridge/extension/src/browser-mirror.ts` and
 - 2026-12-29: while Firefox opens a page in a new tab, the tab's URL is `about:blank` and its title the address it is going to, with its query and any user name and password. A tab with no URL or a blank one, and its window, are now sent as `New tab`. A page written into a blank tab loses its title too.
 - 2026-12-29: run in Firefox 159, headless, with a throwaway profile, before and after, for a tab opened with a password in its address, a link opened in a new tab and a page that never answers. Before, each address was sent; after, none.
 - 2026-12-29: a page of a scheme with no site for its host, such as `read:`, `chrome-distiller:` or an extension's viewer, is left out when its URL holds the address of an excluded host. The forms were not tried in the browsers themselves. A viewer that names its page in no way tfii can read is still sent with its title.
+
+### T59: the hooks run from git's own folder
+
+Files: `.githooks/install.sh`, `.githooks/tests/test-install.sh`, `.githooks/README.md`.
+
+- 2026-12-29: `core.hooksPath` named the tracked folder, so a branch could add a `post-checkout` hook and have it run by being checked out. `install.sh` writes three files in `.git/hooks` that run the tracked `pre-commit`, `commit-msg` and `pre-push`, and removes the setting. The rules of the three stay as they were.
+- 2026-12-29: the tests plant such a hook in a branch: it runs with the former setting and not with the new. Each clone, those of today included, has to run `sh .githooks/install.sh` once.

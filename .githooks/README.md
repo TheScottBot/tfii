@@ -9,8 +9,21 @@ checks continuous integration applies.
 From the repository root, once per clone:
 
 ```sh
-git config core.hooksPath .githooks
+sh .githooks/install.sh
 ```
+
+It writes three small files in git's own hooks folder, `.git/hooks`, which no
+commit can change. Each runs the tracked hook of its name here. Do not set
+`core.hooksPath` to this folder instead: a branch could then add a hook of
+another name, such as `post-checkout`, and have it run by being checked out.
+The installer removes that setting, which this repository once asked for.
+
+## Other people's branches
+
+With the hooks installed so, checking out a branch or a pull request runs
+nothing of it. Anything after that does: a commit made there, a build, a
+test, `pnpm install` or a `mise` task runs that branch's own code as you.
+Read a pull request on GitHub before running any of these on it.
 
 The hooks need `cargo`, and Node.js with `pnpm install` run once for `jscpd`,
 the generated TypeScript checks and the browser extension's checks.
@@ -20,7 +33,7 @@ before any check starts.
 ## The checks, listed once
 
 `checks.sh` lists every check as a named stage: `format`, `repository`,
-`duplicate-code`, `swift-format`, `typescript`, `clippy`, `leftover-check`,
+`duplicate-code`, `swift-format`, `typescript`, `hook-install`, `clippy`, `leftover-check`,
 `rust-tests`, `swift-build`, `swift-tests`, `commit-messages` and
 `message-file`, with the groups `commit` and `push`. `rust-tests`,
 `swift-tests` and `macos-packaging` run their tests in process groups of
@@ -38,7 +51,7 @@ place. Every Rust build treats warnings as errors.
 |---|---|---|
 | `pre-commit` | the index, through `git checkout-index` | `commit`: `cargo fmt --all --check`, the repository checks `all`, `jscpd`, and `swift format lint --strict` on the panel where `swift` is installed |
 | `commit-msg` | the index, to build the checks | `message-file` on the message git is about to record |
-| `pre-push` | the pushed tip, read into a temporary index | trunk rules, then `commit-messages` over the commits the remote lacks, then `push`: the `commit` stages, strict clippy, the workspace's Rust tests, the browser extension's `typescript` stage, and on macOS `swift build` and `swift test` for the panel |
+| `pre-push` | the pushed tip, read into a temporary index | trunk rules, then `commit-messages` over the commits the remote lacks, then `push`: the `commit` stages, the hooks' installer, strict clippy, the workspace's Rust tests, the browser extension's `typescript` stage, and on macOS `swift build` and `swift test` for the panel |
 
 ### What the copy guarantees, and what it does not
 

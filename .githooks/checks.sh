@@ -25,6 +25,7 @@
 #                     warnings as errors, those that call Windows included,
 #                     and the portable core's tests run, on any platform
 #                     with the .NET SDK global.json names
+#   hook-install      the hooks' installer, in scratch repositories
 #   macos-packaging   the macOS packaging scripts, on macOS: the four
 #                     executables and the app icon's iconset writer built,
 #                     then assembled and signed ad hoc,
@@ -514,6 +515,11 @@ check_stage() {
             (cd "$panel_directory" &&
                 swift format lint --strict --recursive Package.swift Sources)
             ;;
+        hook-install)
+            require git "install git"
+            say "hook-install: only this repository's three hooks are run"
+            sh .githooks/tests/test-install.sh
+            ;;
         clippy)
             require cargo "install Rust through rustup"
             say "clippy: the workspace"
@@ -696,6 +702,7 @@ check_stage() {
             ;;
         push)
             check_stage commit
+            check_stage hook-install
             check_stage clippy
             check_stage leftover-check
             check_stage rust-tests

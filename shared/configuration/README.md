@@ -107,8 +107,9 @@ folder: written under a temporary name there, readable and writable by its
 user alone on macOS, then renamed, so the copy is never half written. A
 reader that starts with an invalid file applies that copy if it is itself
 good, and still reports the problem. With no good copy either, it has no
-good settings: the browser bridge then keeps whatever settings it already
-holds, the defaults if none. A missing file means the defaults, and the copy
+good settings: the browser bridge then keeps whatever good settings it
+already holds and, with none, reports no window or tab until the file is
+mended, since the file may exclude a site it cannot read. A missing file means the defaults, and the copy
 is removed, so deleting the file is how to return to them.
 
 The reason is logged once for each change of the file, and shown: the

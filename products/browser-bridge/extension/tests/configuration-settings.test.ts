@@ -246,13 +246,39 @@ test("a first session takes the last good settings that come with a refused file
   assertBankTabLeftOutAndDegraded(running, bankTab);
 });
 
-test("a reason with no settings in a first session reports by the defaults, shown as degraded", async () => {
-  const { browser } = browserWithABankTab();
+test("a refused file with no good settings reports nothing but its reason, and everything allowed once mended", async () => {
+  const { browser, bankTab, newsTab } = browserWithABankTab();
   const running = await startBridge(browser);
   currentPort(running).hostSends(problemOnly("the file is not JSON, at line 1, column 2"));
   currentPort(running).hostSends(welcomeFor(7));
   await settled();
   assert.deepEqual(methodsPosted(running), ["hello", "provider.snapshot", "provider.status"]);
+  assert.deepEqual(snapshotThings(currentPort(running)), []);
+  assert.equal(lastStatus(running)?.["state"], "degraded");
+  assert.ok(String(lastStatus(running)?.["detail"]).includes("no window or tab is reported"));
+  // Nor is anything that changes meanwhile.
+  browser.retitleTab(bankTab, "Renamed");
+  await afterCoalescing(running);
+  assert.deepEqual(sentChanges(currentPort(running)), []);
+  currentPort(running).hostSends(settingsMessageFor(bankExcluded));
+  await settled();
+  const added = sentChanges(currentPort(running)).map((change) => (change.change === "added" ? change.thing.local_id : change.change));
+  assert.ok(added.includes(`tab-${String(newsTab)}`), added.join());
+  assert.ok(!added.includes(`tab-${String(bankTab)}`), added.join());
+  assert.deepEqual(lastStatus(running), { state: "healthy" });
+});
+
+test("settings a first session cannot read report nothing", async () => {
+  const { browser } = browserWithABankTab();
+  const running = await startBridge(browser);
+  currentPort(running).hostSends({
+    jsonrpc: "2.0",
+    method: "bridge.settings",
+    params: { version: { major: 99, minor: 0 }, excluded_url_hosts: ["bank.example"] },
+  });
+  currentPort(running).hostSends(welcomeFor(7));
+  await settled();
+  assert.deepEqual(snapshotThings(currentPort(running)), []);
   assert.equal(lastStatus(running)?.["state"], "degraded");
 });
 

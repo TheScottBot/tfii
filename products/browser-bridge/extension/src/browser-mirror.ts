@@ -98,12 +98,19 @@ export class BrowserMirror {
   private readonly windows = new Map<number, MirroredWindow>();
   private readonly tabs = new Map<number, MirroredTab>();
   private unknowableTabs = 0;
+  private withholdsAll = false;
 
   constructor(private settings: BridgeSettings) {}
 
   /** The settings every window and tab is judged by from now on; the copy itself is unchanged. */
   applySettings(settings: BridgeSettings): void {
     this.settings = settings;
+    this.withholdsAll = false;
+  }
+
+  /** Every window and tab is left out until settings are next applied: the rules for them are not known. */
+  withholdAll(): void {
+    this.withholdsAll = true;
   }
 
   /** Replaces the whole copy with what the browser reports now. */
@@ -269,7 +276,7 @@ export class BrowserMirror {
   }
 
   private isWindowIncluded(window: MirroredWindow): boolean {
-    return !window.incognito || this.settings.indexPrivateWindows;
+    return !this.withholdsAll && (!window.incognito || this.settings.indexPrivateWindows);
   }
 
   /** The URL a tab is sent with, `undefined` for none, or `false` when the tab is not sent at all. */

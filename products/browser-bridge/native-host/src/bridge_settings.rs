@@ -16,7 +16,8 @@
 //! refused; it names the field and a rule's position, never a rule. When
 //! the file is refused and this host has no good settings, from the file or
 //! from the last good copy, the message holds the reason and no settings,
-//! and the extension keeps what it has.
+//! and the extension keeps the good settings it has or, with none, reports
+//! nothing.
 
 use serde_json::json;
 use tfii_configuration::BrowserConfiguration;

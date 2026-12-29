@@ -447,7 +447,9 @@ class BrowserBridge {
    * the bridge cannot read leave the last ones in force, and so does the
    * reason a file is refused: the last good settings it comes with are
    * taken only by a bridge holding none, so a new native host whose file
-   * is broken never undoes the rules an earlier one sent.
+   * is broken never undoes the rules an earlier one sent. A bridge holding
+   * none reports no window or tab until good settings come: the file may
+   * exclude a site, and which one cannot be read.
    */
   private receivedSettings(session: Session, message: unknown): void {
     const reading = readSettingsMessage(message);
@@ -466,14 +468,17 @@ class BrowserBridge {
       this.settingsProblem = undefined;
       this.configurationProblem = reading.configurationProblem;
       if (reading.configurationProblem !== undefined) {
-        this.log.warn(`${logPrefix} the configuration file is refused; the last good settings stay`, reading.configurationProblem);
+        this.log.warn(`${logPrefix} the configuration file is refused; ${this.settingsInForce()}`, reading.configurationProblem);
       }
     } else if (reading.kind === "unsupported-version") {
-      this.settingsProblem = "The native host's settings are of a version this extension does not read, so the last settings stay";
+      this.settingsProblem = `The native host's settings are of a version this extension does not read, so ${this.settingsInForce()}`;
       this.log.warn(`${logPrefix} the native host's settings are of a version this extension does not read`);
     } else {
-      this.settingsProblem = `The native host's settings were refused, so the last settings stay: ${reading.reason}`;
+      this.settingsProblem = `The native host's settings were refused, so ${this.settingsInForce()}: ${reading.reason}`;
       this.log.error(`${logPrefix} the native host's settings were refused`, reading.reason);
+    }
+    if (!this.hasGoodSettings) {
+      this.mirror.withholdAll();
     }
     session.settingsSettled = true;
     if (session.snapshotSent) {
@@ -482,6 +487,11 @@ class BrowserBridge {
     } else {
       this.reportWhenReady(session);
     }
+  }
+
+  /** What the bridge does while the file or the host's settings are refused. */
+  private settingsInForce(): string {
+    return this.hasGoodSettings ? "the last good settings stay" : "no window or tab is reported until it is mended";
   }
 
   /** Sends the first report once the session is welcomed and the settings are known, and never before. */
@@ -502,7 +512,7 @@ class BrowserBridge {
     const configurationProblem =
       this.configurationProblem === undefined
         ? undefined
-        : `The configuration file is refused, so the last good settings stay: ${this.configurationProblem}`;
+        : `The configuration file is refused, so ${this.settingsInForce()}: ${this.configurationProblem}`;
     const unreadableRules =
       this.unreadableRulePositions.length === 0
         ? undefined

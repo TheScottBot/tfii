@@ -7,6 +7,8 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+- The signed 0.3.1 holds the build of commit ba426a7; its SHA-256 is
+  `ecebbeb5f93cf8080e8f8a36e9f506445fe633871a52b2a90b1ebd790f640c28`.
 - The extension sends a loading tab as "New tab" rather than by its address
   (T58), leaves out a viewer of a page on an excluded host, and reports
   nothing while the configuration file is refused and it has had no good one

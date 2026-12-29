@@ -48,7 +48,7 @@ disk and never logged. Thing contents are never collected.
 Recorded in the author's words, from section 22 of the specification, until
 the code signature checks of WD6 are built:
 
-> any process running as the same user can connect as a consumer and read the registry. That is the same exposure the user's own session already has, but it is stated plainly.
+> any process running as the same user can connect as a consumer and read the registry. On macOS that can give it window titles it would otherwise need a permission to read, and browser tab titles and addresses. This is accepted until the WD6 hardening.
 
 ## Limitations
 

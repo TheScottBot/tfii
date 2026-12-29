@@ -16,6 +16,11 @@ its own entries.
   Shared code: the drawn panel's renderer. Its C ABI is unchanged, but
   `missing_glyphs` now counts a character no font can draw, even if one has
   it, and `undrawable_glyphs` any glyph that should be seen and is not.
+- Security: the fixes of a review of the whole (T56 to T64), the main ones
+  being that macOS releases are signed with the hardened runtime, a browser's
+  window is listed without its page's title, a tab still loading is sent
+  without its address, and clients refuse a daemon that is another user's.
+  Every document that says what tfii keeps, sends and trusts is corrected.
 - The nightly workflow fails for a crate that is vulnerable, unsound, yanked
   or marked unmaintained in the RustSec advisories (T55).
 

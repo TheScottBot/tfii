@@ -24,7 +24,10 @@ What IT may see: three unsigned programs started from this folder, a named
 pipe that only your account may open, and the provider's window event hook
 (`SetWinEventHook`, which hears windows open, close and change; it is not a
 keyboard hook and sees no keys). If you told IT about the experiment kit,
-this is the same kind of thing.
+this is the same kind of thing. If the machine logs the command line of each
+program that starts, as many managed ones do, the words you type to find a
+window are in it, since they are passed to `tfii.exe`: choose words you would
+not mind IT reading, and none from a private or confidential window.
 
 ## Bringing the kit across
 
@@ -33,7 +36,10 @@ Windows machine, as the experiment kit does: the Mac sends the folder
 `tfii-windows-test-build`, which holds `ExperimentKitCommon.ps1` and this
 `test-build` folder. Do not fetch it with a browser instead: a browser
 marks downloaded files as coming from the internet, and the execution
-policy then refuses the unsigned scripts.
+policy then refuses the unsigned scripts. Coming by wormhole they carry no
+such mark, so a policy meant to stop unsigned scripts from the internet does
+not see them. If that is what your organisation's policy is for, ask IT
+before you run them.
 
 On Windows, open **Windows PowerShell** from the Start menu (an ordinary
 window, not as administrator), then:

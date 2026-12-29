@@ -14,7 +14,8 @@ disk and never logged. Thing contents are never collected.
 
 - Every connection to the daemon's socket. The socket is in the user's own
   folder, its folder has mode 0700 and the socket mode 0600, and the daemon
-  checks every peer's user id against its own and refuses any other
+  checks every peer's user id against its own and refuses any other; its
+  clients refuse a daemon that is another user's
   (shared/protocol/TRANSPORT.md).
 - Every value a provider supplies. Providers are untrusted with respect to
   the registry: they run as the same user but could be any program that user
@@ -53,8 +54,17 @@ the code signature checks of WD6 are built:
 
 - A process running as the same user can also connect as a provider under an
   enabled provider id that is not owned, such as the browser bridge's, and
-  publish Things; the only defence is that the owned window provider's id
-  admits one session at a time (section 15).
+  publish Things. It can also stand in for a real window: a Thing that names
+  the same window number or frame, and holds more Things, is shown in the
+  window's place, and choosing it tells that process so. The owned window
+  provider's id admits one session at a time (section 15), but goes to
+  whichever process asks first. Telling a real provider from another process
+  of the user needs the code signature checks of WD6.
+- On macOS, connecting as a consumer gives such a process more than it may
+  have by itself: other applications' window titles, which macOS otherwise
+  gives only with a permission, browser tabs' titles and URLs, and the means
+  to have a window that is open brought to the front. It gives no contents,
+  no keystrokes and nothing that is not listed.
 - The signing certificate is self signed (WD12), so the signatures prove a
   build came from whoever holds that certificate's key, not who that is.
 - On macOS every executable is signed with the hardened runtime, so another

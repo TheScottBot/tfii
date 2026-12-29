@@ -108,6 +108,10 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T58 | The browser bridge holds back the address in a loading tab's title, and judges reader and viewer pages by the page they show | WE8, T28 | coordinator | Complete, 29 December 2026 |
 | T59 | The git hooks run from git's own folder, so a branch cannot add one | T15 | coordinator | Complete, 29 December 2026 |
 | T60 | On Windows a client checks who owns the daemon's pipe | T24 | coordinator | In progress: awaits continuous integration on Windows |
+| T61 | The daemon's bounds hold against unfinished snapshots, full places and costly subscriptions | T56 | coordinator | Complete, 29 December 2026 |
+| T62 | macOS clients refuse a daemon that is another user's | T60 | coordinator | Complete, 29 December 2026 |
+| T63 | A first configuration with a mistake reports nothing | T58 | coordinator | Complete, 29 December 2026 |
+| T64 | The security and privacy documents say what is so, and a signed add-on is compared with its build | T61 to T63 | coordinator | Complete, 29 December 2026 |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1567,3 +1571,28 @@ Files: `.githooks/install.sh`, `.githooks/tests/test-install.sh`, `.githooks/REA
 Specification revision 42, section 11. Files: `shared/rust/tfii-client`, `products/tfiid/crates/ipc`, `products/tfii-panel-windows`, `shared/protocol/TRANSPORT.md`.
 
 - 2026-12-29: a client checked the user of the pipe's server by its process id alone, which can come to mean another process once the server has ended. It now also reads the pipe's owner, in the Rust client and in the panel. The daemon's descriptor names the user as owner, since a pipe made by an administrator may otherwise belong to the Administrators group and be refused.
+
+### T61: the daemon's bounds
+
+Specification revision 43; `shared/protocol/TRANSPORT.md`, sections 3 to 6. Files: `products/tfiid`.
+
+- 2026-12-29: a snapshot restarted and never finished was measured by its own Things alone, so what was held passed the byte bounds. What is truly held is now bounded at twice each bound. One place, 500 Things and 4 MiB are kept for the window provider. At most 8 subscriptions carry a query, and subscribers without one share a snapshot. Only the platform's own window provider is enabled. The new values are proposed, awaiting acceptance.
+- 2026-12-29: `with_the_proposed_bounds_the_window_provider_gets_in_past_every_consumer_and_browser` replaces the test that had eight browsers fill every held place.
+
+### T62: the daemon's user, as macOS clients see it
+
+Files: `shared/rust/tfii-client`, `shared/rust/tfii-provider-support`, `products/tfii-panel`.
+
+- 2026-12-29: the Rust client reads the listening process's user from the kernel before it sends anything. Network.framework does not give the panel that, so it reads the owner of the socket's file.
+
+### T63: a first configuration with a mistake
+
+Files: `products/browser-bridge/extension`, `shared/configuration/README.md`.
+
+- 2026-12-29: with a refused file and no last good copy the extension fell back to its defaults, so it reported the sites the file meant to exclude. It now reports nothing but the reason until the file is mended.
+
+### T64: the documents, and the signed add-on
+
+Files: `SECURITY.md`, `PRIVACY.md`, `products/browser-bridge`, `shared/experiments/windows/test-build/README.md`.
+
+- 2026-12-29: `check-signed-addon.sh` run on the signed 0.3.0 against a build of 465fe62: the same, but for the last line feed of `manifest.json`, which the signing tool drops and the script allows for. The signed 0.2.0 against that build is refused.

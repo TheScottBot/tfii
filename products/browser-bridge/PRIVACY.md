@@ -1,7 +1,9 @@
 # Privacy: browser-bridge
 
-The extension reads each normal window's tabs: title, and the URL for web
-pages only (DB7), with what is needed to focus the tab again. It never reads
+The extension reads each normal window's tabs: title, and the URL,
+whole, for web addresses, `about:` pages and views of a web page (DB7), with
+what is needed to focus the tab again. A user name or password in a URL is
+never sent; what follows a `?` or `#` is. It never reads
 a page's contents, and leaves out every private window unless the
 configuration file enables them, and every tab on a host the file excludes
 (`shared/configuration/README.md`); it reports nothing until the native host

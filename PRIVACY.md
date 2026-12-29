@@ -11,8 +11,13 @@ Only metadata needed to find and focus what is already open:
   Accessibility interface. A browser's window is listed under the browser's
   name alone, such as "Firefox window", since its title is the page in
   front;
-- browser tabs and windows: titles and, for web pages only, URLs, from the
-  browser extension;
+- browser tabs and windows: titles and URLs, from the browser extension. A
+  URL is sent whole, with anything after a `?` or `#`, which on some sites
+  names what was searched for or carries a sign in token; a user name or
+  password in it is taken out. Web addresses (`http`, `https`, `ws`, `wss`
+  and `ftp`), Firefox's own `about:` pages, and the source or reader view of
+  a web page are sent with their URL; a file or any other page by its title
+  alone;
 - for each, the identifiers needed to focus it again.
 
 The browser extension leaves out private windows by default, and tabs of the
@@ -25,8 +30,11 @@ Chrome, Edge, Brave, Arc, Vivaldi, Opera and others, listed in each window
 provider's `provider_values.rs`. A browser not listed, and a web page
 installed as an app of its own on macOS, are listed with their titles, as
 any other application is. On Windows such an app runs as its browser, and is
-listed under the browser's name. So is a page in a viewer of an extension's own that
-does not name the page's address.
+listed under the browser's name.
+
+A page of an excluded host shown in an extension's own viewer is left out
+only if the viewer's address names the page's; otherwise its tab is listed by
+the title the viewer gives it.
 
 ## What is stored
 

@@ -41,8 +41,11 @@ supported browser present on the machine, naming the installed host;
 unpacked extension; regular Firefox keeps only a signed extension (WF4), so
 it needs a signed build of `extension/build/firefox`, and Firefox 140 or
 later, which asks at install for consent to the browsing activity the
-extension declares (PRIVACY.md). Update the native host and the daemon
-together, before extension 0.3.0: a host from before it refuses the first
+extension declares (PRIVACY.md). After
+signing, `sh extension/scripts/check-signed-addon.sh <file.xpi>` checks the
+signed add-on holds this checkout's build and nothing else, and prints its
+SHA-256; the changelog records it with the commit. Update the native host and
+the daemon together, before extension 0.3.0: a host from before it refuses the first
 snapshot that carries tab positions.
 
 ## The daemon
@@ -124,18 +127,19 @@ read as a host matches nothing, every other rule still applies, and the
 bridge reports itself degraded naming that rule's position.
 
 The extension reports nothing in a session until that session's settings
-arrive, so an excluded tab or a private window is never sent before the
-rules. A host that sends none within 2 seconds, one from before the file
-existed, leaves the last settings the extension has had, the defaults if
-none. A change of settings re-judges every window and tab at once: newly
-excluded tabs are removed and newly allowed ones added. A refused file
-leaves the last good settings in force: the extension never replaces the
-rules it holds because a message carries `configuration_problem`, so a new
-host whose file is broken keeps the rules an earlier one sent, and the
-bridge reports itself degraded, reason `other`, with the reason as
-the detail, so `tfii providers` shows it; the host logs it once per change
-of the file, as `native_host_configuration_refused` with its category, field
-and a rule's position.
+arrive, so an excluded tab or a private window is never sent before the rules.
+A host that sends none within 2 seconds, one from before the file existed,
+leaves the last settings the extension has had, the defaults if none. A refused
+file, or settings the extension cannot read, before it has ever had good ones
+leaves it reporting no window or tab until good ones come. A change of settings
+re-judges every window and tab at once: newly excluded tabs are removed and
+newly allowed ones added. A refused file leaves the last good settings in
+force: the extension never replaces the rules it holds because a message
+carries `configuration_problem`, so a new host whose file is broken keeps the
+rules an earlier one sent, and the bridge reports itself degraded, reason
+`other`, with the reason as the detail, so `tfii providers` shows it; the host
+logs it once per change of the file, as `native_host_configuration_refused`
+with its category, field and a rule's position.
 
 ## Where it came from
 

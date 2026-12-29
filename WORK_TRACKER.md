@@ -1580,6 +1580,7 @@ Specification revision 43; `shared/protocol/TRANSPORT.md`, sections 3 to 6. File
 
 - 2026-12-29: a snapshot restarted and never finished was measured by its own Things alone, so what was held passed the byte bounds. What is truly held is now bounded at twice each bound. One place, 500 Things and 4 MiB are kept for the window provider. At most 8 subscriptions carry a query, and subscribers without one share a snapshot. Only the platform's own window provider is enabled. The new values are proposed, awaiting acceptance.
 - 2026-12-29: `with_the_proposed_bounds_the_window_provider_gets_in_past_every_consumer_and_browser` replaces the test that had eight browsers fill every held place.
+- 2026-12-29: a separate test pass (200,000 random steps against a recount, 150 rounds of racing hellos, 8 planted faults all caught) found that a browser breaking off a snapshot could still fill what is reserved for the window provider. A Thing of an owned provider within the reserve is now never refused for what others hold. Two smaller limits, one report past a byte bound and a session left empty after a broken off snapshot, are stated in TRANSPORT.md.
 
 ### T62: the daemon's user, as macOS clients see it
 

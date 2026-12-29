@@ -10,10 +10,16 @@
 //! is what the session holds. What is truly held is bounded too, at twice
 //! each bound: the replaced set and its replacement, so a snapshot started
 //! again and again, never finished, cannot pile up Things. Providers tfii
-//! does not own share the totals less what is held for the owned ones. After each report, the Things the registry
-//! refused or evicted are given back; only at a snapshot's completion is the
-//! session's set checked against the registry, one lookup per Thing of that
-//! session.
+//! does not own share the totals less what is reserved for the owned ones,
+//! and an owned one within the reserve is never refused for what the others
+//! hold: a snapshot broken off makes all its session holds count again, so
+//! theirs can come to more than their share.
+//!
+//! After each report, the Things the registry refused or evicted are given
+//! back; only at a snapshot's completion is the session's set checked
+//! against the registry, one lookup per Thing of that session. A Thing the
+//! registry will refuse counts until then, so one report can take a byte
+//! bound past itself by no more than the report's own size.
 
 use std::collections::BTreeMap;
 
@@ -151,6 +157,14 @@ struct Totals {
 }
 
 impl Totals {
+    /// The part of what counts from providers tfii owns.
+    const fn counted_owned(&self) -> Size {
+        Size {
+            things: self.counted.things - self.counted_not_owned.things,
+            bytes: self.counted.bytes - self.counted_not_owned.bytes,
+        }
+    }
+
     fn exchange(&mut self, before: Self, after: Self) {
         self.counted.exchange(before.counted, after.counted);
         self.counted_not_owned
@@ -367,6 +381,15 @@ impl ThingAccounts {
         {
             return Admission::Refused(RefusalCategory::SessionByteBudgetReached);
         }
+        // What is reserved for owned providers is theirs whatever the others
+        // hold.
+        let within_reserve = account.owned && {
+            let owned_counted = totals.counted_owned().with(earlier, bytes);
+            owned_counted.things <= bounds.reserved_owned_things
+                && owned_counted.bytes <= bounds.reserved_owned_thing_bytes
+                && session_held.things <= twice(bounds.reserved_owned_things)
+                && session_held.bytes <= twice(bounds.reserved_owned_thing_bytes)
+        };
         // An owned provider's Things answer to the whole of each total, any
         // other's to what is not held for the owned ones.
         let (shared, things_open, bytes_open) = if account.owned {
@@ -385,17 +408,17 @@ impl ThingAccounts {
         let all_counted = totals.counted.with(earlier, bytes);
         let shared_counted = shared.with(earlier, bytes);
         let all_held = totals.held.with(held_earlier, bytes);
-        if earlier.is_none()
+        let past_things = earlier.is_none()
             && (shared_counted.things > things_open
                 || all_counted.things > bounds.maximum_things_total)
-            || held_earlier.is_none() && all_held.things > twice(bounds.maximum_things_total)
-        {
+            || held_earlier.is_none() && all_held.things > twice(bounds.maximum_things_total);
+        if past_things && !within_reserve {
             return Admission::Refused(RefusalCategory::TotalThingBoundReached);
         }
-        if shared_counted.bytes > bytes_open
+        let past_bytes = shared_counted.bytes > bytes_open
             || all_counted.bytes > bounds.maximum_thing_bytes_total
-            || all_held.bytes > twice(bounds.maximum_thing_bytes_total)
-        {
+            || all_held.bytes > twice(bounds.maximum_thing_bytes_total);
+        if past_bytes && !within_reserve {
             return Admission::Refused(RefusalCategory::TotalThingBytesReached);
         }
         self.change(session, |account| {
@@ -635,6 +658,55 @@ mod tests {
             assert!(admitted(browser, "a"), "one already held is kept");
             assert!(admitted(windows, "w1"), "{limits:?}");
             assert!(!admitted(windows, "w2"), "past the whole total");
+        }
+    }
+
+    /// Browsers past their share: one whose broken off snapshot makes all it
+    /// holds count again, or, with `restarted`, one that holds as much while
+    /// counting nothing, beside another that fills what may be held.
+    fn browsers_past_their_share(restarted: bool, limits: &DaemonBounds) -> ThingAccounts {
+        let (mut accounts, firefox) = snapshot_begun_over(&["a", "b", "c"], limits);
+        for name in ["d", "e", "f"] {
+            assert_eq!(
+                accounts.admit(firefox, &local(name), offer(10, 0), limits),
+                Admission::Counted
+            );
+        }
+        accounts.settle_report(firefox, std::iter::empty(), |_| Some(0), false);
+        accounts.begin_report(firefox);
+        accounts.begin_snapshot_part(firefox, if restarted { 0 } else { 9 });
+        if restarted {
+            holding(&mut accounts, epoch(2), &["g", "h"], limits);
+        }
+        accounts
+    }
+
+    #[test]
+    fn what_is_reserved_is_open_to_owned_providers_whatever_the_others_hold() {
+        for restarted in [false, true] {
+            for limits in [
+                DaemonBounds {
+                    reserved_owned_things: 1,
+                    reserved_owned_thing_bytes: 1_000,
+                    ..bounds(10, 4, 1_000)
+                },
+                DaemonBounds {
+                    maximum_thing_bytes_total: 40,
+                    reserved_owned_thing_bytes: 10,
+                    reserved_owned_things: 5,
+                    ..bounds(10, 100, 1_000)
+                },
+            ] {
+                let mut accounts = browsers_past_their_share(restarted, &limits);
+                let windows = epoch(3);
+                accounts.open(windows, true);
+                let mut admitted = |name: &str| {
+                    accounts.admit(windows, &local(name), offer(10, 0), &limits)
+                        == Admission::Counted
+                };
+                assert!(admitted("w1"), "restarted {restarted}, {limits:?}");
+                assert!(!admitted("w2"), "past what is reserved: {limits:?}");
+            }
         }
     }
 

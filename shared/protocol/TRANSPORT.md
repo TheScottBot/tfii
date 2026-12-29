@@ -811,7 +811,12 @@ point the provider at that socket.
 - Abandoning a snapshot removes nothing itself. While one is in progress the
   Things it replaces are still held, so what a session and all sessions truly
   hold is bounded at twice each bound of section 6, and a Thing past that is
-  refused as one past the bound is.
+  refused as one past the bound is. So a session near its byte budget that
+  breaks a snapshot off, then sends another with new local ids, can have all
+  of that one refused and end holding nothing: it sends its snapshot again.
+- A Thing the registry then refuses, for its kind or its durable id, counts
+  until the report it came in is settled, so one report can take a byte bound
+  past itself, by no more than the report's size.
 
 ### What the daemon refuses or tolerates in a report
 
@@ -945,9 +950,9 @@ maximum message size, 4 MiB, is accepted.
 | Thing bytes per session | 16 MiB | The Thing refused | `session_byte_budget_reached` | Accepted | 5,000 Things of about 3 KiB each |
 | Things across all sessions | 7,500 | The Thing refused | `total_thing_bound_reached` | Accepted | Half again the search target of 5,000, room for several browsers |
 | Thing bytes across all sessions | 64 MiB | The Thing refused | `total_thing_bytes_reached` | Accepted | 7,500 Things of about 3 KiB is 22 MiB; four sessions at their budget fill it |
-| Things held for owned providers | 500 Things and 4 MiB of the two totals; may be 0 | Another provider's Thing past the rest refused | As the total it passes | Proposed, revision 43 | A few hundred windows; browsers with thousands of tabs never keep them out |
-| Things truly held | Twice each of the four bounds above on Things | The Thing refused | As the bound it doubles; the registry's counter for a session's count | Proposed, revision 43 | A set and the one replacing it |
-| Subscriptions with a query | 8 | The subscription refused, `too_many_sessions` | `filtered_subscriptions_full` | Proposed, revision 43 | The panel holds one and each `tfii watch` one more; each costs a search per report |
+| Things held for owned providers | 500 Things and 4 MiB of the two totals; may be 0 | Another provider's Thing past the rest refused | As the total it passes | Proposed, revision 43 | A few hundred windows; within this an owned provider's Thing is never refused for what others hold, even with the totals passed |
+| Things truly held | Twice each of the four bounds above on Things, and for the totals twice the reserve besides | The Thing refused | As the bound it doubles; the registry's counter for a session's count | Proposed, revision 43 | A set and the one replacing it |
+| Subscriptions with a query | 8 | The subscription refused, `too_many_sessions` | `filtered_subscriptions_full` | Proposed, revision 43 | Each `tfii watch` with a filter holds one, and the panels none; each costs a search per report |
 | Subscriber queue, events | 1,024 | The subscriber's queue dropped and a fresh snapshot sent | `subscriber_resnapshot` | Accepted | The same as the Rust client holds, so neither side lags first |
 | Subscriber queue, bytes | 4 MiB | As above | `subscriber_resnapshot` | Accepted | One largest message, the least that always holds one event |
 | Message byte budget for a list | 4 MiB less 4,096 bytes | The page, result list or snapshot part is cut, and the rest follows in the next | Not counted | Accepted | The largest envelope around a list is under a kilobyte |

@@ -228,8 +228,8 @@ impl DaemonBounds {
     /// - One of the 8 places, 500 Things and 4 MiB for owned providers
     ///   alone: the window provider is the only one and holds a few hundred
     ///   windows, so browsers with thousands of tabs never keep it out.
-    /// - 8 subscriptions with a query: the panel holds one and each
-    ///   `tfii watch` one more.
+    /// - 8 subscriptions with a query: each `tfii watch` with a
+    ///   filter holds one, and the panels none.
     /// - 4,096 events waiting for the log writer: a burst of a few thousand
     ///   events is absorbed, and a stderr that blocks costs only dropped log
     ///   lines, each counted.

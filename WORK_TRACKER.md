@@ -126,6 +126,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T81 | People with Homebrew and without Rust, Xcode, Node.js or mise can install tfii | T10, T75, T78 | dev-T81, test-T81 | Complete, 30 December 2026; not published yet |
 | T82 | tfii runs on macOS older than 27.2: find the oldest version it can work on, and lower the minimum to it | T81 | | Not started |
 | T83 | Nothing in the repository or the built programs names a particular person's home folder | T81 | coordinator | Complete, 30 December 2026 |
+| T84 | On macOS 27.3 and later, tfii asks for the full override once at most, works for chosen apps alone, says which apps it cannot see, and explains the prompt before it comes | T81 | coordinator, dev-T84 | Working |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1750,3 +1751,12 @@ The minimum is macOS 27.2, set in `products/tfii-panel/Package.swift`, the panel
 Files: `shared/rust/tfii-repository-checks/src/home_folders.rs`.
 
 - 2026-12-30: no tracked file held a real person's home folder, now or earlier in the history. The `home-folders` check, part of the `repository` stage, refuses one on macOS, Linux and Windows; examples use a few invented names listed in `repository_rules.rs`. The built programs did hold the builder's home folder, in the source paths Rust keeps for its panic messages; T81 takes them out for every build.
+
+### T84: the permission prompt of macOS 27.3
+
+macOS 27.3 shows five warnings before an app may control every app, or lets the person choose apps. The panel and the window provider each ask, so a new install meets the warnings twice. Grants from before stay, but a new certificate asks again.
+
+- 2026-12-30: from the SDK's header: `AXIsProcessTrusted` is true when one app alone is allowed, so the provider would call itself healthy while it sees almost nothing. `AXIsProcessTrustedWithOptions` with `kAXTrustedCheckOptionTargetBundleIdentifier` asks about named apps or all of them.
+- 2026-12-30, experiment on macOS 27.3.1 with a test app allowed nothing: a global `NSEvent` monitor received each change of a modifier key in other applications, and no other key. `CGEventSource.counterForEventType` gave how many keys were pressed, not which, so a tap with a key pressed during it can still be told from a double tap. The panel then needs no permission. This differs from experiment 7, on 27.2.1, where a monitor with no grant received almost nothing.
+- To find out, with a second test app: what the provider can read, watch and raise when only some apps are chosen.
+- To do before a release holds the package: the panel stops asking for a permission; the provider works with chosen apps and says which it cannot see; tfii and the documents say what will be asked, and why, before it is.

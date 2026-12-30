@@ -157,8 +157,9 @@ pub struct DaemonBounds {
     /// How long a line begun after hello may take to finish before the
     /// connection is closed as stuck (a peer trickling bytes holds a place).
     pub line_completion_timeout: Duration,
-    /// How long a provider session may spend replacing the Things it holds,
-    /// while more than a bound may be held, before it is ended.
+    /// How long the sessions of one provider id may spend replacing the
+    /// Things they hold, while more than a bound may be held, before the one
+    /// doing so is ended.
     pub replacement_window: Duration,
     /// Encoded bytes of change events held for one subscriber; past this it
     /// is lagging, as past `subscriber_queue_events`.

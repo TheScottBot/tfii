@@ -356,7 +356,7 @@ pub(crate) async fn serve_provider<Stream: TransportStream>(
         waiting: BTreeMap::new(),
     };
     let mut line_deadline: LineDeadline = None;
-    let mut window = ReplacementWindow::new(link.shared.bounds.replacement_window);
+    let mut window = ReplacementWindow::default();
     let said_goodbye = loop {
         let step = tokio::select! {
             // First, so a peer that always has a line ready, or that leaves
@@ -374,17 +374,34 @@ pub(crate) async fn serve_provider<Stream: TransportStream>(
             ProviderStep::Goodbye => break true,
             ProviderStep::Close => break false,
         }
-        let replacing = link
-            .shared
-            .lock()
-            .thing_accounts
-            .is_replacing(session.epoch);
-        window.follow(replacing, link.shared.clock.as_ref());
+        follow_replacement(&link.shared, &session, &mut window, true);
     };
+    follow_replacement(&link.shared, &session, &mut window, false);
     end_session(&link, &session, said_goodbye);
     // Waiting consumers learn the provider is gone when their replies drop.
     drop(pending);
     link.close().await;
+}
+
+/// Keeps the session's window, and its provider id's allowance, in step with
+/// whether the session, while it is open, is replacing its Things.
+fn follow_replacement(
+    shared: &DaemonShared,
+    session: &OpenedSession,
+    window: &mut ReplacementWindow,
+    is_open: bool,
+) {
+    let mut state = shared.lock();
+    let is_replacing = is_open && state.thing_accounts.is_replacing(session.epoch);
+    window.follow(
+        is_replacing,
+        state
+            .replacement_allowances
+            .entry(session.provider_id.clone())
+            .or_default(),
+        shared.bounds.replacement_window,
+        shared.clock.as_ref(),
+    );
 }
 
 /// Serves the provider's next message, or the next focus asked of it.

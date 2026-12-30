@@ -22,6 +22,7 @@ use tfiid_registry::{
     FocusRoute, IdentityScope, MutationOutcome, Refusal, Registry, SessionEpoch, ThingIdentity,
 };
 
+use crate::replacement_window::ReplacementAllowance;
 use crate::thing_accounting::{ThingAccounts, details_fingerprint};
 use tfiid_search::{
     CollapsedAssociation, IndexInput, IndexRefusal, IndexedThing, KindLabels, ParsedQuery,
@@ -114,6 +115,9 @@ pub(crate) struct DaemonState {
     /// Owned provider ids with sessions that ended unexpectedly and have not
     /// yet been followed by a new session, each with how many.
     pub(crate) awaiting_restart: BTreeMap<ProviderId, usize>,
+    /// What each provider id has spent of its replacement window. Only ids
+    /// welcomed once are here, so no more than are enabled.
+    pub(crate) replacement_allowances: BTreeMap<ProviderId, ReplacementAllowance>,
     pub(crate) counters: DaemonCounters,
     pub(crate) recently_focused: VecDeque<ThingId>,
     search_index: Option<SearchIndex>,
@@ -212,6 +216,7 @@ impl DaemonShared {
                 sessions: BTreeMap::new(),
                 subscribers: Vec::new(),
                 awaiting_restart: BTreeMap::new(),
+                replacement_allowances: BTreeMap::new(),
                 counters: DaemonCounters::default(),
                 recently_focused: VecDeque::new(),
                 search_index: None,

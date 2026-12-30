@@ -13,9 +13,10 @@ CHANGELOG.md says what applies to every product.
   `provider_program_unrecognised` or `provider_program_replaced`. A daemon
   without a certificate is as before, and `daemon_started` says which in
   `provider_programs`.
-- A provider session has 2 seconds to replace the Things it holds, which is
-  when it may hold more than a bound; past it the session is ended, counted
-  as `replacement_never_finished` (T77, specification revision 50).
+- The sessions of a provider id have 2 seconds between them to replace the
+  Things they hold, which is when more than a bound may be held; past it the
+  session is ended, counted as `replacement_never_finished` (T77 and T79,
+  specification revisions 50 and 52).
 
 ## v0.2.0, 26 December 2026
 

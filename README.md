@@ -66,6 +66,16 @@ and does not protect against, and [PRIVACY.md](PRIVACY.md) what it reads.
 
 ## Installing on macOS
 
+macOS ties a permission to the certificate a program is signed with. Make one of
+your own first, once, so that a rebuild keeps tfii's Accessibility grant; each
+build then asks for the password you choose:
+
+```sh
+sh packaging/macos/setup-signing.sh
+```
+
+Then build and install:
+
 ```sh
 sh packaging/macos/build-release.sh
 sh packaging/macos/install.sh
@@ -76,11 +86,11 @@ once), `mise run refresh` does both and restarts tfii, and installs nothing if
 the build fails. `mise tasks` lists the other tasks in `mise.toml`, such as
 `check`, which runs the checks a push runs, `stage`, which runs one of them,
 `hooks`, which installs the git hooks, and `firefox:publish`, which has Mozilla
-sign the Firefox add-on (products/browser-bridge/README.md). mise is optional:
-each task only calls a script.
+sign the Firefox add-on (products/browser-bridge/README.md). `signing:setup`
+makes the certificate. mise is optional: each task only calls a script.
 
-The release is signed with the certificate WD12 names, so a rebuild keeps the
-Accessibility grant. `install.sh --dry-run` shows every step first, and
+Without a certificate, `build-release.sh --identity -` builds too, and the grant
+must then be given again after every build. `install.sh --dry-run` shows every step first, and
 `uninstall.sh` removes everything the installer placed.
 [packaging/macos/README.md](packaging/macos/README.md) covers both, and
 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) covers permissions.

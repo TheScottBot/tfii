@@ -117,6 +117,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T72 | No test that fails by chance: every test searched for real time, races and random input, and what was found mended | T47 | coordinator | Complete, 30 December 2026 |
 | T73 | The Firefox add-on is built, signed and checked by one command, and the everyday scripts are mise tasks | T42, T64 | coordinator | Complete, 30 December 2026; the first real signing with it still to be seen |
 | T74 | No open security alert: the add-on is signed by code of our own in place of `web-ext`, and `minimatch` is at a fixed version | T73 | coordinator | Complete, 30 December 2026 |
+| T75 | Anyone who builds tfii on macOS can make a certificate for it, so a rebuild keeps its Accessibility grant | T10 | dev-T75 | Complete, 30 December 2026; a real grant kept across rebuilds with it is still to be seen |
 | T76 | How much of each tab the browser extension shares is a choice on its options page, everything by default, and the page has the Thyme look | T70, T71 | dev-T76 | Complete, 30 December 2026; the add-on 0.5.0 is still to be signed |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
@@ -1660,6 +1661,15 @@ Files: `products/browser-bridge/extension/tools/addon-signing.ts`, its tests and
 - 2026-12-30: it follows Mozilla's API documents and what `web-ext` 10.10.0 sends. It was tested against a server on the same computer, for the order of requests, the token, a refused build, refused keys, a run taken up again, and that no token goes to any other server. Mozilla read a token made with a made up key and refused only the key; no build has been sent yet.
 - 2026-12-30: the seventh alert was `minimatch` 11.0.12, under `eslint` and `typescript-eslint`, in the development tools. It is now 11.0.30; the fix came in 11.0.25.
 - 2026-12-30: two findings of the code scanning, both in tests, are mended: a test server gave back the address it was asked for, and a pattern for the options page's script tag was loose. The page's tag is now compared whole.
+
+### T75: a signing certificate for anyone who builds tfii
+
+Files: `packaging/macos`, `mise.toml`, `docs/TROUBLESHOOTING.md`.
+
+- 2026-12-30: `mise run signing:setup` makes a self signed certificate in a keychain of its own, whose password each build asks for before it compiles. Nothing changes for a build where it was not run.
+- 2026-12-30: `security import -x`, which is to stop a key being exported, does nothing for a PKCS 12 file and says nothing. The key and the certificate are therefore imported one at a time, and a test reads the key's own flag and access list.
+- 2026-12-30, test-T75: Control and backslash, and a second Control and C, could end a run before it had cleaned up. Every handler now ignores further signals first. `kill -9` during the setup can still leave a keychain nobody has the password of; the messages say how to remove it.
+- 2026-12-30: not tried: a real Accessibility grant kept across a rebuild with this certificate, which follows from WF7, and a whole build with it, since the compilers were stand ins.
 
 ### T76: how much the extension shares
 

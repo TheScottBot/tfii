@@ -11,10 +11,14 @@
 #
 #     sh packaging/macos/assemble-release.sh --executables FOLDER
 #         --app-icon FILE.icns --panel-executable FILE --panel-resources BUNDLE
-#         --output FOLDER [--identity NAME] [--dry-run]
+#         --output FOLDER [--identity NAME | --password-on-input] [--dry-run]
 #
-# The identity defaults to WD12's certificate; `--identity -` signs ad hoc,
-# for tests and continuous integration, which do not hold the certificate.
+# The identity defaults to tfii's own certificate when setup-signing.sh has
+# made one, and otherwise to WD12's; `--identity -` signs ad hoc, for tests
+# and continuous integration, which hold neither. tfii's own is in a keychain
+# whose password is asked for, or with `--password-on-input` read from the
+# first line of standard input, as build-release.sh gives it; the keychain is
+# unlocked only while this signs.
 # Each is signed with the hardened runtime and no entitlements, so macOS lets
 # no other program's code be loaded into it (WD12). The output folder is
 # replaced whole, so no file from an earlier assembly is carried into this
@@ -29,7 +33,10 @@ repository_root=$(cd "$packaging_folder/../.." && pwd)
 
 panel_information_list="$repository_root/products/tfii-panel/AppBundle/Info.plist"
 
-signing_identity=$default_signing_identity
+signing_identity=
+signing_keychain=
+identity_is_named=no
+password_on_input=no
 dry_run=no
 executables_source=
 panel_executable_source=
@@ -38,7 +45,7 @@ app_icon_source=
 output_folder=
 
 usage() {
-    fail "usage: assemble-release.sh --executables FOLDER --app-icon FILE.icns --panel-executable FILE --panel-resources BUNDLE --output FOLDER [--identity NAME] [--dry-run]"
+    fail "usage: assemble-release.sh --executables FOLDER --app-icon FILE.icns --panel-executable FILE --panel-resources BUNDLE --output FOLDER [--identity NAME | --password-on-input] [--dry-run]"
 }
 
 while [ $# -gt 0 ]; do
@@ -48,13 +55,18 @@ while [ $# -gt 0 ]; do
         --panel-executable) [ $# -ge 2 ] || usage; panel_executable_source=$2; shift 2 ;;
         --panel-resources) [ $# -ge 2 ] || usage; panel_resources_source=$2; shift 2 ;;
         --output) [ $# -ge 2 ] || usage; output_folder=$2; shift 2 ;;
-        --identity) [ $# -ge 2 ] || usage; signing_identity=$2; shift 2 ;;
+        --identity) [ $# -ge 2 ] || usage; signing_identity=$2; identity_is_named=yes; shift 2 ;;
+        --password-on-input) password_on_input=yes; shift ;;
         --dry-run) dry_run=yes; shift ;;
         *) usage ;;
     esac
 done
 [ -n "$executables_source" ] && [ -n "$app_icon_source" ] && [ -n "$panel_executable_source" ] &&
     [ -n "$panel_resources_source" ] && [ -n "$output_folder" ] || usage
+[ "$identity_is_named" = no ] || [ "$password_on_input" = no ] || usage
+[ "$identity_is_named" = yes ] || choose_default_signing_identity
+[ "$password_on_input" = no ] || [ -n "$signing_keychain" ] ||
+    fail "$(own_signing_keychain_path) is not there, so there is nothing for the password to unlock"
 [ -n "$signing_identity" ] || fail "the signing identity is empty: name a certificate, or - for ad hoc"
 
 # Everything is checked before anything is written, so a bad path fails
@@ -164,9 +176,20 @@ assembled_panel="$output_folder/$panel_bundle_name"
 
 # --force replaces the signature the linker already gave each executable,
 # whose identifier is only the file name. Entitlements the build gave it, such
-# as the one that lets a debugger attach, are not carried over.
+# as the one that lets a debugger attach, are not carried over. tfii's own
+# keychain is named to codesign, as macOS is never told to look in it.
 sign_with_identifier() {
-    codesign --force --options runtime --sign "$signing_identity" --identifier "$2" "$1"
+    if [ -n "$signing_keychain" ]; then
+        codesign --force --options runtime --keychain "$signing_keychain" \
+            --sign "$signing_certificate" --identifier "$2" "$1"
+    else
+        codesign --force --options runtime --sign "$signing_certificate" --identifier "$2" "$1"
+    fi
+}
+
+open_signing_keychain() {
+    unlock_signing_keychain_or_fail
+    signing_certificate=$(own_certificate_hash)
 }
 
 assemble_panel_bundle() {
@@ -211,6 +234,21 @@ write_assembly_marker() {
     printf '%s\n' "$assembly_marker_text" >"$output_folder/$assembly_marker_name"
 }
 
+signing_certificate=$signing_identity
+if [ -n "$signing_keychain" ]; then
+    if [ "$dry_run" != yes ]; then
+        guard_signing_keychain
+        if [ "$password_on_input" = yes ]; then
+            unset signing_password
+            IFS= read -r signing_password || fail "no password was given on standard input"
+        else
+            ask_signing_password
+        fi
+    fi
+    # Before the earlier assembly is removed, so a wrong password keeps it.
+    perform "unlock $signing_keychain" open_signing_keychain
+fi
+
 perform "remove the earlier assembly in $output_folder" rm -rf "$output_folder"
 perform "create $assembled_executables" mkdir -p "$assembled_executables"
 perform "mark $output_folder as an assembly" write_assembly_marker
@@ -231,6 +269,9 @@ done
 perform "assemble $assembled_panel" assemble_panel_bundle
 perform "sign $panel_bundle_name as $panel_identifier with '$signing_identity'" \
     sign_with_identifier "$assembled_panel" "$panel_identifier"
+if [ -n "$signing_keychain" ]; then
+    perform "lock $signing_keychain" lock_signing_keychain
+fi
 
 if [ "$dry_run" != yes ]; then
     for executable in $bare_executables; do

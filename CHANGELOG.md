@@ -32,6 +32,9 @@ its own entries.
   of each tab it shares: everything, as before and by default; the title and the
   site; or the title alone (T76, specification revision 48). The page is drawn in
   the Thyme theme.
+- `mise run signing:setup` makes a self signed certificate for tfii in a keychain
+  of its own, and macOS builds sign with it when it is there and no identity is
+  named (T75). Builds without it sign as before.
 - mise has tasks for signing the Firefox add-on, for one stage of the checks,
   for installing the git hooks and for seeing what uninstalling would do (T73).
 - The nightly workflow fails for a crate that is vulnerable, unsound, yanked

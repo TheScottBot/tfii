@@ -7,9 +7,11 @@
 #
 #     sh packaging/macos/build-release.sh [--identity NAME] [--output FOLDER]
 #
-# NAME defaults to WD12's certificate, The Front Buttons Signing, which must
-# be in the keychain; the first signing with it may ask, once, to use its
-# key. `--identity -` signs ad hoc, as continuous integration does. FOLDER
+# NAME defaults to tfii's own certificate when setup-signing.sh has made one,
+# whose keychain's password is asked for before anything is built, and
+# otherwise to WD12's, The Front Buttons Signing, which must be in the
+# keychain; the first signing with that may ask, once, to use its key.
+# `--identity -` signs ad hoc, as continuous integration does. FOLDER
 # defaults to tfii-macos-release under CARGO_TARGET_DIR, or target. Warnings
 # are errors and the lock file is used as recorded, as in the checks.
 
@@ -20,7 +22,9 @@ packaging_folder=$(cd "$(dirname "$0")" && pwd)
 repository_root=$(cd "$packaging_folder/../.." && pwd)
 . "$packaging_folder/packaging-library.sh"
 
-signing_identity=$default_signing_identity
+signing_identity=
+signing_keychain=
+identity_is_named=no
 target_folder=${CARGO_TARGET_DIR:-$repository_root/target}
 case $target_folder in
     /*) ;;
@@ -34,15 +38,24 @@ usage() {
 
 while [ $# -gt 0 ]; do
     case $1 in
-        --identity) [ $# -ge 2 ] || usage; signing_identity=$2; shift 2 ;;
+        --identity) [ $# -ge 2 ] || usage; signing_identity=$2; identity_is_named=yes; shift 2 ;;
         --output) [ $# -ge 2 ] || usage; output_folder=$2; shift 2 ;;
         *) usage ;;
     esac
 done
 
-if [ "$signing_identity" != - ] &&
+[ "$identity_is_named" = yes ] || choose_default_signing_identity
+if [ -n "$signing_keychain" ]; then
+    # Asked for and tried now, so a wrong password or a missing terminal is
+    # not found out at the end of a long build. The keychain is locked again
+    # at once, and assemble-release.sh unlocks it only while it signs.
+    guard_signing_keychain
+    ask_signing_password
+    unlock_signing_keychain_or_fail
+    lock_signing_keychain
+elif [ "$signing_identity" != - ] &&
     ! security find-identity -p codesigning | grep -q -F "\"$signing_identity\""; then
-    fail "no code signing certificate named '$signing_identity' is in the keychain (WD12); use --identity - to sign ad hoc for a test build"
+    fail "no code signing certificate named '$signing_identity' is in the keychain (WD12). Make one for tfii alone, once, with mise run signing:setup (or sh packaging/macos/setup-signing.sh), or use --identity - to sign ad hoc for a test build"
 fi
 
 RUSTFLAGS=${RUSTFLAGS:-"-D warnings"}
@@ -73,8 +86,16 @@ sh "$panel_folder/scripts/build-rust-library.sh" release
 sh "$panel_folder/scripts/check-release-link.sh"
 panel_binaries=$(cd "$panel_folder" && swift build -c release --show-bin-path)
 
-sh "$packaging_folder/assemble-release.sh" --identity "$signing_identity" \
-    --executables "$target_folder/release" --app-icon "$app_icon" \
-    --panel-executable "$panel_binaries/$panel_executable" \
-    --panel-resources "$panel_binaries/$panel_resource_bundle" \
-    --output "$output_folder"
+assemble() {
+    sh "$packaging_folder/assemble-release.sh" "$@" \
+        --executables "$target_folder/release" --app-icon "$app_icon" \
+        --panel-executable "$panel_binaries/$panel_executable" \
+        --panel-resources "$panel_binaries/$panel_resource_bundle" \
+        --output "$output_folder"
+}
+
+if [ -n "$signing_keychain" ]; then
+    printf '%s\n' "$signing_password" | assemble --password-on-input
+else
+    assemble --identity "$signing_identity"
+fi

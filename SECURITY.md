@@ -63,6 +63,15 @@ disk and never logged. Thing contents are never collected.
 - On macOS its executables are signed with the hardened runtime and no
   entitlements, and the installer refuses any that is not.
 
+## The signing key, for those who build tfii
+
+Whoever can sign with the key tfii is signed with can make a program macOS gives
+tfii's Accessibility grants to. `packaging/macos/setup-signing.sh` keeps a key
+for tfii alone in a keychain with its own password, unlocked only while a build
+signs. A program already running as you could still use it in those moments, or
+read the password as you type it. After changing certificate, remove the old
+Accessibility entries, which still cover what the old one signed.
+
 ## Accepted risks
 
 Recorded in the author's words, from section 22 of the specification, while

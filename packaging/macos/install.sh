@@ -101,7 +101,7 @@ panel_identifier=$(bundle_identifier "$release_panel")
 [ -n "$panel_identifier" ] || fail "$release_panel has no bundle identifier"
 check_signed_with_identifier "$release_panel" "$panel_identifier"
 if codesign --display --verbose=1 "$release_panel" 2>&1 | grep -q 'flags=.*adhoc'; then
-    say "the release is signed ad hoc: macOS keeps a grant only for this exact build, so Accessibility must be granted again after every reinstall (WD12)"
+    say "the release is signed ad hoc: macOS keeps a grant only for this exact build, so Accessibility must be granted again after every reinstall (WD12). A certificate, which mise run signing:setup makes, keeps it across rebuilds"
 fi
 installed_panel="$applications_folder/$panel_bundle_name"
 for executable in $launch_agent_executables; do

@@ -4,7 +4,8 @@
 # by fake-launchctl.sh and a tripwire in its place on PATH, so nothing is
 # installed on this Mac, no launchd job is loaded, and no privacy setting is
 # touched. Signing is ad hoc, since the certificate is only on the author's
-# Mac. POSIX sh, from the root of the tree, after the four executables and
+# Mac, or with a certificate setup-signing.sh makes in a temporary home
+# folder, where no keychain of this Mac's is looked in. POSIX sh, from the root of the tree, after the four executables and
 # the app icon's iconset writer are built (the checks stage
 # `macos-packaging` builds them first):
 #
@@ -271,6 +272,239 @@ assemble_into() {
         --output "$1"
 }
 
+# What the tests of tfii's own signing certificate share: a home folder with
+# the keychain setup-signing.sh made in it, a copy of the scripts in a tree of
+# their own whose compilers are stand ins, and stand ins on PATH that write
+# down their arguments before they run the real program.
+#
+# The password holds what a shell, `security -i` and a character set could
+# each spoil, and ends with the character that could take a closing quote.
+signing_password='tfii £5 "two\words" $HOME `x` \'
+signing_home="$scratch_root/signing/home"
+signing_repository="$scratch_root/signing/repository"
+signing_target="$scratch_root/signing/target"
+signing_programs="$scratch_root/signing/programs"
+recorded_arguments="$scratch_root/signing/arguments"
+seen_by_cargo="$scratch_root/signing/seen-by-cargo"
+seen_by_setup_signing="$scratch_root/signing/seen-by-setup-signing"
+
+# Types each line of TFII_TEST_ANSWERS at a question for a password, in turn;
+# the line INTERRUPT is Control and C, and QUIT is Control and backslash.
+passwords_at_a_terminal_program='
+set timeout 120
+set answers [split $env(TFII_TEST_ANSWERS) "\n"]
+unset env(TFII_TEST_ANSWERS)
+spawn -noecho {*}$argv
+expect {
+    -re {(new password|same password again|signing keychain): $} {
+        set next_answer [lindex $answers 0]
+        set answers [lrange $answers 1 end]
+        switch -- $next_answer {
+            INTERRUPT { send -- "\003" }
+            QUIT { send -- "\034" }
+            default { send -- "$next_answer\r" }
+        }
+        exp_continue
+    }
+    timeout { exit 124 }
+    eof
+}
+exit [lindex [wait] 3]
+'
+
+# Runs COMMAND in the home folder named, with the stand ins first on PATH.
+in_signing_home() {
+    used_signing_home=$1
+    shift
+    (cd "$scratch_root" && env HOME="$used_signing_home" CARGO_TARGET_DIR="$signing_target" \
+        PATH="$signing_programs:$tripwire_folder:$PATH" "$@")
+}
+
+# The same at a terminal of its own. What it shows is in $signing_transcript.
+in_signing_home_at_a_terminal() {
+    typed_answers=$1
+    terminal_home=$2
+    shift 2
+    signing_transcript="$scratch_root/transcript-$current_test"
+    printf '%s' "$passwords_at_a_terminal_program" >"$scratch_root/passwords-at-a-terminal.exp"
+    in_signing_home "$terminal_home" env TFII_TEST_ANSWERS="$typed_answers" \
+        expect -f "$scratch_root/passwords-at-a-terminal.exp" "$@" \
+        </dev/null >"$signing_transcript"
+}
+
+signing_keychain_in() {
+    printf '%s/Library/Keychains/tfii-signing.keychain-db\n' "$1"
+}
+
+# "locked" or "unlocked", asked in a way that can raise no dialog.
+signing_keychain_state() {
+    env HOME="$1" "$scratch_root/signing/keychain-state" "$(signing_keychain_in "$1")"
+}
+
+prepare_signing() {
+    mkdir -p "$signing_home/Library/Preferences" "$signing_programs" \
+        "$signing_repository/packaging/macos" "$signing_target/release/examples" \
+        "$signing_repository/products/tfii-panel/scripts"
+    : >"$recorded_arguments"
+    cat >"$scratch_root/signing/keychain-state.c" <<'KEYCHAIN_STATE'
+#include <Security/Security.h>
+#include <stdio.h>
+// Prints whether the keychain's private key may be exported, and each
+// program that may sign with it.
+static int print_key_access(SecKeychainRef keychain) {
+    SecKeychainSearchRef search = NULL;
+    SecKeychainItemRef key = NULL;
+    SecAccessRef access = NULL;
+    CFArrayRef rules = NULL;
+    UInt32 tag = kSecKeyExtractable, format = 0;
+    SecKeychainAttributeInfo wanted = {1, &tag, &format};
+    SecKeychainAttributeList *found = NULL;
+    if (SecKeychainSearchCreateFromAttributes(keychain, CSSM_DL_DB_RECORD_PRIVATE_KEY, NULL, &search) != errSecSuccess) return 1;
+    if (SecKeychainSearchCopyNext(search, &key) != errSecSuccess) return 1;
+    if (SecKeychainItemCopyAttributesAndData(key, &wanted, NULL, &found, NULL, NULL) != errSecSuccess) return 1;
+    puts(*(UInt32 *)found->attr[0].data ? "may be exported" : "may not be exported");
+    if (SecKeychainItemCopyAccess(key, &access) != errSecSuccess) return 1;
+    if (SecAccessCopyACLList(access, &rules) != errSecSuccess) return 1;
+    for (CFIndex rule = 0; rule < CFArrayGetCount(rules); rule++) {
+        SecACLRef list = (SecACLRef)CFArrayGetValueAtIndex(rules, rule);
+        CFArrayRef uses = SecACLCopyAuthorizations(list), programs = NULL;
+        CFStringRef description = NULL;
+        SecKeychainPromptSelector prompt;
+        if (!CFArrayContainsValue(uses, CFRangeMake(0, CFArrayGetCount(uses)), kSecACLAuthorizationSign)) continue;
+        if (SecACLCopyContents(list, &programs, &description, &prompt) != errSecSuccess) return 1;
+        if (programs == NULL) puts("signs for any program");
+        for (CFIndex program = 0; programs != NULL && program < CFArrayGetCount(programs); program++) {
+            CFDataRef location = NULL;
+            SecTrustedApplicationCopyData((SecTrustedApplicationRef)CFArrayGetValueAtIndex(programs, program), &location);
+            printf("signs for %s\n", (const char *)CFDataGetBytePtr(location));
+        }
+    }
+    return 0;
+}
+int main(int count, char **arguments) {
+    SecKeychainRef keychain = NULL;
+    SecKeychainStatus state = 0;
+    if (count < 2) return 2;
+    SecKeychainSetUserInteractionAllowed(false);
+    if (SecKeychainOpen(arguments[1], &keychain) != errSecSuccess) return 1;
+    if (count > 2) return print_key_access(keychain);
+    if (SecKeychainGetStatus(keychain, &state) != errSecSuccess) return 1;
+    puts((state & kSecUnlockStateStatus) ? "unlocked" : "locked");
+    return 0;
+}
+KEYCHAIN_STATE
+    cc -Wno-deprecated-declarations -framework Security -framework CoreFoundation \
+        -o "$scratch_root/signing/keychain-state" "$scratch_root/signing/keychain-state.c" ||
+        fail "the program that reads a keychain's state could not be built"
+
+    for recorded_program in security openssl codesign; do
+        cat >"$signing_programs/$recorded_program" <<RECORDER
+#!/bin/sh
+printf '$recorded_program' >>"$recorded_arguments"
+printf ' [%s]' "\$@" >>"$recorded_arguments"
+printf '\n' >>"$recorded_arguments"
+[ -z "\${TFII_TEST_RECORD_ENVIRONMENT:-}" ] || env >>"\$TFII_TEST_RECORD_ENVIRONMENT"
+if [ $recorded_program = codesign ] && [ "\$1" != --display ] && [ "\$1" != --verify ]; then
+    case "\$*" in
+        *signing-setup*)
+            # The trial signing: what is in the folder the setup works in.
+            for signed_path in "\$@"; do :; done
+            cd "\${signed_path%/*}"
+            { stat -f 'mode %Lp' . *; grep -h PRIVATE *; } >"$seen_by_setup_signing"
+            cd "$scratch_root"
+            ;;
+    esac
+    case \${TFII_TEST_CODESIGN:-} in
+        '') ;;
+        fails) exit 1 ;;
+        *) kill -"\$TFII_TEST_CODESIGN" \$PPID; exit 0 ;;
+    esac
+fi
+# With codesign stopping the script, the keychain is next locked or removed by
+# its cleaning up. Control and C pressed again then reaches both the script
+# and this.
+if [ $recorded_program = security ] && [ "\${TFII_TEST_SECOND_INTERRUPT:-}" = yes ]; then
+    case \$1 in
+        lock-keychain | delete-keychain) kill -INT \$PPID; kill -INT \$\$ ;;
+    esac
+fi
+exec /usr/bin/$recorded_program "\$@"
+RECORDER
+    done
+    # The real compilers would take minutes, and are not what is tested.
+    cat >"$signing_programs/cargo" <<CARGO
+#!/bin/sh
+{
+    printf 'keychain %s\n' "\$("$scratch_root/signing/keychain-state" "\$HOME/Library/Keychains/tfii-signing.keychain-db")"
+    env
+} >>"$seen_by_cargo"
+CARGO
+    cat >"$signing_programs/swift" <<SWIFT
+#!/bin/sh
+case " \$* " in *" --show-bin-path "*) printf '%s\n' "$stand_in_panel" ;; esac
+SWIFT
+    # A shell cannot trap a signal its starter ignored, as the starter of a job
+    # in the background does, so this runs a command with none ignored.
+    cat >"$signing_programs/heed-signals" <<'HEED_SIGNALS'
+#!/usr/bin/perl
+$SIG{$_} = "DEFAULT" for qw(HUP INT QUIT TERM);
+exec @ARGV or die;
+HEED_SIGNALS
+    chmod +x "$signing_programs"/*
+    for panel_script in build-rust-library.sh check-release-link.sh; do
+        printf 'exit 0\n' >"$signing_repository/products/tfii-panel/scripts/$panel_script"
+    done
+    cp -R "$repository_root/products/tfii-panel/AppBundle" "$signing_repository/products/tfii-panel/"
+    # The theme whose colours the app icon is drawn in.
+    ditto "$repository_root/shared/theme" "$signing_repository/shared/theme"
+    cp "$packaging_folder"/*.sh "$signing_repository/packaging/macos/"
+    # setup-signing.sh names macOS's openssl by its path, so the copy is
+    # pointed at the one that writes down its arguments.
+    sed "s|^certificate_maker=.*|certificate_maker=$signing_programs/openssl|" \
+        "$packaging_folder/setup-signing.sh" >"$signing_repository/packaging/macos/setup-signing.sh"
+    for executable in $command_line_executables; do
+        cp "$executables_source/$executable" "$signing_target/release/$executable"
+    done
+    cp "$iconset_writer" "$signing_target/release/examples/app_iconset"
+
+    current_test=prepare-signing
+    in_signing_home_at_a_terminal "$signing_password
+$signing_password" "$signing_home" sh "$signing_repository/packaging/macos/setup-signing.sh" || {
+        cat "$signing_transcript" >&2
+        fail "the signing keychain for the tests could not be made"
+    }
+}
+
+# A build with the certificate, typing the answer given.
+build_with_the_signing_keychain() {
+    in_signing_home_at_a_terminal "$1" "$signing_home" \
+        sh "$signing_repository/packaging/macos/build-release.sh" --output "$2"
+}
+
+# An assembly given the password on standard input, as the build gives it.
+assemble_with_the_signing_keychain() {
+    printf '%s\n' "$1" | in_signing_home "$signing_home" env TFII_TEST_CODESIGN="$2" \
+        TFII_TEST_SECOND_INTERRUPT="${4:-}" heed-signals sh "$packaging_folder/assemble-release.sh" --password-on-input \
+        --executables "$executables_source" --app-icon "$app_icon" \
+        --panel-executable "$stand_in_panel/$panel_executable" \
+        --panel-resources "$stand_in_panel/$panel_resource_bundle" --output "$3" 2>&1
+}
+
+# Opens a home folder's signing keychain with its password as `security`
+# takes it from a command line, so not by the scripts' own quoting.
+open_keychain_directly() {
+    env HOME="$1" /usr/bin/security unlock-keychain -p "$2" "$(signing_keychain_in "$1")" 2>/dev/null
+}
+
+close_keychain_directly() {
+    env HOME="$1" /usr/bin/security lock-keychain "$(signing_keychain_in "$1")"
+}
+
+# What a grant is keyed to (WF7).
+designated_requirement() {
+    codesign --display --requirements - "$1" 2>/dev/null
+}
+
 # Tests
 
 test_assembly_signs_every_executable_with_its_own_identifier() {
@@ -417,7 +651,8 @@ test_assembly_puts_the_resource_bundle_in_contents_resources() {
 }
 
 test_assembly_signs_with_the_wd12_identity_by_default() {
-    dry_output=$(sh "$packaging_folder/assemble-release.sh" --dry-run \
+    new_home
+    dry_output=$(in_test_home sh "$packaging_folder/assemble-release.sh" --dry-run \
         --executables "$executables_source" --app-icon "$app_icon" \
         --panel-executable "$stand_in_panel/$panel_executable" \
         --panel-resources "$stand_in_panel/$panel_resource_bundle" \
@@ -1395,6 +1630,353 @@ scan_for_privacy_setting_commands() {
     done
 }
 
+test_the_signing_setup_makes_a_locked_keychain_only_codesign_may_use() {
+    keychain=$(signing_keychain_in "$signing_home")
+    check "the keychain is there" test -f "$keychain"
+    check_equal "only its owner may read it" "$(stat -f %Lp "$keychain")" 600
+    check_equal "it is locked" "$(signing_keychain_state "$signing_home")" locked
+    check_equal "nothing else is left in its folder" "$(ls "$(dirname "$keychain")")" \
+        "$(basename "$keychain")"
+    check_equal "macOS is not told to search it" \
+        "$(in_signing_home "$signing_home" security list-keychains -d user)" ""
+    check_equal "no preference is written" "$(ls -A "$signing_home/Library/Preferences")" ""
+    recorded=$(cat "$recorded_arguments")
+    check_contains "it locks by itself" "$recorded" "[set-keychain-settings] [-l] [-u] [-t] [300]"
+    check_not_contains "no trust setting" "$recorded" trust
+    check "its password is the one typed" open_keychain_directly "$signing_home" "$signing_password"
+    check_equal "what may use the key" \
+        "$(env HOME="$signing_home" "$scratch_root/signing/keychain-state" "$keychain" key)" \
+        "may not be exported
+signs for /usr/bin/codesign"
+    close_keychain_directly "$signing_home"
+}
+
+test_the_signing_setup_keeps_the_key_private_while_it_works() {
+    check_equal "the folder is its owner's alone" "$(head -n 1 "$seen_by_setup_signing")" "mode 700"
+    check_equal "and each file in it" \
+        "$(sed 1d "$seen_by_setup_signing" | grep '^mode' | sort -u)" "mode 600"
+    check_equal "the key is written encrypted" "$(grep PRIVATE "$seen_by_setup_signing" | tr -d - | sort -u)" \
+        "BEGIN ENCRYPTED PRIVATE KEY
+END ENCRYPTED PRIVATE KEY"
+}
+
+# security reads a command of a limited length, and each of these characters
+# takes two.
+test_the_longest_signing_password_works_and_a_longer_one_is_refused() {
+    new_home
+    longest=$(printf '%200s' '' | tr ' ' '\\')
+    if in_signing_home_at_a_terminal "x$longest" "$test_home" sh "$packaging_folder/setup-signing.sh"; then
+        record_failure "a password of 201 characters was taken"
+    fi
+    check_contains "it says why" "$(cat "$signing_transcript")" "longer than 200 characters"
+    in_signing_home_at_a_terminal "$longest
+$longest" "$test_home" sh "$packaging_folder/setup-signing.sh" ||
+        record_failure "a password of 200 characters was refused"
+    check "its password is the one typed" open_keychain_directly "$test_home" "$longest"
+    close_keychain_directly "$test_home"
+}
+
+# A setting for openssl, and variables of the names the setup uses.
+test_the_signing_setup_is_not_changed_by_the_environment() {
+    new_home
+    in_signing_home_at_a_terminal "one
+one" "$test_home" env OPENSSL_CONF="$scratch_root/no-such-file" chosen_password=planted \
+        passing_password=planted signing_password=planted answer=planted \
+        TFII_TEST_RECORD_ENVIRONMENT="$scratch_root/setup-environment" \
+        sh "$signing_repository/packaging/macos/setup-signing.sh" ||
+        record_failure "the setup failed"
+    check "its password is the one typed" open_keychain_directly "$test_home" one
+    close_keychain_directly "$test_home"
+    check_contains "the environment was seen" "$(cat "$scratch_root/setup-environment")" "HOME="
+    check_equal "passwords in it" \
+        "$(grep -E '^(chosen_password|passing_password|signing_password|answer|OPENSSL_CONF)=' "$scratch_root/setup-environment")" ""
+
+    new_home
+    silent_programs="$scratch_root/silent-programs"
+    mkdir -p "$silent_programs"
+    printf '#!/bin/sh\nexit 0\n' >"$silent_programs/openssl"
+    chmod +x "$silent_programs/openssl"
+    sed "s|^certificate_maker=.*|certificate_maker=$silent_programs/openssl|" \
+        "$packaging_folder/setup-signing.sh" >"$signing_repository/packaging/macos/setup-silent.sh"
+    rm -rf "$(signing_keychain_in "$test_home")"
+    if in_signing_home_at_a_terminal "one
+one" "$test_home" sh "$signing_repository/packaging/macos/setup-silent.sh"; then
+        record_failure "a setup with no random passwords succeeded"
+    fi
+    check_contains "it says why" "$(cat "$signing_transcript")" "made no random password"
+    # The copies above name another openssl, so the real script is read.
+    check_equal "the openssl the setup names" \
+        "$(grep '^certificate_maker=' "$packaging_folder/setup-signing.sh")" "certificate_maker=/usr/bin/openssl"
+}
+
+test_the_signing_setup_finds_a_bad_folder_before_it_asks() {
+    refuse_before_asking() {
+        if in_signing_home_at_a_terminal "one
+one" "$test_home" env TMPDIR="$3" sh "$packaging_folder/setup-signing.sh"; then
+            record_failure "$1: the setup succeeded"
+        fi
+        check_contains "$1" "$(cat "$signing_transcript")" "$2"
+        check_not_contains "$1: a password is asked for" "$(cat "$signing_transcript")" "new password: "
+    }
+    new_home
+    refuse_before_asking "no temporary folder" "set TMPDIR" "$scratch_root/no-such-folder"
+    printf 'a file\n' >"$test_home/Library/Keychains"
+    refuse_before_asking "a file for a folder" "is not a folder you can write in" "$scratch_root"
+    rm "$test_home/Library/Keychains"
+    mkdir -p "$(signing_keychain_in "$test_home")"
+    refuse_before_asking "a folder for a keychain" "Move it away" "$scratch_root"
+    if in_signing_home_at_a_terminal "one" "$test_home" \
+        sh "$signing_repository/packaging/macos/build-release.sh"; then
+        record_failure "a build with a folder for a keychain succeeded"
+    fi
+    check_contains "the build says so too" "$(cat "$signing_transcript")" "move it away"
+}
+
+# security's own words are shown when the keychain cannot be made, unless they
+# hold the password.
+test_the_signing_setup_shows_why_no_keychain_is_made() {
+    for refused_words in "planted reason" with-password; do
+        new_home
+        refusing_programs="$scratch_root/refusing-programs"
+        mkdir -p "$refusing_programs"
+        cat >"$refusing_programs/security" <<REFUSING
+#!/bin/sh
+if [ "$refused_words" = with-password ]; then echo "planted reason"; cat; else echo "$refused_words"; fi
+exit 1
+REFUSING
+        chmod +x "$refusing_programs/security"
+        if in_signing_home_at_a_terminal "one
+one" "$test_home" env PATH="$refusing_programs:$PATH" sh "$packaging_folder/setup-signing.sh"; then
+            record_failure "a setup with no keychain succeeded"
+        fi
+        check_contains "it says what failed" "$(cat "$signing_transcript")" "failed, so nothing was made"
+        if [ "$refused_words" = with-password ]; then
+            check_not_contains "words holding the password" "$(cat "$signing_transcript")" "create-keychain"
+        else
+            check_contains "and why" "$(cat "$signing_transcript")" "planted reason"
+        fi
+    done
+}
+
+# The stand ins write down what every program is given, and the compiler's
+# writes down its environment too, so a password in either would be found.
+test_a_build_signs_with_tfiis_own_certificate_and_locks_its_keychain() {
+    : >"$seen_by_cargo"
+    built="$scratch_root/signed-by-build"
+    check "the build finishes" build_with_the_signing_keychain "$signing_password" "$built"
+    check_equal "the keychain is locked afterwards" "$(signing_keychain_state "$signing_home")" locked
+    check_contains "it was asked for once, before compiling" \
+        "$(cat "$signing_transcript")" "password of tfii's signing keychain"
+    check_equal "questions asked" "$(grep -c "password of tfii's" "$signing_transcript")" 1
+    check_equal "the keychain while it compiles" \
+        "$(grep '^keychain ' "$seen_by_cargo" | sort -u)" "keychain locked"
+    check_not_contains "the password in the compiler's environment" \
+        "$(cat "$seen_by_cargo")" "$signing_password"
+    check_not_contains "the password on the terminal" "$(cat "$signing_transcript")" "$signing_password"
+    check_not_contains "the password on the setup's terminal" \
+        "$(cat "$scratch_root/transcript-prepare-signing")" "$signing_password"
+    in_signing_home "$signing_home" security help "planted $signing_password" >/dev/null 2>&1 || true
+    check_equal "times the password was an argument, but for one planted" \
+        "$(grep -c -F "$signing_password" "$recorded_arguments")" 1
+
+    for executable in $command_line_executables; do
+        signed_path=$(signed_artefact_in "$built/bin" "$executable")
+        identifier=$(identifier_for_executable "$executable")
+        requirement=$(designated_requirement "$signed_path")
+        check_contains "$executable is known by its identifier and certificate" "$requirement" \
+            "identifier \"$identifier\" and certificate leaf = H\""
+        check "$executable has the hardened runtime" has_hardened_runtime "$signed_path"
+    done
+    # The certificate alone decides it, so the next build keeps the grants.
+    assemble_with_the_signing_keychain "$signing_password" "" "$scratch_root/signed-again" >/dev/null ||
+        record_failure "a second release could not be signed"
+    for grant_holder in "bin/$provider_executable.app" "$panel_bundle_name"; do
+        check_equal "$grant_holder is the same to macOS after a rebuild" \
+            "$(designated_requirement "$scratch_root/signed-again/$grant_holder")" \
+            "$(designated_requirement "$built/$grant_holder")"
+    done
+
+    new_home
+    install_output=$(in_test_home sh "$packaging_folder/install.sh" --from "$built" --no-link-command </dev/null) ||
+        record_failure "the release was not installed"
+    check_not_contains "it is not called ad hoc" "$install_output" "ad hoc"
+}
+
+test_the_signing_keychain_is_locked_when_signing_fails_or_is_stopped() {
+    for codesign_ending in fails:1 HUP:129 INT:130 QUIT:131 TERM:143; do
+        for second_interrupt in no yes; do
+            assembly_status=0
+            assemble_with_the_signing_keychain "$signing_password" "${codesign_ending%:*}" \
+                "$scratch_root/never-signed" "$second_interrupt" >/dev/null || assembly_status=$?
+            ending="${codesign_ending%:*}, interrupted while cleaning up: $second_interrupt"
+            check_equal "how it ends at $ending" "$assembly_status" "${codesign_ending#*:}"
+            check_equal "the keychain at $ending" "$(signing_keychain_state "$signing_home")" locked
+            # Locked again here, so that one failure is not counted twice.
+            close_keychain_directly "$signing_home"
+        done
+    done
+}
+
+test_a_wrong_signing_password_stops_a_build_before_it_compiles() {
+    : >"$seen_by_cargo"
+    if build_with_the_signing_keychain "not it" "$scratch_root/never-built"; then
+        record_failure "a build with a wrong password succeeded"
+    fi
+    check_contains "it says why" "$(cat "$signing_transcript")" "could not be unlocked"
+    check_equal "nothing was compiled" "$(cat "$seen_by_cargo")" ""
+    check_equal "the keychain" "$(signing_keychain_state "$signing_home")" locked
+
+    kept="$scratch_root/kept-assembly"
+    ditto "$release_folder" "$kept"
+    before=$(snapshot "$kept")
+    if assemble_with_the_signing_keychain "not it" "" "$kept" >/dev/null; then
+        record_failure "an assembly with a wrong password succeeded"
+    fi
+    check_equal "the earlier assembly is kept" "$(snapshot "$kept")" "$before"
+}
+
+test_a_damaged_signing_keychain_is_named_and_nothing_else_is_said() {
+    new_home
+    mkdir -p "$test_home/Library/Keychains"
+    : >"$(signing_keychain_in "$test_home")"
+    if in_signing_home_at_a_terminal "one" "$test_home" \
+        sh "$signing_repository/packaging/macos/build-release.sh" --output "$scratch_root/never-built"; then
+        record_failure "a build with a damaged keychain succeeded"
+    fi
+    check_contains "it says why" "$(cat "$signing_transcript")" "could not be unlocked"
+    check_not_contains "security's own words" "$(cat "$signing_transcript")" "SecKeychain"
+}
+
+test_a_build_with_no_terminal_to_ask_in_stops_before_it_compiles() {
+    : >"$seen_by_cargo"
+    if build_output=$(in_signing_home "$signing_home" \
+        sh "$signing_repository/packaging/macos/build-release.sh" </dev/null 2>&1); then
+        record_failure "a build with nowhere to ask succeeded"
+    fi
+    check_contains "it says why" "$build_output" "no terminal to ask in"
+    check_equal "nothing was compiled" "$(cat "$seen_by_cargo")" ""
+}
+
+test_a_named_identity_wins_over_the_signing_keychain() {
+    : >"$recorded_arguments"
+    in_signing_home "$signing_home" sh "$signing_repository/packaging/macos/build-release.sh" \
+        --identity - --output "$scratch_root/named-identity" </dev/null >/dev/null ||
+        record_failure "an ad hoc build with the keychain there failed"
+    check_equal "no keychain is touched" "$(grep -c '^security' "$recorded_arguments")" 0
+    check_contains "signed ad hoc" "$(cat "$recorded_arguments")" \
+        "codesign [--force] [--options] [runtime] [--sign] [-] [--identifier]"
+    check_not_contains "no keychain is named" "$(cat "$recorded_arguments")" "[--keychain]"
+}
+
+# security and codesign stand in here and never reach the real ones, so no
+# keychain of this Mac's is asked about.
+test_without_the_setup_a_build_signs_as_it_always_has() {
+    new_home
+    closed_programs="$scratch_root/closed-programs"
+    closed_calls="$scratch_root/closed-calls"
+    mkdir -p "$closed_programs"
+    for closed_program in security codesign; do
+        cat >"$closed_programs/$closed_program" <<CLOSED
+#!/bin/sh
+printf '$closed_program' >>"$closed_calls"
+printf ' [%s]' "\$@" >>"$closed_calls"
+printf '\n' >>"$closed_calls"
+[ $closed_program = security ] && printf '%s\n' "\${TFII_TEST_IDENTITIES:-}"
+CLOSED
+        chmod +x "$closed_programs/$closed_program"
+    done
+    : >"$closed_calls"
+    : >"$seen_by_cargo"
+    build_without_the_setup() {
+        in_signing_home "$test_home" env PATH="$closed_programs:$signing_programs:$PATH" \
+            TFII_TEST_IDENTITIES="$1" sh "$signing_repository/packaging/macos/build-release.sh" \
+            --output "$scratch_root/closed-release" </dev/null 2>&1
+    }
+    if build_output=$(build_without_the_setup ""); then
+        record_failure "a build with no certificate at all succeeded"
+    fi
+    check_contains "the certificate looked for" "$build_output" "named 'The Front Buttons Signing'"
+    check_contains "the setup is offered" "$build_output" "mise run signing:setup"
+    check_contains "and its script" "$build_output" "sh packaging/macos/setup-signing.sh"
+    check_contains "and ad hoc" "$build_output" "--identity -"
+    check_equal "nothing was compiled" "$(cat "$seen_by_cargo")" ""
+
+    # The stand in signs nothing, so the assembly's own check then fails; what
+    # matters is what was asked of it, with no password asked for.
+    build_output=$(build_without_the_setup '  1) 0 "The Front Buttons Signing"') || true
+    check_not_contains "no password is asked for" "$build_output" "password of tfii's"
+    check_equal "security is only asked for identities" \
+        "$(grep '^security' "$closed_calls" | sort -u)" "security [find-identity] [-p] [codesigning]"
+    check_equal "the first thing signed" "$(grep '^codesign \[--force\]' "$closed_calls" | head -n 1)" \
+        "codesign [--force] [--options] [runtime] [--sign] [The Front Buttons Signing] [--identifier] [$(identifier_for_executable "$native_host_executable")] [$scratch_root/closed-release/bin/$native_host_executable]"
+}
+
+test_a_second_signing_setup_is_refused_and_changes_nothing() {
+    before=$(snapshot "$signing_home")
+    if in_signing_home_at_a_terminal "another
+another" "$signing_home" sh "$packaging_folder/setup-signing.sh"; then
+        record_failure "a second setup succeeded"
+    fi
+    check_contains "it says why" "$(cat "$signing_transcript")" "already there"
+    check_contains "it covers one left half made" "$(cat "$signing_transcript")" "cut short"
+    check_not_contains "it asks nothing" "$(cat "$signing_transcript")" "new password"
+    check_equal "the home folder is as it was" "$(snapshot "$signing_home")" "$before"
+}
+
+test_a_signing_setup_that_does_not_finish_leaves_nothing() {
+    new_home
+    before=$(snapshot "$test_home")
+    refuse_setup() {
+        refused_description=$1
+        expected_words=$2
+        codesign_ending=$3
+        if in_signing_home_at_a_terminal "$4" "$test_home" env TFII_TEST_CODESIGN="$codesign_ending" \
+            TFII_TEST_SECOND_INTERRUPT="${5:-no}" \
+            TMPDIR="$scratch_root/setup-temporary" sh -c 'trap : INT QUIT; sh "$1"; ended=$?; stty -a; exit "$ended"' \
+            sh "$packaging_folder/setup-signing.sh"; then
+            record_failure "$refused_description: the setup succeeded"
+        fi
+        check_contains "$refused_description" "$(cat "$signing_transcript")" "$expected_words"
+        check_not_contains "$refused_description: the terminal hides what is typed" \
+            "$(cat "$signing_transcript")" " -echo "
+        check "$refused_description: no keychain is left" \
+            test ! -e "$(signing_keychain_in "$test_home")"
+        check_equal "$refused_description: no temporary folder is left" \
+            "$(ls -A "$scratch_root/setup-temporary")" ""
+    }
+    mkdir -p "$scratch_root/setup-temporary"
+    refuse_setup "two different passwords" "not the same" "" "one
+two"
+    refuse_setup "no password" "nothing was entered" "" ""
+    refuse_setup "stopped at the question" "new password: " "" INTERRUPT
+    refuse_setup "quit at the question" "new password: " "" QUIT
+    check_equal "the home folder is as it was" "$(snapshot "$test_home")" "$before"
+    refuse_setup "a certificate that does not sign" "signing with the certificate failed" fails "one
+one"
+    for stopping_signal in HUP INT QUIT TERM; do
+        for second_interrupt in no yes; do
+            refuse_setup "$stopping_signal part way, interrupted again: $second_interrupt" \
+                "making its keychain" "$stopping_signal" "one
+one" "$second_interrupt"
+            rm -rf "$scratch_root/setup-temporary" "$(signing_keychain_in "$test_home")"
+            mkdir -p "$scratch_root/setup-temporary"
+        done
+    done
+    if in_signing_home "$test_home" sh "$packaging_folder/setup-signing.sh" </dev/null >/dev/null 2>&1; then
+        record_failure "a setup with no terminal succeeded"
+    fi
+}
+
+test_uninstall_keeps_and_names_the_signing_keychain() {
+    new_home
+    keychain=$(signing_keychain_in "$test_home")
+    check_not_contains "it is not named when it is not there" "$(run_uninstall)" "$keychain"
+    mkdir -p "$(dirname "$keychain")"
+    printf 'kept\n' >"$keychain"
+    check_contains "it is named" "$(run_uninstall)" "kept $keychain"
+    check_equal "it is kept" "$(cat "$keychain")" kept
+}
+
 test_no_script_can_change_a_privacy_setting() {
     found=$(scan_for_privacy_setting_commands "$packaging_folder"/*.sh)
     check_equal "privacy setting commands in the scripts" "$found" ""
@@ -1414,6 +1996,7 @@ done
 [ -x "$iconset_writer" ] ||
     fail "$iconset_writer is missing: build it with cargo build -p tfii-tray-icon --example app_iconset"
 prepare_release
+prepare_signing
 
 passes=0
 failed_tests=0

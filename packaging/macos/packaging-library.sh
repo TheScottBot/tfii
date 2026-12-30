@@ -1,5 +1,5 @@
 # The values and the shared steps of the macOS packaging scripts (WE10),
-# sourced by assemble-release.sh, install.sh and uninstall.sh, so every name,
+# sourced by the build, setup, install and uninstall scripts, so every name,
 # identifier and path is written once (datum 0.7). POSIX sh; it defines and
 # runs nothing on its own.
 
@@ -9,6 +9,138 @@
 # identifier and the certificate's leaf hash (WF7), so a rebuild signed with
 # it keeps its grants, where an ad hoc signature loses them (TN3127).
 default_signing_identity="The Front Buttons Signing"
+
+# The certificate setup-signing.sh makes for tfii alone, for anyone without
+# the one above or who would rather keep tfii apart from it. It is in a
+# keychain of its own, which the build uses whenever it is there and no
+# identity is named, and nothing else on the Mac looks in.
+own_signing_identity="tfii Signing"
+own_signing_keychain_name=tfii-signing.keychain-db
+
+own_signing_keychain_path() {
+    printf '%s/Library/Keychains/%s\n' "${HOME:-}" "$own_signing_keychain_name"
+}
+
+# Chooses what to sign with when no identity is named: signing_keychain is
+# tfii's own keychain, or empty for the certificate WD12 names.
+choose_default_signing_identity() {
+    signing_keychain=$(own_signing_keychain_path)
+    if [ -e "$signing_keychain" ]; then
+        signing_identity=$own_signing_identity
+    else
+        signing_keychain=
+        signing_identity=$default_signing_identity
+    fi
+}
+
+# Asks for one line without showing it, and leaves it in `answer`. The script
+# that calls this gives restore_terminal to clean_up_at_exit first.
+ask_without_showing() {
+    # Unset first, so a variable of the same name in the environment does not
+    # pass the answer on to every program started later.
+    unset answer
+    terminal_settings=$(stty -g)
+    # Hidden before it is asked for, so nothing typed or pasted early shows.
+    stty -echo
+    printf '%s: ' "$1" >&2
+    IFS= read -r answer || answer=
+    restore_terminal
+    printf '\n' >&2
+}
+
+restore_terminal() {
+    if [ -n "${terminal_settings:-}" ]; then
+        stty "$terminal_settings"
+        terminal_settings=
+    fi
+}
+
+# A word as `security -i` reads it: in double quotes, with each quote and
+# backslash inside escaped. Bytes are compared, so any character may be there.
+quoted_for_security() {
+    printf '"%s"' "$(printf '%s' "$1" | LC_ALL=C sed 's/[\\"]/\\&/g')"
+}
+
+# Runs one command of security(1), given whole as text, through its standard
+# input: a password among its arguments could be read by any program that
+# lists the running ones. printf is part of the shell, so it starts nothing.
+# What security says is for the caller to keep or drop.
+security_from_input() {
+    printf '%s\n' "$1" | security -i
+}
+
+# Unlocks tfii's own keychain with signing_password. Between this and
+# lock_signing_keychain any program of the user's could ask codesign to sign
+# with the key, so it is open only while something is signed.
+unlock_signing_keychain() {
+    signing_keychain_is_open=yes
+    security_from_input "unlock-keychain -p $(quoted_for_security "$signing_password") $(quoted_for_security "$signing_keychain")" \
+        >/dev/null 2>&1
+}
+
+lock_signing_keychain() {
+    if [ "${signing_keychain_is_open:-no}" = yes ]; then
+        security lock-keychain "$signing_keychain"
+        signing_keychain_is_open=no
+    fi
+}
+
+# Runs the commands given whatever ends the script, short of a kill that
+# cannot be caught. sh carries on after a trap that does not exit. The signals
+# are ignored from the first of them, and so by every program the commands
+# start: a second Control and C, which the terminal sends to them all, would
+# otherwise stop the cleaning up half way.
+clean_up_at_exit() {
+    trap "ignore_signals; $1" EXIT
+    trap 'ignore_signals; exit 129' HUP
+    trap 'ignore_signals; exit 130' INT
+    trap 'ignore_signals; exit 131' QUIT
+    trap 'ignore_signals; exit 143' TERM
+}
+
+ignore_signals() {
+    trap '' HUP INT QUIT TERM
+}
+
+# Whatever ends the script, the terminal shows what is typed again and the
+# keychain is locked.
+guard_signing_keychain() {
+    clean_up_at_exit 'restore_terminal; lock_signing_keychain'
+}
+
+# Asks for the password of tfii's own keychain and leaves it in
+# signing_password. Nothing may touch a locked keychain without it, since
+# macOS would then ask in a dialog of its own.
+ask_signing_password() {
+    [ -t 0 ] ||
+        fail "$signing_keychain needs its password, and there is no terminal to ask in: run this in a terminal by itself, or use --identity - to sign ad hoc for a test build"
+    [ -f "$signing_keychain" ] ||
+        fail "$signing_keychain is not a file, so it is not the keychain setup-signing.sh makes: move it away"
+    unset signing_password
+    ask_without_showing "password of tfii's signing keychain"
+    signing_password=$answer
+}
+
+unlock_signing_keychain_or_fail() {
+    unlock_signing_keychain || {
+        # Locked here, without a word: a file that is no keychain cannot be,
+        # and saying so would bury what is said next.
+        security lock-keychain "$signing_keychain" >/dev/null 2>&1 || true
+        signing_keychain_is_open=no
+        fail "$signing_keychain could not be unlocked: is that its password? If it is forgotten, or the setup was cut short, see packaging/macos/README.md"
+    }
+}
+
+# The SHA-1 of the one certificate in tfii's own keychain, once unlocked.
+# codesign is given it in place of the name, which another keychain's
+# certificate could share.
+own_certificate_hash() {
+    certificate_hashes=$(security find-certificate -a -Z "$signing_keychain" | sed -n 's/^SHA-1 hash: //p')
+    case $certificate_hashes in
+        '' | *[!0-9A-F]*) fail "$signing_keychain does not hold one certificate, so it is not the one setup-signing.sh made" ;;
+    esac
+    printf '%s\n' "$certificate_hashes"
+}
 
 # Each executable's own identifier (WD12). The command line client is not in
 # WD12's list; it follows the same pattern, the prefix and the executable's

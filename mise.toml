@@ -28,6 +28,12 @@ run = [
 description = "Build the signed macOS release, without installing it"
 run = "sh packaging/macos/build-release.sh"
 
+[tasks."signing:setup"]
+description = "Make a certificate to sign tfii with on this Mac, once, so rebuilds keep its permissions"
+# It asks for a new password, so it needs the terminal to itself.
+raw = true
+run = "sh packaging/macos/setup-signing.sh"
+
 [tasks.preview]
 description = "Show what installing the last build would do, changing nothing"
 run = "sh packaging/macos/install.sh --dry-run --link-command"

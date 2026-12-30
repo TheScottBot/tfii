@@ -93,13 +93,60 @@ Each is signed with
 | `tfii.app` | `io.github.thescottbot.tfii-panel` (WD12), from its Info.plist |
 | `tfii` | `io.github.thescottbot.tfii` (WD12) |
 
-The identity defaults to WD12's self signed certificate,
-`The Front Buttons Signing`, which must be in the login keychain; the first
-signing with it may ask once to use its key. With it, macOS keys each grant
-to the identifier and the certificate, so a rebuild keeps its grants (WF7,
-experiment 4). `--identity -` signs ad hoc instead, as the tests and
-continuous integration do, since the certificate is only on the author's
-Mac; an ad hoc grant lasts for one exact build.
+What it is signed with is the first of these that applies:
+
+1. the certificate `--identity NAME` names, or none with `--identity -`,
+   which signs ad hoc, as most of the tests and continuous integration do;
+2. tfii's own certificate, `tfii Signing`, once `mise run signing:setup` has
+   made one on this Mac (below);
+3. WD12's self signed certificate, `The Front Buttons Signing`, which must
+   be in the login keychain and is only on the author's Mac; the first
+   signing with it may ask once to use its key.
+
+With either certificate, macOS keys each grant to the identifier and the
+certificate, so a rebuild keeps its grants (WF7, experiment 4). An ad hoc
+grant lasts for one exact build. With no certificate and no `--identity`, the
+build stops before it compiles and says what the choices are.
+
+### A certificate of your own
+
+```sh
+mise run signing:setup      # or: sh packaging/macos/setup-signing.sh
+```
+
+Run it once. It asks for a new password twice, makes a self signed
+certificate that can only sign code and lasts ten years, and puts it with its
+key in a keychain of its own,
+`~/Library/Keychains/tfii-signing.keychain-db`. From then on
+`mise run refresh`, `mise run build` and `build-release.sh` sign with it, and
+each asks for that password in the terminal. It is asked for and tried before
+anything compiles, so a mistyped one costs nothing. A build with no terminal
+to ask in stops at once; so does one mise runs side by side with another task.
+Do not run two builds at once: one may lock the keychain while the other signs.
+
+- **The key is open only while a build signs.** Whoever can sign with it can
+  make a program macOS takes for tfii and gives tfii's grants to. So the
+  keychain is unlocked as signing starts and locked as it ends, also when the
+  build fails or is stopped, and it locks by itself after five minutes and
+  when the Mac sleeps. Only `codesign` may use the key, and macOS refuses to
+  export it.
+- **The password is not left about.** No program is given it as an argument
+  or in its environment, and it is never printed or written down. The build
+  keeps it in memory while it compiles.
+- **Nothing else changes.** No trust setting is changed, no administrator is
+  asked for, and the keychain is not added to those macOS searches.
+- **A second setup is refused**, since a new certificate would lose every
+  grant given to tfii. To replace it, or if the password is forgotten, which
+  nothing can recover, or if a setup was killed part way and left a keychain
+  whose password nobody knows, remove it with
+  `security delete-keychain ~/Library/Keychains/tfii-signing.keychain-db` and
+  run the setup again. That is also how to go back to what the build signed
+  with before. A copy of that file and its password sign on another Mac too.
+
+Changing from one certificate to another, or from ad hoc to a certificate,
+means granting Accessibility once more, with the old entries removed first:
+see [docs/TROUBLESHOOTING.md](../../docs/TROUBLESHOOTING.md). The uninstaller
+leaves the keychain and says so.
 
 `--options runtime` is the hardened runtime. Without it, any program of the
 same user could start the window provider or the panel with a library of its
@@ -111,10 +158,11 @@ hardened runtime, or with an entitlement, one built for more than one
 architecture, since `codesign` describes one of them, and a bundle holding a
 program other than the one it names.
 
-The certificate and identifiers are the same as before, so an older build
-without the hardened runtime still meets the requirement a grant is keyed
-to. Installing replaces the installed copies and building replaces
-`target/tfii-macos-release`; delete any other old copy.
+WD12's certificate and the identifiers are the same as before, so an older
+build signed with it, without the hardened runtime, still meets the requirement
+a grant given to that certificate is keyed to. Installing replaces the
+installed copies and building replaces `target/tfii-macos-release`; delete any
+other old copy.
 
 ## Installing
 
@@ -231,51 +279,59 @@ dropped first, so every path is written one way.
 ## Tests
 
 `tests/test-packaging.sh`, run by the checks stage `macos-packaging`
-(TESTING.md at the root), assembles a release from the debug executables and
-a stand in panel, signed ad hoc, and installs into and uninstalls from a
-fresh temporary home folder per test. launchctl is replaced by
+(TESTING.md at the root), assembles a release from the debug executables and a
+stand in panel, signed ad hoc, and installs into and uninstalls from a fresh
+temporary home folder per test. launchctl is replaced by
 `tests/fake-launchctl.sh`, which keeps the loaded labels in files, and a
-tripwire takes its place on PATH, so nothing reaches launchd. The tests
-cover: every identifier and signature; the resource bundle's place; the
-background bundles' keys, icon and signatures; the panel's icon; the icon
-holding every size the renderer draws; an icon file that is not an icns
-refused; the default identity; each LaunchAgent's keys, its lint and its bootstrap into
-the user's domain; the native messaging manifest written and removed;
-installing twice; an install over the layout from before the bundles
-leaving what a fresh install leaves, and an uninstall of that layout
-leaving the home folder as it was; a release of that layout refused; an
-assembly of that layout replaced, and a marked assembly whose bundle is a
-link refused; dry runs printing every action and changing nothing;
-refusing a panel outside an Applications folder, a missing release, a wrongly
-signed executable and a planted bad path, each with nothing changed; the
-home folder exactly as it was after uninstalling, including what a daemon
-leaves; the user's own files kept; uninstalling twice; a failed
-`unregister` reported while everything else is still removed, and a second
-run finishing; refusing to remove
-another app; that no script names a tool that changes a privacy setting; and
-that the real launchctl was never run; a home folder and the scripts
-reached through a linked folder, as macOS's own temporary folders under
-`/var` are; and refusing to assemble into a folder that is not an earlier
-assembly: a user's folder, an unmarked one shaped like an assembly, or a
-marked one holding a file of another's; and the command line's link: made
-with `--link-command`, not with `--no-link-command`, nor without a terminal
-and either choice (the way to link said instead), asked about once at a
-terminal (through script(1)) with no as the default, both choices a usage
-error, a file, folder, broken link or link elsewhere at
-`~/.local/bin/tfii`, or a `~/.local/bin` that is a file, refused before any
-change, an existing link to the installed `tfii` kept, the PATH line given
-only when `~/.local/bin` is not on PATH, the uninstaller removing its own
-link and keeping `~/.local/bin` and anything else there, and dry runs of
-both changing nothing. The suite ignores SIGPIPE, as git does for the hook that runs it,
-and the stage stops each suite after 600 seconds
-(`TFII_PACKAGING_TIME_LIMIT_SECONDS`), so a hang fails fast. The same stage runs
-`tests/probe-packaging-t10.sh`, the edge cases found in testing: home folder
-names holding spaces, quotes, parentheses and brackets; another app where the
-panel goes refused before anything changes; tampered receipts; linked
-Applications folders and panels; failed bootstraps, registrations and
-removals each leaving a state a second uninstall cleans; and dry runs over an
-install. The stage `macos-release` builds the
-real release ad hoc in continuous integration.
+tripwire takes its place on PATH, so nothing reaches launchd. The tests cover:
+every identifier and signature; the resource bundle's place; the background
+bundles' keys, icon and signatures; the panel's icon; the icon holding every
+size the renderer draws; an icon file that is not an icns refused; the default
+identity; each LaunchAgent's keys, its lint and its bootstrap into the user's
+domain; the native messaging manifest written and removed; installing twice; an
+install over the layout from before the bundles leaving what a fresh install
+leaves, and an uninstall of that layout leaving the home folder as it was; a
+release of that layout refused; an assembly of that layout replaced, and a
+marked assembly whose bundle is a link refused; dry runs printing every action
+and changing nothing; refusing a panel outside an Applications folder, a
+missing release, a wrongly signed executable and a planted bad path, each with
+nothing changed; the home folder exactly as it was after uninstalling,
+including what a daemon leaves; the user's own files kept; uninstalling twice;
+a failed `unregister` reported while everything else is still removed, and a
+second run finishing; refusing to remove another app; that no script names a
+tool that changes a privacy setting; and that the real launchctl was never run;
+a home folder and the scripts reached through a linked folder, as macOS's own
+temporary folders under `/var` are; and refusing to assemble into a folder that
+is not an earlier assembly: a user's folder, an unmarked one shaped like an
+assembly, or a marked one holding a file of another's; and the command line's
+link: made with `--link-command`, not with `--no-link-command`, nor without a
+terminal and either choice (the way to link said instead), asked about once at
+a terminal (through script(1)) with no as the default, both choices a usage
+error, a file, folder, broken link or link elsewhere at `~/.local/bin/tfii`, or
+a `~/.local/bin` that is a file, refused before any change, an existing link to
+the installed `tfii` kept, the PATH line given only when `~/.local/bin` is not
+on PATH, the uninstaller removing its own link and keeping `~/.local/bin` and
+anything else there, and dry runs of both changing nothing; and tfii's own
+certificate, made by the real setup in a temporary home folder, whose keychains
+are the only ones looked in: a release signed with it installs, and keeps the
+same designated requirement after a rebuild; its keychain is locked while the
+build compiles and after signing ends, fails or is stopped by any signal, also
+when one comes again during the cleaning up; only `codesign` may use the key
+and it cannot be exported; the password, typed at a terminal, is in no
+program's arguments, nor in the compiler's environment, nor shown; a wrong one,
+or no terminal, stops the build before it compiles; a named identity wins;
+without the setup the same identity is looked for and the same `codesign`
+command given (both stand ins); a second setup is refused, and one that fails
+or is stopped leaves nothing. The suite ignores SIGPIPE, as git does for the
+hook that runs it, and the stage stops each suite after 600 seconds
+(`TFII_PACKAGING_TIME_LIMIT_SECONDS`), so a hang fails fast. The same stage
+runs `tests/probe-packaging-t10.sh`, the edge cases found in testing: home
+folder names holding spaces, quotes, parentheses and brackets; another app
+where the panel goes refused before anything changes; tampered receipts; linked
+Applications folders and panels; failed bootstraps, registrations and removals
+each leaving a state a second uninstall cleans; and dry runs over an install.
+The stage `macos-release` builds the real release ad hoc in continuous
+integration.
 
 ## Decisions the specification does not settle
 

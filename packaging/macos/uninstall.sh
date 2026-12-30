@@ -206,6 +206,10 @@ fi
 if [ -d "$tfii_support_folder" ]; then
     say "kept $tfii_support_folder, which holds your own files: remove it yourself if you no longer want them"
 fi
+own_signing_keychain=$(own_signing_keychain_path)
+if [ -e "$own_signing_keychain" ]; then
+    say "kept $own_signing_keychain, which setup-signing.sh made to sign builds with: if you will build no more, remove it with security delete-keychain \"$own_signing_keychain\""
+fi
 cat <<GRANTS
 $script_name: removed. Some things are yours to finish, since tfii never changes a privacy setting:
   - In System Settings, Privacy and Security, Accessibility, remove the panel's entry (shown

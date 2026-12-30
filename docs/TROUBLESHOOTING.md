@@ -72,7 +72,8 @@ it off is harmless, and the menu bar entry stays either way.
 macOS records each grant against the code signature it saw first. The window
 provider is listed by its bundle's name, and after it is replaced by a build
 signed differently (for example, an ad hoc build replaced
-by one signed with the certificate, or the other way round), System Settings
+by one signed with a certificate, the other way round, or one certificate
+replaced by another), System Settings
 still shows the old entry switched on while macOS refuses it: `tfii providers`
 and the menu bar icon report the window provider degraded although the
 switch is on (WF14).
@@ -91,10 +92,32 @@ To fix it:
    have it checked at once, without logging out, restart it:
    `launchctl kickstart -k gui/$(id -u)/io.github.thescottbot.tfii-provider-macos-windows`.
 
-A release signed with the certificate WD12 names keeps its grants across
-rebuilds, because the grant follows the identifier and the certificate.
-An ad hoc build does not: every rebuild needs this again. The installer says
-when the release it installs is signed ad hoc.
+A release signed with a certificate, tfii's own or the one WD12 names, keeps
+its grants across rebuilds, because the grant follows the identifier and the
+certificate. An ad hoc build does not: every rebuild needs this again. The
+installer says when the release it installs is signed ad hoc;
+`mise run signing:setup` makes a certificate to sign with instead
+([packaging/macos/README.md](../packaging/macos/README.md)).
+
+### After changing the certificate
+
+The first install after `mise run signing:setup`, on a Mac where tfii was
+already installed, is signed differently from the last one, so its grants are
+refused as above. Follow the three steps once, for the panel and for the
+window provider. Remove each old entry rather than only adding a new one: an
+entry left there still lets a program signed the old way have the permission.
+Later builds keep the new grants. Nothing else needs doing: the daemon, the
+command line and the browsers' native host hold no permission.
+
+### A build asks for a password, or says it cannot
+
+Once `mise run signing:setup` has been run, each build asks for the password
+chosen then. It is not your login password. If it is refused, nothing has
+been compiled or changed: run the build again. If it is forgotten, it cannot
+be recovered; remove the keychain and run the setup again, as
+[packaging/macos/README.md](../packaging/macos/README.md) says, then grant
+Accessibility once more. If the build says there is no terminal to ask in,
+run it by itself in a terminal.
 
 ## What to check
 

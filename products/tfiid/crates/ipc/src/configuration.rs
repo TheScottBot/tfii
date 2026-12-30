@@ -157,6 +157,9 @@ pub struct DaemonBounds {
     /// How long a line begun after hello may take to finish before the
     /// connection is closed as stuck (a peer trickling bytes holds a place).
     pub line_completion_timeout: Duration,
+    /// How long a provider session may spend replacing the Things it holds,
+    /// while more than a bound may be held, before it is ended.
+    pub replacement_window: Duration,
     /// Encoded bytes of change events held for one subscriber; past this it
     /// is lagging, as past `subscriber_queue_events`.
     pub subscriber_queue_bytes: usize,
@@ -211,6 +214,10 @@ impl DaemonBounds {
     /// - 10 seconds to finish a line begun after hello: a local peer writes a
     ///   4 MiB line in milliseconds, so ten seconds is only ever a stuck or
     ///   hostile peer, and it is twice the write timeout.
+    /// - 2 seconds of replacing Things: a provider sends the parts of a
+    ///   snapshot straight after one another, which takes milliseconds even
+    ///   for thousands of Things. A session ended for it starts again holding
+    ///   nothing, so its first snapshot replaces nothing and has no window.
     /// - 4 MiB of queued events per subscriber, one largest message, the
     ///   least that always holds one event (validated); with 64 connections
     ///   the worst case is 256 MiB, and a subscriber that falls that far
@@ -245,6 +252,7 @@ impl DaemonBounds {
         reserved_provider_connections: 8,
         reserved_owned_connections: 1,
         line_completion_timeout: Duration::from_secs(10),
+        replacement_window: Duration::from_secs(2),
         subscriber_queue_bytes: MAX_MESSAGE_BYTES,
         session_thing_bytes: 16 * 1024 * 1024,
         maximum_things_total: 7_500,
@@ -280,6 +288,7 @@ impl DaemonBounds {
             self.hello_timeout,
             self.write_timeout,
             self.line_completion_timeout,
+            self.replacement_window,
         ];
         if counts.contains(&0) || durations.contains(&Duration::ZERO) {
             return Err(ConfigurationError::ZeroBound);

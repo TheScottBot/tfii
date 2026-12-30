@@ -7,7 +7,9 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- A provider session has 2 seconds to replace the Things it holds, which is
+  when it may hold more than a bound; past it the session is ended, counted
+  as `replacement_never_finished` (T77, specification revision 50).
 
 ## v0.2.0, 26 December 2026
 

@@ -1,8 +1,8 @@
 //! Time for the daemon's waits, behind one interface so tests control it. The
-//! focus, hello and write timeouts all wait on a [`DaemonClock`]: the running
-//! daemon uses the runtime's timer, and tests a [`ManualClock`] that moves
-//! only when told, so a timeout is tested at its exact value and never by
-//! waiting for it.
+//! focus, hello and write timeouts, and the replacement window, all wait on a
+//! [`DaemonClock`]: the running daemon uses the runtime's timer, and tests a
+//! [`ManualClock`] that moves only when told, so a timeout is tested at its
+//! exact value and never by waiting for it.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -10,9 +10,13 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::{Notify, oneshot};
+use tokio::time::Instant;
 
-/// A source of sleeps.
+/// A source of sleeps, and of the moment they are measured from.
 pub trait DaemonClock: Send + Sync + 'static {
+    /// The moment this clock stands at.
+    fn now(&self) -> Instant;
+
     /// A future that completes once `duration` has passed on this clock.
     fn sleep(&self, duration: Duration) -> Pin<Box<dyn Future<Output = ()> + Send>>;
 }
@@ -22,6 +26,10 @@ pub trait DaemonClock: Send + Sync + 'static {
 pub struct RuntimeClock;
 
 impl DaemonClock for RuntimeClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
     fn sleep(&self, duration: Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> {
         Box::pin(tokio::time::sleep(duration))
     }
@@ -39,8 +47,8 @@ struct Sleeper {
 }
 
 /// A clock that moves only when a test advances it.
-#[derive(Default)]
 pub struct ManualClock {
+    started_at: Instant,
     state: Mutex<ManualState>,
     sleeper_added: Notify,
 }
@@ -49,6 +57,16 @@ pub struct ManualClock {
 struct ManualState {
     now: Duration,
     sleepers: Vec<Sleeper>,
+}
+
+impl Default for ManualClock {
+    fn default() -> Self {
+        Self {
+            started_at: Instant::now(),
+            state: Mutex::default(),
+            sleeper_added: Notify::default(),
+        }
+    }
 }
 
 impl ManualClock {
@@ -76,7 +94,7 @@ impl ManualClock {
     /// Waits, at most the [`SLEEPER_BACKSTOP`], until something is sleeping
     /// for exactly `requested`. Returns whether it appeared.
     pub async fn wait_for_sleeper(&self, requested: Duration) -> bool {
-        let deadline = tokio::time::Instant::now() + SLEEPER_BACKSTOP;
+        let deadline = Instant::now() + SLEEPER_BACKSTOP;
         loop {
             let added = self.sleeper_added.notified();
             if self.is_sleeping(requested) {
@@ -103,6 +121,15 @@ impl ManualClock {
 }
 
 impl DaemonClock for ManualClock {
+    fn now(&self) -> Instant {
+        self.started_at
+            + self
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .now
+    }
+
     fn sleep(&self, duration: Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> {
         let (wake, woken) = oneshot::channel();
         {

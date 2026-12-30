@@ -23,6 +23,7 @@ use crate::connection::{
     Incoming, LineDeadline, PeerLink, next_line, refuse_repeated_hello, request_id_of,
 };
 use crate::events::{DaemonEvent, RefusalCategory, SessionEndReason};
+use crate::replacement_window::ReplacementWindow;
 use crate::state::{
     DaemonShared, DaemonState, FocusAssignment, LiveProviderSession, encoded_bytes,
 };
@@ -314,51 +315,78 @@ pub(crate) async fn serve_provider<Stream: TransportStream>(
         next_request_id: 1,
         waiting: BTreeMap::new(),
     };
-    let mut said_goodbye = false;
     let mut line_deadline: LineDeadline = None;
-    loop {
-        tokio::select! {
-            next = next_line(&mut link.lines, &mut line_deadline, &link.shared) => {
-                match link.after_hello(next).await {
-                    Incoming::Message(message) => {
-                        match handle_provider_message(&mut link, &session, &mut pending, message).await {
-                            ProviderStep::Continue => {}
-                            ProviderStep::Goodbye => {
-                                said_goodbye = true;
-                                break;
-                            }
-                            ProviderStep::Close => break,
-                        }
-                    }
-                    Incoming::Refused => {}
-                    Incoming::Finished => break,
-                }
+    let mut window = ReplacementWindow::new(link.shared.bounds.replacement_window);
+    let said_goodbye = loop {
+        let step = tokio::select! {
+            // First, so a peer that always has a line ready, or that leaves
+            // an answer unread, cannot hold the window open. What is dropped
+            // half done is this connection's alone, and it is closing.
+            biased;
+            () = window.closed() => {
+                link.shared.refuse(RefusalCategory::ReplacementNeverFinished);
+                break false;
             }
-            assignment = session.focus_assignments.recv() => {
-                let Some(FocusAssignment { local_id, reply }) = assignment else { continue };
-                match pending.admit(reply) {
-                    Ok(request_id) => {
-                        let request = ProtocolMessage::Request(Request::ProviderFocus {
-                            id: request_id,
-                            jsonrpc: RequestJsonrpc::X20,
-                            params: ProviderFocusParams { local_id },
-                        });
-                        if !link.send(&request).await {
-                            break;
-                        }
-                    }
-                    Err(reply) => {
-                        link.shared.refuse(RefusalCategory::FocusQueueFull);
-                        let _ = reply.send(provider_unavailable());
-                    }
-                }
-            }
+            step = serve_next(&mut link, &mut session, &mut pending, &mut line_deadline) => step,
+        };
+        match step {
+            ProviderStep::Continue => {}
+            ProviderStep::Goodbye => break true,
+            ProviderStep::Close => break false,
         }
-    }
+        let replacing = link
+            .shared
+            .lock()
+            .thing_accounts
+            .is_replacing(session.epoch);
+        window.follow(replacing, link.shared.clock.as_ref());
+    };
     end_session(&link, &session, said_goodbye);
     // Waiting consumers learn the provider is gone when their replies drop.
     drop(pending);
     link.close().await;
+}
+
+/// Serves the provider's next message, or the next focus asked of it.
+async fn serve_next<Stream: TransportStream>(
+    link: &mut PeerLink<Stream>,
+    session: &mut OpenedSession,
+    pending: &mut PendingFocus,
+    line_deadline: &mut LineDeadline,
+) -> ProviderStep {
+    tokio::select! {
+        next = next_line(&mut link.lines, line_deadline, &link.shared) => {
+            match link.after_hello(next).await {
+                Incoming::Message(message) => {
+                    handle_provider_message(link, session, pending, message).await
+                }
+                Incoming::Refused => ProviderStep::Continue,
+                Incoming::Finished => ProviderStep::Close,
+            }
+        }
+        assignment = session.focus_assignments.recv() => {
+            let Some(FocusAssignment { local_id, reply }) = assignment else {
+                return ProviderStep::Continue;
+            };
+            match pending.admit(reply) {
+                Ok(request_id) => {
+                    let request = ProtocolMessage::Request(Request::ProviderFocus {
+                        id: request_id,
+                        jsonrpc: RequestJsonrpc::X20,
+                        params: ProviderFocusParams { local_id },
+                    });
+                    if !link.send(&request).await {
+                        return ProviderStep::Close;
+                    }
+                }
+                Err(reply) => {
+                    link.shared.refuse(RefusalCategory::FocusQueueFull);
+                    let _ = reply.send(provider_unavailable());
+                }
+            }
+            ProviderStep::Continue
+        }
+    }
 }
 
 fn provider_unavailable() -> FocusOutcome {

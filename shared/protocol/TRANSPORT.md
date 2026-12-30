@@ -491,6 +491,7 @@ There is no idle timeout: a connection that sends nothing may stay open.
 | A refused hello: another major version, consumer places full, any provider refusal | The refusal | As the refusal |
 | A line longer than the maximum message size, at any time | One error, `-32600` with the reason `oversized` and a null id, since the line was never kept to read its id | `oversized_line` |
 | A line begun after hello and not finished within 10 s | None | `line_never_finished` |
+| A provider still replacing its Things after 2 s (section 5, Snapshots) | None | `replacement_never_finished` |
 | A line the daemon cannot write within 5 s | None | `write_timed_out` |
 | A lagging subscriber whose fresh snapshot cannot be made | None | As the snapshot's failure |
 | `goodbye`, or the peer closing | None | Nothing, or for a provider the session's end (section 5) |
@@ -814,9 +815,22 @@ point the provider at that socket.
   refused as one past the bound is. So a session near its byte budget that
   breaks a snapshot off, then sends another with new local ids, can have all
   of that one refused and end holding nothing: it sends its snapshot again.
+- A session may hold both sets for 2 seconds at most. The time runs from a part
+  0 sent over Things the session already holds until a snapshot completes;
+  starting again or breaking off does not stop it. Past it the daemon closes
+  the connection, and the session ends with every Thing it held. The time a
+  session spent is kept, and wears off at a tenth of the time it then spends
+  not replacing, so one that finishes just in time and starts again at once has
+  only what was left. A snapshot begun while the session holds nothing replaces
+  nothing and is not timed, so a slow provider that is ended here gets through
+  when it reconnects. The time is kept for one session only, not for a provider
+  that reconnects or for several taking turns; twice each bound is the limit
+  that always holds.
+  Send the parts of a snapshot straight after one another.
 - A Thing the registry then refuses, for its kind or its durable id, counts
-  until the report it came in is settled, so one report can take a byte bound
-  past itself, by no more than the report's size.
+  until the report it came in is settled, and in place of any version already
+  held, so one report can take a byte bound past itself, by no more than the
+  report's size and that of one largest Thing.
 
 ### What the daemon refuses or tolerates in a report
 
@@ -951,7 +965,8 @@ maximum message size, 4 MiB, is accepted.
 | Things across all sessions | 7,500 | The Thing refused | `total_thing_bound_reached` | Accepted | Half again the search target of 5,000, room for several browsers |
 | Thing bytes across all sessions | 64 MiB | The Thing refused | `total_thing_bytes_reached` | Accepted | 7,500 Things of about 3 KiB is 22 MiB; four sessions at their budget fill it |
 | Things held for owned providers | 500 Things and 4 MiB of the two totals; may be 0 | Another provider's Thing past the rest refused | As the total it passes | Accepted | A few hundred windows; within this an owned provider's Thing is never refused for what others hold, even with the totals passed |
-| Things truly held | Twice each of the four bounds above on Things, and for the totals twice the reserve besides | The Thing refused | As the bound it doubles; the registry's counter for a session's count | Proposed, revision 43 | A set and the one replacing it |
+| Things truly held | Twice each of the four bounds above on Things, and for the totals twice the reserve besides | The Thing refused | As the bound it doubles; the registry's counter for a session's count | Accepted, with the replacement window | A set and the one replacing it |
+| Replacement window | 2 s for a session to replace the Things it holds; time spent wears off at a tenth of the time not replacing | Connection closed, unanswered, and the session's Things removed | `replacement_never_finished` | Accepted, revision 50 | A provider sends its parts straight after one another, in milliseconds; without it one session could hold twice a bound for as long as it is open |
 | Subscriptions with a query | 8 | The subscription refused, `too_many_sessions` | `filtered_subscriptions_full` | Accepted | Each `tfii watch` with a filter holds one, and the panels none; each costs a search per report |
 | Subscriber queue, events | 1,024 | The subscriber's queue dropped and a fresh snapshot sent | `subscriber_resnapshot` | Accepted | The same as the Rust client holds, so neither side lags first |
 | Subscriber queue, bytes | 4 MiB | As above | `subscriber_resnapshot` | Accepted | One largest message, the least that always holds one event |

@@ -90,7 +90,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T40 | The native panel's glow given its shape, for less graphics work | T39 | dev-T40 | Complete, 25 December 2026 |
 | T41 | The macOS window provider is woken by the daemon being ready, and a normal start writes nothing about waiting | T10a | dev-T41 | Complete, 25 December 2026 |
 | T42 | One command to build, install and restart on macOS, with mise | T10 | dev-T42 | Complete, 25 December 2026 |
-| T43 | Dependency updates and security alerts with Dependabot | WE1 | dev-T43 | Working: first pull requests still to be seen |
+| T43 | Dependency updates and security alerts with Dependabot | WE1 | dev-T43 | Complete, 25 December 2026 |
 | T44 | Repository settings: protected main, private reports, code scanning, pinned actions | WE1 | dev-T44 | Complete, 25 December 2026 |
 | T45 | The first dependency updates, small ones first, then each major version | T43 | dev-T45 | Working: small updates, the .NET test tools, windows-sys and jsonschema in; typify 0.11 and schemars 1 wait for a protocol decision on `null` and for typify; TypeScript 7 waits for typescript-eslint |
 | T46 | The macOS panel is woken by the daemon being ready, and a restart writes nothing about waiting | T41 | dev-T46 | Complete, 26 December 2026 |
@@ -107,7 +107,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T57 | The window providers publish a browser's window without its page title | WE7, WE11, T28 | coordinator, test-T57 | Complete, 29 December 2026 |
 | T58 | The browser bridge holds back the address in a loading tab's title, and judges reader and viewer pages by the page they show | WE8, T28 | coordinator | Complete, 29 December 2026 |
 | T59 | The git hooks run from git's own folder, so a branch cannot add one | T15 | coordinator | Complete, 29 December 2026 |
-| T60 | On Windows a client checks who owns the daemon's pipe | T24 | coordinator | In progress: awaits continuous integration on Windows |
+| T60 | On Windows a client checks who owns the daemon's pipe | T24 | coordinator | Complete, 29 December 2026 |
 | T61 | The daemon's bounds hold against unfinished snapshots, full places and costly subscriptions | T56 | coordinator | Complete, 29 December 2026 |
 | T62 | macOS clients refuse a daemon that is another user's | T60 | coordinator | Complete, 29 December 2026 |
 | T63 | A first configuration with a mistake reports nothing | T58 | coordinator | Complete, 29 December 2026 |
@@ -119,6 +119,10 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T74 | No open security alert: the add-on is signed by code of our own in place of `web-ext`, and `minimatch` is at a fixed version | T73 | coordinator | Complete, 30 December 2026 |
 | T75 | Anyone who builds tfii on macOS can make a certificate for it, so a rebuild keeps its Accessibility grant | T10 | dev-T75 | Complete, 30 December 2026; a real grant kept across rebuilds with it is still to be seen |
 | T76 | How much of each tab the browser extension shares is a choice on its options page, everything by default, and the page has the Thyme look | T70, T71 | dev-T76 | Complete, 30 December 2026; in use in Firefox as add-on 0.5.0 |
+| T77 | More than a bound is held only while a provider session replaces its Things, for 2 seconds at most | T61 | coordinator, test-T77 | Complete, 30 December 2026 |
+| T78 | On macOS the daemon accepts a provider only from tfii's own signed program, and the browser helper runs only for a signed browser that started it; builds without a certificate stay as they are | T77, T75 | | Waiting: T77 |
+| T79 | A provider ended for replacing too long waits before its next welcome, a little longer each time, and has a shorter window each time | T77, T78 | | Waiting: T78 |
+| T80 | The Windows executables are signed with a self signed certificate, and the daemon checks its helpers by it; SignPath is asked once a Windows release is out | T13, T78 | | Waiting: Windows machine |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1345,7 +1349,7 @@ Dependency record (datum 0.13), for the Plan record.
 
 ### T43: dependency updates
 
-`.github/dependabot.yml` covers Rust with the fuzz targets, Node.js, NuGet, GitHub Actions, the Rust toolchain and the .NET SDK. Updates are grouped, so a month brings few pull requests. Vendored files in `third_party/`, Swift, which has no packages, and the Node.js version in the workflows and `mise.toml` are not covered.
+`.github/dependabot.yml` covers Rust with the fuzz targets, Node.js, NuGet, GitHub Actions, the Rust toolchain and the .NET SDK. Updates are grouped, so a month brings few pull requests. The first came on 25 December 2026 and were taken in T45. Vendored files in `third_party/`, Swift, which has no packages, and the Node.js version in the workflows and `mise.toml` are not covered.
 
 ### T44: repository settings
 
@@ -1590,6 +1594,7 @@ Specification revision 43; `shared/protocol/TRANSPORT.md`, sections 3 to 6. File
 - 2026-12-29: `with_the_proposed_bounds_the_window_provider_gets_in_past_every_consumer_and_browser` replaces the test that had eight browsers fill every held place.
 - 2026-12-29: a separate test pass (200,000 random steps against a recount, 150 rounds of racing hellos, 8 planted faults all caught) found that a browser breaking off a snapshot could still fill what is reserved for the window provider. A Thing of an owned provider within the reserve is now never refused for what others hold. Two smaller limits, one report past a byte bound and a session left empty after a broken off snapshot, are stated in TRANSPORT.md.
 - 2026-12-29: the place, the 500 Things and 4 MiB kept for the window provider, and the 8 subscriptions with a query, are accepted. That what is truly held may reach twice each bound is still proposed.
+- 2026-12-30: that is accepted, on condition that it lasts a very short time (T77).
 
 ### T62: the daemon's user, as macOS clients see it
 
@@ -1682,3 +1687,11 @@ Files: `products/browser-bridge/extension`, its documents, `third_party/jetbrain
 - 2026-12-30: the testing found that a title left from an untitled page was sent uncut while its tab loaded the next one. It is now cut there as it was before; no other title changed in 400,000 cases.
 - 2026-12-30: the page is drawn in the Thyme theme, with its colours held to `shared/theme/thyme.json` by a test. JetBrains Mono comes with the add-on, as the project's own WOFF2, unchanged; the add-on is about 169 KB with it. The page was looked at in Chromium with a stand in for the extension's API, not yet in Firefox.
 - 2026-12-30: with the signed add-on installed, the page looks right in Firefox, and `tfii providers` lists Firefox as healthy.
+
+### T77: how long more than a bound may be held
+
+Specification revision 50; `shared/protocol/TRANSPORT.md`, sections 3, 5 and 6. Files: `products/tfiid/crates/ipc`.
+
+- 2026-12-30: a session that began a snapshot over Things it held, and never finished it, could hold twice a bound for as long as it was open. It now has 2 seconds, from that snapshot's start until one completes. Starting again or breaking off gives no more, and time spent wears off at a tenth of the time not replacing. Past it the session is ended.
+- 2026-12-30, test-T77: 1,000,000 random steps against a recount found nothing held past a bound without a replacement in progress, but for one report's overshoot, now stated in full. In a release build 5,000 Things of 16 MB in all are replaced in 73 ms, and 178 ms with nine subscribers. No provider of tfii's comes near the window. Of 11 planted faults 8 were caught; tests are added for two, and the third, the order in which the closing window is looked at, only delays the end by a few lines.
+- 2026-12-30: the time is kept for one session, so it does not follow a provider that reconnects (T79).

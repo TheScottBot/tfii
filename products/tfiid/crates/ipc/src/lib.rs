@@ -27,6 +27,7 @@ pub mod events;
 mod filtered_feed;
 pub mod peer;
 mod provider_session;
+mod replacement_window;
 mod state;
 pub mod subscription;
 mod thing_accounting;

@@ -37,6 +37,9 @@ pub enum RefusalCategory {
     FilteredSubscriptionsFull,
     /// A line begun after hello was not finished in time.
     LineNeverFinished,
+    /// A provider session went on replacing its Things past the replacement
+    /// window, holding more than a bound meanwhile.
+    ReplacementNeverFinished,
     /// A Thing past its session's byte budget.
     SessionByteBudgetReached,
     /// A Thing past the bound across all sessions.

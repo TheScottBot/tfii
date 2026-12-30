@@ -15,11 +15,17 @@
 //! hold: a snapshot broken off makes all its session holds count again, so
 //! theirs can come to more than their share.
 //!
+//! Beyond that, more than a bound is only ever held by way of a session that is replacing
+//! its Things: from the start of a snapshot over Things it holds until a
+//! snapshot completes. Starting again, or breaking off, does not end that, and
+//! its session is ended when it lasts too long (`replacement_window`).
+//!
 //! After each report, the Things the registry refused or evicted are given
 //! back; only at a snapshot's completion is the session's set checked
 //! against the registry, one lookup per Thing of that session. A Thing the
-//! registry will refuse counts until then, so one report can take a byte
-//! bound past itself by no more than the report's own size.
+//! registry will refuse counts until then, in place of any version already
+//! held, so one report can take a byte bound past itself by no more than the
+//! report's own size and that of one largest Thing.
 
 use std::collections::BTreeMap;
 
@@ -182,6 +188,9 @@ const HELD_WHILE_REPLACING: usize = 2;
 struct SessionAccount {
     held: CountedThings,
     snapshot: Option<SnapshotAccount>,
+    /// Whether a snapshot was begun over Things already held and none has
+    /// completed since.
+    replacing: bool,
     /// Whether the session's provider is one tfii owns.
     owned: bool,
     /// What the current report touched, settled from what the registry
@@ -306,6 +315,14 @@ impl ThingAccounts {
             .is_some_and(|account| account.held.bytes_of(local_id).is_some())
     }
 
+    /// Whether the session is replacing its Things, and so may be the reason
+    /// more than a bound is held.
+    pub(crate) fn is_replacing(&self, session: SessionEpoch) -> bool {
+        self.sessions
+            .get(&session)
+            .is_some_and(|account| account.replacing)
+    }
+
     /// Changes a session's account, keeping the totals in step.
     fn change<Outcome>(
         &mut self,
@@ -331,6 +348,7 @@ impl ThingAccounts {
     pub(crate) fn begin_snapshot_part(&mut self, session: SessionEpoch, part: i64) -> PartOrder {
         self.change(session, |account| {
             if part == 0 {
+                account.replacing |= account.held.len() > 0;
                 account.snapshot = Some(SnapshotAccount {
                     next_part: 1,
                     reported: CountedThings::default(),
@@ -475,6 +493,7 @@ impl ThingAccounts {
                     held.remove(local_id);
                 }
                 account.held = held;
+                account.replacing = false;
             }
         });
     }

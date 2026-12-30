@@ -29,6 +29,8 @@ CHANGELOG.md says what applies to every product.
   A title that reads as an address loses the same parts, or is sent as
   "New tab" when the address is an excluded page's. An excluded page's title
   is not sent with the address its tab moves on to.
+- The signed 0.4.0 holds the build of commit 2e559a2; its SHA-256 is
+  `eae9985613e6c1aeb785131aad93cc493fd8a9c604533d149a1d2dc2cf6da8ca`.
 - The signed 0.3.1 holds the build of commit ba426a7; its SHA-256 is
   `ecebbeb5f93cf8080e8f8a36e9f506445fe633871a52b2a90b1ebd790f640c28`.
 - The extension sends a loading tab as "New tab" rather than by its address

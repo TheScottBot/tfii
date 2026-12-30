@@ -9,6 +9,16 @@ CHANGELOG.md says what applies to every product.
 
 Nothing yet.
 
+## v0.3.0, 30 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
+- A known browser's window is listed as the browser's name and "window", not by
+  its title, which is the page in front and may be private or excluded (T57).
+  The browser bridge alone gives page titles.
+- More browsers are known, and LibreWolf's identifier is corrected.
+
 ## v0.2.0, 26 December 2026
 
 Built against the protocol schema at protocol 0.3; its digest, and the author

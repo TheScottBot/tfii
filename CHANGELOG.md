@@ -7,6 +7,15 @@ its own entries.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.3.0, 30 December 2026
+
+Built against the protocol schema at protocol 0.3, unchanged since v0.1.0. Its
+SHA-256 is still
+`9f2ac3f500707892a257dd14b14c7d515cfd1ba6411649ea0179f66e68479f0a`. The
+browser extension is 0.5.0.
+
 - On macOS, tfii signed with a certificate knows its own programs: the daemon
   takes tabs and windows only from the programs tfii signs for them, and the
   browser's native host runs only for Edge, Chrome or Firefox as their vendors
@@ -14,6 +23,9 @@ its own entries.
   added before tfii is built**: `mise run browser:add` guides you through it,
   and `mise run refresh` brings it in. A build without a certificate
   is as it was. Shared code: the new crate `tfii-program-identity`.
+- More than a bound may be held only while a provider replaces its Things, and
+  all of its sessions have 2 seconds between them for that (T77 and T79,
+  specification revisions 50 and 52).
 - The drawn panel shapes text with `harfrust`, in place of `rustybuzz`, which
   is archived (T52). Shared code: the drawn panel's renderer; its C ABI is
   unchanged, and `unreadable_fallback_fonts` now also counts a font that

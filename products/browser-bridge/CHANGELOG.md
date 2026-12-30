@@ -7,6 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.3.0, 30 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
 - On macOS, a native host signed with a certificate runs only when Edge, Chrome
   or Firefox, as signed by its vendor, or a browser added when it was built
   (`mise run browser:add`), started it (T78, specification revision

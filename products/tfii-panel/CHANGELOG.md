@@ -7,6 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.3.0, 30 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
 - The drawn panel shapes text with `harfrust` (T52). A damaged font on which
   `rustybuzz` failed, so that the native panel was shown, is now drawn from.
 - The drawn panel no longer shows blank text on macOS 27 (T53). Most text in

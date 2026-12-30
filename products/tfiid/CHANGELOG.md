@@ -7,6 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.3.0, 30 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
 - On macOS, a daemon signed with a certificate accepts a provider only from the
   program tfii signs for its id (T78, specification revision 51). Others are
   refused with `role_not_permitted` and counted as

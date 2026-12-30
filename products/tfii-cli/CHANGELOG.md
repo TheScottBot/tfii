@@ -9,6 +9,14 @@ CHANGELOG.md says what applies to every product.
 
 Nothing yet.
 
+## v0.3.0, 30 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
+- It refuses a daemon that belongs to another user, with `server_user_mismatch`,
+  on macOS as on Windows, where the owner of the pipe is now checked too.
+
 ## v0.2.0, 26 December 2026
 
 Built against the protocol schema at protocol 0.3; its digest, and the author

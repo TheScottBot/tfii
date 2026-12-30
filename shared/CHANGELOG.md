@@ -7,6 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.3.0, 30 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
 - `tfii-program-identity`, a new crate, says which program a process is on
   macOS, by its signature and what the kernel holds of it (T78). New
   dependencies, on macOS only: `security-framework` 3.7.0 and

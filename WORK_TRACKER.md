@@ -1735,6 +1735,7 @@ Files: `packaging/macos`, `shared/rust/tfii-licence-notices`, `shared/rust/remap
 - 2026-12-30: a public package is made only from a release signed with tfii's own certificate, whose SHA-256 is in `homebrew/release-certificate.sha256`.
 - 2026-12-30, test-T81: Homebrew 7.0.22, from a scratch copy, installed, upgraded and removed the package, and the signed release came through byte for byte. Two medium findings, both fixed: a release built from another commit, and stray files or links in the release or extension folder, were packaged. The release now records its commit, and anything a package does not have is refused. Of 13 planted faults 6 survived; tests are added for them.
 - 2026-12-30: accepted: two runs over one release give archives of different digests, as nobody else can make the signatures in them either.
+- 2026-12-30: the formula goes in `TheScottBot/homebrew-tap`, one tap for several apps with a file for each. Scoop finds apps the same way, so one bucket can do it for Windows.
 - 2026-12-30: not tried: a tap on GitHub, a second Mac, and `brew test`, `brew style` and `brew audit`, which download their tools.
 
 ### T82: an older minimum macOS

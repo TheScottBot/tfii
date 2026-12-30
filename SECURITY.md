@@ -82,7 +82,7 @@ This comes with the next release. Installing the package trusts these:
 
 - **The tap.** A formula is a program that runs as you when Homebrew installs
   it. Homebrew loads one that is not its own only once you trust it, which
-  naming it in full, `thescottbot/tfii/tfii`, asks for and does for that formula
+  naming it in full, `thescottbot/tap/tfii`, asks for and does for that formula
   alone. Whoever can change the tap decides what the next upgrade brings.
 - **The download.** Homebrew checks the archive against the SHA-256 in the
   formula, so a changed download is refused. That shows it is the file the

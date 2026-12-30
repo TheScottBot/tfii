@@ -107,7 +107,7 @@ This comes with the next release and does not work yet. It needs
 and neither Rust, Xcode, Node.js nor mise:
 
 ```sh
-brew install thescottbot/tfii/tfii
+brew install thescottbot/tap/tfii
 tfii-setup
 ```
 

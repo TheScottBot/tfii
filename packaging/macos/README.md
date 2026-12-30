@@ -283,9 +283,9 @@ With the same certificate the grants stay; `tfii-setup` says when they do not.
    people there for: `mise run firefox:check` holds it against a fresh build, and
    `mise run firefox:publish` has a new version of it signed first.
 5. Only then copy `Formula/tfii.rb` over the one in the tap,
-   `TheScottBot/homebrew-tfii`, and push it. A formula published first names a
+   `TheScottBot/homebrew-tap`, and push it. A formula published first names a
    file that is not there.
-6. Try it: `brew install thescottbot/tfii/tfii`, then `tfii-setup`.
+6. Try it: `brew install thescottbot/tap/tfii`, then `tfii-setup`.
 
 Never replace the archive of a published release: its digest is in the formula,
 and Homebrew would refuse it.

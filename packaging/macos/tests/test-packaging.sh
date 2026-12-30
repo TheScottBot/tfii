@@ -2519,10 +2519,18 @@ prepare_package() {
         --exclude node_modules --exclude .build --exclude ./products/browser-bridge/extension/build \
         --exclude ./products/browser-bridge/extension/signed --exclude '*/bin/*' --exclude '*/obj/*' .) |
         tar -x -f - -C "$package_repository"
+    assemble_with_the_signing_keychain "$signing_password" "" "$signed_release" >/dev/null ||
+        fail "the signed release for the package could not be assembled"
+    codesign --display --extract-certificates="$package_scratch/certificate" \
+        "$signed_release/$panel_bundle_name" 2>/dev/null
+    shasum -a 256 "$package_scratch/certificate0" | cut -d ' ' -f 1 \
+        >"$package_repository/packaging/macos/homebrew/release-certificate.sha256"
     in_package_repository init --quiet
     in_package_repository add --all
     in_package_repository commit --quiet --message "test"
     in_package_repository tag "v$package_version"
+    # A release is built from the commit, and this one names its certificate.
+    touch "$signed_release/.tfii-assembly"
     cat >"$package_extension/manifest.json" <<MANIFEST
 {"name": "tfii", "version": "$(plutil -extract extension_version raw -o - \
         "$repository_root/products/browser-bridge/bridge-values.json")"}
@@ -2533,8 +2541,6 @@ MANIFEST
             >"$package_programs/$described_program"
     done
     chmod +x "$package_programs"/*
-    assemble_with_the_signing_keychain "$signing_password" "" "$signed_release" >/dev/null ||
-        fail "the signed release for the package could not be assembled"
 }
 
 # Its output, also when it fails, is in package_output.
@@ -2663,6 +2669,15 @@ test_a_release_package_is_made_only_from_its_tagged_commit() {
     in_package_repository commit --quiet --allow-empty --message "after the tag"
     check_package_refused "a commit after the tag" "does not have the tag v$package_version" "$signed_release"
     in_package_repository reset --quiet --hard "v$package_version"
+    certificate_file=packaging/macos/homebrew/release-certificate.sha256
+    cp "$repository_root/$certificate_file" "$package_repository/$certificate_file"
+    in_package_repository commit --quiet --all --message "another certificate"
+    in_package_repository tag --force "v$package_version" >/dev/null
+    touch "$signed_release/.tfii-assembly" "$package_extension/manifest.json"
+    check_package_refused "another certificate" "not signed with the certificate every release has" \
+        "$signed_release"
+    in_package_repository reset --quiet --hard HEAD~1
+    in_package_repository tag --force "v$package_version" >/dev/null
     early_release="$scratch_root/early-release"
     ditto "$signed_release" "$early_release"
     touch -t 200001010000 "$early_release/.tfii-assembly"

@@ -271,7 +271,11 @@ With the same certificate the grants stay; `tfii-setup` says when they do not.
    `browser:remove`). Set the version in `Cargo.toml` and the panel's
    `Info.plist`, commit, and tag the commit `vVERSION`.
 2. `mise run build`, with the certificate every release is signed with.
-   Another one costs everybody their Accessibility grants.
+   Another one costs everybody their Accessibility grants, so packaging refuses
+   it: `homebrew/release-certificate.sha256` holds the certificate's SHA-256,
+   which is public. Keep a copy of the signing keychain and its password off this
+   Mac, since nothing can replace them. A project of your own made from this one
+   puts its own certificate's there.
 3. `mise run release:package`.
 4. Publish the release `vVERSION` on GitHub with the archive attached under the
    name it has, and with the signed Firefox add-on, which the closing words send

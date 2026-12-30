@@ -13,13 +13,13 @@
 # archive's SHA-256.
 #
 # A package is for people who cannot look at what is in it, so this refuses
-# one that is not the release it says it is: signed ad hoc, or by more than
-# one certificate; with browsers added, which are the builder's own choice; of
+# one that is not the release it says it is: signed ad hoc, by more than one
+# certificate, or by another than homebrew/release-certificate.sha256 names; with browsers added, which are the builder's own choice; of
 # another version than the repository's; for another processor; made before the
 # commit, or from a repository with changes, or from a commit without the tag
 # vVERSION; holding a path of the builder's; or with a crate whose licence is
-# not known. `--test-package` lifts only what the commit and the tag ask, and
-# says in the package that it is a test.
+# not known. `--test-package` lifts only what the commit and the tag ask and
+# which certificate it has to be, and says in the package that it is a test.
 
 set -eu
 
@@ -114,12 +114,12 @@ clean_up_at_exit remove_working_folder
 working_folder=$(mktemp -d "${TMPDIR:-/tmp}/tfii-package.XXXXXX") ||
     fail "no temporary folder can be made in ${TMPDIR:-/tmp}: set TMPDIR to a folder you can write in"
 
-# The certificate is told by its SHA-1, as macOS tells it. A bare program and
-# a bundle are both named by what codesign is given.
+# The certificate is told by its SHA-256. A bare program and a
+# bundle are both named by what codesign is given.
 signing_certificate_of() {
     rm -f "$working_folder"/certificate*
     codesign --display --extract-certificates="$working_folder/certificate" "$1" 2>/dev/null || true
-    [ ! -f "$working_folder/certificate0" ] || shasum "$working_folder/certificate0" | cut -d ' ' -f 1
+    [ ! -f "$working_folder/certificate0" ] || shasum -a 256 "$working_folder/certificate0" | cut -d ' ' -f 1
 }
 
 check_release_programs "$release_folder"
@@ -142,6 +142,12 @@ for signed_path in "$@"; do
         fail "$signed_path is not built for Apple silicon, the only processor a package is for"
     [ ! -d "$signed_path" ] || check_bundle_version "$signed_path/Contents/Info.plist"
 done
+
+# Everyone who has tfii gave Accessibility to programs of one certificate, and
+# would have to give it again for another.
+release_certificate_file="$packaging_folder/homebrew/release-certificate.sha256"
+[ "$is_test" = yes ] || [ "$release_certificate" = "$(cat "$release_certificate_file")" ] ||
+    fail "the release is not signed with the certificate every release has, which $release_certificate_file names: build it again with that one"
 
 # Asked of the program itself, with nothing of this environment.
 added_browsers=$(env -i "$release_folder/bin/$native_host_executable" added-browsers </dev/null) ||

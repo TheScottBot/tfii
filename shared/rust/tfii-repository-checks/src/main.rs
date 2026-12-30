@@ -4,8 +4,8 @@
 //! `cargo build -p tfii-repository-checks`:
 //!     target/debug/tfii-repository-checks all
 //! or name one check in place of `all`: typography, unsafe-allowlist, naming,
-//! duplicate-files, dependency-direction, generated-drift. The binary is run
-//! directly because passing arguments through `cargo run` needs a bare double
+//! duplicate-files, home-folders, dependency-direction, generated-drift. The
+//! binary is run directly because passing arguments through `cargo run` needs a bare double
 //! hyphen, which the typography check rightly reports in prose.
 //!
 //! The commit message check is not part of `all`, because it reads a message
@@ -22,7 +22,7 @@ use std::process::{Command, ExitCode};
 
 use tfii_repository_checks::violation::Violation;
 use tfii_repository_checks::{
-    commit_message, dependency_direction, duplicate_files, generated_drift, naming,
+    commit_message, dependency_direction, duplicate_files, generated_drift, home_folders, naming,
     repository_rules, tracked_files, typography, unsafe_allowlist,
 };
 
@@ -33,6 +33,7 @@ const CHECK_NAMES: &[&str] = &[
     "unsafe-allowlist",
     "naming",
     "duplicate-files",
+    "home-folders",
     "dependency-direction",
     "generated-drift",
 ];
@@ -301,6 +302,13 @@ fn run_named_check(check_name: &str, repository_root: &Path) -> Result<Vec<Viola
                 repository_rules::DUPLICATE_FILE_NAME_EXEMPTIONS,
             ))
         }
+        "home-folders" => check_each_text_file(repository_root, |relative_path, contents| {
+            home_folders::scan_text_file(
+                relative_path,
+                contents,
+                repository_rules::INVENTED_USER_NAMES,
+            )
+        }),
         "dependency-direction" => {
             let metadata = cargo_metadata(repository_root)?;
             let workspace_root = metadata

@@ -7,7 +7,7 @@ its own entries.
 
 ## Unreleased
 
-Nothing yet.
+- A repository check refuses a real person's home folder in any file (T83).
 
 ## v0.3.0, 30 December 2026
 

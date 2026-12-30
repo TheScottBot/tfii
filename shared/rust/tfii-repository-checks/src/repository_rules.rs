@@ -60,6 +60,22 @@ pub const VENDORED_PATHS: &[&str] = &[
 /// yet; an entry needs its reason in `IMPLEMENTATION_DEVIATIONS.md`.
 pub const DUPLICATE_FILE_NAME_EXEMPTIONS: &[&str] = &[];
 
+/// The names that stand for a user in examples and tests. Any other name in a
+/// home folder's path is taken for a real person's.
+pub const INVENTED_USER_NAMES: &[&str] = &[
+    "a",
+    "example",
+    "fixture",
+    // Of the Windows experiments' tests, the last as Windows shortens a name.
+    "jd-profbuild",
+    "jd-profkit",
+    "jdoe-kitcheck",
+    "JDOE-K",
+    "me",
+    "planted-home-name",
+    "someone",
+];
+
 /// Names datum 0.5 forbids. The browser extension's eslint configuration
 /// repeats this list, since eslint cannot read it, and the naming check
 /// reports any difference.

@@ -8,6 +8,7 @@ pub mod commit_message;
 pub mod dependency_direction;
 pub mod duplicate_files;
 pub mod generated_drift;
+pub mod home_folders;
 pub mod naming;
 pub mod repository_rules;
 pub mod rust_source_lexer;

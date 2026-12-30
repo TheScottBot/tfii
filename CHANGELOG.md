@@ -7,6 +7,13 @@ its own entries.
 
 ## Unreleased
 
+- tfii can be packaged for Homebrew, for people without Rust, Xcode, Node.js or
+  mise (T81): `mise run release:package` makes the archive and the formula from
+  a signed release, and `tfii-setup` and `tfii-remove` install and remove it.
+  Nothing is published yet. Shared code: the new crate `tfii-licence-notices`,
+  which writes the licences of the crates in the programs.
+- On macOS, no program holds a path of the folders it was built in, so none
+  names whoever built it.
 - A repository check refuses a real person's home folder in any file (T83).
 
 ## v0.3.0, 30 December 2026

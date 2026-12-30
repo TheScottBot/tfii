@@ -100,6 +100,24 @@ must then be given again after every build. `install.sh --dry-run` shows every s
 [packaging/macos/README.md](packaging/macos/README.md) covers both, and
 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) covers permissions.
 
+### Installing with Homebrew
+
+This comes with the next release and does not work yet. It needs
+[Homebrew](https://brew.sh), a Mac with Apple silicon and macOS 27.2 or later,
+and neither Rust, Xcode, Node.js nor mise:
+
+```sh
+brew install thescottbot/tfii/tfii
+tfii-setup
+```
+
+The first command downloads tfii and the second installs it for you, since
+Homebrew may not write in your home folder. Run `tfii-setup` again after each
+`brew upgrade`, and `tfii-remove` before `brew uninstall tfii`. The package is
+signed by its author and not checked by Apple; [SECURITY.md](SECURITY.md) says
+what installing it trusts. It works with Edge, Chrome and Firefox only: another
+browser can be added only by building tfii yourself.
+
 ## Documents
 
 - [TESTING.md](TESTING.md): every check and suite, and the author's gates

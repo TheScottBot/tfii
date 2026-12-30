@@ -8,8 +8,8 @@
 #     sh products/tfii-panel/scripts/build-rust-library.sh [debug|release]
 #
 # The profile defaults to debug. CARGO_TARGET_DIR is honoured, as cargo
-# honours it, and RUSTFLAGS is passed through unchanged, so the checks' -D
-# warnings applies here too. The lock file is used as recorded (--locked).
+# honours it, and the flags of RUSTFLAGS are kept, so the checks' -D warnings
+# applies here too. The lock file is used as recorded (--locked).
 
 set -eu
 
@@ -43,6 +43,10 @@ fi
 # the linker never meets objects built for a newer one.
 MACOSX_DEPLOYMENT_TARGET=27.2
 export MACOSX_DEPLOYMENT_TARGET
+
+# So that the library names none of the builder's own folders.
+. "$repository_root/shared/rust/remap-builder-paths.sh"
+remap_builder_paths "$repository_root"
 
 cd "$repository_root"
 # shellcheck disable=SC2086 # the empty profile flag must vanish, not be passed as ''

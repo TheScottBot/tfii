@@ -76,6 +76,29 @@ signs. A program already running as you could still use it in those moments, or
 read the password as you type it. After changing certificate, remove the old
 Accessibility entries, which still cover what the old one signed.
 
+## Installing from Homebrew
+
+This comes with the next release. Installing the package trusts these:
+
+- **The tap.** A formula is a program that runs as you when Homebrew installs
+  it. Homebrew loads one that is not its own only once you trust it, which
+  naming it in full, `thescottbot/tfii/tfii`, asks for and does for that formula
+  alone. Whoever can change the tap decides what the next upgrade brings.
+- **The download.** Homebrew checks the archive against the SHA-256 in the
+  formula, so a changed download is refused. That shows it is the file the
+  formula means, and nothing about what the file does.
+- **The author.** The programs are signed with the author's own certificate.
+  Apple has not issued it, and has not looked at the programs: they are not
+  notarised, and macOS does not ask about them, since Homebrew does not mark
+  what a formula downloads as coming from the Internet. `tfii-setup` checks that
+  every program is whole and signed under its own name, but not by whom.
+- **Whoever holds the key.** Another program signed with it would be given
+  tfii's Accessibility grants. If you would rather trust nobody else's key,
+  build tfii yourself, with a certificate of your own.
+
+The package holds no added browsers, and the script that makes it refuses a
+release that has any.
+
 ## Accepted risks
 
 Recorded in the author's words, from section 22 of the specification, while

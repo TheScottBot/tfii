@@ -34,6 +34,10 @@
 # whether ~/.local/bin is on PATH, and the line to add if not. `--dry-run`
 # prints every action and changes nothing. Every folder it creates is written to an
 # install receipt, so uninstall.sh can remove exactly those and no others.
+#
+# In a package from package-release.sh, tfii-setup runs this. It then also
+# places the browser extension, and its closing words suit someone who has the
+# package and no repository.
 
 set -eu
 
@@ -74,33 +78,8 @@ check_home_folder
 set_install_paths
 check_applications_folder "${requested_applications_folder:-$HOME/Applications}"
 [ -d "$release_folder" ] || fail "the release folder $release_folder does not exist: run build-release.sh"
-release_panel="$release_folder/$panel_bundle_name"
-for executable in $bare_executables; do
-    [ -f "$release_folder/bin/$executable" ] && [ -x "$release_folder/bin/$executable" ] ||
-        fail "$release_folder/bin/$executable is not an executable file"
-    check_signed_with_identifier "$release_folder/bin/$executable" \
-        "$(identifier_for_executable "$executable")"
-done
-# A release from before the background bundles holds those executables bare,
-# and is refused here: its LaunchAgents would have nothing to run.
-for executable in $launch_agent_executables; do
-    release_bundle=$(background_bundle_in "$release_folder/bin" "$executable")
-    release_program=$(background_program_in "$release_folder/bin" "$executable")
-    [ -d "$release_bundle" ] && [ ! -L "$release_bundle" ] ||
-        fail "$release_bundle is missing: rebuild the release with build-release.sh"
-    [ -f "$release_program" ] && [ -x "$release_program" ] ||
-        fail "$release_program is not an executable file"
-    [ "$(bundle_identifier "$release_bundle")" = "$(identifier_for_executable "$executable")" ] ||
-        fail "$release_bundle does not carry the identifier $(identifier_for_executable "$executable")"
-    check_signed_with_identifier "$release_bundle" "$(identifier_for_executable "$executable")"
-done
-[ -d "$release_panel" ] || fail "$release_panel is missing"
-[ -d "$release_panel/Contents/Resources/$panel_resource_bundle" ] ||
-    fail "$release_panel has no $panel_resource_bundle in Contents/Resources, so the panel would stop at launch"
-panel_identifier=$(bundle_identifier "$release_panel")
-[ -n "$panel_identifier" ] || fail "$release_panel has no bundle identifier"
-check_signed_with_identifier "$release_panel" "$panel_identifier"
-if codesign --display --verbose=1 "$release_panel" 2>&1 | grep -q 'flags=.*adhoc'; then
+check_release_programs "$release_folder"
+if is_signed_ad_hoc "$release_panel"; then
     say "the release is signed ad hoc: macOS keeps a grant only for this exact build, so Accessibility must be granted again after every reinstall (WD12). A certificate, which mise run signing:setup makes, keeps it across rebuilds"
 fi
 installed_panel="$applications_folder/$panel_bundle_name"
@@ -124,6 +103,32 @@ for executable in $launch_agent_executables; do
     background_bundle_place_is_ours "$executables_folder" "$executable" ||
         fail "$(background_bundle_in "$executables_folder" "$executable") is not tfii's $executable.app (another app's bundle, or not a bundle), so nothing was changed"
 done
+
+if is_packaged; then
+    for extension_place in "$browser_extension_folder" "$browser_extension_folder.partial"; do
+        extension_place_is_ours "$extension_place" ||
+            fail "$extension_place was not put there by tfii, so nothing was changed: move it away"
+    done
+fi
+
+# macOS keeps a grant for whatever meets the requirement of the program it was
+# given to. Whether this release's program meets that of the installed one, if
+# any, has to be asked before it is replaced.
+grant_carries_over() {
+    [ -d "$1" ] || return 0
+    installed_requirement=$(codesign --display --requirements - "$1" 2>/dev/null |
+        sed -n 's/^.*designated => //p')
+    [ -n "$installed_requirement" ] &&
+        codesign --verify -R "=$installed_requirement" "$2" 2>/dev/null
+}
+
+grants_carry_over=yes
+if is_packaged; then
+    grant_carries_over "$installed_panel" "$release_panel" &&
+        grant_carries_over "$(background_bundle_in "$executables_folder" "$provider_executable")" \
+            "$(background_bundle_in "$release_folder/bin" "$provider_executable")" ||
+        grants_carry_over=no
+fi
 
 # The command line's link (T26): asked about once, only at a terminal, and
 # its place checked like every other before anything is changed. Only a
@@ -198,6 +203,19 @@ place_background_bundle() {
 
 place_panel() {
     replace_bundle_checked "$release_panel" "$installed_panel" "$panel_identifier"
+}
+
+# The marker goes first, so a copy that failed part way is known as ours.
+place_browser_extension() {
+    extension_place_is_ours "$browser_extension_folder.partial" &&
+        extension_place_is_ours "$browser_extension_folder" ||
+        fail "$browser_extension_folder was not put there by tfii, so it is left alone"
+    rm -rf "$browser_extension_folder.partial"
+    mkdir "$browser_extension_folder.partial"
+    printf '%s\n' "$extension_marker_text" >"$browser_extension_folder.partial/$extension_marker_name"
+    cp -R "$repository_root/$packaged_extension_folder/" "$browser_extension_folder.partial"
+    rm -rf "$browser_extension_folder"
+    mv "$browser_extension_folder.partial" "$browser_extension_folder"
 }
 
 # The LaunchAgent is built with plutil, which escapes every value, and
@@ -337,6 +355,9 @@ if [ -d "$installed_panel" ] && [ ! -L "$installed_panel" ]; then
 fi
 perform "place $panel_bundle_name in $applications_folder" place_panel
 record_in_receipt "panel $installed_panel"
+if is_packaged; then
+    perform "place the browser extension in $browser_extension_folder" place_browser_extension
+fi
 
 for executable in $launch_agent_executables; do
     perform "write the LaunchAgent $(launch_agent_path "$executable")" write_launch_agent "$executable"
@@ -356,7 +377,9 @@ fi
 
 # Step 4 of the closing steps: how the command line is run. No shell file is
 # ever edited; the line for ~/.zprofile is given instead.
-if [ "$link_choice" = yes ]; then
+if is_packaged; then
+    command_line_step="  4. The command line: tfii runs by name, as every command Homebrew installs does."
+elif [ "$link_choice" = yes ]; then
     case ":$PATH:" in
         *":$command_link_folder:"* | *":$command_link_folder/:"*)
             path_advice="     $command_link_folder is on PATH, so tfii runs by name."
@@ -376,6 +399,28 @@ else
      with --link-command to link it into ~/.local/bin and run it by name."
 fi
 
+browser_step="  5. Load the browser extension in each browser (products/browser-bridge); its manifests are registered."
+troubleshooting_document=docs/TROUBLESHOOTING.md
+if is_packaged; then
+    packaged_version=$(cat "$package_version_file")
+    browser_step="  5. For the tabs of a browser, give it the extension. In Chrome and Edge: open the extensions
+     page, switch Developer mode on, choose Load unpacked, press Shift-Command-G and paste
+         $browser_extension_folder
+     After an upgrade, press Reload on that page. In Firefox: download the file ending in .xpi
+     from this page and open it in Firefox:
+         $(release_page_for "${packaged_version%"$test_package_ending"}")"
+    troubleshooting_document="$repository_root/$troubleshooting_document"
+    if [ "$grants_carry_over" = no ]; then
+        cat <<OTHER_CERTIFICATE
+$script_name: the tfii that was here was signed with another certificate, or with none, so macOS
+refuses this one the Accessibility it had. In System Settings, Privacy and Security,
+Accessibility, remove "The fuck is it?" (or "tfii") and $provider_executable, each
+with the minus button, then allow both again as in step 2.
+
+OTHER_CERTIFICATE
+    fi
+fi
+
 cat <<NEXT_STEPS
 $script_name: installed. The daemon and the window provider are running and start at every login.
 
@@ -390,7 +435,7 @@ Next steps, which are yours to take (tfii never changes a privacy setting):
   3. The panel asks on its first launch whether to start at login; Start at login in its menu
      bar menu changes that later.
 $command_line_step
-  5. Load the browser extension in each browser (products/browser-bridge); its manifests are registered.
+$browser_step
 
-If a permission seems granted but tfii says it is missing, see docs/TROUBLESHOOTING.md.
+If a permission seems granted but tfii says it is missing, see $troubleshooting_document.
 NEXT_STEPS

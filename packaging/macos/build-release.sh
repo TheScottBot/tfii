@@ -23,6 +23,7 @@ script_name=build-release
 packaging_folder=$(cd "$(dirname "$0")" && pwd)
 repository_root=$(cd "$packaging_folder/../.." && pwd)
 . "$packaging_folder/packaging-library.sh"
+. "$repository_root/shared/rust/remap-builder-paths.sh"
 
 signing_identity=
 signing_keychain=
@@ -100,14 +101,15 @@ export TFII_ADDED_BROWSERS
 
 RUSTFLAGS=${RUSTFLAGS:-"-D warnings"}
 export RUSTFLAGS
+remap_builder_paths "$repository_root"
 # The panel's own minimum macOS, so every executable is built for it.
 MACOSX_DEPLOYMENT_TARGET=27.2
 export MACOSX_DEPLOYMENT_TARGET
 
 cd "$repository_root"
 say "building the four executables for release"
-cargo build --quiet --locked --release -p tfiid -p tfii-cli \
-    -p tfii-provider-macos-windows -p tfii-browser-native-host
+# shellcheck disable=SC2046,SC2086 # the names are divided on purpose
+cargo build --quiet --locked --release $(printf ' -p %s' $command_line_packages)
 [ "$("$target_folder/release/$native_host_executable" added-browsers)" = "$added_browsers" ] ||
     fail "the native host was not built with the added browsers, so nothing was signed"
 
@@ -124,9 +126,21 @@ panel_folder="$repository_root/products/tfii-panel"
 # one (products/tfii-panel/README.md).
 sh "$panel_folder/scripts/build-rust-library.sh" debug
 sh "$panel_folder/scripts/build-rust-library.sh" release
-(cd "$panel_folder" && swift build -c release -Xswiftc -warnings-as-errors)
-sh "$panel_folder/scripts/check-release-link.sh"
+# Linked without its debugging records, which name every source and object
+# file by its full path in the builder's folders. The check links it again.
+panel_build_options="-Xswiftc -warnings-as-errors -Xlinker -S"
+# shellcheck disable=SC2086 # the options are divided on purpose
+(cd "$panel_folder" && swift build -c release $panel_build_options)
+# shellcheck disable=SC2086
+sh "$panel_folder/scripts/check-release-link.sh" $panel_build_options
 panel_binaries=$(cd "$panel_folder" && swift build -c release --show-bin-path)
+set -- "$panel_binaries/$panel_executable" "$panel_binaries/$panel_resource_bundle"
+for executable in $command_line_executables; do
+    set -- "$@" "$target_folder/release/$executable"
+done
+naming_files=$(files_naming_the_builder "$@")
+[ -z "$naming_files" ] ||
+    fail "these hold the path of your home folder or of this repository, so nothing was signed: $naming_files"
 
 assemble() {
     sh "$packaging_folder/assemble-release.sh" "$@" \

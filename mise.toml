@@ -93,6 +93,11 @@ run = "sh packaging/macos/uninstall.sh"
 description = "Show what uninstalling would do, changing nothing"
 run = "sh packaging/macos/uninstall.sh --dry-run"
 
+[tasks."release:package"]
+description = "Make the Homebrew package and its formula from the signed release, publishing nothing"
+depends = ["firefox:build"]
+run = "sh packaging/macos/package-release.sh"
+
 [tasks."firefox:build"]
 description = "Check and build the browser extension, for Firefox and for Chromium"
 depends = ["packages"]

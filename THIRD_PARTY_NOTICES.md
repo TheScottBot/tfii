@@ -11,4 +11,5 @@ the repository come from elsewhere and keep their own licences.
 
 The first link in each row records where the files came from and their
 digests. Crates and packages fetched at build time are under their own
-licences, recorded where each was added.
+licences, recorded where each was added. A package for Homebrew holds the
+licence of every crate in its programs, in `THIRD_PARTY_LICENCES`.

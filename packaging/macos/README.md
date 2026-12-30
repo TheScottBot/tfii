@@ -195,6 +195,96 @@ showed. The list is compiled into the host, and signed with it. With no browsers
 question. A build with `--identity -` checks the file and does not ask, since a
 host signed ad hoc checks no browser.
 
+### What a build leaves out
+
+No program holds the path of the builder's home folder, of the repository or of
+the folder it was built in. The Rust compiler writes the path of each source
+file that can panic into the program, so `shared/rust/remap-builder-paths.sh`,
+which `build-release.sh` and the panel's `build-rust-library.sh` both use, has
+it write `/tfii`, `/cargo`, `/rustup`, `/target` and `/home` in their place. The
+panel is linked without its debugging records, which name every source and
+object file. `build-release.sh` looks through everything it built and signs
+nothing if a path is left.
+
+## The Homebrew package
+
+People with Homebrew and none of the tools above install a package of a signed
+release (T81). It is a formula and not a cask, since Homebrew has macOS
+quarantine what a cask downloads, and a quarantined app that Apple has not
+checked does not open.
+
+```sh
+mise run release:package    # or: sh packaging/macos/package-release.sh
+```
+
+writes `tfii-VERSION-macos-arm64.tar.gz` and `Formula/tfii.rb` in
+`tfii-macos-package`, beside the release folder, and prints the archive's
+SHA-256. It publishes nothing. It refuses:
+
+- a release signed ad hoc or by more than one certificate, or built for
+  anything but Apple silicon;
+- one whose native host has browsers added, which are the builder's own choice;
+- one of another version than `Cargo.toml` and the panel's `Info.plist`, or a
+  built extension of another version than `bridge-values.json`;
+- a repository with anything not committed, a commit without the tag
+  `vVERSION`, and a release or extension built before that commit;
+- anything that holds the path of the builder's home folder or repository;
+- a crate whose licence text is not known, or a program that holds a crate the
+  lock file does not link.
+
+`--test-package` lifts only the fourth of these. The package then has a version
+ending in `-test`, says it is a test wherever a person would see it, and has a
+formula that only this Mac can use.
+
+What the package holds, and why:
+
+- **The signed release, in an archive of its own.** Homebrew rewrites the
+  library paths of programs it finds in a formula, and signs those again
+  without a certificate. It does not look into an archive.
+- **`tfii-setup`.** Homebrew installs a formula with the home folder closed to
+  it, so a second command does what is left: it unpacks the release into a
+  private temporary folder, runs `install.sh` on it, which checks every
+  signature, and removes the folder however it ends. It takes the arguments of
+  `install.sh`, such as `--dry-run`, and makes no link.
+- **`tfii-remove`**, which runs `uninstall.sh`, and **`tfii`**, which runs the
+  installed command line.
+- **The extension for Chrome and Edge.** `install.sh` copies it into
+  `~/Library/Application Support/tfii/browser-extension`. A browser made from
+  Chromium keeps the real path of an extension loaded unpacked, with links
+  followed, so one loaded from Homebrew's folder would be lost at the next
+  upgrade, which removes the old version's. Either uninstaller removes it.
+- **The licences.** `THIRD_PARTY_LICENCES` holds the licence of every crate
+  linked into the programs, written by `shared/rust/tfii-licence-notices` from
+  what `cargo tree` resolves for macOS on Apple silicon. A few crates hold no
+  licence text; `reviewed_texts.rs` there gives theirs, and a new one stops the
+  package until someone has looked at it. Rust's own library's notices are the
+  file its toolchain comes with.
+
+The file `package-version` beside the scripts tells them they are in a package,
+and only then do their words and steps differ from those for a source install.
+Moving from one to the other needs nothing but running the other's installer.
+With the same certificate the grants stay; `tfii-setup` says when they do not.
+
+### At a release
+
+1. Take out any added browser (`mise run browser:list`, then
+   `browser:remove`). Set the version in `Cargo.toml` and the panel's
+   `Info.plist`, commit, and tag the commit `vVERSION`.
+2. `mise run build`, with the certificate every release is signed with.
+   Another one costs everybody their Accessibility grants.
+3. `mise run release:package`.
+4. Publish the release `vVERSION` on GitHub with the archive attached under the
+   name it has, and with the signed Firefox add-on, which the closing words send
+   people there for: `mise run firefox:check` holds it against a fresh build, and
+   `mise run firefox:publish` has a new version of it signed first.
+5. Only then copy `Formula/tfii.rb` over the one in the tap,
+   `TheScottBot/homebrew-tfii`, and push it. A formula published first names a
+   file that is not there.
+6. Try it: `brew install thescottbot/tfii/tfii`, then `tfii-setup`.
+
+Never replace the archive of a published release: its digest is in the formula,
+and Homebrew would refuse it.
+
 ## Installing
 
 ```sh
@@ -375,8 +465,16 @@ folder names holding spaces, quotes, parentheses and brackets; another app
 where the panel goes refused before anything changes; tampered receipts; linked
 Applications folders and panels; failed bootstraps, registrations and removals
 each leaving a state a second uninstall cleans; and dry runs over an install.
+The Homebrew package is tested in the same suite, with a copy of the repository
+that has a commit and a tag of its own, a release signed with the tests'
+certificate, and `tests/stand-in-homebrew.rb`, which does what the formula says:
+each refusal above; the formula's version, address and digest; the installed
+programs being the signed ones, byte for byte; a licence for every crate linked;
+the closing words, and those of a source install unchanged; `tfii` before and
+after `tfii-setup`; moving from a source install and back; and macOS or a
+processor that is not enough refused. Homebrew itself is not run.
 The stage `macos-release` builds the real release ad hoc in continuous
-integration.
+integration, and so also shows that no real program holds a builder's path.
 
 ## Decisions the specification does not settle
 

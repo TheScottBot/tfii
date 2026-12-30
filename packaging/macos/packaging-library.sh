@@ -201,6 +201,11 @@ bare_executables="$native_host_executable $command_line_executable"
 app_icon_name=AppIcon
 app_icon_file=$app_icon_name.icns
 
+# The packages the four executables are built from, in one build, and the one
+# the panel's Rust library is built from.
+command_line_packages="tfiid tfii-cli tfii-provider-macos-windows tfii-browser-native-host"
+panel_library_package=tfii-drawn-panel-ffi
+
 identifier_for_executable() {
     printf '%s.%s\n' "$identifier_prefix" "$1"
 }
@@ -266,6 +271,49 @@ confirmed() {
     [ "$answer" = yes ]
 }
 
+# A package made by package-release.sh holds these scripts too, with this file
+# beside them, which gives its version. What they say to a person then leaves
+# out the repository and the tools that build from it.
+package_version_file="${packaging_folder:-}/package-version"
+test_package_ending=-test
+
+is_packaged() {
+    [ -f "$package_version_file" ]
+}
+
+# Where a version is downloaded from: Homebrew takes the package from there,
+# and a person the signed add-on for Firefox.
+repository_address=https://github.com/TheScottBot/tfii
+
+release_page_for() {
+    printf '%s/releases/tag/v%s\n' "$repository_address" "$1"
+}
+
+# What a package holds: the signed release, in an archive of its own, and the
+# built extension for browsers made from Chromium.
+packaged_release_archive=tfii-macos-release.tar.gz
+packaged_release_folder=tfii-macos-release
+packaged_extension_folder=browser-extension
+
+# Whether the first version is the second or later.
+version_is_at_least() {
+    [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | sed -n 1p)" = "$2" ]
+}
+
+# The browser extension of a packaged install goes in tfii's own folder, since
+# a browser keeps the real path of an extension loaded unpacked, and Homebrew
+# removes the folder of each version it upgrades. The marker says it is ours.
+extension_marker_name=.tfii-browser-extension
+extension_marker_text="tfii browser extension, replaced whole by tfii-setup"
+
+extension_place_is_ours() {
+    if [ ! -e "$1" ] && [ ! -L "$1" ]; then
+        return 0
+    fi
+    [ -d "$1" ] && [ ! -L "$1" ] && [ ! -L "$1/$extension_marker_name" ] &&
+        [ "$(cat "$1/$extension_marker_name" 2>/dev/null)" = "$extension_marker_text" ]
+}
+
 # Where everything goes, all under the user's own folders, so nothing needs
 # administrator rights. HOME must already be checked by check_home_folder.
 set_install_paths() {
@@ -278,6 +326,7 @@ set_install_paths() {
     socket_folder="$tfii_support_folder/socket"
     socket_files="tfiid.sock tfiid.new tfiid.lock"
     receipt_file="$tfii_support_folder/install-receipt"
+    browser_extension_folder="$tfii_support_folder/browser-extension"
     launch_agents_folder="$HOME/Library/LaunchAgents"
     logs_folder="$HOME/Library/Logs/tfii"
     launch_domain="gui/$(id -u)"
@@ -396,6 +445,23 @@ check_applications_folder() {
     esac
 }
 
+# Every file under the paths given that holds the builder's home folder or this
+# repository's, by either name where one is reached through a link. A program
+# is given to others, and must not say who built it or where.
+files_naming_the_builder() {
+    builder_folders=$(for builder_folder in "${HOME:-}" "$repository_root"; do
+        # No folder, or the root one, would be found in everything.
+        case $builder_folder in
+            (/?*)
+                printf '%s\n' "$builder_folder"
+                (cd "$builder_folder" && pwd -P)
+                ;;
+        esac
+    done)
+    # grep ends with 1 when no file holds any of them.
+    printf '%s\n' "$builder_folders" | LC_ALL=C grep -r -l -a -F -f - "$@" || [ $? -eq 1 ]
+}
+
 # The identifier an artefact is signed with, or nothing if it is unsigned.
 signed_identifier() {
     signature_description "$1" | sed -n 's/^Identifier=//p'
@@ -450,6 +516,43 @@ check_signed_with_identifier() {
         fail "$checked_path is signed with entitlements, and tfii asks for none (WD12)"
     [ ! -d "$checked_path" ] || holds_only_its_own_program "$checked_path" ||
         fail "$checked_path holds a program other than the one it names"
+}
+
+# Every program and bundle of a release folder is there, signed as it should
+# be and named as it should be, or the script stops. Leaves the panel's path in
+# release_panel and its identifier in panel_identifier.
+check_release_programs() {
+    checked_release=$1
+    release_panel="$checked_release/$panel_bundle_name"
+    for executable in $bare_executables; do
+        [ -f "$checked_release/bin/$executable" ] && [ -x "$checked_release/bin/$executable" ] ||
+            fail "$checked_release/bin/$executable is not an executable file"
+        check_signed_with_identifier "$checked_release/bin/$executable" \
+            "$(identifier_for_executable "$executable")"
+    done
+    # A release from before the background bundles holds those executables bare,
+    # and is refused here: its LaunchAgents would have nothing to run.
+    for executable in $launch_agent_executables; do
+        release_bundle=$(background_bundle_in "$checked_release/bin" "$executable")
+        release_program=$(background_program_in "$checked_release/bin" "$executable")
+        [ -d "$release_bundle" ] && [ ! -L "$release_bundle" ] ||
+            fail "$release_bundle is missing: rebuild the release with build-release.sh"
+        [ -f "$release_program" ] && [ -x "$release_program" ] ||
+            fail "$release_program is not an executable file"
+        [ "$(bundle_identifier "$release_bundle")" = "$(identifier_for_executable "$executable")" ] ||
+            fail "$release_bundle does not carry the identifier $(identifier_for_executable "$executable")"
+        check_signed_with_identifier "$release_bundle" "$(identifier_for_executable "$executable")"
+    done
+    [ -d "$release_panel" ] || fail "$release_panel is missing"
+    [ -d "$release_panel/Contents/Resources/$panel_resource_bundle" ] ||
+        fail "$release_panel has no $panel_resource_bundle in Contents/Resources, so the panel would stop at launch"
+    panel_identifier=$(bundle_identifier "$release_panel")
+    [ -n "$panel_identifier" ] || fail "$release_panel has no bundle identifier"
+    check_signed_with_identifier "$release_panel" "$panel_identifier"
+}
+
+is_signed_ad_hoc() {
+    signature_description "$1" | grep -q 'flags=.*adhoc'
 }
 
 # The identifier in a bundle's information property list, or nothing.

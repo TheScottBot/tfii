@@ -61,6 +61,10 @@ nothing of what is browsed.
 
 Nothing. There is no telemetry, no account and no network service.
 
+Installing with Homebrew, which comes with the next release, downloads the
+package from GitHub, and Homebrew has settings and analytics of its own
+(<https://docs.brew.sh/Analytics>). tfii takes no part in either.
+
 ## What each permission is for
 
 On macOS, Accessibility and nothing else (WR15):

@@ -19,6 +19,7 @@ members = [
     "shared/rust/tfii-displayable-text",
     "shared/rust/tfii-foreground-lending",
     "shared/rust/tfii-program-identity",
+    "shared/rust/tfii-licence-notices",
     "shared/rust/tfii-configuration",
     "products/tfiid",
     "products/tfiid/crates/registry",

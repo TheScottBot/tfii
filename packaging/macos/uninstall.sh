@@ -155,6 +155,16 @@ for executable in $launch_agent_executables; do
     remove_file_if_present "$executables_folder/$executable" \
         "the former bare $executable from $executables_folder"
 done
+# The browser extension a packaged install placed, whichever uninstaller runs.
+for extension_place in "$browser_extension_folder" "$browser_extension_folder.partial"; do
+    if [ ! -e "$extension_place" ] && [ ! -L "$extension_place" ]; then
+        continue
+    elif extension_place_is_ours "$extension_place"; then
+        perform "remove the browser extension $extension_place" rm -rf "$extension_place"
+    else
+        printf '%s: left %s, which tfii did not put there\n' "$script_name" "$extension_place" >&2
+    fi
+done
 for executable in $launch_agent_executables; do
     remove_file_if_present "$(log_path_for_executable "$executable")" \
         "the log $(log_path_for_executable "$executable")"
@@ -221,6 +231,14 @@ $script_name: removed. Some things are yours to finish, since tfii never changes
   - The panel's settings are kept in ~/Library/Preferences/$panel_identifier.plist; delete
     that file if you no longer want them.
 GRANTS
+rerun_command=uninstall.sh
+if is_packaged; then
+    rerun_command=tfii-remove
+    cat <<PACKAGE_STEPS
+  - Remove the extension from each browser you gave it to.
+  - The package itself is Homebrew's: brew uninstall tfii removes it.
+PACKAGE_STEPS
+fi
 if [ -n "$unfinished_steps" ]; then
-    fail "not finished:$unfinished_steps failed; fix the cause above and run uninstall.sh again"
+    fail "not finished:$unfinished_steps failed; fix the cause above and run $rerun_command again"
 fi

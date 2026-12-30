@@ -346,7 +346,8 @@ signing_keychain_state() {
 prepare_signing() {
     mkdir -p "$signing_home/Library/Preferences" "$signing_programs" "$signing_temporary" \
         "$signing_repository/packaging/macos" "$signing_target/release/examples" \
-        "$signing_repository/products/tfii-panel/scripts"
+        "$signing_repository/products/tfii-panel/scripts" "$signing_repository/shared/rust"
+    cp "$repository_root/shared/rust/remap-builder-paths.sh" "$signing_repository/shared/rust/"
     : >"$recorded_arguments"
     cat >"$scratch_root/signing/keychain-state.c" <<'KEYCHAIN_STATE'
 #include <Security/Security.h>
@@ -2434,8 +2435,449 @@ test_uninstall_keeps_and_names_the_signing_keychain() {
     check_equal "it is kept" "$(cat "$keychain")" kept
 }
 
+# The first line the compiler's flags are on, one flag on a line.
+flags_given_to_cargo() {
+    sed -n 's/^CARGO_ENCODED_RUSTFLAGS=//p' "$seen_by_cargo" | sort -u | tr '\037' '\n'
+}
+
+test_a_build_leaves_the_builders_folders_out() {
+    : >"$seen_by_cargo"
+    built="$scratch_root/built-without-paths"
+    check "the build finishes" build_with_the_signing_keychain "$signing_password" "$built"
+    expected_flags="-D
+warnings
+--remap-path-prefix=$signing_home=/home
+--remap-path-prefix=$signing_home/.cargo=/cargo
+--remap-path-prefix=$signing_home/.rustup=/rustup
+--remap-path-prefix=$signing_target=/target
+--remap-path-prefix=$signing_repository=/tfii"
+    check_equal "the compiler's flags" "$(flags_given_to_cargo)" "$expected_flags"
+    planted_program="$signing_target/release/$command_line_executable"
+    for builders_folder in "$signing_home" "$signing_repository"; do
+        cp "$executables_source/$command_line_executable" "$planted_program"
+        printf '%s/planted.rs' "$builders_folder" >>"$planted_program"
+        if build_with_the_signing_keychain "$signing_password" "$scratch_root/never-with-paths"; then
+            record_failure "a program holding $builders_folder was signed"
+        fi
+        check_contains "it says why" "$(cat "$signing_transcript")" "so nothing was signed"
+    done
+    check "nothing is assembled" test ! -e "$scratch_root/never-with-paths"
+    cp "$executables_source/$command_line_executable" "$planted_program"
+}
+
+# The names hold what a shell or cargo could divide or expand, and one is
+# reached through a link. A second call changes nothing, so that cargo does
+# not build everything again.
+test_the_compilers_flags_hold_any_folder_name() {
+    awkward="$scratch_root/a folder * with 'quotes' = signs"
+    mkdir -p "$awkward/repository" "$awkward/home"
+    ln -s "$awkward/home" "$awkward/linked"
+    flags=$(
+        HOME="$awkward/linked"
+        RUSTFLAGS="-D warnings"
+        CARGO_TARGET_DIR=relative
+        unset CARGO_HOME RUSTUP_HOME CARGO_ENCODED_RUSTFLAGS
+        . "$repository_root/shared/rust/remap-builder-paths.sh"
+        cd "$awkward/repository"
+        remap_builder_paths "$awkward/repository"
+        first_flags=$CARGO_ENCODED_RUSTFLAGS
+        remap_builder_paths "$awkward/repository"
+        [ "$first_flags" = "$CARGO_ENCODED_RUSTFLAGS" ] || printf 'changed the second time\n'
+        printf '%s\n' "$CARGO_ENCODED_RUSTFLAGS" | tr '\037' '\n'
+    )
+    check_equal "the flags" "$flags" "-D
+warnings
+--remap-path-prefix=$awkward/home=/home
+--remap-path-prefix=$awkward/linked=/home
+--remap-path-prefix=$awkward/linked/.cargo=/cargo
+--remap-path-prefix=$awkward/linked/.rustup=/rustup
+--remap-path-prefix=$awkward/repository=/tfii"
+}
+
+# The package for Homebrew (T81). It is made in a copy of this repository with
+# a commit and a tag of its own, from a release signed with the test's
+# certificate, and installed by a stand in for Homebrew that does what the
+# formula says. The extension is a stand in, as building it needs Node.js.
+package_scratch="$scratch_root/package"
+package_repository="$package_scratch/repository"
+package_extension="$package_scratch/extension"
+package_programs="$package_scratch/programs"
+signed_release="$package_scratch/signed-release"
+packages_made="$package_scratch/made"
+package_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$repository_root/Cargo.toml" | head -n 1)
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
+
+in_package_repository() {
+    git -C "$package_repository" -c user.name=example -c user.email=example@example.org \
+        -c commit.gpgsign=false -c tag.gpgsign=false -c core.hooksPath=/dev/null "$@"
+}
+
+prepare_package() {
+    mkdir -p "$package_repository" "$package_extension/src" "$package_programs" "$packages_made"
+    (cd "$repository_root" && COPYFILE_DISABLE=1 tar -c -f - --exclude ./.git --exclude ./target \
+        --exclude node_modules --exclude .build --exclude ./products/browser-bridge/extension/build \
+        --exclude ./products/browser-bridge/extension/signed --exclude '*/bin/*' --exclude '*/obj/*' .) |
+        tar -x -f - -C "$package_repository"
+    in_package_repository init --quiet
+    in_package_repository add --all
+    in_package_repository commit --quiet --message "test"
+    in_package_repository tag "v$package_version"
+    cat >"$package_extension/manifest.json" <<MANIFEST
+{"name": "tfii", "version": "$(plutil -extract extension_version raw -o - \
+        "$repository_root/products/browser-bridge/bridge-values.json")"}
+MANIFEST
+    printf 'export {};\n' >"$package_extension/src/background.js"
+    for described_program in sw_vers sysctl; do
+        printf '#!/bin/sh\nprintf "%%s\\n" "$TFII_TEST_%s"\n' "$described_program" \
+            >"$package_programs/$described_program"
+    done
+    chmod +x "$package_programs"/*
+    assemble_with_the_signing_keychain "$signing_password" "" "$signed_release" >/dev/null ||
+        fail "the signed release for the package could not be assembled"
+}
+
+# Its output, also when it fails, is in package_output.
+make_package() {
+    made_from=$1
+    shift
+    if package_output=$(cd "$scratch_root" && env HOME="$signing_home" CARGO_HOME="$cargo_home" \
+        RUSTUP_HOME="$rustup_home" CARGO_TARGET_DIR="$package_scratch/target" TMPDIR="$signing_temporary" \
+        sh "$package_repository/packaging/macos/package-release.sh" --from "$made_from" \
+        --extension "$package_extension" "$@" </dev/null 2>&1); then
+        return 0
+    fi
+    return 1
+}
+
+check_package_refused() {
+    refused_description=$1
+    expected_words=$2
+    shift 2
+    if make_package "$@" --output "$package_scratch/never"; then
+        record_failure "$refused_description: a package was made"
+    fi
+    check_contains "$refused_description" "$package_output" "$expected_words"
+    check "$refused_description: nothing is written" test ! -e "$package_scratch/never"
+    check_equal "$refused_description: temporary folders left" "$(ls -A "$signing_temporary")" ""
+}
+
+# The release with one program in the place of another, signed as it was.
+release_with_program() {
+    planted_executables="$scratch_root/planted-for-$current_test"
+    rm -rf "$planted_executables"
+    mkdir -p "$planted_executables"
+    for executable in $command_line_executables; do
+        cp "$executables_source/$executable" "$planted_executables/$executable"
+    done
+    cc -x c $3 -o "$planted_executables/$1" "$2" || record_failure "the program for $1 was not built"
+    planted_release="$scratch_root/planted-release-$current_test"
+    (
+        executables_source=$planted_executables
+        assemble_with_the_signing_keychain "$signing_password" "" "$planted_release"
+    ) >/dev/null || record_failure "the release with another $1 was not assembled"
+}
+
+# The first of the package's tests prepares what they all use.
+test_a_package_is_refused_when_it_is_not_the_release_it_says() {
+    prepare_package
+    check_package_refused "an ad hoc release" "signed ad hoc" "$release_folder" --test-package
+    mixed_release="$scratch_root/mixed-release"
+    ditto "$signed_release" "$mixed_release"
+    codesign --force --options runtime --sign - \
+        --identifier "$(identifier_for_executable "$command_line_executable")" \
+        "$mixed_release/bin/$command_line_executable" 2>/dev/null
+    check_package_refused "one program signed ad hoc" "bin/$command_line_executable is signed ad hoc" \
+        "$mixed_release" --test-package
+
+    printf '#include <stdio.h>\nint main(void) { puts("firefox ABCDE12345 org.example.fork"); }\n' \
+        >"$scratch_root/planted.c"
+    release_with_program "$native_host_executable" "$scratch_root/planted.c" ""
+    check_package_refused "added browsers" "org.example.fork" "$planted_release" --test-package
+    printf 'int main(void) { return 3; }\n' >"$scratch_root/planted.c"
+    release_with_program "$native_host_executable" "$scratch_root/planted.c" ""
+    check_package_refused "a host that does not answer" "does not say which browsers" \
+        "$planted_release" --test-package
+    printf 'int main(void) { return 0; }\n' >"$scratch_root/planted.c"
+    release_with_program "$command_line_executable" "$scratch_root/planted.c" "-arch x86_64"
+    check_package_refused "another processor" "not built for Apple silicon" "$planted_release" --test-package
+    for builders_folder in "$signing_home" "$package_repository"; do
+        printf '#include <stdio.h>\nint main(void) { puts("%s/planted.rs"); }\n' "$builders_folder" \
+            >"$scratch_root/planted.c"
+        release_with_program "$command_line_executable" "$scratch_root/planted.c" ""
+        check_package_refused "a path of the builder's" "so nothing was packaged" \
+            "$planted_release" --test-package
+    done
+    printf '#include <stdio.h>\nint main(void) { puts("/cargo/registry/src/index/nowhere-9.9.9/src/lib.rs"); }\n' \
+        >"$scratch_root/planted.c"
+    release_with_program "$command_line_executable" "$scratch_root/planted.c" ""
+    check_package_refused "a crate the lock file does not link" "hold the crate nowhere 9.9.9" \
+        "$planted_release" --test-package
+}
+
+# Changes a file of the copy for one check, and puts it back, as a newer file:
+# cargo would take one with its old date for what it has already built.
+with_changed_file() {
+    changed_file="$package_repository/$1"
+    cp "$changed_file" "$scratch_root/unchanged"
+    sed "$2" "$scratch_root/unchanged" >"$changed_file"
+    shift 2
+    "$@"
+    cp "$scratch_root/unchanged" "$changed_file"
+}
+
+test_a_package_is_refused_when_versions_differ_or_a_licence_is_unknown() {
+    with_changed_file Cargo.toml "s/^version = .*/version = \"9.9.9\"/" \
+        check_package_refused "another version in Cargo.toml" "and Cargo.toml of 9.9.9" \
+        "$signed_release" --test-package
+    with_changed_file products/tfii-panel/AppBundle/Info.plist \
+        "s|<string>$package_version</string>|<string>9.9.9</string>|" \
+        check_package_refused "another version in the panel's Info.plist" "is of version 9.9.9" \
+        "$signed_release" --test-package
+    older_release="$scratch_root/older-release"
+    # The version is taken from the panel's list, so an older release has both.
+    (
+        repository_root=$package_repository
+        packaging_folder="$package_repository/packaging/macos"
+        with_changed_file products/tfii-panel/AppBundle/Info.plist \
+            "s|<string>$package_version</string>|<string>0.0.1</string>|" \
+            assemble_with_the_signing_keychain "$signing_password" "" "$older_release"
+    ) >/dev/null || record_failure "the older release was not assembled"
+    check_package_refused "a release of another version" "is of version 0.0.1" "$older_release" --test-package
+    with_changed_file products/browser-bridge/bridge-values.json \
+        's/"extension_version": "[^"]*"/"extension_version": "9.9.9"/' \
+        check_package_refused "another extension" "not 9.9.9" "$signed_release" --test-package
+    with_changed_file shared/rust/tfii-licence-notices/src/reviewed_texts.rs \
+        's/objc2_crate("objc2-encode", "MIT"),//' \
+        check_package_refused "a crate with no known licence" "objc2-encode 4.1.0 holds no licence text" \
+        "$signed_release" --test-package
+}
+
+test_a_release_package_is_made_only_from_its_tagged_commit() {
+    printf 'planted\n' >"$package_repository/planted"
+    check_package_refused "a file git does not know" "changes not committed" "$signed_release"
+    rm "$package_repository/planted"
+    in_package_repository tag --delete "v$package_version" >/dev/null
+    check_package_refused "no tag" "does not have the tag v$package_version" "$signed_release"
+    in_package_repository tag "v$package_version"
+    in_package_repository commit --quiet --allow-empty --message "after the tag"
+    check_package_refused "a commit after the tag" "does not have the tag v$package_version" "$signed_release"
+    in_package_repository reset --quiet --hard "v$package_version"
+    early_release="$scratch_root/early-release"
+    ditto "$signed_release" "$early_release"
+    touch -t 200001010000 "$early_release/.tfii-assembly"
+    check_package_refused "a release made before the commit" "was made before the commit" "$early_release"
+}
+
+install_with_homebrew() {
+    TFII_TEST_MACOS=${3:-27.2} ruby "$tests_folder/stand-in-homebrew.rb" "$1" "$2" "$homebrew_prefix"
+}
+
+# As a person runs a command of the package, on an Apple silicon Mac.
+in_packaged_home() {
+    in_test_home env TMPDIR="$package_temporary" PATH="$package_programs:$tripwire_folder:$PATH" \
+        TFII_TEST_sw_vers="${described_macos:-27.2}" TFII_TEST_sysctl="${described_arm64:-1}" "$@" </dev/null
+}
+
+new_packaged_home() {
+    new_home
+    homebrew_prefix="$scratch_root/homebrew/$current_test"
+    package_temporary="$scratch_root/temporary-$current_test"
+    mkdir -p "$package_temporary"
+}
+
+test_a_package_installs_the_signed_release_and_removes_it() {
+    release_package="$packages_made/tfii-$package_version-macos-arm64.tar.gz"
+    make_package "$signed_release" --output "$packages_made" ||
+        record_failure "no package was made: $package_output"
+    package_digest=$(shasum -a 256 "$release_package" | cut -d ' ' -f 1)
+    check_contains "the digest is printed" "$package_output" "$package_digest"
+    formula="$packages_made/Formula/tfii.rb"
+    check "the formula is Ruby" ruby -c "$formula" >/dev/null
+    check_equal "its version, address and digest" \
+        "$(sed -n 's/^  url //p; s/^  version //p; s/^  sha256 //p' "$formula")" \
+        "\"https://github.com/TheScottBot/tfii/releases/download/v$package_version/tfii-$package_version-macos-arm64.tar.gz\"
+\"$package_version\"
+\"$package_digest\""
+    check_not_contains "nothing is left to fill in" "$(cat "$formula")" "@"
+    listing=$(tar -t -v -z -f "$release_package")
+    check_equal "whose files they are" "$(printf '%s\n' "$listing" | awk '{ print $3, $4 }' | sort -u)" "root wheel"
+    check_equal "what macOS notes beside a file" "$(printf '%s\n' "$listing" | grep -c '/\._')" 0
+
+    new_packaged_home
+    before=$(snapshot "$test_home")
+    caveats=$(install_with_homebrew "$formula" "$release_package") || record_failure "the formula did not install"
+    check_contains "the caveats say how to finish" "$caveats" "tfii-setup"
+    check_contains "the caveats say how to remove it" "$caveats" "tfii-remove"
+    check_not_contains "it is no test package" "$caveats" "test package"
+    if early_answer=$(in_packaged_home "$homebrew_prefix/bin/tfii" providers 2>&1); then
+        record_failure "tfii ran before tfii-setup"
+    fi
+    check_contains "tfii before tfii-setup" "$early_answer" "run tfii-setup"
+    package="$homebrew_prefix/opt/tfii/libexec"
+    check_package_licences
+    check_equal "programs that Homebrew would find and sign again" \
+        "$(find "$package/" -type f -exec file -b {} + | grep -c Mach-O)" 0
+
+    dry_output=$(in_packaged_home "$homebrew_prefix/bin/tfii-setup" --dry-run) ||
+        record_failure "the dry run failed"
+    check_contains "a dry run names the extension" "$dry_output" "would place the browser extension"
+    check_equal "a dry run changes nothing" "$(snapshot "$test_home")" "$before"
+    setup_output=$(in_packaged_home "$homebrew_prefix/bin/tfii-setup") || record_failure "tfii-setup failed"
+    check_equal "temporary folders left" "$(ls -A "$package_temporary")" ""
+    installed_bin="$test_home/Library/Application Support/tfii/bin"
+    check "every program is the signed one, byte for byte" diff -r "$signed_release/bin" "$installed_bin"
+    check "so is the panel" diff -r "$signed_release/$panel_bundle_name" "$test_home/Applications/$panel_bundle_name"
+    check_equal "loaded LaunchAgents" "$(loaded_labels)" "$(expected_loaded_labels)"
+    check "no link is made" test ! -e "$(command_link)"
+    placed_extension="$test_home/Library/Application Support/tfii/browser-extension"
+    check "the extension is placed" cmp -s "$package_extension/src/background.js" "$placed_extension/src/background.js"
+    check_contains "the closing words name it" "$setup_output" "$placed_extension"
+    check_contains "and where Firefox's is" "$setup_output" \
+        "https://github.com/TheScottBot/tfii/releases/tag/v$package_version"
+    check_contains "and the package's own document" "$setup_output" "$package/docs/TROUBLESHOOTING.md"
+    check "which is there" test -f "$package/docs/TROUBLESHOOTING.md"
+    for builders_word in repository Rust rust mise products/ .sh ad\ hoc "another certificate" "test package"; do
+        check_not_contains "the words of a package" "$setup_output" "$builders_word"
+    done
+
+    # The installed client is put aside for one that says what it was given.
+    printf '#!/bin/sh\nprintf "[%%s]" "$@"\nexit 7\n' >"$(installed_command_line)"
+    status=0
+    given=$(in_packaged_home "$homebrew_prefix/bin/tfii" "two words" "" '$HOME *') || status=$?
+    check_equal "tfii passes its arguments on" "$given" '[two words][][$HOME *]'
+    check_equal "and the exit status back" "$status" 7
+
+    touch "$placed_extension/from-an-older-version"
+    in_packaged_home "$homebrew_prefix/bin/tfii-setup" >/dev/null || record_failure "a second tfii-setup failed"
+    check "an upgrade replaces the extension whole" test ! -e "$placed_extension/from-an-older-version"
+    removal_output=$(in_packaged_home "$homebrew_prefix/bin/tfii-remove") || record_failure "tfii-remove failed"
+    check_contains "it says how to remove the package" "$removal_output" "brew uninstall tfii"
+    check_equal "the home folder is as it was" "$(snapshot "$test_home")" "$before"
+}
+
+# Every crate the lock file links has a licence in the package; the crates are
+# asked of cargo here in another way, with macros and what they need left in,
+# and those are the only ones that may be missing.
+check_package_licences() {
+    licences="$package/THIRD_PARTY_LICENCES"
+    for expected_crate in tokio serde_json harfrust objc2 security-framework; do
+        check "a licence for $expected_crate" grep -q "^$expected_crate [0-9]" "$licences"
+    done
+    for packaged_file in LICENSE THIRD_PARTY_NOTICES.md third_party/jetbrainsmono/OFL.txt \
+        shared/rust/tfii-displayable-text/data/license.txt; do
+        check "$packaged_file is in the package" cmp -s "$repository_root/$packaged_file" "$package/$packaged_file"
+    done
+    check "Rust's own notices are in the package" \
+        grep -q "Rust Standard Library" "$package/RUST_STANDARD_LIBRARY_LICENCES.html"
+    linked_crates=$(cd "$repository_root" && cargo tree --locked --target aarch64-apple-darwin --edges normal \
+        --prefix none --format '{p}' $(printf ' --package %s' $command_line_packages $panel_library_package) |
+        awk 'NF && !/\(\// && !/\(proc-macro\)/ { sub(/^v/, "", $2); print $1, $2 }' | sort -u)
+    missing_crates=$(printf '%s\n' "$linked_crates" | while read -r linked_crate; do
+        grep -q -F -x "$linked_crate" "$licences" || printf '%s ' "${linked_crate% *}"
+    done)
+    check_equal "crates with no licence, which only macros use" "$missing_crates" \
+        "proc-macro2 quote syn synstructure unicode-ident "
+}
+
+test_a_test_package_says_that_it_is_one() {
+    printf 'planted\n' >"$package_repository/planted"
+    make_package "$signed_release" --test-package --output "$package_scratch/for a test" ||
+        record_failure "no test package was made: $package_output"
+    rm "$package_repository/planted"
+    check_contains "the script says so" "$package_output" "not to be published"
+    test_package="$package_scratch/for a test/tfii-$package_version-test-macos-arm64.tar.gz"
+    formula="$package_scratch/for a test/Formula/tfii.rb"
+    check "the formula is Ruby" ruby -c "$formula" >/dev/null
+    check_contains "its version" "$(cat "$formula")" "version \"$package_version-test\""
+    check_contains "it is only on this Mac" "$(cat "$formula")" "url \"file://"
+    check_not_contains "nothing is to be fetched" "$(cat "$formula")" "releases/download"
+    new_packaged_home
+    check_contains "Homebrew says so" "$(install_with_homebrew "$formula" "$test_package")" "a test package"
+    setup_output=$(in_packaged_home "$homebrew_prefix/bin/tfii-setup") || record_failure "tfii-setup failed"
+    check_contains "tfii-setup says so" "$setup_output" "test package"
+    check_contains "the release page is a real one" "$setup_output" "/releases/tag/v$package_version
+"
+}
+
+# Uses the package the test before it made.
+test_a_source_install_moves_to_the_package_and_back() {
+    formula="$packages_made/Formula/tfii.rb"
+    release_package="$packages_made/tfii-$package_version-macos-arm64.tar.gz"
+    new_packaged_home
+    before=$(snapshot "$test_home")
+    install_with_homebrew "$formula" "$release_package" >/dev/null
+    in_test_home sh "$packaging_folder/install.sh" --from "$signed_release" </dev/null >/dev/null
+    from_source=$(snapshot "$test_home")
+    setup_output=$(in_packaged_home "$homebrew_prefix/bin/tfii-setup") || record_failure "tfii-setup failed"
+    check_not_contains "the same certificate keeps its grants" "$setup_output" "another certificate"
+    in_test_home sh "$packaging_folder/install.sh" --from "$signed_release" </dev/null >/dev/null
+    check_equal "back again, all but the extension is as it was" \
+        "$(snapshot "$test_home" | grep -v '/browser-extension')" "$from_source"
+
+    run_install >/dev/null
+    setup_output=$(in_packaged_home "$homebrew_prefix/bin/tfii-setup") || record_failure "tfii-setup failed"
+    check_contains "another certificate loses them, and it says so" "$setup_output" "another certificate"
+    run_uninstall >/dev/null
+    check_equal "the source's uninstaller removes all of it" "$(snapshot "$test_home")" "$before"
+}
+
+test_tfii_setup_refuses_what_it_cannot_install_on() {
+    new_packaged_home
+    install_with_homebrew "$packages_made/Formula/tfii.rb" \
+        "$packages_made/tfii-$package_version-macos-arm64.tar.gz" >/dev/null
+    before=$(snapshot "$test_home")
+    check_setup_refused() {
+        if setup_output=$(in_packaged_home "$homebrew_prefix/bin/tfii-setup" 2>&1); then
+            record_failure "$1: it was installed"
+        fi
+        check_contains "$1" "$setup_output" "$2"
+        check_equal "$1: nothing changed" "$(snapshot "$test_home")" "$before"
+        check_equal "$1: temporary folders left" "$(ls -A "$package_temporary")" ""
+    }
+    for old_macos in 27.1.9 26.10 15.7; do
+        described_macos=$old_macos
+        check_setup_refused "macOS $old_macos" "needs macOS 27.2 or later, and this is $old_macos"
+        if install_with_homebrew "$packages_made/Formula/tfii.rb" \
+            "$packages_made/tfii-$package_version-macos-arm64.tar.gz" "$old_macos" >/dev/null 2>&1; then
+            record_failure "the formula installed on macOS $old_macos"
+        fi
+    done
+    described_macos=27.10
+    described_arm64=0
+    check_setup_refused "another processor" "Apple silicon"
+    described_arm64=1
+    foreign_extension="$test_home/Library/Application Support/tfii/browser-extension"
+    mkdir -p "$foreign_extension"
+    printf 'mine\n' >"$foreign_extension/precious.txt"
+    before=$(snapshot "$test_home")
+    check_setup_refused "a folder of the person's own" "nothing was changed"
+    check_contains "the uninstaller leaves it" "$(run_uninstall 2>&1)" "left $foreign_extension"
+    check "it is kept" test -f "$foreign_extension/precious.txt"
+    rm -r "$test_home/Library/Application Support/tfii"
+    before=$(snapshot "$test_home")
+    package="$homebrew_prefix/opt/tfii/libexec"
+    printf 'damaged\n' >"$package/$packaged_release_archive"
+    check_setup_refused "a damaged package" "brew reinstall tfii"
+}
+
+# The words for whoever built tfii from source are as they were.
+test_the_closing_words_of_a_source_install_are_unchanged() {
+    new_home
+    install_output=$(run_install)
+    check_contains "the extension's step" "$install_output" \
+        "  5. Load the browser extension in each browser (products/browser-bridge); its manifests are registered.
+
+If a permission seems granted but tfii says it is missing, see docs/TROUBLESHOOTING.md."
+    check_contains "the command line's step" "$install_output" "or run install.sh again
+     with --link-command to link it into ~/.local/bin and run it by name."
+    check_not_contains "no extension is placed" "$install_output" "browser extension in $test_home"
+    run_install >/dev/null
+    check_not_contains "nothing is said of another certificate" "$(run_install)" "another certificate"
+}
+
 test_no_script_can_change_a_privacy_setting() {
-    found=$(scan_for_privacy_setting_commands "$packaging_folder"/*.sh)
+    found=$(scan_for_privacy_setting_commands "$packaging_folder"/*.sh "$packaging_folder"/homebrew/*)
     check_equal "privacy setting commands in the scripts" "$found" ""
     planted="$scratch_root/planted-script.sh"
     printf 'tccutil reset Accessibility\n' >"$planted"

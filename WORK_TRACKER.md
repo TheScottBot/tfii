@@ -123,8 +123,9 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T78 | On macOS the daemon accepts a provider only from tfii's own signed program, and the browser helper runs only for a signed browser that started it; builds without a certificate stay as they are | T77, T75 | dev-T78, test-T78 | Complete, 30 December 2026; in use with Firefox |
 | T79 | The 2 seconds for replacing Things are shared by all of a provider's sessions, so reconnecting or taking turns gains nothing | T77 | coordinator, test-T79 | Complete, 30 December 2026 |
 | T80 | The Windows executables are signed with a self signed certificate, and the daemon checks its helpers by it; SignPath is asked once a Windows release is out | T13, T78 | | Waiting: Windows machine |
+| T81 | People with Homebrew and without Rust, Xcode, Node.js or mise can install tfii | T10, T75, T78 | dev-T81, test-T81 | Built; being tested |
 | T82 | tfii runs on macOS older than 27.2: find the oldest version it can work on, and lower the minimum to it | T81 | | Waiting: T81 |
-| T83 | Nothing in the repository or the built programs names a particular person's home folder | T81 | coordinator | Working: the check is in; the built programs with T81 |
+| T83 | Nothing in the repository or the built programs names a particular person's home folder | T81 | coordinator | Complete, 30 December 2026 |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1722,6 +1723,16 @@ Specification revision 52; `shared/protocol/TRANSPORT.md`, sections 5 and 6. Fil
 
 - 2026-12-30: planned as a wait before a provider's next welcome, longer each time, and a shorter window each time. A shared allowance does the same without a wait, which a real browser would have met too whenever another program used its name. A first snapshot needs none of the allowance, so a provider that comes back is served at once.
 - 2026-12-30, test-T79: measured on a real socket with a release build. One provider that reconnects each time it is ended held more than a bound 12.7% of the time, from 95.8%, and twice it never, from 94.0%. Eight sessions taking turns: 8.6%, from 99.2%. No provider of tfii's sends a snapshot of several parts over Things it holds, so none can lose anything by it. Of 8 planted faults 5 were caught; tests are added for the other three.
+
+### T81: a package for Homebrew
+
+Files: `packaging/macos`, `shared/rust/tfii-licence-notices`, `shared/rust/remap-builder-paths.sh`, `mise.toml`.
+
+- 2026-12-30: `mise run release:package` makes an archive and a formula from a signed release, and refuses anything that is not the tagged release it says it is. `tfii-setup` installs from it with the same `install.sh` a source install uses, and `tfii-remove` removes it. Nothing is published.
+- 2026-12-30: the extension for Chrome and Edge is copied into tfii's own folder and not loaded from Homebrew's `opt` folder, as was planned. As far as is known, Chromium follows links in the path of an unpacked extension before it keeps it, so it would keep the folder of one version, which Homebrew removes at the next upgrade. Chromium's source was not at hand to confirm it; the copy is right either way.
+- 2026-12-30: the programs held the builder's home folder: the Rust ones in the paths of sources that can panic, and the panel in its debugging records. Both are gone from every build, and a build that still holds one is not signed.
+- 2026-12-30: 49 crates from crates.io are linked, not the 180 of the lock file, and none is under the MPL-2.0. The seven crates of the objc2 project hold no licence text; the project's own MIT text is given for them.
+- 2026-12-30: not tried: Homebrew itself, with a real tap; the package on a second Mac; and `brew style`, which would have downloaded its checker.
 
 ### T82: an older minimum macOS
 

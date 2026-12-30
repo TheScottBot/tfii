@@ -106,7 +106,9 @@ already installed, is signed differently from the last one, so its grants are
 refused as above. Follow the three steps once, for the panel and for the
 window provider. Remove each old entry rather than only adding a new one: an
 entry left there still lets a program signed the old way have the permission.
-Later builds keep the new grants. Nothing else needs doing: the daemon, the
+The same goes for changing between tfii built from source and tfii from
+Homebrew, which are signed differently unless you hold the certificate of both;
+`tfii-setup` says so when it happens. Later builds keep the new grants. Nothing else needs doing: the daemon, the
 command line and the browsers' native host hold no permission.
 
 ### A build asks for a password, or says it cannot
@@ -162,7 +164,15 @@ run it by itself in a terminal.
   do not, or one that looks for helpers in a folder where tfii does not put any,
   as most browsers made from Chromium do, though not Brave. If one made from
   Firefox was added and still shows no tabs, it probably has a folder of its
-  own too.
+  own too. **If you installed tfii with Homebrew, no browser can be added:** the
+  browsers are part of the signed programs, and those of the package work with
+  Edge, Chrome and Firefox only. For another, build tfii yourself, as the
+  README of <https://github.com/TheScottBot/tfii> says.
+- **Installed with Homebrew.** `brew install` and `brew upgrade` only bring the
+  package; `tfii-setup` installs it, so run it after each. If `tfii` says it is
+  not set up, that is what is missing. If the extension in Chrome or Edge is
+  older than tfii after an upgrade, press Reload on the browser's extensions
+  page. If `tfii-setup` says the package is damaged, run `brew reinstall tfii`.
 - **A daemon or provider that cannot start.** launchd starts each again
   after it ends, at most once every 10 seconds (its default throttling, WD2),
   so one that fails at every start writes a line to its log each time, about
@@ -185,7 +195,8 @@ run it by itself in a terminal.
 
 ## Removing tfii
 
-`packaging/macos/uninstall.sh` removes everything the installer placed, but
+`packaging/macos/uninstall.sh`, or `tfii-remove` if you installed tfii with
+Homebrew, removes everything the installer placed, but
 it cannot remove the grants: macOS offers no way to remove a grant other
 than the minus button (WF14), and tfii changes no privacy setting.
 Afterwards, in System Settings, Privacy and Security, Accessibility, remove

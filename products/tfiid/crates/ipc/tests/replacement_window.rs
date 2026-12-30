@@ -1,6 +1,7 @@
 //! How long a provider session may hold a set of Things and the one replacing
 //! it: a snapshot over held Things must complete within the replacement
 //! window, or the session is ended and holds nothing.
+#![cfg(unix)]
 
 mod common;
 

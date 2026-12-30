@@ -15,7 +15,8 @@
 #   typescript        the browser extension: tsc, eslint with no warnings,
 #                     its tests, its build for each browser family, and
 #                     its signing script against a stand in for Mozilla
-#   clippy            clippy over the workspace
+#   clippy            clippy over the workspace, and for Windows too where
+#                     its Rust target is installed
 #   rust-tests        the workspace's tests, side by side where cargo-nextest
 #                     is installed, else one test program after another
 #   swift-build       the panel
@@ -533,6 +534,18 @@ check_stage() {
             require cargo "install Rust through rustup"
             say "clippy: the workspace"
             cargo clippy --locked --workspace --all-targets
+            # Code that only one platform compiles is otherwise first seen by
+            # continuous integration.
+            windows_target=x86_64-pc-windows-msvc
+            if rustc --version --verbose | grep -q "^host: $windows_target\$"; then
+                :
+            elif command -v rustup >/dev/null 2>&1 &&
+                rustup target list --installed | grep -q -x "$windows_target"; then
+                say "clippy: the workspace, for Windows"
+                cargo clippy --locked --workspace --all-targets --target "$windows_target"
+            else
+                say "the Windows target is not installed (rustup target add $windows_target): clippy for Windows skipped"
+            fi
             ;;
         rust-tests)
             require cargo "install Rust through rustup"

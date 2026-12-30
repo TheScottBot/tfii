@@ -193,7 +193,7 @@ public final class PanelApplicationDelegate: NSObject, NSApplicationDelegate {
       doubleTapMonitor = DoubleTapMonitor(
         modifier: modifier, interval: setup.interval,
         onSummon: { [weak self] in self?.summon(by: .trigger) },
-        onTrustChange: { [weak self] _ in self?.updateInterfaceProblems() })
+        onTrustChange: { [weak self] in self?.updateInterfaceProblems() })
     case .chord(let chord):
       do {
         chordHotKey = try ChordHotKey(
@@ -210,7 +210,7 @@ public final class PanelApplicationDelegate: NSObject, NSApplicationDelegate {
   /// which shows them in the panel and the tray.
   private func updateInterfaceProblems() {
     var problems: [String] = []
-    if let doubleTapMonitor, !doubleTapMonitor.isTrusted {
+    if let doubleTapMonitor, doubleTapMonitor.isAccessibilityMissing {
       problems.append(DoubleTapMonitor.accessibilityMissingText)
     }
     if let triggerProblem {

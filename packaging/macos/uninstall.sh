@@ -223,9 +223,9 @@ if [ -e "$own_signing_keychain" ]; then
 fi
 cat <<GRANTS
 $script_name: removed. Some things are yours to finish, since tfii never changes a privacy setting:
-  - In System Settings, Privacy and Security, Accessibility, remove the panel's entry (shown
-    as "tfii") and $provider_executable, each with the minus button,
-    and any entry left from an earlier install that ran the provider bare from
+  - In System Settings, Privacy and Security, Accessibility, remove
+    $provider_executable with the minus button, the panel's entry if there is
+    one (shown as "The fuck is it?" or "tfii"), and any entry left from an earlier install that ran the provider bare from
     $executables_folder/$provider_executable. macOS offers no other way to remove a grant (WF14).
   - If the panel's Start at login was on, System Settings, General, Login Items may still list
     the panel; remove it there.

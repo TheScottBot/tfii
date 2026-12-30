@@ -59,10 +59,12 @@ disk and never logged. Thing contents are never collected.
   socket (products/tfiid/TESTING.md).
 - It runs, opens or launches nothing (WR1). The protocol has no operation
   that does, so it cannot become a general purpose remote control.
-- It asks for no permission but Accessibility on macOS (WR15), held only by
-  the window provider and the panel, each under its own signing identifier,
-  and never by the daemon. On Windows it asks for none, and never for
-  administrator rights.
+- It asks for no permission but Accessibility on macOS (WR15), for the window
+  provider alone, under its own signing identifier, and never for the daemon.
+  The panel needs none from macOS 27.3; before it, its double tap needs
+  Accessibility too, which the panel then holds under its own identifier. After
+  updating to macOS 27.3 you can remove the panel's entry. On
+  Windows it asks for none, and never for administrator rights.
 - From macOS 27.3 the window provider works with chosen applications only: it
   reads those, and knows any other by its name. Its LaunchAgent has it ask
   macOS for the permission when it has none, which grants nothing by itself.

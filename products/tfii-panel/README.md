@@ -55,9 +55,9 @@ displayable text rule, are read in place from
 `Sources/CTfiiDrawnPanelFFI`, so there is no second copy of them.
 
 `swift run TfiiPanel` starts the panel without a bundle, which is enough to
-see it work, but macOS grants Accessibility only to an app in an Applications
-folder (WF15), and the summon link and Start at login need the installed
-`.app`. `packaging/macos/assemble-release.sh` builds that bundle, `tfii.app`
+see it work, but the summon link and Start at login need the installed `.app`,
+and so does the Accessibility grant the double tap needs before macOS 27.3
+(WF15). `packaging/macos/assemble-release.sh` builds that bundle, `tfii.app`
 (WE10), from `AppBundle/Info.plist`, which declares
 the `tfii` scheme, the identifier `io.github.thescottbot.tfii-panel` (WD12)
 `LSUIElement` and the icon file `AppIcon`, and copies in the resource bundle
@@ -238,12 +238,23 @@ in `TfiiPanelModel`, and the window `LoginQuestionWindow`.
 ## Known limitations
 
 - Secure Keyboard Entry does not stop the summon, because modifier changes
-  still reach the monitor, but it appears to withhold other key presses, so
-  while it is on the detector cannot see a letter typed between the two taps
+  still reach the monitor. Whether macOS counts the keys pressed while it is on
+  has not been tried, so a letter typed between the two taps may go unseen
   (WF6, WF16).
-- The double tap needs the Accessibility permission. Without it the monitor
-  installs but sees almost nothing (experiment 7); the panel says so, and the
-  tray menu and the link still work. A chord needs no permission.
+- From macOS 27.3 the double tap needs no permission (tried on 27.3.1 with a test
+  app). Before it, macOS gives modifier changes only to an app allowed
+  Accessibility (seen on 27.2.1, experiment 7), so there the panel watches the
+  grant and says while it is missing. `DoubleTapMonitor.needsAccessibility` is
+  the one place that tells the versions apart. The tray menu, the link and a
+  chord need no permission on any version.
+- Whether macOS's count of keys pressed moves before 27.3 has not been tried
+  (IMPLEMENTATION_DEVIATIONS.md DP4).
+- The panel is told of modifier changes only, and reads macOS's count of keys
+  pressed with each (`DoubleTapWatch`). The count does not say when a key was
+  pressed. So a key pressed just after the second release can hide the double
+  tap, and so can typing just before it when the panel was busy and read the
+  count more than 30 milliseconds late. macOS does not count the repeats of a
+  held key, so a double tap while another key is held down summons.
 - A chord another application also binds is delivered to both; this cannot be
   detected at registration (experiment 8), so the clash table warns instead.
 - The drawn panel style is WE14's. Until then choosing it shows the native

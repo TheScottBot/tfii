@@ -241,24 +241,22 @@ final class IndependentTriggerWiringTests: XCTestCase {
   private let optionGeneric: UInt = 0x8_0000
   private let noncoalesced: UInt = 0x0100
 
-  private func decisions(_ events: [MonitoredKeyEvent], for modifier: ModifierKey = .rightCommand)
+  private func decisions(_ actions: [KeyboardAction], for modifier: ModifierKey = .rightCommand)
     -> [DoubleTapDecision]
   {
-    var detector = DoubleTapDetector(modifier: modifier)
-    return events.compactMap { event in event.keyboardEvent }.map { keyboardEvent in
-      detector.observe(keyboardEvent)
-    }
+    watchedDecisions(actions, for: modifier)
   }
 
-  private func rightCommandTap(at seconds: Double, otherFlags: UInt = 0) -> [MonitoredKeyEvent] {
+  private func changed(_ keyCode: UInt16, flags: UInt, at seconds: Double) -> KeyboardAction {
+    .modifier(
+      MonitoredModifierChange(
+        virtualKeyCode: keyCode, deviceFlags: flags, timestampSeconds: seconds))
+  }
+
+  private func rightCommandTap(at seconds: Double, otherFlags: UInt = 0) -> [KeyboardAction] {
     [
-      .flagsChanged(
-        virtualKeyCode: 54,
-        deviceFlags: commandGeneric | rightCommandBit | noncoalesced | otherFlags,
-        timestampSeconds: seconds),
-      .flagsChanged(
-        virtualKeyCode: 54, deviceFlags: noncoalesced | otherFlags,
-        timestampSeconds: seconds + 0.04),
+      changed(54, flags: commandGeneric | rightCommandBit | noncoalesced | otherFlags, at: seconds),
+      changed(54, flags: noncoalesced | otherFlags, at: seconds + 0.04),
     ]
   }
 
@@ -268,12 +266,10 @@ final class IndependentTriggerWiringTests: XCTestCase {
   }
 
   func testLeftCommandTapsNeverSummonARightCommandTrigger() {
-    let leftTap: (Double) -> [MonitoredKeyEvent] = { seconds in
+    let leftTap: (Double) -> [KeyboardAction] = { seconds in
       [
-        .flagsChanged(
-          virtualKeyCode: 55, deviceFlags: self.commandGeneric | self.leftCommandBit,
-          timestampSeconds: seconds),
-        .flagsChanged(virtualKeyCode: 55, deviceFlags: 0, timestampSeconds: seconds + 0.04),
+        self.changed(55, flags: self.commandGeneric | self.leftCommandBit, at: seconds),
+        self.changed(55, flags: 0, at: seconds + 0.04),
       ]
     }
     XCTAssertFalse(decisions(leftTap(20) + leftTap(20.15)).contains(.summon))
@@ -281,8 +277,8 @@ final class IndependentTriggerWiringTests: XCTestCase {
 
   func testTappingWhileTheOtherCommandIsHeldNeverSummons() {
     let held = commandGeneric | leftCommandBit
-    let events: [MonitoredKeyEvent] =
-      [.flagsChanged(virtualKeyCode: 55, deviceFlags: held, timestampSeconds: 30)]
+    let events: [KeyboardAction] =
+      [changed(55, flags: held, at: 30)]
       + rightCommandTap(at: 30.05, otherFlags: held) + rightCommandTap(at: 30.2, otherFlags: held)
     XCTAssertFalse(decisions(events).contains(.summon))
   }
@@ -290,17 +286,17 @@ final class IndependentTriggerWiringTests: XCTestCase {
   func testAKeyBetweenTheTapsSeenByEitherMonitorResets() {
     let events =
       rightCommandTap(at: 40)
-      + [.keyDown(deviceFlags: 0, timestampSeconds: 40.08)] + rightCommandTap(at: 40.15)
+      + [.key(at: 40.08)] + rightCommandTap(at: 40.15)
     XCTAssertFalse(decisions(events).contains(.summon))
   }
 
   func testOptionWithALetterTwiceNeverSummonsADoubleOption() {
     let optionDown = optionGeneric | rightOptionBit
-    let chordOnce: (Double) -> [MonitoredKeyEvent] = { seconds in
+    let chordOnce: (Double) -> [KeyboardAction] = { seconds in
       [
-        .flagsChanged(virtualKeyCode: 61, deviceFlags: optionDown, timestampSeconds: seconds),
-        .keyDown(deviceFlags: optionDown, timestampSeconds: seconds + 0.02),
-        .flagsChanged(virtualKeyCode: 61, deviceFlags: 0, timestampSeconds: seconds + 0.05),
+        self.changed(61, flags: optionDown, at: seconds),
+        .key(at: seconds + 0.02),
+        self.changed(61, flags: 0, at: seconds + 0.05),
       ]
     }
     XCTAssertFalse(decisions(chordOnce(50) + chordOnce(50.12), for: .rightOption).contains(.summon))

@@ -16,6 +16,8 @@ own trust boundaries:
 - **User themes.** Read from the user's own folder, at most 64, with every
   token checked; a bad one is refused and the last good theme kept.
 
-It holds Accessibility only to see the summon key's double tap, under its own
-identifier, `io.github.thescottbot.tfii-panel` (WD12). The repository's
+Its monitors ask macOS for modifier changes only, never key presses, which a test
+guards. From macOS 27.3 it needs no permission. Before macOS 27.3 the double tap
+needs Accessibility, held under the panel's own identifier,
+`io.github.thescottbot.tfii-panel` (WD12). The repository's
 SECURITY.md has the rest.

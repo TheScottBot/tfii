@@ -74,10 +74,13 @@ On macOS, Accessibility and nothing else (WR15):
   macOS 27.3, which calls the permission System & App Protection Override, you
   may allow it some applications only: of any other, tfii lists the name and
   nothing else.
-- **tfii.app**, the panel, watches for the summon key's double tap. It
-  keeps no record of what is typed. A key chord needs no permission.
 
-The daemon, the command line client and the native host need none. Screen
+The daemon, the command line client and the native host need none, and nor does
+the panel from macOS 27.3. To see the summon key's double tap, the panel is told
+by macOS when a modifier key, such as Command, goes down or up, and how many keys
+have been pressed, but never which. It keeps no record of either. Before macOS
+27.3 the double tap works only once you allow the panel Accessibility
+(docs/TROUBLESHOOTING.md); it watches no more with it than without. Screen
 Recording, Input Monitoring and Full Disk Access are never requested.
 
 ## What tfii does not protect against

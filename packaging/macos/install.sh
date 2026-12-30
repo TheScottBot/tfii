@@ -18,8 +18,8 @@
 #   - when chosen, a symbolic link ~/.local/bin/tfii to the installed
 #     command line, so it runs by name (T26).
 #
-# It never changes a privacy setting: macOS asks the user to grant
-# Accessibility, and docs/TROUBLESHOOTING.md says what to check. Running it
+# It never changes a privacy setting: the user grants Accessibility to the
+# window provider, and docs/TROUBLESHOOTING.md says what to check. Running it
 # again replaces what it installed, so it is safe to repeat. POSIX sh, from
 # anywhere:
 #
@@ -418,8 +418,9 @@ if is_packaged; then
         cat <<OTHER_CERTIFICATE
 $script_name: the tfii that was here was signed with another certificate, or with none, so macOS
 refuses this one the Accessibility it had. In System Settings, Privacy and Security,
-Accessibility, remove "The fuck is it?" (or "tfii") and $provider_executable, each
-with the minus button, then allow both again as in step 2.
+Accessibility, remove $provider_executable with the minus button, then
+allow it again as in step 2. If the panel is there too, as "The fuck is it?" or "tfii", remove
+it: from macOS 27.3 it needs no permission. Before macOS 27.3, allow it again too.
 
 OTHER_CERTIFICATE
     fi
@@ -430,14 +431,17 @@ $script_name: installed. The daemon and the window provider are running and star
 
 Next steps, which are yours to take (tfii never changes a privacy setting):
   1. Open $installed_panel.
-  2. When macOS asks, allow Accessibility for the panel (the summon key; System Settings lists
-     it as "tfii"). Allow the window provider, $provider_executable, too (reading and
-     raising windows): macOS may ask, or list it under Recently Requested behind the plus button
-     there. If it is in neither place, choose the file, for which Shift-Command-G takes a path:
+  2. Allow the window provider, $provider_executable, to read and raise windows, in
+     System Settings, Privacy and Security, Accessibility, which macOS 27.3 calls System & App
+     Protection Override. macOS may ask, or list it under Recently Requested behind the plus
+     button there. If it is in neither place, choose the file, for which Shift-Command-G takes
+     a path:
          $(background_bundle_in "$executables_folder" "$provider_executable")
-     From macOS 27.3 the page is called System & App Protection Override. With Choose Apps there,
-     tfii lists every other application by its name alone, and an application allowed "until
-     tomorrow" stops being allowed then. Nothing else needs a permission. A grant made
+     From macOS 27.3, several red warnings come first, the same for any program that asks for
+     this. With Choose Apps there, tfii lists every other application by its name alone, and an
+     application allowed "until tomorrow" stops being allowed then. Nothing else needs a
+     permission. Before macOS 27.3, allow the panel there too, listed as "The fuck is it?"
+     or "tfii", or its double tap does nothing. A grant made
      to the bare $executables_folder/$provider_executable of an earlier install does not
      carry over: remove that entry with the minus button.
   3. The panel asks on its first launch whether to start at login; Start at login in its menu

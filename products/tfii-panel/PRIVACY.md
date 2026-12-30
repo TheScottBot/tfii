@@ -8,6 +8,10 @@ user defaults, and reads user themes from
 `~/Library/Application Support/tfii/themes`. It records neither queries nor
 which panel style is used or for how long.
 
-The Accessibility permission is for seeing the double tap of the summon key.
-The monitor looks at modifier keys; it keeps no record of what is typed. A
-key chord needs no permission. The repository's PRIVACY.md has the rest.
+To see the double tap of the summon key, the panel is told by macOS when a
+modifier key goes down or up, and reads how many keys have been pressed, never
+which. It is given what is typed only in its own search field, and keeps no
+record of any of it. From macOS 27.3 it needs no permission. Before macOS 27.3
+the double tap needs Accessibility; the panel watches no more with it. A key
+chord needs no permission on any version. The repository's PRIVACY.md has
+the rest.

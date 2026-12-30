@@ -443,6 +443,19 @@ subsystem `com.apple.TCC`):
   timed, so this part is suggestive only. A double tap of a modifier needs
   only modifier changes, so Secure Keyboard Entry does not stop the panel's
   summon.
+- Experiment 7, its first look repeated on macOS 27.3.1, 30 December 2026, with
+  a new test app of its own identifier, an ordinary application with a window.
+  `AXIsProcessTrusted` and `CGPreflightListenEventAccess` were false throughout.
+  Its global monitor, which asked for modifier changes and key downs, received
+  58 modifier changes and no key down, while
+  `CGEventSource.counterForEventType(.combinedSessionState, eventType:
+  .keyDown)` rose by 160. With 54 of the changes the count had not moved since
+  the change before; with 4 it had. This differs from the first look on 27.2.1
+  above, which received a few changes of left Command and nothing after. That
+  look has not been repeated on 27.2, and the count was not read there. Not
+  recorded: whether macOS showed a prompt when the test app started, whether
+  the count moves with Secure Keyboard Entry on, and how it treats repeats,
+  which `CGEventSource.h` says are not counted.
 
 ### Experiment 8 kit, and a first result
 

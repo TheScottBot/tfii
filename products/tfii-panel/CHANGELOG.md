@@ -7,7 +7,15 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- From macOS 27.3 the panel needs no permission, and neither checks for one nor
+  reports one missing (T84, specification revision 54). Before macOS 27.3 the
+  double tap still needs Accessibility, and the panel still says when it is
+  missing.
+- On every version the double tap is told from modifier changes and macOS's count
+  of keys pressed. The panel no longer receives key presses from other
+  applications.
+- A key held down since before the first tap no longer stops a double tap,
+  since macOS does not count its repeats.
 
 ## v0.3.0, 30 December 2026
 

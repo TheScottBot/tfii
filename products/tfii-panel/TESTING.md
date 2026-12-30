@@ -22,8 +22,8 @@ AppKit's own answers in `TfiiPanelInterfaceTests`.
 |---|---|
 | `TfiiProtocolTests` | the generated Swift types decode and re-encode every example message, and refuse what the schema forbids |
 | `TfiiPanelCoreTests` | trigger parsing, the double tap detector, the theme format and contrast, the System theme's strengthening (DP3), and the native panel's geometry (`PanelGeometryTests`): the list ending where one of the table's rows does at 100%, 200% and 300% for every order of rows of two and three lines, one gap between any two rows, a row's lines and icon centred, the panel's parts filling it without overlap, for both built in themes and every token at the ends of its range |
-| `TfiiPanelModelTests` | the daemon client over a real Unix socket and against doubles, its wait for the daemon (`DaemonWaitTests` with time moved by hand, `DirectoryWatchTests` with real sockets in a scratch folder), when the Accessibility permission is read again (`AccessibilityTrustWatchTests`, with a notification name of its own and never the system's), the view model (a row's line as the daemon's context line, never with the kind and application put in front again, and its spoken label, which reads the neighbours' arrows as words, a tab's neighbours on a line of their own with the unseen mark before each arrow, and an arrow in a parent's title splitting nothing), the summon link, the tray menu, settings and the bundled resources |
-| `TfiiPanelInterfaceTests` | accessibility of every element, the tray menu and icon against the Rust golden images, contrast at run time, focus decisions with a window double, the drawn panel's presenter, the native panel's real views standing where the geometry puts them at the heights the real table's rows have on each screen, rows as tall and as many in both panels, the selected row whole all the way down and back up, hit testing by each row's own height, the selection and the text ending before a scroll bar that is always shown, neighbours kept on their sides whichever way their titles run, the information property list, and what each action costs the processor (Processor budgets, below), with no window seen on the screen |
+| `TfiiPanelModelTests` | the daemon client over a real Unix socket and against doubles, its wait for the daemon (`DaemonWaitTests` with time moved by hand, `DirectoryWatchTests` with real sockets in a scratch folder), the double tap told from modifier changes and the count of keys pressed (`DoubleTapWatchTests`, with both made in the test and never the keyboard's), when the Accessibility permission is read again (`AccessibilityTrustWatchTests`, with a notification name of its own and never the system's), the view model (a row's line as the daemon's context line, never with the kind and application put in front again, and its spoken label, which reads the neighbours' arrows as words, a tab's neighbours on a line of their own with the unseen mark before each arrow, and an arrow in a parent's title splitting nothing), the summon link, the tray menu, settings and the bundled resources |
+| `TfiiPanelInterfaceTests` | accessibility of every element, that the monitors ask for modifier changes and never key presses and that the permission is watched before macOS 27.3 and never from it (`DoubleTapMonitorTests`, which starts no real monitor, reads no real permission and gives the version itself), the tray menu and icon against the Rust golden images, contrast at run time, focus decisions with a window double, the drawn panel's presenter, the native panel's real views standing where the geometry puts them at the heights the real table's rows have on each screen, rows as tall and as many in both panels, the selected row whole all the way down and back up, hit testing by each row's own height, the selection and the text ending before a scroll bar that is always shown, neighbours kept on their sides whichever way their titles run, the information property list, and what each action costs the processor (Processor budgets, below), with no window seen on the screen |
 
 `sh products/tfii-panel/scripts/check-release-link.sh`, after both library
 profiles are built, proves the release build links only the release library
@@ -164,7 +164,20 @@ becomes key when summoned is tested as a decision on a window double, and
 confirmed at the author's gate. A status item a test shows takes room in the menu bar for
 the moment the test runs, though its window is transparent.
 
+No test starts the real monitors or reads the real count of keys, since both
+depend on what the person at the Mac is doing. That macOS gives the installed
+panel its modifier changes with nothing allowed, and shows no prompt when the
+monitors start, is confirmed at the author's gate.
+
 ## Author gates
+
+T84, on macOS 27.3 or later, with the panel's entry removed from Accessibility:
+starting the panel brings no prompt; the double tap summons over other
+applications and dismisses the open panel, also straight after typing; and
+Option with a letter, twice, does not summon when the trigger is a double tap of
+that Option. Before macOS 27.3, on a Mac that has it: the panel says that
+Accessibility is not granted until it is; then the double tap summons, and
+Option with a letter, twice, does not.
 
 WE9: the tray icon judged beside Thyme's and Punchline's, its menu opened by
 mouse and keyboard, a summon by double tap of Right Command and by a chord,

@@ -359,7 +359,8 @@ From the release folder (`--from` to name another), the installer:
 It records every folder it creates, and where it placed the panel, in
 `~/Library/Application Support/tfii/install-receipt`. Running it again
 replaces what it installed and leaves the same result. It prints the steps
-that are the user's: opening the panel, granting Accessibility, answering
+that are the user's: opening the panel, granting the window provider
+Accessibility, answering
 the panel's question on its first launch about starting at login (Start at
 login in its menu bar menu changes it later), running the command line, and
 loading the browser extension. After linking it says whether `~/.local/bin`

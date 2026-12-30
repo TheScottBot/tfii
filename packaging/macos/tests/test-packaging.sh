@@ -749,6 +749,9 @@ test_install_places_everything_and_loads_every_launch_agent() {
     check_contains "the next steps name Accessibility" "$install_output" "Accessibility"
     check_contains "the next steps name the provider's bundle for its grant" "$install_output" \
         "bin/$provider_executable.app"
+    check_not_contains "the panel is not said to ask" "$install_output" "When macOS asks"
+    check_contains "what the panel needs before macOS 27.3" "$install_output" \
+        "Before macOS 27.3, allow the panel there too"
 }
 
 test_every_launch_agent_is_a_valid_property_list_in_the_user_domain() {
@@ -1286,6 +1289,7 @@ test_uninstall_leaves_the_home_folder_as_it_was() {
     check_equal "nothing loaded" "$(loaded_labels)" ""
     check_contains "the grants are left to the user" "$uninstall_output" "minus button"
     check_contains "the provider's grant is named" "$uninstall_output" "$provider_executable"
+    check_contains "an older grant to the panel is named" "$uninstall_output" "the panel's entry if there is"
     check_contains "a grant made to the former bare provider is named" "$uninstall_output" \
         "bin/$provider_executable"
 }
@@ -2862,6 +2866,10 @@ test_a_source_install_moves_to_the_package_and_back() {
     run_install >/dev/null
     setup_output=$(in_packaged_home "$homebrew_prefix/bin/tfii-setup") || record_failure "tfii-setup failed"
     check_contains "another certificate loses them, and it says so" "$setup_output" "another certificate"
+    check_contains "the provider is to be allowed again" "$setup_output" \
+        "remove $provider_executable with the minus button"
+    check_contains "the panel's old entry is to go" "$setup_output" "from macOS 27.3 it needs no permission"
+    check_contains "but not before macOS 27.3" "$setup_output" "Before macOS 27.3, allow it again too"
     run_uninstall >/dev/null
     check_equal "the source's uninstaller removes all of it" "$(snapshot "$test_home")" "$before"
 }

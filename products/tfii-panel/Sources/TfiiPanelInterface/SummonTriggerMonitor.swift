@@ -1,8 +1,9 @@
 // The summon trigger on macOS (section 13, WD9). A double tap is seen by
-// passive NSEvent monitors, which need only Accessibility (experiment 7)
-// and never consume a key; a chord is a Carbon system hot key, which needs
-// no permission (experiment 8). An event tap is never used, since it needs
-// Input Monitoring (WR15).
+// passive NSEvent monitors of modifier changes alone, which consume nothing
+// and from macOS 27.3 need no permission; before it they need Accessibility,
+// which is watched, never asked for (specification revision 54); a chord is a Carbon system hot key, which needs
+// none either (experiment 8). An event tap is never used, since it needs Input
+// Monitoring (WR15).
 
 import AppKit
 import ApplicationServices
@@ -89,73 +90,108 @@ public struct TriggerRegistrationFailure: Error, Sendable {
   public let text: String
 }
 
-/// The passive monitors feeding the double tap detector.
+/// The passive monitors feeding the double tap detector. They are given
+/// modifier changes alone, never a key that types something.
 @MainActor
 public final class DoubleTapMonitor {
   public static let accessibilityMissingText =
     "Accessibility is not granted, so the double tap cannot be seen. Grant it in System Settings, Privacy and Security, Accessibility; the tray menu and the tfii://summon link still work"
 
-  private var detector: DoubleTapDetector
-  private var monitors: [Any] = []
-  /// The grant can be given or taken away at any time, and an untrusted
-  /// monitor installs without error yet receives almost nothing
-  /// (experiment 7).
-  private var trustWatch: AccessibilityTrustWatch?
-  private let onSummon: () -> Void
-  public var isTrusted: Bool { trustWatch?.isTrusted ?? false }
-
-  /// Hands every keyboard event to the handler, and gives back what stops it.
-  typealias EventSource = (@escaping @MainActor (NSEvent) -> Void) -> [Any]
+  typealias Observer = @MainActor (NSEvent) -> Void
+  typealias EventSource = @MainActor (NSEvent.EventTypeMask, @escaping Observer) -> Any?
   /// Makes the watch on the permission, which calls the handler when it changes.
-  typealias TrustSource = (@escaping @MainActor (Bool) -> Void) -> AccessibilityTrustWatch
+  typealias TrustSource =
+    @MainActor (@escaping @MainActor (Bool) -> Void) ->
+    AccessibilityTrustWatch
 
-  public convenience init(
-    modifier: ModifierKey, interval: DoubleTapInterval, onSummon: @escaping () -> Void,
-    onTrustChange: @escaping (Bool) -> Void
-  ) {
-    self.init(
-      modifier: modifier, interval: interval, onSummon: onSummon, onTrustChange: onTrustChange,
-      events: Self.keyboardEvents,
-      trust: { onChange in
+  /// Whether macOS gives modifier changes only to an application allowed
+  /// Accessibility. Seen on 27.2.1, and no longer on 27.3.1. The one place that
+  /// tells the versions apart.
+  static func needsAccessibility(on version: OperatingSystemVersion) -> Bool {
+    (version.majorVersion, version.minorVersion) < (27, 3)
+  }
+
+  /// Where the events and the count of keys pressed come from. The tests give
+  /// their own, and so neither listen to the keyboard, read its count nor read
+  /// the permission.
+  @MainActor
+  struct Sources {
+    /// Watches other applications' events, or the panel's own, and gives back
+    /// what stops it.
+    var watchOthers: EventSource
+    var watchOwn: EventSource
+    /// How many keys were pressed, in any application. Repeats of a held key
+    /// and modifiers are not counted (CGEventSource.h).
+    var keysPressed: () -> UInt32
+    /// The time on the clock of an event's own timestamp.
+    var secondsSinceStartup: () -> Double
+    var systemVersion: OperatingSystemVersion
+    /// Used only where the permission is needed.
+    var watchTrust: TrustSource
+
+    static let system = Sources(
+      watchOthers: { mask, observe in
+        NSEvent.addGlobalMonitorForEvents(matching: mask) { event in
+          MainActor.assumeIsolated { observe(event) }
+        }
+      },
+      watchOwn: { mask, observe in
+        NSEvent.addLocalMonitorForEvents(matching: mask) { event in
+          observe(event)
+          return event
+        }
+      },
+      keysPressed: {
+        CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+      },
+      secondsSinceStartup: { ProcessInfo.processInfo.systemUptime },
+      systemVersion: ProcessInfo.processInfo.operatingSystemVersion,
+      watchTrust: { onChange in
         AccessibilityTrustWatch(readTrust: { AXIsProcessTrusted() }, onChange: onChange)
       })
   }
 
-  /// `events` and `trust` are for the tests, which neither listen to the
-  /// keyboard nor read the permission.
-  init(
+  private var watch: DoubleTapWatch
+  private var monitors: [Any] = []
+  private let sources: Sources
+  private let onSummon: () -> Void
+  /// None where no permission is needed.
+  private var trustWatch: AccessibilityTrustWatch?
+  /// True while the double tap needs a permission the panel does not have.
+  public var isAccessibilityMissing: Bool { trustWatch.map { !$0.isTrusted } ?? false }
+
+  public convenience init(
     modifier: ModifierKey, interval: DoubleTapInterval, onSummon: @escaping () -> Void,
-    onTrustChange: @escaping (Bool) -> Void, events: EventSource, trust: TrustSource
+    onTrustChange: @escaping () -> Void
   ) {
-    detector = DoubleTapDetector(modifier: modifier, interval: interval)
-    self.onSummon = onSummon
-    monitors = events { [weak self] event in self?.observe(event) }
-    trustWatch = trust { [weak self] trusted in
-      // Events may have been lost while untrusted, so a half seen tap is
-      // forgotten.
-      self?.detector.reset()
-      onTrustChange(trusted)
-    }
+    self.init(
+      modifier: modifier, interval: interval, onSummon: onSummon, onTrustChange: onTrustChange,
+      sources: .system)
   }
 
-  /// The global monitor sees other applications' events; the local one sees
-  /// the panel's own, so the trigger dismisses an open panel too.
-  private static func keyboardEvents(_ observe: @escaping @MainActor (NSEvent) -> Void) -> [Any] {
-    let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown]
-    let globalMonitor = NSEvent.addGlobalMonitorForEvents(
-      matching: mask,
-      handler: { event in
-        MainActor.assumeIsolated {
-          observe(event)
-        }
-      })
-    let localMonitor = NSEvent.addLocalMonitorForEvents(
-      matching: mask,
-      handler: { event in
-        observe(event)
-        return event
-      })
-    return [globalMonitor, localMonitor].compactMap { $0 }
+  init(
+    modifier: ModifierKey, interval: DoubleTapInterval, onSummon: @escaping () -> Void,
+    onTrustChange: @escaping () -> Void, sources: Sources
+  ) {
+    let freshWatch = {
+      DoubleTapWatch(modifier: modifier, interval: interval, keysPressed: sources.keysPressed())
+    }
+    watch = freshWatch()
+    self.sources = sources
+    self.onSummon = onSummon
+    let observe: Observer = { [weak self] event in self?.observe(event) }
+    // The panel's own events are watched too, so that the trigger dismisses
+    // an open panel.
+    monitors = [
+      sources.watchOthers(.flagsChanged, observe), sources.watchOwn(.flagsChanged, observe),
+    ].compactMap { $0 }
+    guard Self.needsAccessibility(on: sources.systemVersion) else { return }
+    trustWatch = sources.watchTrust { [weak self] _ in
+      // Events may have been lost without the permission, so a half seen tap
+      // is forgotten.
+      self?.watch = freshWatch()
+      onTrustChange()
+    }
   }
 
   public func stop() {
@@ -167,19 +203,14 @@ public final class DoubleTapMonitor {
   }
 
   private func observe(_ event: NSEvent) {
-    let monitored: MonitoredKeyEvent
-    let deviceFlags = UInt(event.modifierFlags.rawValue)
-    switch event.type {
-    case .flagsChanged:
-      monitored = .flagsChanged(
-        virtualKeyCode: event.keyCode, deviceFlags: deviceFlags, timestampSeconds: event.timestamp)
-    case .keyDown:
-      monitored = .keyDown(deviceFlags: deviceFlags, timestampSeconds: event.timestamp)
-    default:
-      return
-    }
-    guard let keyboardEvent = monitored.keyboardEvent else { return }
-    if detector.observe(keyboardEvent) == .summon {
+    guard event.type == .flagsChanged else { return }
+    let change = MonitoredModifierChange(
+      virtualKeyCode: event.keyCode, deviceFlags: UInt(event.modifierFlags.rawValue),
+      timestampSeconds: event.timestamp)
+    // The time is read after the count, so it is never earlier than it.
+    let keysPressed = sources.keysPressed()
+    let readAt = sources.secondsSinceStartup()
+    if watch.observe(change, keysPressed: keysPressed, readAtSeconds: readAt) == .summon {
       onSummon()
     }
   }

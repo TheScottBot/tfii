@@ -1,25 +1,21 @@
 # Troubleshooting on macOS
 
-tfii needs one permission, Accessibility, for two of its parts, and nothing
-else (WR15). Neither the installer nor anything else in tfii changes a
-privacy setting: granting and removing are always yours, in System Settings.
+tfii needs one permission, Accessibility, for one of its parts, the window
+provider, and nothing else (WR15). Neither the installer nor anything else in
+tfii changes a privacy setting: granting and removing are always yours, in
+System Settings.
 
 ## Granting Accessibility
 
-Two entries need it, each for its own reason. The panel's file is `tfii.app`,
-but its bundle name is `The fuck is it?`, and System Settings is expected to
-list it by that name; if it is not there, look for `tfii`.
-
 | Entry in System Settings | What it is | Why it needs Accessibility |
 |---|---|---|
-| `The fuck is it?` (possibly `tfii`) | the panel, `tfii.app` in an Applications folder | to see the double tap of the summon key |
 | `tfii-provider-macos-windows` | the window provider, `tfii-provider-macos-windows.app` in `~/Library/Application Support/tfii/bin` | to read window titles and raise windows |
 
 After installing:
 
-1. Open `tfii.app` from the Applications folder the installer named. macOS
-   asks to allow it Accessibility; choose Open System Settings and switch
-   the panel's entry on.
+1. Open `tfii.app`, the panel, from the Applications folder the installer
+   named. From macOS 27.3 it needs no permission. Before macOS 27.3, allow it
+   Accessibility too: see The panel and its double tap, below.
 2. The window provider is already running under its LaunchAgent, and asks
    macOS each time it starts with no permission. On macOS 27.2 that shows a
    dialog, and in System Settings, Privacy and Security, Accessibility, you
@@ -33,8 +29,25 @@ After installing:
 The daemon, `tfiid`, never needs a permission and should never be in the
 list: it reads and focuses nothing itself. If it appears, remove it.
 
-A key chord, such as Option and Space, summons the panel with no permission
-at all, so the panel can be used while the double tap waits for its grant.
+### The panel and its double tap
+
+To see the double tap of the summon key, the panel watches the modifier keys,
+such as Command, and how many keys have been pressed, never which. Whether that
+needs a permission depends on your version of macOS, which About This Mac shows.
+
+- **macOS 27.3 and later:** no permission is needed. If the panel is in the
+  Accessibility list, from an earlier version of tfii or of macOS, you can
+  remove it: in System Settings, Privacy and Security, Accessibility, select
+  `The fuck is it?` (or `tfii`) and press the minus button. Keep
+  `tfii-provider-macos-windows`.
+- **Before macOS 27.3:** the panel must be allowed Accessibility, or the double
+  tap does nothing. While it is not, the panel and its menu bar icon say
+  "Accessibility is not granted". In the same list, switch on `The fuck is it?`
+  (or `tfii`); if it is not there, press the plus button and choose `tfii.app`
+  from its Applications folder. The message goes by itself, within 30 seconds.
+
+On either, a key chord such as Option and Space, the menu bar icon's menu and
+the link `tfii://summon` open the panel with no permission.
 
 ### Allowing the window provider on macOS 27.3 and later
 
@@ -92,10 +105,10 @@ bare files and says so. This is needed once, not after every upgrade.
 
 From macOS 27, System Settings calls Accessibility "Control your entire Mac
 and all apps" and marks every app that has it with a red exclamation mark.
-That includes the panel and the window provider, along with any other app
-granted it. The mark warns that the permission is wide; it is not an error.
-Removing access from either tfii entry stops tfii finding or raising
-windows, as above.
+That includes the window provider, along with any other app granted it. The
+mark warns that the permission is wide; it is not an error.
+Removing the provider's access stops tfii finding or raising windows, as
+above.
 
 macOS 27 also lists in the menu bar, all the time, each app that is using
 Accessibility. `tfii-provider-macos-windows` appears there as accessing
@@ -126,8 +139,8 @@ To fix it:
 2. Add it again: for the window provider, press the plus button and choose
    `tfii-provider-macos-windows` under Recently Requested, or press Command,
    Shift and G, paste `~/Library/Application Support/tfii/bin`, and choose
-   `tfii-provider-macos-windows.app`; then switch it on. For the panel, quit it
-   and open it again, and it asks.
+   `tfii-provider-macos-windows.app`; then switch it on. The panel needs an
+   entry only before macOS 27.3: do the same with `tfii.app`.
 3. The provider sees the grant at its next resync, within 15 seconds. To
    have it checked at once, without logging out, restart it:
    `launchctl kickstart -k gui/$(id -u)/io.github.thescottbot.tfii-provider-macos-windows`.
@@ -143,9 +156,10 @@ installer says when the release it installs is signed ad hoc;
 
 The first install after `mise run signing:setup`, on a Mac where tfii was
 already installed, is signed differently from the last one, so its grants are
-refused as above. Follow the three steps once, for the panel and for the
-window provider. Remove each old entry rather than only adding a new one: an
-entry left there still lets a program signed the old way have the permission.
+refused as above. Follow the three steps once, for the window provider. If the
+panel has an entry too, remove it, and add it again only before macOS 27.3. Remove
+each old entry rather than only adding a new one: an entry left there still
+lets a program signed the old way have the permission.
 The same goes for changing between tfii built from source and tfii from
 Homebrew, which are signed differently unless you hold the certificate of both;
 `tfii-setup` says so when it happens. Later builds keep the new grants. Nothing else needs doing: the daemon, the
@@ -224,14 +238,14 @@ run it by itself in a terminal.
   log while the agent is stopped is safe.
 - **The panel is in an Applications folder.** macOS cannot list an app
   outside `/Applications` or `~/Applications` for the Accessibility grant,
-  and shows nothing at all in that case (WF15). The installer refuses any
-  other folder.
+  which the panel needs before macOS 27.3, and shows nothing at all in that
+  case (WF15). The installer refuses any other folder.
 - **The panel starts at login.** Choose Start at login from its menu bar
   icon. If macOS asks for approval, give it in System Settings, General,
   Login Items.
 - **Secure Keyboard Entry.** While a terminal's Secure Keyboard Entry is on,
-  the double tap still works, but the panel cannot see a letter typed between
-  the two taps.
+  the double tap still works, but the panel may not notice a letter typed
+  between the two taps.
 
 ## Removing tfii
 
@@ -245,8 +259,8 @@ Homebrew, removes everything the installer placed, but
 it cannot remove the grants: macOS offers no way to remove a grant other
 than the minus button (WF14), and tfii changes no privacy setting.
 Afterwards, in System Settings, Privacy and Security, Accessibility, remove
-the panel's entry (`The fuck is it?`, or `tfii`) and
-`tfii-provider-macos-windows` with the minus button, and any entry left from
+`tfii-provider-macos-windows` with the minus button, the panel's entry (`The
+fuck is it?`, or `tfii`) if there is one, and any entry left from
 an earlier install that ran the provider bare from
 `~/Library/Application Support/tfii/bin`. If the panel was set to
 start at login, remove it from General, Login Items too.

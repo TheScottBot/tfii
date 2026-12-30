@@ -7,6 +7,12 @@ its own entries.
 
 ## Unreleased
 
+- The panel is never given what you type in other applications, and from macOS
+  27.3 it needs no permission (T84, specification revision 54). There you can
+  remove its entry under Accessibility in System Settings, but keep the window
+  provider's. **Before macOS 27.3 nothing changes**: the double tap needs the
+  panel's entry, and the panel says so while it is missing
+  ([docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)).
 - tfii can be packaged for Homebrew, for people without Rust, Xcode, Node.js or
   mise (T81): `mise run release:package` makes the archive and the formula from
   a signed release, and `tfii-setup` and `tfii-remove` install and remove it.

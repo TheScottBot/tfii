@@ -114,3 +114,38 @@ Contrast kept, an accent that meets kept, the system blue and a yellow
 accent that would fail strengthened, the fall back where no shade meets, the
 whole theme in light and dark, a theme's own colour left alone, and the
 0.05 margin.
+
+## DP4: the count of keys pressed is not verified before macOS 27.3
+
+Recorded 30 December 2026.
+
+**Rule departed from:** WD11, by which the minimum macOS is the oldest version
+whose behaviour is verified. The minimum is 27.2, and there the double tap now
+rests on a count that has been read only on 27.3.1.
+
+**What is done instead:** on every version the panel asks for modifier changes
+only, and learns from macOS's count of keys pressed that another key came in
+between (specification revision 54). From 27.3 it needs no permission and checks
+for none. Before 27.3 it watches the Accessibility grant, without asking for it,
+and shows a notice while it is missing, since experiment 7's probe on 27.2.1
+received almost nothing without it.
+
+**The risk:** if the count never moved before 27.3, the panel could not tell that
+a letter was pressed. Option with a letter, twice within the interval, would
+summon it where the trigger is a double tap of that Option. With the default
+trigger, a shortcut typed twice with Right Command, such as Command and C, would
+do the same. Apple's header documents the count since macOS 10.4 and names no
+permission for it, so this is thought unlikely.
+
+**A safeguard considered and not built:** before 27.3, never summon until the
+count has been seen to move once since the panel started. It costs a few lines
+and closes the risk. But the first double tap after login would do nothing if no
+key had been pressed yet, and if the count never moved, the double tap would
+never work, so it would need a notice of its own.
+
+**Author's decision:** the minimum stays, and the grant is watched before 27.3.
+Pending: the safeguard, or one look at the count on a Mac with 27.2.
+
+**Covering test:** `DoubleTapMonitorTests` for both sides of 27.3, with the
+version given by the test, and `DoubleTapWatchTests` for the count. None for what
+macOS itself does.

@@ -200,7 +200,7 @@ From now on a build with no --identity signs with it, and asks for the password 
   mise run refresh     (or sh packaging/macos/build-release.sh, then install.sh)
 
 If tfii is installed already and signed another way, macOS refuses its Accessibility grants
-after the next install, though System Settings still shows them switched on. Remove the panel's
-and the window provider's entries with the minus button and grant them once more, as
-docs/TROUBLESHOOTING.md says. Builds after that keep them.
+after the next install, though System Settings still shows them switched on. Remove the window
+provider's entry with the minus button and grant it once more, and remove the panel's if it has
+one; before macOS 27.3 grant that once more too. docs/TROUBLESHOOTING.md says how. Builds after that keep them.
 NEXT_STEPS

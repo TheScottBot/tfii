@@ -389,7 +389,7 @@ test("the manifest's options page holds each element the code reaches for, once"
 test("the options page runs only the extension's own script and style, and nothing inline or remote", () => {
   const scripts = pageTags.filter((tag) => tag.name === "script");
   assert.deepEqual(scripts.map((tag) => attributeOf(tag, "src")), ["../src/options-main.js"]);
-  assert.match(pageText, /<script [^>]*><\/script>/u);
+  assert.ok(pageText.includes('<script type="module" src="../src/options-main.js"></script>'), "the script has no text of its own");
   assert.ok(existsSync(new URL("src/options-main.ts", extensionFolder.href)));
   assert.deepEqual(pageTags.filter((tag) => tag.name === "link").map((tag) => attributeOf(tag, "href")), ["options.css"]);
   const styles = readFileSync(new URL("pages/options.css", extensionFolder.href), "utf8");

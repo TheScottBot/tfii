@@ -52,7 +52,7 @@ async function signing(
     void bodyOf(message).then((body) => {
       const line = `${message.method} ${message.url}`;
       seen.push({ line, authorization: message.headers["authorization"], body });
-      const reply = left.get(line)?.shift() ?? { status: 500, text: `unexpected ${line}` };
+      const reply = left.get(line)?.shift() ?? { status: 500, text: "a request the test did not expect" };
       const location = reply.location === undefined ? {} : { location: reply.location };
       response.writeHead(reply.status ?? 200, { connection: "close", ...location });
       response.end((reply.text ?? JSON.stringify(reply.json ?? null)).replaceAll("ORIGIN", origin));

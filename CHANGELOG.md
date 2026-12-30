@@ -28,6 +28,8 @@ its own entries.
   choice itself, on an options page, and the configuration file can only leave
   out more (T71, specification revision 47). **Private windows turned on in
   the file must now be turned on in the extension as well.**
+- mise has tasks for signing the Firefox add-on, for one stage of the checks,
+  for installing the git hooks and for seeing what uninstalling would do (T73).
 - The nightly workflow fails for a crate that is vulnerable, unsound, yanked
   or marked unmaintained in the RustSec advisories (T55).
 

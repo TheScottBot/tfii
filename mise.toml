@@ -40,6 +40,17 @@ depends = ["packages"]
 tools = { cargo-nextest = "0.9.154" }
 run = "sh .githooks/checks.sh push"
 
+[tasks.stage]
+description = "Run one stage of the checks, such as typescript, rust-tests or swift-tests"
+depends = ["packages"]
+usage = 'arg "<stage>" help="A stage named at the top of .githooks/checks.sh"'
+tools = { cargo-nextest = "0.9.154" }
+run = 'sh .githooks/checks.sh "$usage_stage"'
+
+[tasks.hooks]
+description = "Install the git hooks, once per clone"
+run = "sh .githooks/install.sh"
+
 [tasks.packages]
 description = "Install the Node.js packages the checks need"
 run = "pnpm install --frozen-lockfile"
@@ -55,3 +66,32 @@ run = [
 description = "Uninstall tfii"
 confirm = "Uninstall tfii from this Mac?"
 run = "sh packaging/macos/uninstall.sh"
+
+[tasks."remove:preview"]
+description = "Show what uninstalling would do, changing nothing"
+run = "sh packaging/macos/uninstall.sh --dry-run"
+
+[tasks."firefox:build"]
+description = "Check and build the browser extension, for Firefox and for Chromium"
+depends = ["packages"]
+run = "sh .githooks/checks.sh typescript"
+
+[tasks."firefox:publish"]
+description = "Build the Firefox add-on, have Mozilla sign it and check what comes back"
+depends = ["firefox:build"]
+confirm = "Send this build to Mozilla to be signed?"
+# It asks for the keys, so it needs the terminal to itself.
+raw = true
+run = "sh products/browser-bridge/extension/scripts/publish-addon.sh"
+
+[tasks."firefox:check"]
+description = "Check the signed add-on of this version against a fresh build"
+depends = ["firefox:build"]
+run = 'sh products/browser-bridge/extension/scripts/check-signed-addon.sh "$(sh products/browser-bridge/extension/scripts/find-signed-addon.sh)"'
+
+[tasks."firefox:install"]
+description = "Open the signed add-on of this version in Firefox, which asks before installing it"
+run = [
+    'sh products/browser-bridge/extension/scripts/find-signed-addon.sh',
+    'open -a Firefox "$(sh products/browser-bridge/extension/scripts/find-signed-addon.sh)"',
+]

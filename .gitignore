@@ -3,6 +3,7 @@
 /target/
 node_modules/
 products/browser-bridge/extension/build/
+products/browser-bridge/extension/signed/
 .build/
 products/tfii-panel-windows/**/bin/
 products/tfii-panel-windows/**/obj/

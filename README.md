@@ -55,8 +55,10 @@ sh packaging/macos/install.sh
 With [mise](https://mise.jdx.dev) (`brew install mise`, then `mise trust` here
 once), `mise run refresh` does both and restarts tfii, and installs nothing if
 the build fails. `mise tasks` lists the other tasks in `mise.toml`, such as
-`check`, which runs the checks a push runs. mise is optional: each task only
-calls a script.
+`check`, which runs the checks a push runs, `stage`, which runs one of them,
+`hooks`, which installs the git hooks, and `firefox:publish`, which has Mozilla
+sign the Firefox add-on (products/browser-bridge/README.md). mise is optional:
+each task only calls a script.
 
 The release is signed with the certificate WD12 names, so a rebuild keeps the
 Accessibility grant. `install.sh --dry-run` shows every step first, and

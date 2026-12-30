@@ -13,7 +13,8 @@
 #   duplicate-code    jscpd with .jscpd.json
 #   swift-format      swift format lint, strict, on the panel
 #   typescript        the browser extension: tsc, eslint with no warnings,
-#                     its tests, and its build for each browser family
+#                     its tests, its build for each browser family, and
+#                     its signing script against a stand in for web-ext
 #   clippy            clippy over the workspace
 #   rust-tests        the workspace's tests, side by side where cargo-nextest
 #                     is installed, else one test program after another
@@ -514,7 +515,8 @@ check_stage() {
                 "$node_tools/tsc" -p tsconfig.json &&
                 "$node_tools/eslint" --max-warnings 0 . &&
                 node --test 'build/compiled/tests/**/*.test.js' &&
-                node scripts/build-extension.mjs)
+                node scripts/build-extension.mjs &&
+                sh scripts/test-publish-addon.sh)
             ;;
         swift-format)
             require swift "install Xcode or a Swift toolchain"

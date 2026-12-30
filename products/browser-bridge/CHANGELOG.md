@@ -7,6 +7,10 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+- `mise run firefox:publish` builds the Firefox add-on, has Mozilla sign it and
+  checks what comes back; `firefox:install`, `firefox:check` and
+  `firefox:build` do the rest (T73). `web-ext` is held at 10.10.0, with all it
+  depends on, in a lock file of its own. The extension is unchanged.
 - **Someone who has private windows on in the configuration file must now
   also turn them on in the extension's options.** Until then they are left
   out.

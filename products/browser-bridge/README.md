@@ -45,9 +45,37 @@ later, which asks at install for consent to the browsing activity the
 extension declares (PRIVACY.md). After
 signing, `sh extension/scripts/check-signed-addon.sh <file.xpi>` checks the
 signed add-on holds this checkout's build and nothing else, and prints its
-SHA-256; the changelog records it with the commit. Update the native host and
+SHA-256; the changelog records it with the commit. [Signing for Firefox](#signing-for-firefox) does all of this.
+Update the native host and
 the daemon together, before extension 0.3.0: a host from before it refuses the first
 snapshot that carries tab positions.
+
+## Signing for Firefox
+
+With mise, from anywhere in the repository on macOS:
+
+| Command | What it does |
+|---|---|
+| `mise run firefox:publish` | checks and builds the extension, asks, sends the build to Mozilla to be signed, unlisted, and checks that what comes back is that build |
+| `mise run firefox:install` | opens the signed add-on in Firefox, which asks before installing it |
+| `mise run firefox:check` | checks the signed add-on again, against a fresh build |
+| `mise run firefox:build` | checks and builds the extension only |
+
+Mozilla signs each version once, so raise `extension_version` in
+`bridge-values.json` first, and commit: a build is sent only from a tree with
+nothing left to commit, and the commit is printed for the changelog. A signed
+add-on is kept in `extension/signed`, which git ignores.
+
+The first command asks for the two keys Mozilla gives at
+<https://addons.mozilla.org/developers/addon/api/key/>, without showing them,
+unless `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` hold them. They are kept
+nowhere. The signing tool, `web-ext`, has a lock file of its own in
+`extension/signing`, so what is given the keys is what was last reviewed, and
+the checks do not install it.
+
+A copy of this project published by someone else needs identities of its own:
+Mozilla signs `firefox_extension_id`, in `bridge-values.json`, for its owner
+only.
 
 ## The daemon
 

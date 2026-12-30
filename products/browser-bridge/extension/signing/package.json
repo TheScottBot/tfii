@@ -1,0 +1,9 @@
+{
+  "name": "tfii-browser-bridge-signing",
+  "private": true,
+  "description": "The tool that sends the Firefox add-on to Mozilla for signing, apart from the tools every check installs.",
+  "packageManager": "pnpm@12.26.0",
+  "devDependencies": {
+    "web-ext": "10.10.0"
+  }
+}

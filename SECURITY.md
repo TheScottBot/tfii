@@ -110,14 +110,17 @@ what to do about it (WD6) is weighed:
   unless it was added before tfii was built. The added ones are part of the
   signed program; no file, setting or variable adds one to it later.
   `mise run browser:add` takes only an app signed with an Apple Developer ID
-  that opens web pages, shows who signed it, and asks. The build shows the
-  list and asks again whenever it is not the installed tfii's. That does not
-  stop:
+  that opens web pages and is not signed to let other programs' code in, shows
+  who signed it, and asks. The build asks again whenever the list is not the
+  installed tfii's, and always shows it. That does not stop:
   - a person who says yes without reading, or a maker who is not honest: an app
     can look like a browser and be signed by anyone with a Developer ID;
   - a program able to sign with the builder's certificate, or to change this
     repository's own scripts and sources before a build, or to answer in the
     builder's terminal;
+  - a program that puts another host, or an earlier one of yours, in the
+    installed one's place as the build looks: the build may then not ask, but
+    still shows the list;
   - an earlier build that still holds a browser since taken out. The daemon
     takes it for its own, as the same certificate signed it, so a copy kept on
     disk can still be used: delete it.

@@ -219,7 +219,8 @@ read_added_browsers() {
     added_browsers=
     [ -e "$added_browsers_file" ] || return 0
     [ -f "$added_browsers_file" ] || fail "$added_browsers_file is not a file: move it away"
-    # Longer than eight of the longest lines, so nothing cut off passes.
+    # Longer than eight of the longest lines. What is cut off a longer file is
+    # neither shown nor built in.
     added_browsers=$(head -c 4096 "$added_browsers_file") || fail "$added_browsers_file cannot be read"
     check_added_browsers
 }

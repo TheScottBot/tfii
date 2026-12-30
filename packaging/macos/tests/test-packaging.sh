@@ -2057,8 +2057,17 @@ make_browser() {
 #!/bin/sh
 for app in "$@"; do :; done
 case $1 in
-    --display) cat "$app/signature" >&2 ;;
-    --verify) [ ! -e "$app/altered" ] ;;
+    --display)
+        case $* in
+            *' --entitlements '*) cat "$app/entitlements" 2>/dev/null || true ;;
+            *' --architecture x86_64 '*) cat "$app/signature-x86_64" >&2 2>/dev/null || cat "$app/signature" >&2 ;;
+            *) cat "$app/signature" >&2 ;;
+        esac
+        ;;
+    --verify)
+        [ ! -d "$app" ] || printf '%s\n' "$*" >"$app/asked"
+        [ ! -e "$app/altered" ]
+        ;;
 esac
 DEVELOPER_ID
     chmod +x "$scratch_root/developer-id/codesign"
@@ -2110,6 +2119,9 @@ test_a_browser_is_added_once_a_person_says_yes() {
     dragged=$(printf '%s' "$made_app" | sed 's/ /\\ /g')
     check "it is added after a yes" add_made_browser "$dragged 
 yes" "" ""
+    rm "$added_list"
+    check "a quoted path is taken" add_made_browser "'$made_app'
+yes" "" ""
     check_contains "who signed it" "$(cat "$signing_transcript")" \
         "It is signed by:   Example Maker (ABCDE12345)"
     check_contains "what it calls itself" "$(cat "$signing_transcript")" '"Example Fork"'
@@ -2130,8 +2142,14 @@ test_a_crafted_name_cannot_change_what_is_shown() {
     check "it is added" add_made_browser yes
     check_equal "lines that say who signed it" \
         "$(grep -c '^  It is signed by:' "$signing_transcript")" 1
+    check_not_contains "a name shown whole needs no word about it" "$(cat "$signing_transcript")" "not shown here"
     check_equal "characters that could hide or move text" \
         "$(LC_ALL=C tr -d '\r\n -~' <"$signing_transcript" | wc -c | tr -d ' ')" 0
+    rm -f "$added_list"
+
+    describe_signature org.example.fork ABCDE12345 | sed 's/Example Maker/例/' >"$made_app/signature"
+    check "a maker's name in other letters" add_made_browser yes
+    check_contains "it says to go by the team" "$(cat "$signing_transcript")" "Its team is ABCDE12345"
     rm -f "$added_list"
 
     # A line break in what codesign prints before the certificate's own line.
@@ -2147,6 +2165,18 @@ test_what_is_not_a_browser_someone_vouches_for_is_not_added() {
     rm "$made_app/altered"
     sed 's/runtime/none/' "$made_app/signature" >"$scratch_root/described" && cp "$scratch_root/described" "$made_app/signature"
     check_not_added "no hardened runtime" "without the hardened runtime"
+    describe_signature org.example.fork ABCDE12345 | sed 's/Example Maker/A" or anchor apple/' >"$made_app/signature"
+    check_not_added "a maker's name that would change the question" "tfii does not take"
+    describe_signature org.example.fork ABCDE12345 >"$made_app/signature"
+    printf '%s' com.apple.security.get-task-allow >"$made_app/entitlements"
+    check_not_added "one that lets a debugger in" "put their own code in it"
+    printf '%s %s' com.apple.security.cs.allow-dyld-environment-variables \
+        com.apple.security.cs.disable-library-validation >"$made_app/entitlements"
+    check_not_added "one that lets a library in" "put their own code in it"
+    rm "$made_app/entitlements"
+    sed 's/runtime/none/' "$made_app/signature" >"$made_app/signature-x86_64"
+    check_not_added "one processor's part without the hardened runtime" "without the hardened runtime"
+    rm "$made_app/signature-x86_64"
     describe_signature 'org.example" or anchor apple' ABCDE12345 >"$made_app/signature"
     check_not_added "an identifier that would change the question" "tfii does not take"
     describe_signature org.example.fork ABCDE12345 >"$made_app/signature"
@@ -2155,8 +2185,6 @@ test_what_is_not_a_browser_someone_vouches_for_is_not_added() {
     check_not_added "made from neither" "not made from Firefox or Chromium"
     plutil -insert CrProductDirName -string Vivaldi "$made_app/Contents/Info.plist"
     check_not_added "one that would never find tfii" "a folder of its own (Vivaldi)"
-    plutil -replace CrProductDirName -string Google/Chrome "$made_app/Contents/Info.plist"
-    check_not_added "one whose folder is not there yet" "open Google/Chrome once"
     plutil -replace CFBundleURLTypes -json '[{"CFBundleURLSchemes":["ssh"]}]' "$made_app/Contents/Info.plist"
     check_not_added "a terminal" "not a browser"
 
@@ -2224,6 +2252,7 @@ $1" "$built"
             record_failure "$1: it built after a no"
         fi
         check_contains "$1: it asks" "$(cat "$signing_transcript")" "org.example.fork, signed by team ABCDE12345"
+        check_contains "$1: it says what to compare" "$(cat "$signing_transcript")" "as mise run browser:add showed it"
         check_equal "$1: nothing was compiled" "$(cat "$seen_by_cargo")" ""
     }
 
@@ -2237,13 +2266,18 @@ $1" "$built"
     codesign --force --options runtime --sign - \
         --identifier "$(identifier_for_executable "$native_host_executable")" "$installed_host" 2>/dev/null
     check_asked_and_stopped "a host signed by no one"
-    # One of tfii's own programs, but another.
+    # One of tfii's own programs, but another, that claims the same list.
+    cp "$signing_target/release/$command_line_executable" "$scratch_root/kept-client"
+    cp "$signing_target/release/$native_host_executable" "$signing_target/release/$command_line_executable"
+    check "a client that claims a list builds" build_answering yes
+    cp "$scratch_root/kept-client" "$signing_target/release/$command_line_executable"
     cp "$built/bin/$command_line_executable" "$installed_host"
     check_asked_and_stopped "another of tfii's programs"
 
     cp "$built/bin/$native_host_executable" "$installed_host"
     check "the installed list builds" build_answering unused
     check_not_contains "and is not asked about" "$(cat "$signing_transcript")" "Type yes"
+    check_contains "but is shown" "$(cat "$signing_transcript")" "org.example.fork, signed by team ABCDE12345"
     printf 'chromium KL8N8XSYF4 com.brave.Browser\n' >>"$added_list"
     check_asked_and_stopped "one more browser"
 
@@ -2278,6 +2312,60 @@ IDENTITIES
     cp "$scratch_root/kept-host" "$signing_target/release/$native_host_executable"
     cp "$scratch_root/kept-cargo" "$signing_programs/cargo"
     rm -rf "$signing_home/Library/Application Support"
+}
+
+# What macOS is asked of the app, and the answers and signatures that must not do.
+test_a_browser_is_held_to_its_makers_developer_id() {
+    make_browser asked Asked
+    for answer in y "" "yes please"; do
+        check_answer_adds_nothing "$answer"
+    done
+    check_equal "what macOS was asked" "$(cat "$made_app/asked")" "--verify --strict -R =anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"ABCDE12345\" and (identifier \"org.example.fork\") and certificate leaf[subject.CN] = \"Developer ID Application: Example Maker (ABCDE12345)\" $made_app"
+    describe_signature org.example.fork "not set" >"$made_app/signature"
+    check_not_added "no team" "tfii does not take"
+
+    # Brave reads Chrome's folder, though its Info.plist names its own.
+    make_browser Brave Brave
+    rm "$made_app/Contents/MacOS/XUL"
+    plutil -insert CrProductDirName -string "$(printf 'Own\033[2AFolder')" "$made_app/Contents/Info.plist"
+    check_not_added "a crafted folder name" "(Own?[2AFolder)"
+    describe_signature com.brave.Browser KL8N8XSYF4 >"$made_app/signature"
+    chrome_folder="$signing_home/Library/Application Support/Google/Chrome"
+    if add_made_browser no; then
+        record_failure "Brave was added after a no"
+    fi
+    check "a no makes no folder" test ! -e "$chrome_folder"
+    check_contains "the folder is asked about" "$(cat "$signing_transcript")" "Saying yes also makes it"
+    touch "$signing_home/Library/Application Support/Google"
+    if add_made_browser yes; then
+        record_failure "Brave was added with nowhere to look"
+    fi
+    check_contains "a folder that cannot be made" "$(cat "$signing_transcript")" "so nothing was added"
+    check "it keeps nothing" test ! -e "$added_list"
+    rm "$signing_home/Library/Application Support/Google"
+    check "Brave is added" add_made_browser yes
+    check "with the folder it looks in" test -d "$chrome_folder"
+    check_equal "as made from Chromium" "$(cat "$added_list")" "chromium KL8N8XSYF4 com.brave.Browser"
+    rm -f "$added_list"
+}
+
+check_answer_adds_nothing() {
+    if add_made_browser "$1"; then
+        record_failure "the answer [$1] added it"
+    fi
+    check "the answer [$1] keeps nothing" test ! -e "$added_list"
+}
+
+# The stand in compiler does nothing here, as cargo would if it missed a change.
+test_a_host_built_without_the_added_browsers_is_not_signed() {
+    printf 'firefox ABCDE12345 org.example.fork\n' >"$added_list"
+    if build_with_the_signing_keychain "$signing_password
+yes" "$scratch_root/never-with-browsers"; then
+        record_failure "a host without them was signed"
+    fi
+    check_contains "it says why" "$(cat "$signing_transcript")" "so nothing was signed"
+    check "nothing is assembled" test ! -e "$scratch_root/never-with-browsers"
+    rm -f "$added_list"
 }
 
 test_a_second_signing_setup_is_refused_and_changes_nothing() {

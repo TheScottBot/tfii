@@ -12,7 +12,7 @@
 use tfii_program_identity::starter::{ProcessFacts, StarterDoubt, check_starter};
 use tfii_program_identity::{OwnSignature, OwnSignatureUnreadable, VendorPrograms};
 
-use crate::added_browsers::browsers_in;
+use crate::added_browsers::{ADDED_BROWSERS, browsers_in};
 use crate::caller::BrowserFamily;
 use crate::manifests::SupportedBrowser;
 
@@ -91,13 +91,21 @@ impl BrowserRefusal {
 }
 
 /// Checks that a browser of `family`, as the arguments gave it, started this
-/// host, when the host is signed with a certificate. `added` lists the
-/// browsers accepted besides those the host is registered with.
+/// host, when the host is signed with a certificate. The browsers sealed in
+/// when it was built are accepted besides those it is registered with.
 ///
 /// # Errors
 ///
 /// As [`BrowserRefusal`].
 pub fn check_browser(
+    family: BrowserFamily,
+    own: Result<OwnSignature, OwnSignatureUnreadable>,
+    facts: &impl ProcessFacts,
+) -> Result<StartedBy, BrowserRefusal> {
+    check_browser_with(family, own, facts, ADDED_BROWSERS)
+}
+
+fn check_browser_with(
     family: BrowserFamily,
     own: Result<OwnSignature, OwnSignatureUnreadable>,
     facts: &impl ProcessFacts,
@@ -153,7 +161,7 @@ mod tests {
         own: Result<OwnSignature, OwnSignatureUnreadable>,
         facts: &impl ProcessFacts,
     ) -> Result<StartedBy, BrowserRefusal> {
-        super::check_browser(family, own, facts, "")
+        super::check_browser_with(family, own, facts, "")
     }
 
     /// A parent that runs `program`, given by its team and identifier.
@@ -291,7 +299,7 @@ mod tests {
     fn a_browser_is_accepted_as_added_and_in_no_other_way() {
         let added = "chromium KL8N8XSYF4 com.brave.Browser\nfirefox ABCDE12345 org.example.fork";
         let check = |family, team, identifier, added| {
-            super::check_browser(family, SIGNED, &Parent::running(team, identifier), added)
+            super::check_browser_with(family, SIGNED, &Parent::running(team, identifier), added)
         };
         let accepted = Ok(StartedBy::CheckedBrowser(PARENT));
         let refused = Err(BrowserRefusal::NotABrowser);
@@ -320,6 +328,15 @@ mod tests {
         assert_eq!(
             check(BrowserFamily::Firefox, firefox.0, firefox.1, added),
             accepted
+        );
+    }
+
+    #[test]
+    fn the_browsers_sealed_into_the_host_are_the_ones_it_asks_about() {
+        let sealed = Parent::running("ABCDE12345", "org.example.sealed");
+        assert_eq!(
+            super::check_browser(BrowserFamily::Firefox, SIGNED, &sealed),
+            Ok(StartedBy::CheckedBrowser(PARENT))
         );
     }
 

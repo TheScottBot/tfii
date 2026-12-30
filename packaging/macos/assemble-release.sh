@@ -287,5 +287,12 @@ if [ "$dry_run" != yes ]; then
             "$(identifier_for_executable "$executable")"
     done
     check_signed_with_identifier "$assembled_panel" "$panel_identifier"
+    # Said even when nobody was asked, so no browser is let in unseen.
+    added_browsers=$("$assembled_executables/$native_host_executable" added-browsers </dev/null 2>/dev/null) || added_browsers=
+    if [ -n "$added_browsers" ]; then
+        added_browser_is_valid "$added_browsers" || fail "the native host gives a list of added browsers that is not one"
+        say "besides Edge, Chrome and Firefox, this tfii works with:"
+        described_browsers
+    fi
     say "assembled and signed in $output_folder"
 fi

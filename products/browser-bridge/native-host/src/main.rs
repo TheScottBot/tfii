@@ -186,7 +186,6 @@ fn check_what_started_this(family: BrowserFamily) -> Result<StartedBy, BrowserRe
         family,
         own_signature(),
         &RunningProcesses,
-        ADDED_BROWSERS,
     )
 }
 

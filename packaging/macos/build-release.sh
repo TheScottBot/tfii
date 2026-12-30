@@ -64,8 +64,9 @@ confirm_added_browsers() {
     set_install_paths
     [ "$added_browsers" != "$(installed_added_browsers "$1")" ] || return 0
     can_ask ||
-        fail "the added browsers are not those of the installed tfii, and there is no terminal to ask about them in: run this in a terminal by itself"
+        fail "the added browsers are not those of the installed tfii, and there is no terminal to ask about them in: run this in a terminal by itself, or with mise run --raw"
     printf '\nBesides Edge, Chrome and Firefox, this build lets these browsers tell tfii\nwhich tabs are open:\n\n%s\n\n' "$(described_browsers)" >&2
+    printf 'Each line must be as mise run browser:add showed it, the team too.\n\n' >&2
     confirmed "Did you add every one of them?" ||
         fail "nothing was built: mise run browser:remove IDENTIFIER takes one out"
 }

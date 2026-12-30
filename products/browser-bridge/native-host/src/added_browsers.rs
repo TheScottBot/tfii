@@ -7,10 +7,15 @@
 use crate::caller::BrowserFamily;
 
 /// As the build gave them; empty in any other build.
+#[cfg(not(test))]
 pub const ADDED_BROWSERS: &str = match option_env!("TFII_ADDED_BROWSERS") {
     Some(list) => list,
     None => "",
 };
+
+/// One, so this crate's own tests can see that the host asks about it.
+#[cfg(test)]
+pub const ADDED_BROWSERS: &str = "firefox ABCDE12345 org.example.sealed";
 
 // The team and the identifier become part of the text macOS is asked to
 // match, so one that could change its meaning stops the build.

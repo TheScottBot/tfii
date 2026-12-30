@@ -179,15 +179,19 @@ Developer ID and the hardened runtime that opens web pages and would find
 tfii's manifest: one made from Firefox, or one made from Chromium that reads
 Chrome's or Edge's folder, as Brave does. The other Chromium browsers read a
 folder of their own, where tfii registers nothing, so adding them would do
-nothing. At most eight can be added.
+nothing. At most eight can be added. An app signed to let other programs put
+their own code in it is refused. tfii registers in a browser's folder only when
+it is there, so if this Mac has no Chrome folder for Brave, or no Firefox folder
+for a browser made from Firefox, `browser:add` says so and a yes makes it.
 
 The choice is kept in `added-browsers.txt` in this folder, which git ignores.
 Any program of yours could write that file, so it decides nothing. The build
 reads it once, refuses a line that is not exactly right, shows every browser in
 it and asks, after the keychain's password and before it compiles. It does not
 ask when the installed native host has the same browsers, which it reads from
-the host once macOS says the same certificate signed it. Then the list is
-compiled into the host, and signed with it. With no browsers added there is no
+the host once macOS says the same certificate signed it, but the list is always
+shown once the build is signed. Compare the teams with those `browser:add`
+showed. The list is compiled into the host, and signed with it. With no browsers added there is no
 question. A build with `--identity -` checks the file and does not ask, since a
 host signed ad hoc checks no browser.
 

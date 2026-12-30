@@ -7,6 +7,21 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+- The options page has the look of the Thyme theme: its colours, outline and
+  glow, dark whatever the browser's scheme is. The glow goes when more contrast
+  or less transparency is asked for. Its font, JetBrains Mono, comes with the
+  extension, so opening the page contacts no one.
+- The extension's options hold a choice of how much of each tab is shared
+  (T76): everything, which is the default and sends what 0.4.0 does;
+  the title and the site alone; or the title alone. A title that is really an
+  address is cut in the same way. The choice is kept in the extension only; the
+  native host, its settings message and the configuration file are unchanged.
+  Extension 0.4.0 put back over a choice of less reports nothing until its
+  settings are saved again. The extension is 0.5.0 and has to be signed again
+  for Firefox.
+- A title left from an untitled page while its tab loads the next one stays cut
+  before its `?` or `#`, as it was on its own page (T76). It was sent whole for
+  that moment.
 - `mise run firefox:publish` builds the Firefox add-on, has Mozilla sign it and
   checks what comes back; `firefox:install`, `firefox:check` and
   `firefox:build` do the rest (T73). The signing is this repository's own code,

@@ -24,10 +24,14 @@ its own entries.
 - A browser tab's address is listed without its `?` or `#` and anything after
   them, so a tab is no longer found by text there (T70, specification revision
   46).
-- The browser extension, now 0.4.0, holds excluded hosts and the private window
+- The browser extension, from 0.4.0, holds excluded hosts and the private window
   choice itself, on an options page, and the configuration file can only leave
   out more (T71, specification revision 47). **Private windows turned on in
   the file must now be turned on in the extension as well.**
+- The browser extension, now 0.5.0, has a choice on its options page of how much
+  of each tab it shares: everything, as before and by default; the title and the
+  site; or the title alone (T76, specification revision 48). The page is drawn in
+  the Thyme theme.
 - mise has tasks for signing the Firefox add-on, for one stage of the checks,
   for installing the git hooks and for seeing what uninstalling would do (T73).
 - The nightly workflow fails for a crate that is vulnerable, unsound, yanked

@@ -117,7 +117,8 @@ mend that.
 
 The bridge has two settings, the hosts never reported and whether private
 windows are, and each is set in two places. What either place leaves out is
-left out.
+left out. How much of each tab is shared is a third, set in the extension's
+options alone ([How much is shared](#how-much-is-shared)).
 
 **The extension's own options** are kept by the extension in its browser's
 storage (T71). Open them from the extension's entry in the browser's list of
@@ -199,9 +200,57 @@ rules an earlier one sent, and the bridge reports itself degraded, reason
 logs it once per change of the file, as `native_host_configuration_refused`
 with its category, field and a rule's position.
 
+## How much is shared
+
+The extension's options hold a choice of how much of each tab it sends (T76).
+It never changes which tabs are left out: hosts and private windows are judged
+first, on the whole address.
+
+| Choice | Sent for a page titled "Plan" at `https://example.org/team/plan?draft=2` | What search loses |
+|---|---|---|
+| Everything, the default | "Plan" and `https://example.org/team/plan` | nothing |
+| Site only | "Plan" and `https://example.org/` | words found only in the address's path, such as `team` |
+| Titles only | "Plan" | the site as well, such as `example.org` |
+
+With Site only, a source or reader view is sent as the site of the page it
+shows, and an address with no site, such as `about:config`, is not sent, though
+its tab is. The daemon needs no address: files and settings pages have always
+come without one. Alias rules that match an address, which the daemon has but
+no file sets yet, would match less in the same way.
+
+A title that is really an address is cut too. With Site only it loses its path;
+with Titles only the tab is listed as "New tab". With either, so is a tab
+titled with a file's path or an `about:` address. A name, alone or with words
+after it, that the tab's address does not hold as its host, such as `Node.js`
+or `report.pdf`, is taken for the page's own title and kept, once the page has
+loaded. So with Titles only a page titled with its own host, such as
+`example.org`, is "New tab". A title in an extension's own viewer that starts
+with a host of one word, such as `intranet/plan`, is not known for an address
+and is sent.
+
+A page's own title that starts as an address does, such as `https://example.org
+is down`, is held back in the same way. Titles a browser makes up from more
+than an address, such as `Index of /plans/`, are sent, and so is one left from
+an earlier page when the bridge starts while its tab is loading, until the
+page gives its own.
+
+A change of the choice sends every tab it affects again at once. The daemon
+keeps nothing of what a tab was before; another program that was already
+reading the list may.
+
+The choice is kept with the extension's other settings, as `sharing`, and only
+when it is not Everything. Extension 0.4.0 does not know that name: put back
+over a choice of less, it reports nothing but that its settings cannot be read,
+until they are saved again on its options page. Settings with no such name, as
+0.4.0 stored them, mean Everything. A choice that cannot be read is refused
+with the rest of the settings, and the options page then asks for it anew
+before it saves. The choice is not in `configuration.json`, and nothing the
+file or the native host says changes it.
+
 ## Addresses
 
-A tab's address is sent without its `?` or `#` and anything after them,
+With everything shared, a tab's address is sent without its `?` or `#` and
+anything after them,
 whatever the form it comes in: `view-source:` keeps its prefix, a reader view
 is sent as the address of the page it shows, and an address that cannot be
 cut safely is not sent, though the tab is. Exclusion is judged first, on the

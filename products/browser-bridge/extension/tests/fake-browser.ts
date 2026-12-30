@@ -5,7 +5,7 @@
 // hands out fake native ports a test speaks to as the native host would.
 
 import { storedSettingsFor, storedSettingsKey } from "../src/extension-settings.js";
-import type { BridgeSettings } from "../src/bridge-settings.js";
+import type { UrlSettings } from "../src/bridge-settings.js";
 import type {
   BrowserApi,
   BrowserEvent,
@@ -176,12 +176,12 @@ export class FakeStorage implements ExtensionStorage {
   }
 
   /** Holds the extension's own settings before it starts. */
-  holdSettings(settings: BridgeSettings): void {
+  holdSettings(settings: UrlSettings): void {
     this.holdQuietly(storedSettingsKey, storedSettingsFor(settings));
   }
 
   /** Changes the extension's own settings, as its options page does. */
-  changeSettings(settings: BridgeSettings): void {
+  changeSettings(settings: UrlSettings): void {
     this.store(storedSettingsKey, storedSettingsFor(settings));
   }
 

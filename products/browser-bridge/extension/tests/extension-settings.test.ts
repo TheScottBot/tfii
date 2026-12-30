@@ -167,6 +167,9 @@ const invalidStored: readonly (readonly [string, unknown])[] = [
   ["a later version", { ...validStored, format_version: 2 }],
   ["a name it does not have", { ...validStored, extra: true }],
   ["private windows as text", { ...validStored, index_private_windows: "false" }],
+  ["a sharing choice it does not know", { ...validStored, sharing: "secret" }],
+  ["a sharing choice that is null", { ...validStored, sharing: null }],
+  ["a sharing choice as a list", { ...validStored, sharing: ["everything"] }],
   ["hosts as text", { ...validStored, excluded_url_hosts: "secret-bank.example" }],
   ["a host that is a number", { ...validStored, excluded_url_hosts: ["bank.example", 7] }],
   ["a host the browser cannot read", { ...validStored, excluded_url_hosts: ["bank.example", "secret bank.example"] }],
@@ -263,10 +266,14 @@ test("good settings of the extension do not bring back what a refused file with 
 
 test("hosts from both are held once, however they are written, and both still match", () => {
   const together = settingsTogether(
-    { indexPrivateWindows: true, excludedUrlHosts: ["Bank.example", "bänk.example"] },
+    { indexPrivateWindows: true, excludedUrlHosts: ["Bank.example", "bänk.example"], sharing: "site-only" },
     { indexPrivateWindows: true, excludedUrlHosts: [".bank.example", new URL("https://bänk.example/").hostname, "news.example"] },
   );
-  assert.deepEqual(together, { indexPrivateWindows: true, excludedUrlHosts: ["Bank.example", "bänk.example", "news.example"] });
+  assert.deepEqual(together, {
+    indexPrivateWindows: true,
+    excludedUrlHosts: ["Bank.example", "bänk.example", "news.example"],
+    sharing: "site-only",
+  });
   assert.ok(isUrlExcluded("https://online.bank.example/", together));
   assert.deepEqual(hostsTogether(["a b", "a b"], ["c.example"]), ["a b", "c.example"]);
 });

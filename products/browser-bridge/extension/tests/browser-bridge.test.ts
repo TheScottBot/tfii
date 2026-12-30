@@ -6,7 +6,7 @@ import * as assert from "node:assert/strict";
 import { test } from "node:test";
 import { bridgeTimings } from "../src/browser-bridge.js";
 import { BrowserMirror } from "../src/browser-mirror.js";
-import { defaultBridgeSettings } from "../src/bridge-settings.js";
+import { defaultExtensionSettings } from "../src/extension-settings.js";
 import { protocolVersion, stringLengthBounds } from "../src/generated/protocol.js";
 import {
   afterCoalescing,
@@ -448,7 +448,7 @@ test("a mirror gives nothing until settings are applied", () => {
   mirror.windowOpened({ id: 1, incognito: false });
   mirror.tabChanged({ id: 2, windowId: 1, index: 0, title: "News", url: "https://news.example/", active: true, incognito: false });
   assert.equal(mirror.things(identity, true).size, 0);
-  mirror.applySettings(defaultBridgeSettings);
+  mirror.applySettings(defaultExtensionSettings);
   assert.equal(mirror.things(identity, true).size, 2);
 });
 

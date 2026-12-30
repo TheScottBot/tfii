@@ -1,0 +1,682 @@
+{
+ "tabs": [
+  [
+   "Docs",
+   "https://example.org/a/b?q=secret#secret"
+  ],
+  [
+   "Port",
+   "http://localhost:8080/a"
+  ],
+  [
+   "",
+   "https://example.org/untitled"
+  ],
+  [
+   "example.org/a?token=secret",
+   "https://example.org/a?token=secret"
+  ],
+  [
+   "https://someone:secret@example.org/a?x",
+   "https://someone:secret@example.org/a?x"
+  ],
+  [
+   "bücher.example/my report.txt?token=secret",
+   "https://bücher.example/my%20report.txt?token=secret"
+  ],
+  [
+   "view-source:example.org/a b?secret",
+   "view-source:https://www.example.org/a%20b?secret"
+  ],
+  [
+   "Reader",
+   "about:reader?url=https%3A%2F%2Fe.example%2Fp%3Fq%3Dsecret"
+  ],
+  [
+   "about:reader?url=https%3A%2F%2Fe.example%2Fp%3Fq%3Dsecret",
+   "about:reader?url=https%3A%2F%2Fe.example%2Fp%3Fq%3Dsecret"
+  ],
+  [
+   "Config",
+   "about:config?filter=secret"
+  ],
+  [
+   "about:config?filter=secret",
+   "about:config?filter=secret"
+  ],
+  [
+   "blob:https://e.example/1#secret",
+   "blob:https://e.example/1#secret"
+  ],
+  [
+   "Archive",
+   "jar:https://e.example/a.jar!/b.html?secret"
+  ],
+  [
+   "/Users/a/my b.html?secret",
+   "file:///Users/a/my%20b.html?secret"
+  ],
+  [
+   "Viewer",
+   "chrome-extension://abc/v.html?file=https%3A%2F%2Fe.example%2Fx.pdf"
+  ],
+  [
+   "Contents",
+   "data:text/html,x?secret"
+  ],
+  [
+   "https://bank.example/login",
+   "https://news.example/"
+  ],
+  [
+   "Balance",
+   "https://online.bank.example/"
+  ],
+  [
+   "Going",
+   "about:blank"
+  ],
+  [
+   "Node.js",
+   "https://nodejs.example/en"
+  ],
+  [
+   "report.pdf",
+   "https://example.org/files/report.pdf"
+  ],
+  [
+   "ASP.NET/C# developer guide",
+   "https://example.org/a"
+  ],
+  [
+   "java.util.List#add",
+   "https://example.org/a"
+  ],
+  [
+   "Socket",
+   "wss://example.org:444/s?t"
+  ],
+  [
+   "Files",
+   "ftp://example.org/f"
+  ],
+  [
+   "Not an address",
+   "not a url"
+  ]
+ ],
+ "excludedUrlHosts": [
+  "bank.example"
+ ],
+ "things": [
+  {
+   "local_id": "window-1",
+   "details": {
+    "title": "Docs",
+    "kind": "browser.window",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "anchors": {
+     "bounds": {
+      "x": 40,
+      "y": 30,
+      "width": 1200,
+      "height": 800
+     }
+    }
+   }
+  },
+  {
+   "local_id": "tab-2",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "Docs",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "https://example.org/a/b",
+      "searchable": true
+     }
+    ],
+    "position": 0
+   }
+  },
+  {
+   "local_id": "tab-3",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "Port",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "http://localhost:8080/a",
+      "searchable": true
+     }
+    ],
+    "position": 1
+   }
+  },
+  {
+   "local_id": "tab-4",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "https://example.org/untitled",
+      "searchable": true
+     }
+    ],
+    "position": 2
+   }
+  },
+  {
+   "local_id": "tab-5",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "example.org/a",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "https://example.org/a",
+      "searchable": true
+     }
+    ],
+    "position": 3
+   }
+  },
+  {
+   "local_id": "tab-6",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "https://example.org/a",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "https://example.org/a",
+      "searchable": true
+     }
+    ],
+    "position": 4
+   }
+  },
+  {
+   "local_id": "tab-7",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "bücher.example/my report.txt",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "https://bücher.example/my%20report.txt",
+      "searchable": true
+     }
+    ],
+    "position": 5
+   }
+  },
+  {
+   "local_id": "tab-8",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "view-source:example.org/a b",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "view-source:https://www.example.org/a%20b",
+      "searchable": true
+     }
+    ],
+    "position": 6
+   }
+  },
+  {
+   "local_id": "tab-9",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "Reader",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "https://e.example/p",
+      "searchable": true
+     }
+    ],
+    "position": 7
+   }
+  },
+  {
+   "local_id": "tab-10",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "about:reader",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "https://e.example/p",
+      "searchable": true
+     }
+    ],
+    "position": 8
+   }
+  },
+  {
+   "local_id": "tab-11",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "Config",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "about:config",
+      "searchable": true
+     }
+    ],
+    "position": 9
+   }
+  },
+  {
+   "local_id": "tab-12",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "about:config",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "about:config",
+      "searchable": true
+     }
+    ],
+    "position": 10
+   }
+  },
+  {
+   "local_id": "tab-13",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "blob:https://e.example/1",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "blob:https://e.example/1",
+      "searchable": true
+     }
+    ],
+    "position": 11
+   }
+  },
+  {
+   "local_id": "tab-14",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "Archive",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "jar:https://e.example/a.jar!/b.html",
+      "searchable": true
+     }
+    ],
+    "position": 12
+   }
+  },
+  {
+   "local_id": "tab-15",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "/Users/a/my b.html",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "position": 13
+   }
+  },
+  {
+   "local_id": "tab-16",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "Viewer",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "position": 14
+   }
+  },
+  {
+   "local_id": "tab-17",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "Contents",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "position": 15
+   }
+  },
+  {
+   "local_id": "tab-18",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "New tab",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "https://news.example/",
+      "searchable": true
+     }
+    ],
+    "position": 16
+   }
+  },
+  {
+   "local_id": "tab-20",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "New tab",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "about:blank",
+      "searchable": true
+     }
+    ],
+    "position": 18
+   }
+  },
+  {
+   "local_id": "tab-21",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "Node.js",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "https://nodejs.example/en",
+      "searchable": true
+     }
+    ],
+    "position": 19
+   }
+  },
+  {
+   "local_id": "tab-22",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "report.pdf",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "https://example.org/files/report.pdf",
+      "searchable": true
+     }
+    ],
+    "position": 20
+   }
+  },
+  {
+   "local_id": "tab-23",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "ASP.NET/C# developer guide",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "https://example.org/a",
+      "searchable": true
+     }
+    ],
+    "position": 21
+   }
+  },
+  {
+   "local_id": "tab-24",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "java.util.List",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "https://example.org/a",
+      "searchable": true
+     }
+    ],
+    "position": 22
+   }
+  },
+  {
+   "local_id": "tab-25",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "Socket",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "wss://example.org:444/s",
+      "searchable": true
+     }
+    ],
+    "position": 23
+   }
+  },
+  {
+   "local_id": "tab-26",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "Files",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "metadata": [
+     {
+      "name": "url",
+      "value": "ftp://example.org/f",
+      "searchable": true
+     }
+    ],
+    "position": 24
+   }
+  },
+  {
+   "local_id": "tab-27",
+   "parent_local_id": "window-1",
+   "details": {
+    "title": "Not an address",
+    "kind": "browser.tab",
+    "application": {
+     "bundle_identifier": "org.mozilla.firefox",
+     "display_name": "Firefox"
+    },
+    "focusable": {
+     "state": "focusable"
+    },
+    "position": 25
+   }
+  }
+ ]
+}

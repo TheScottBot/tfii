@@ -60,6 +60,7 @@ declare module "node:os" {
 
 declare module "node:path" {
   export function join(...parts: readonly string[]): string;
+  export function basename(path: string): string;
 }
 
 declare module "node:url" {
@@ -69,6 +70,7 @@ declare module "node:url" {
 declare module "node:fs" {
   export function existsSync(path: URL | string): boolean;
   export function readFileSync(path: URL | string, encoding: "utf8"): string;
+  export function readFileSync(path: URL | string): Uint8Array;
   export function writeFileSync(path: URL | string, text: string): void;
   export function readdirSync(path: string, options: { readonly recursive: true }): string[];
   export function mkdtempSync(prefix: string): string;

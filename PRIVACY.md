@@ -23,7 +23,10 @@ Only metadata needed to find and focus what is already open:
 
 The browser extension leaves out private windows unless its own options and
 the configuration both allow them, and tabs of the URL hosts that either
-excludes. A private window can still be found
+excludes. The extension's options can hold back all of an address but its site,
+or the whole address. Titles are still sent, and often name the site or the
+subject; leaving a host out is the only way to send nothing of it. A private
+window can still be found
 as "Firefox window", with nothing of what is in it. The contents of a page,
 a document or a window are never read.
 
@@ -50,8 +53,9 @@ The logs, in `~/Library/Logs/tfii`, hold event names, counts and reason
 categories, never a title, URL, path or query (section 21). The panel keeps
 its settings, such as the trigger and theme, in its own user defaults; user
 themes are read from `~/Library/Application Support/tfii/themes`. The
-browser extension keeps the hosts and the private window choice set on its
-options page in the browser's own storage, and nothing of what is browsed.
+browser extension keeps the hosts, the private window choice and the choice of
+how much to share, set on its options page, in the browser's own storage, and
+nothing of what is browsed.
 
 ## What leaves the machine
 

@@ -17,6 +17,10 @@
   leaves out. Nothing is reported until the settings are read, and ones that
   cannot be read report nothing but that. Settings that were never saved, or
   were wiped, are the defaults: no host left out, private windows left out.
+- **How much is shared.** The options page can hold back all but the site of
+  each address, or the address altogether. The cut is made in the extension,
+  the native host and the configuration file have no say in it, and a stored
+  choice that cannot be read reports nothing, never everything.
 - **What that does not do.** It limits what there is to take. It does not
   stop another program of the same user from reading what is sent. On Windows
   such a program may be able to alter the extension's storage; whether
@@ -26,8 +30,8 @@
   inline and none from elsewhere, and hosts are shown as text, never as
   markup. The background answers only the extension's own pages, takes no
   message from them, and the page reads what it is sent strictly.
-- **What leaves the browser.** Titles, and URLs cut before their first `?` or
-  `#`, with no user name or password. The cut is made in the extension, so it
+- **What leaves the browser.** Unless less is chosen, titles, and URLs cut
+  before their first `?` or `#`, with no user name or password. The cut is made in the extension, so it
   holds whatever receives them; it does not stop another program of the same
   user from reading what is sent. Paths are sent, tokens in them included.
 - **The configuration file.** A trust boundary (section 22): the host reads

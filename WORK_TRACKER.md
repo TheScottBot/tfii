@@ -117,6 +117,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T72 | No test that fails by chance: every test searched for real time, races and random input, and what was found mended | T47 | coordinator | Complete, 30 December 2026 |
 | T73 | The Firefox add-on is built, signed and checked by one command, and the everyday scripts are mise tasks | T42, T64 | coordinator | Complete, 30 December 2026; the first real signing with it still to be seen |
 | T74 | No open security alert: the add-on is signed by code of our own in place of `web-ext`, and `minimatch` is at a fixed version | T73 | coordinator | Complete, 30 December 2026 |
+| T76 | How much of each tab the browser extension shares is a choice on its options page, everything by default, and the page has the Thyme look | T70, T71 | dev-T76 | Complete, 30 December 2026; the add-on 0.5.0 is still to be signed |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1659,3 +1660,12 @@ Files: `products/browser-bridge/extension/tools/addon-signing.ts`, its tests and
 - 2026-12-30: it follows Mozilla's API documents and what `web-ext` 10.10.0 sends. It was tested against a server on the same computer, for the order of requests, the token, a refused build, refused keys, a run taken up again, and that no token goes to any other server. Mozilla read a token made with a made up key and refused only the key; no build has been sent yet.
 - 2026-12-30: the seventh alert was `minimatch` 11.0.12, under `eslint` and `typescript-eslint`, in the development tools. It is now 11.0.30; the fix came in 11.0.25.
 - 2026-12-30: two findings of the code scanning, both in tests, are mended: a test server gave back the address it was asked for, and a pattern for the options page's script tag was loose. The page's tag is now compared whole.
+
+### T76: how much the extension shares
+
+Files: `products/browser-bridge/extension`, its documents, `third_party/jetbrainsmono-web`.
+
+- 2026-12-30: the options page offers everything, the title and site, or the title alone. The choice is in the extension's storage only, since 0.4.0 would refuse a settings message holding a name it does not know, and the file is open to every program of the user.
+- 2026-12-30, test-T76: the default sent the same as before in 400,000 random titles and addresses and in 3,000 whole sessions. Of 20 planted faults 18 were caught; a test was added for one, and the type checker stops the other.
+- 2026-12-30: the testing found that a title left from an untitled page was sent uncut while its tab loaded the next one. It is now cut there as it was before; no other title changed in 400,000 cases.
+- 2026-12-30: the page is drawn in the Thyme theme, with its colours held to `shared/theme/thyme.json` by a test. JetBrains Mono comes with the add-on, as the project's own WOFF2, unchanged; the add-on is about 169 KB with it. The page was looked at in Chromium with a stand in for the extension's API, not yet in Firefox.

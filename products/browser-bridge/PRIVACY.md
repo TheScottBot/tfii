@@ -15,7 +15,16 @@ each browser writes such titles was not tried in the browsers, so one written
 in another way is sent as it is. A page's own title that reads as one, such
 as `java.util.List#add`, is cut too. When a tab moves on from an excluded page,
 its title is sent as "New tab" until it has another or the next page has
-loaded. The extension never reads
+loaded.
+
+On its options page the extension can be told to send less: only the site of
+each address, or no address at all. A title that reads as an address is then
+cut to its site, or sent as "New tab". A page's own title is sent whichever is
+chosen, and often names the site or the subject; leaving a host out is the
+only way to send nothing of it. README.md says how such titles are told apart
+and where that fails.
+
+The extension never reads
 a page's contents, and leaves out every private window unless both
 its own options and the configuration file enable them, and every tab on a
 host that either excludes (README.md); it reports nothing until it has both
@@ -24,7 +33,7 @@ only to the daemon; neither keeps anything of it, and the host's log holds event
 names and categories only, naming a refused host rule by its position,
 never its text.
 
-The extension keeps the hosts and the choice set on its options page in its
+The extension keeps the hosts and the choices set on its options page in its
 browser's own storage, on this computer, and sends them to nothing: not to
 the native host, and not to the log. They may say which bank its user has.
 Of the browsing itself it stores nothing. The options page also shows the

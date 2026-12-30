@@ -11,9 +11,9 @@
     <main>
       <h1>tfii browser bridge</h1>
       <p>
-        What this browser never tells tfii. These settings are kept by the
-        extension. The tfii configuration file can leave out more, and can
-        never bring back what is left out here.
+        What this browser tells tfii, and what it never does. These settings
+        are kept by the extension. The tfii configuration file can leave out
+        more, and can never bring back what is left out here.
       </p>
       <form id="settings">
         <h2><label for="excluded-hosts">Hosts to leave out</label></h2>
@@ -22,6 +22,40 @@
           online.bank.example too. Tabs on these hosts are not listed at all.
         </p>
         <textarea id="excluded-hosts" rows="10" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="excluded-hosts-note outcome"></textarea>
+        <fieldset aria-describedby="sharing-note">
+          <legend><h2>How much of each tab to share</h2></legend>
+          <p class="choice">
+            <input type="radio" name="sharing" autocomplete="off" id="share-everything" aria-describedby="share-everything-note">
+            <label for="share-everything">Everything</label>
+          </p>
+          <p class="choice-note" id="share-everything-note">
+            Its title, and its address up to the first ? or #. A search finds
+            a tab by any part of these.
+          </p>
+          <p class="choice">
+            <input type="radio" name="sharing" autocomplete="off" id="share-site-only" aria-describedby="share-site-only-note">
+            <label for="share-site-only">Site only</label>
+          </p>
+          <p class="choice-note" id="share-site-only-note">
+            Its title, and only the site, such as https://example.org/. A
+            search no longer finds a tab by the rest of its address, such as
+            the name of a project or a file that the title does not hold.
+          </p>
+          <p class="choice">
+            <input type="radio" name="sharing" autocomplete="off" id="share-titles-only" aria-describedby="share-titles-only-note">
+            <label for="share-titles-only">Titles only</label>
+          </p>
+          <p class="choice-note" id="share-titles-only-note">
+            Its title and no address. A search no longer finds a tab by its
+            site either, unless the title names it.
+          </p>
+          <p id="sharing-note">
+            Titles still say a good deal: often the site, the subject, or what
+            was searched for. To keep a site out altogether, write its host
+            above. Where a page has no title and the browser shows its address
+            instead, that is cut in the same way, or listed as New tab.
+          </p>
+        </fieldset>
         <h2>Private windows</h2>
         <p class="choice">
           <input type="checkbox" id="private-windows" aria-describedby="private-windows-note file-private-windows">

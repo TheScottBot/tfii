@@ -9,8 +9,9 @@
 
 import type { BrowserTab, BrowserWindow, TabDetachInfo, TabMoveInfo } from "./browser-api.js";
 import type { BrowserIdentity } from "./browser-identity.js";
-import { defaultBridgeSettings, judgeUrl, type BridgeSettings } from "./bridge-settings.js";
+import { judgeUrl } from "./bridge-settings.js";
 import { protocolText } from "./bounded-text.js";
+import { defaultExtensionSettings, type ExtensionSettings } from "./extension-settings.js";
 import { bridgeValues } from "./generated/bridge-values.js";
 import { sendableTitle } from "./tab-title.js";
 import type { Bounds, LocalId, ProvidedThing } from "./generated/protocol.js";
@@ -95,28 +96,29 @@ const blankTabTitle = "New tab";
  * The title a tab is sent with. While Firefox opens a page in a new tab, the
  * tab's URL is `about:blank` and its title is the address it is going to. So
  * the title of a tab with no URL, or a blank one, is never sent. Nor is one
- * that may still be an excluded page's, or is an excluded page's address.
+ * that may still be an excluded page's, or is an excluded page's address, or
+ * is an address when no address is shared.
  */
-function sentTitleOf(tab: MirroredTab, settings: BridgeSettings): string {
+function sentTitleOf(tab: MirroredTab, settings: ExtensionSettings): string {
   if (tab.url === "" || /^about:blank(?:[?#]|$)/iu.test(tab.url)) {
     return blankTabTitle;
   }
   if (tab.titleUrl !== tab.url && judgeUrl(tab.titleUrl, settings).verdict !== "included") {
     return blankTabTitle;
   }
-  return sendableTitle(tab.title, tab.url, settings) ?? blankTabTitle;
+  return sendableTitle(tab.title, tab, settings) ?? blankTabTitle;
 }
 
 export class BrowserMirror {
   private readonly windows = new Map<number, MirroredWindow>();
   private readonly tabs = new Map<number, MirroredTab>();
   private unknowableTabs = 0;
-  private settings: BridgeSettings = defaultBridgeSettings;
+  private settings: ExtensionSettings = defaultExtensionSettings;
   /** Everything is left out until settings are first applied. */
   private withholdsAll = true;
 
   /** The settings every window and tab is judged by from now on; the copy itself is unchanged. */
-  applySettings(settings: BridgeSettings): void {
+  applySettings(settings: ExtensionSettings): void {
     this.settings = settings;
     this.withholdsAll = false;
   }

@@ -22,19 +22,39 @@ export interface BridgeSettings {
 export const defaultBridgeSettings: BridgeSettings = { indexPrivateWindows: false, excludedUrlHosts: [] };
 
 /**
+ * How much of an included tab is sent: its title and its URL without its
+ * query and fragment; its title and only the URL's scheme, host and port; or
+ * its title alone. It never changes which tabs are included.
+ */
+export const sharingChoices = ["everything", "site-only", "titles-only"] as const;
+
+export type Sharing = (typeof sharingChoices)[number];
+
+/** Settings a URL is judged by. Those of the file say nothing of sharing, which then holds nothing back. */
+export interface UrlSettings extends BridgeSettings {
+  readonly sharing?: Sharing;
+}
+
+/**
  * What the bridge does with a tab's URL: excluded by a rule; unknowable,
  * wrapped too deep to tell which site it shows, so the tab is not sent at
  * all; or included, with the URL to send, if any, cut before its first `?`
- * or `#`.
+ * or `#`, or to its site where only that is shared.
  */
 export type UrlVerdict =
   | { readonly verdict: "excluded" }
   | { readonly verdict: "unknowable" }
   | { readonly verdict: "included"; readonly sentUrl: string | undefined };
 
-const excluded: UrlVerdict = { verdict: "excluded" };
-const unknowable: UrlVerdict = { verdict: "unknowable" };
-const keptWithoutUrl: UrlVerdict = { verdict: "included", sentUrl: undefined };
+/** A URL judged, before the choice of what to share: an included one has its cut address and its site, where it has them. */
+type JudgedUrl =
+  | { readonly verdict: "excluded" }
+  | { readonly verdict: "unknowable" }
+  | { readonly verdict: "included"; readonly address: string | undefined; readonly site: string | undefined };
+
+const excluded: JudgedUrl = { verdict: "excluded" };
+const unknowable: JudgedUrl = { verdict: "unknowable" };
+const keptWithoutUrl: JudgedUrl = { verdict: "included", address: undefined, site: undefined };
 
 /**
  * Schemes whose host is the site shown, so the URL is judged by its host and
@@ -139,15 +159,16 @@ function withoutQueryAndFragment(address: string): string {
 /**
  * The verdict on a URL wrapping others: excluded or unknowable if any
  * wrapped URL is, each judged whole; otherwise, when it wraps exactly one
- * that is itself sent, what `sentFor` makes of that one's sent address, and
- * no URL when it wraps none, several, or one that is not sent.
+ * that is itself sent, what `sentFor` makes of that one's sent address, with
+ * that one's site, and no URL when it wraps none, several, or one that is
+ * not sent.
  */
 function wrappingVerdict(
   wrapped: readonly string[],
   sentFor: (sentAddress: string) => string,
   settings: BridgeSettings,
   depth: number,
-): UrlVerdict {
+): JudgedUrl {
   const verdicts = wrapped.map((inner) => judgeAtDepth(inner, settings, depth + 1));
   if (verdicts.some((judged) => judged.verdict === "excluded")) {
     return excluded;
@@ -156,12 +177,12 @@ function wrappingVerdict(
     return unknowable;
   }
   const [only] = verdicts;
-  return verdicts.length === 1 && only?.verdict === "included" && only.sentUrl !== undefined
-    ? { verdict: "included", sentUrl: sentFor(only.sentUrl) }
+  return verdicts.length === 1 && only?.verdict === "included" && only.address !== undefined
+    ? { verdict: "included", address: sentFor(only.address), site: only.site }
     : keptWithoutUrl;
 }
 
-function judgeAtDepth(url: string, settings: BridgeSettings, depth: number): UrlVerdict {
+function judgeAtDepth(url: string, settings: BridgeSettings, depth: number): JudgedUrl {
   if (depth > maximumWrappingDepth) {
     return unknowable;
   }
@@ -186,7 +207,7 @@ function judgeAtDepth(url: string, settings: BridgeSettings, depth: number): Url
   }
   if (scheme === "about:") {
     if (page.pathname.toLowerCase() !== "reader") {
-      return { verdict: "included", sentUrl: withoutQueryAndFragment(url) };
+      return { verdict: "included", address: withoutQueryAndFragment(url), site: undefined };
     }
     // Firefox's reader view shows the page named by its url parameter;
     // every one, whatever its case, is judged. The parameter is in the
@@ -205,12 +226,13 @@ function judgeAtDepth(url: string, settings: BridgeSettings, depth: number): Url
   if (isHostExcluded(page.hostname, settings)) {
     return excluded;
   }
+  const site = `${scheme}//${page.host}/`;
   if (page.username !== "" || page.password !== "") {
     page.username = "";
     page.password = "";
-    return { verdict: "included", sentUrl: withoutQueryAndFragment(page.href) };
+    return { verdict: "included", address: withoutQueryAndFragment(page.href), site };
   }
-  return { verdict: "included", sentUrl: withoutQueryAndFragment(url) };
+  return { verdict: "included", address: withoutQueryAndFragment(url), site };
 }
 
 /**
@@ -218,10 +240,28 @@ function judgeAtDepth(url: string, settings: BridgeSettings, depth: number): Url
  * URL wrapping another is judged by the one it wraps, and always whole. A
  * user name and password, and anything from the first `?` or `#` on, are
  * never sent, and a URL that cannot be judged or cut safely is not sent at
- * all, though the tab and its title still are.
+ * all, though the tab and its title still are. Where only the site is
+ * shared, a wrapped page is sent as its own site, and an address with no
+ * site, such as `about:config`, is not sent.
  */
-export function judgeUrl(url: string, settings: BridgeSettings): UrlVerdict {
-  return judgeAtDepth(url, settings, 0);
+export function judgeUrl(url: string, settings: UrlSettings): UrlVerdict {
+  const judged = judgeAtDepth(url, settings, 0);
+  if (judged.verdict !== "included") {
+    return judged;
+  }
+  switch (settings.sharing ?? "everything") {
+    case "everything":
+      return { verdict: "included", sentUrl: judged.address };
+    case "site-only":
+      return { verdict: "included", sentUrl: judged.site };
+    case "titles-only":
+      return { verdict: "included", sentUrl: undefined };
+  }
+}
+
+/** Whether a URL is a host's, a subdomain's of it, or names the address of a page there, as a viewer's does. */
+export function namesHost(url: string, host: string): boolean {
+  return judgeUrl(url, { indexPrivateWindows: false, excludedUrlHosts: [host] }).verdict !== "included";
 }
 
 /** Whether a tab at this URL is excluded by an exclusion rule. */

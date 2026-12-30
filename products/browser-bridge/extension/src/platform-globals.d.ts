@@ -19,6 +19,8 @@ declare class TextEncoder {
 
 declare class URL {
   constructor(text: string, base?: string);
+  /** The host name, with the port where it is not the scheme's own. */
+  readonly host: string;
   readonly hostname: string;
   readonly protocol: string;
   readonly pathname: string;

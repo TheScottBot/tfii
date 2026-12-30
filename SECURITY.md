@@ -6,14 +6,14 @@ rest.
 
 ## In short
 
-tfii keeps other users of the computer, web pages and the network out. It
-does not protect what it lists from other programs you run: your own account
-is the boundary, on macOS and on Windows. If a program you run is hostile, it
-can read the titles and addresses tfii lists, add false entries, and replace
-tfii's own files. If that is not acceptable on a computer, do not run tfii
-there, or keep sites out of it in the browser extension's options
-(products/browser-bridge/README.md). The configuration file can keep out more
-sites, but not let back in one the extension leaves out.
+tfii keeps other users of the computer, web pages and the network out. It does
+not protect what it lists from other programs you run: your own account is the
+boundary, on macOS and on Windows. If a program you run is hostile, it can read
+the titles and addresses tfii lists, add false entries, and replace tfii's own
+files. If that is not acceptable on a computer, do not run tfii there, or keep
+sites out of it, or share only sites or titles, in the browser extension's
+options (products/browser-bridge/README.md). The configuration file can keep
+out more sites, but not let back in one the extension leaves out.
 
 | Who | Reads the list | Adds false entries | Changes tfii itself |
 |---|---|---|---|

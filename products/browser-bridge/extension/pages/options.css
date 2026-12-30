@@ -1,45 +1,238 @@
-/* The options page, in the browser's own light or dark colours and controls. */
+/* The options page in tfii's own look, the Thyme theme: its colours, outline
+   and glow are those of shared/theme/thyme.json, which a test compares. The
+   page is dark whatever the browser's own scheme is, as the panel is. */
+
+/* The panel's own font, which comes with the extension. */
+@font-face {
+  font-display: block;
+  font-family: "tfii JetBrains Mono";
+  src: url("../fonts/JetBrainsMono-Regular.woff2") format("woff2");
+}
 
 :root {
-  color-scheme: light dark;
-  font: 1rem/1.5 system-ui, sans-serif;
+  --panel-fill: #12131c;
+  --primary-text: #f894f8;
+  --secondary-text: #e48be6;
+  --dim-text: #d583d7;
+  --divider-colour: #d599d7;
+  --selection-fill: #f894f8;
+  --selection-text: #12131c;
+  --outline-colour: #f59ef3;
+  --corner-radius: 6.5px;
+  --glow-near: 0 0 6px color-mix(in srgb, var(--outline-colour) 40%, transparent);
+  --glow-far: 0 0 24px color-mix(in srgb, var(--outline-colour) 40%, transparent);
+
+  background: #000;
+  color: var(--secondary-text);
+  color-scheme: dark;
+  font: 0.9375rem/1.6 "tfii JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-synthesis: none;
+  /* Addresses are shown a character at a time, not with :// drawn as one sign. */
+  font-variant-ligatures: none;
+}
+
+body {
+  margin: 0;
+  padding: 3rem 1.5rem;
 }
 
 main {
-  margin: 2rem auto;
-  max-width: 40rem;
-  padding: 0 1rem;
+  background: var(--panel-fill);
+  border: 1px solid var(--outline-colour);
+  border-radius: var(--corner-radius);
+  box-shadow: var(--glow-near), var(--glow-far);
+  box-sizing: border-box;
+  margin: 0 auto;
+  max-width: 46rem;
+  padding: 1.875rem 1.6875rem;
+}
+
+h1,
+h2,
+.choice label {
+  color: var(--primary-text);
+}
+
+h1,
+h2 {
+  font-weight: 400;
+  text-shadow: 0 0 12px color-mix(in srgb, var(--outline-colour) 60%, transparent);
 }
 
 h1 {
   font-size: 1.5rem;
+  margin: 0 0 1rem;
 }
 
 h2 {
   font-size: 1.125rem;
-  margin-top: 2rem;
+  margin: 0 0 0.75rem;
+}
+
+/* Each group of settings is set off as the panel sets its list off from what is typed. */
+form > h2,
+fieldset,
+section {
+  border-top: 1px solid color-mix(in srgb, var(--divider-colour) 60%, transparent);
+  margin-top: 1.75rem;
+  padding-top: 1.5rem;
 }
 
 textarea {
+  background: #000;
+  border: 1px solid var(--divider-colour);
+  border-radius: var(--corner-radius);
   box-sizing: border-box;
-  font: 1rem/1.5 ui-monospace, monospace;
+  caret-color: var(--primary-text);
+  color: var(--primary-text);
+  font: inherit;
+  padding: 0.75rem;
+  resize: vertical;
   width: 100%;
 }
 
+/* Told by the shape of the border as well, since the colours are close. */
 textarea[aria-invalid="true"] {
-  border: 2px solid #d93025;
+  border: 3px double #ffb38a;
+}
+
+::selection {
+  background: var(--selection-fill);
+  color: var(--selection-text);
+}
+
+#sharing-note {
+  margin-bottom: 0;
+}
+
+fieldset {
+  border-width: 1px 0 0;
+  margin-inline: 0;
+  min-width: 0;
+  padding-inline: 0;
+}
+
+/* Out of the border, where a browser puts a legend, and into the group. */
+legend {
+  float: left;
+  padding: 0;
+  width: 100%;
+}
+
+legend + * {
+  clear: both;
+}
+
+.choice {
+  align-items: center;
+  display: flex;
+  gap: 0.75rem;
+  margin: 0 0 0.25rem;
+}
+
+.choice label {
+  cursor: pointer;
+}
+
+.choice-note {
+  color: var(--dim-text);
+  margin: 0 0 1.25rem 2rem;
+}
+
+input {
+  appearance: none;
+  background: #000;
+  border: 1px solid var(--outline-colour);
+  border-radius: 3px;
+  cursor: pointer;
+  flex: none;
+  height: 1.25rem;
+  margin: 0;
+  width: 1.25rem;
+}
+
+input[type="radio"] {
+  border-radius: 50%;
+}
+
+input:checked {
+  background: var(--selection-fill);
+  box-shadow: inset 0 0 0 4px var(--panel-fill), var(--glow-near);
 }
 
 button {
+  background: transparent;
+  border: 1px solid var(--outline-colour);
+  border-radius: var(--corner-radius);
+  color: var(--primary-text);
+  cursor: pointer;
   font: inherit;
-  padding: 0.25rem 1rem;
+  padding: 0.5rem 1.5rem;
+}
+
+/* Chosen things turn over, as the panel's selected row does. */
+button:hover:enabled,
+button:active:enabled {
+  background: var(--selection-fill);
+  box-shadow: var(--glow-near), var(--glow-far);
+  color: var(--selection-text);
+}
+
+button:disabled {
+  border-style: dashed;
+  color: var(--dim-text);
+  cursor: default;
+}
+
+:focus-visible {
+  box-shadow: var(--glow-near), var(--glow-far);
+  outline: 2px solid var(--primary-text);
+  outline-offset: 3px;
+}
+
+input:checked:focus-visible {
+  box-shadow: inset 0 0 0 4px var(--panel-fill), var(--glow-near);
 }
 
 #file-hosts {
+  color: var(--primary-text);
   overflow-wrap: anywhere;
 }
 
 #outcome {
-  font-weight: 600;
-  min-height: 1.5em;
+  color: var(--primary-text);
+  font-weight: 400;
+  margin-bottom: 0;
+  min-height: 1.6em;
+}
+
+/* No glow and a solid outline, as the panel draws itself then (section 13). */
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  :root {
+    --glow-near: 0 0 transparent;
+    --glow-far: 0 0 transparent;
+  }
+
+  h1,
+  h2 {
+    text-shadow: none;
+  }
+
+  main,
+  textarea {
+    border-width: 2px;
+  }
+
+  form > h2,
+  fieldset,
+  section {
+    border-top-color: var(--divider-colour);
+  }
+}
+
+/* The reader's own colours: the browser draws its own controls in them. */
+@media (forced-colors: active) {
+  input {
+    appearance: auto;
+  }
 }

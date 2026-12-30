@@ -4,6 +4,7 @@
 // few parts of the document used are declared here by hand, as the
 // extension's other browser types are, so a test can stand in for them.
 
+import { sharingChoices, type Sharing } from "./bridge-settings.js";
 import type { OptionsPageApi } from "./browser-api.js";
 import { fileSettingsPortName } from "./file-settings-channel.js";
 import { OptionsForm, type OptionsView } from "./options-form.js";
@@ -29,6 +30,9 @@ export interface OptionsDocument {
 export const optionsElementIds = {
   form: "settings",
   hosts: "excluded-hosts",
+  shareEverything: "share-everything",
+  shareSiteOnly: "share-site-only",
+  shareTitlesOnly: "share-titles-only",
   privateWindows: "private-windows",
   filePrivateWindows: "file-private-windows",
   save: "save",
@@ -49,15 +53,29 @@ export function startOptionsPage(page: OptionsDocument, api: OptionsPageApi): vo
   };
   const hosts = element("hosts");
   const privateWindows = element("privateWindows");
+  const sharingButtons: Readonly<Record<Sharing, OptionsElement>> = {
+    everything: element("shareEverything"),
+    "site-only": element("shareSiteOnly"),
+    "titles-only": element("shareTitlesOnly"),
+  };
   const save = element("save");
   const copyFileHosts = element("copyFileHosts");
   const view: OptionsView = {
-    typed: () => ({ hostLines: hosts.value, indexPrivateWindows: privateWindows.checked }),
+    typed: () => ({
+      hostLines: hosts.value,
+      indexPrivateWindows: privateWindows.checked,
+      sharing: sharingChoices.find((choice) => sharingButtons[choice].checked),
+    }),
     showHosts: (shown) => {
       hosts.value = shown.join("\n");
     },
     showPrivateWindows: (indexPrivateWindows) => {
       privateWindows.checked = indexPrivateWindows;
+    },
+    showSharing: (sharing) => {
+      for (const choice of sharingChoices) {
+        sharingButtons[choice].checked = choice === sharing;
+      }
     },
     showHostsRefused: (refused) => {
       hosts.setAttribute("aria-invalid", String(refused));

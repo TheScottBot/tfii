@@ -6,7 +6,7 @@
 import * as assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { settingsBounds, type BridgeSettings } from "../src/bridge-settings.js";
+import { settingsBounds, type BridgeSettings, type UrlSettings } from "../src/bridge-settings.js";
 import { storedSettingsFor, storedSettingsKey } from "../src/extension-settings.js";
 import { fileSettingsPortName, type FileSettingsReport } from "../src/file-settings-channel.js";
 import { optionsElementIds, startOptionsPage, type OptionsElement } from "../src/options-page.js";
@@ -99,7 +99,7 @@ async function openPage(storage: FakeStorage = new FakeStorage()): Promise<OpenP
   };
 }
 
-function storageHolding(settings: BridgeSettings): FakeStorage {
+function storageHolding(settings: UrlSettings): FakeStorage {
   const storage = new FakeStorage();
   storage.holdSettings(settings);
   return storage;
@@ -115,6 +115,22 @@ function outcome(page: OpenPage): string {
 
 function fileHosts(page: OpenPage): (string | null)[] {
   return page.element("fileHosts").children.map((child) => child.textContent);
+}
+
+const sharingButtons = ["shareEverything", "shareSiteOnly", "shareTitlesOnly"] as const;
+
+/** Chooses one radio button, which the browser has clear the others. */
+function choose(page: OpenPage, chosenButton: (typeof sharingButtons)[number]): void {
+  for (const name of sharingButtons) {
+    page.element(name).checked = name === chosenButton;
+  }
+}
+
+/** The one radio button chosen, if any. */
+function chosen(page: OpenPage): string | undefined {
+  const names = sharingButtons.filter((name) => page.element(name).checked);
+  assert.ok(names.length <= 1, names.join());
+  return names[0];
 }
 
 test("the page opens with the saved settings, the defaults when there are none", async () => {
@@ -179,6 +195,12 @@ test("saved settings that cannot be read are said, and only a save replaces them
   assert.equal(page.element("copyFileHosts").disabled, true);
   assert.equal(storage.held(storedSettingsKey), "damaged");
   page.element("hosts").value = "bank.example";
+  // What the damaged settings held back is not known, so it is asked for.
+  assert.equal(chosen(page), undefined);
+  await page.save();
+  assert.match(outcome(page), /^Not saved: choose how much/u);
+  assert.equal(storage.held(storedSettingsKey), "damaged");
+  choose(page, "shareEverything");
   await page.save();
   assert.deepEqual(storage.held(storedSettingsKey), storedSettingsFor(bankExcluded));
   assert.equal(page.element("copyFileHosts").disabled, false);
@@ -367,6 +389,59 @@ test("copying more hosts than can be held, or beside a line that is no host, sav
   assert.deepEqual(page.storage.held(storedSettingsKey), storedSettingsFor(bankExcluded));
 });
 
+for (const [name, sharing] of [
+  ["shareSiteOnly", "site-only"],
+  ["shareTitlesOnly", "titles-only"],
+] as const) {
+  test(`the choice ${sharing} is saved, shown again, and given back by choosing everything`, async () => {
+    const storage = storageHolding(bankExcluded);
+    const before = JSON.stringify(storage.held(storedSettingsKey));
+    const page = await openPage(storage);
+    assert.equal(chosen(page), "shareEverything");
+    choose(page, name);
+    await page.save();
+    assert.match(outcome(page), /^Saved\.$/u);
+    assert.deepEqual(storage.held(storedSettingsKey), storedSettingsFor({ ...bankExcluded, sharing }));
+    const later = await openPage(storage);
+    assert.equal(chosen(later), name);
+    choose(later, "shareEverything");
+    await later.save();
+    // As extension 0.4.0 would have written it.
+    assert.equal(JSON.stringify(storage.held(storedSettingsKey)), before);
+    assert.equal(page.element("save").disabled, true);
+  });
+}
+
+test("copying the file's hosts keeps the saved sharing choice, and says another is not saved", async () => {
+  const page = await openPage(storageHolding({ ...bankExcluded, sharing: "titles-only" }));
+  page.port.hostSends(known(["news.example"]));
+  choose(page, "shareEverything");
+  await page.copy();
+  assert.deepEqual(
+    page.storage.held(storedSettingsKey),
+    storedSettingsFor({ indexPrivateWindows: false, excludedUrlHosts: ["bank.example", "news.example"], sharing: "titles-only" }),
+  );
+  assert.match(outcome(page), /^Saved.*how much to share is not saved yet/u);
+  assert.equal(chosen(page), "shareEverything");
+});
+
+test("a sharing choice changed elsewhere stops an older page, and one made during a save is not said to be saved", async () => {
+  const older = await openPage(storageHolding(bankExcluded));
+  older.storage.changeSettings({ ...bankExcluded, sharing: "titles-only" });
+  await settled();
+  assert.match(outcome(older), /changed elsewhere/u);
+  await older.save();
+  assert.deepEqual(older.storage.held(storedSettingsKey), storedSettingsFor({ ...bankExcluded, sharing: "titles-only" }));
+  const page = await pageTypedInDuringASave();
+  page.element("hosts").value = "a.example";
+  choose(page, "shareTitlesOnly");
+  page.storage.releaseWrites();
+  await settled();
+  assert.match(outcome(page), /not saved yet/u);
+  assert.equal(chosen(page), "shareTitlesOnly");
+  assert.deepEqual(page.storage.held(storedSettingsKey), storedSettingsFor({ indexPrivateWindows: false, excludedUrlHosts: ["a.example"] }));
+});
+
 /** The page's tags. */
 const pageTags = [...pageText.matchAll(/<([a-z0-9]+)((?:\s[^>]*)?)>/gu)].map(([, name, attributes]) => ({
   name: name ?? "",
@@ -386,6 +461,32 @@ test("the manifest's options page holds each element the code reaches for, once"
   assert.equal(new Set(ids).size, ids.length);
 });
 
+test("the options page has the colours and corners of the Thyme theme, and a glow that can be turned off", () => {
+  const theme = JSON.parse(
+    readFileSync(new URL("../../../shared/theme/thyme.json", extensionFolder.href), "utf8"),
+  ) as { readonly tokens: Readonly<Record<string, string | number>> };
+  const styles = readFileSync(new URL("pages/options.css", extensionFolder.href), "utf8");
+  const colours = [
+    "panel_fill",
+    "primary_text",
+    "secondary_text",
+    "dim_text",
+    "divider_colour",
+    "selection_fill",
+    "selection_text",
+    "outline_colour",
+  ];
+  for (const token of colours) {
+    const declared = `-${token.replaceAll("_", "-")}: ${String(theme.tokens[token])};`;
+    assert.ok(styles.includes(declared), declared);
+  }
+  assert.ok(styles.includes(`--corner-radius: ${String(theme.tokens["corner_radius"])}px;`));
+  assert.equal(theme.tokens["glow_colour"], theme.tokens["outline_colour"]);
+  const glow = `${String(Number(theme.tokens["glow_strength"]) * 100)}%, transparent);`;
+  assert.equal(styles.split(glow).length - 1, 2, "both parts of the glow have the theme's strength");
+  assert.ok(styles.includes("(prefers-contrast: more), (prefers-reduced-transparency: reduce)"));
+});
+
 test("the options page runs only the extension's own script and style, and nothing inline or remote", () => {
   const scripts = pageTags.filter((tag) => tag.name === "script");
   assert.deepEqual(scripts.map((tag) => attributeOf(tag, "src")), ["../src/options-main.js"]);
@@ -393,7 +494,9 @@ test("the options page runs only the extension's own script and style, and nothi
   assert.ok(existsSync(new URL("src/options-main.ts", extensionFolder.href)));
   assert.deepEqual(pageTags.filter((tag) => tag.name === "link").map((tag) => attributeOf(tag, "href")), ["options.css"]);
   const styles = readFileSync(new URL("pages/options.css", extensionFolder.href), "utf8");
-  assert.ok(!/@import|url\(/u.test(styles));
+  assert.ok(!styles.includes("@import"));
+  const loaded = styles.split("url(").slice(1).map((rest) => rest.slice(0, rest.indexOf(")")));
+  assert.deepEqual(loaded, ['"../fonts/JetBrainsMono-Regular.woff2"'], "the style loads only the font the extension comes with");
   assert.ok(!pageTags.some((tag) => ["style", "iframe", "img", "base", "object"].includes(tag.name)));
   assert.ok(!/\s(?:on[a-z]+|style)=|(?:src|href|action)="(?:[a-z]+:|\/\/)/u.test(pageText));
 });
@@ -411,4 +514,19 @@ test("every control on the options page is labelled, and the outcome is announce
   }
   assert.ok(pageTags.some((tag) => attributeOf(tag, "id") === optionsElementIds.outcome && attributeOf(tag, "role") === "status"));
   assert.ok(!pageTags.some((tag) => attributeOf(tag, "tabindex") !== undefined));
+});
+
+test("the sharing choices are radio buttons of one name in a named group, none chosen until the settings are read", () => {
+  const group = /<fieldset[^>]*>([\s\S]*?)<\/fieldset>/u.exec(pageText)?.[1] ?? "";
+  assert.ok(group.trimStart().startsWith("<legend>"));
+  const buttons = pageTags.filter((tag) => attributeOf(tag, "type") === "radio");
+  assert.deepEqual(
+    buttons.map((tag) => attributeOf(tag, "id")),
+    sharingButtons.map((name) => optionsElementIds[name]),
+  );
+  for (const button of buttons) {
+    assert.equal(attributeOf(button, "name"), "sharing");
+    assert.ok(group.includes(`id="${String(attributeOf(button, "id"))}"`));
+    assert.ok(!/\schecked/u.test(button.attributes));
+  }
 });

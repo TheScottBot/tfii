@@ -44,6 +44,8 @@ pub const VENDORED_PATHS: &[&str] = &[
     // JetBrains Mono, vendored verbatim for the Thyme theme (T9).
     "third_party/jetbrainsmono/JetBrainsMono-Regular.ttf",
     "third_party/jetbrainsmono/OFL.txt",
+    // The same font for the browser extension's options page (T76).
+    "third_party/jetbrainsmono-web/JetBrainsMono-Regular.woff2",
     // Unicode's variation sequence data, vendored unchanged (T29).
     "shared/rust/tfii-displayable-text/data/emoji-variation-sequences.txt",
     "shared/rust/tfii-displayable-text/data/StandardizedVariants.txt",

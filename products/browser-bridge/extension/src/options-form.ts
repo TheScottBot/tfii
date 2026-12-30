@@ -7,22 +7,32 @@
 // storage, not from here.
 
 import type { ExtensionStorage } from "./browser-api.js";
-import { isLikelyHost, rulePositionsText, type BridgeSettings } from "./bridge-settings.js";
+import { isLikelyHost, rulePositionsText, type Sharing } from "./bridge-settings.js";
 import {
   hostsTogether,
   readHostLines,
   readStoredSettings,
   storedSettingsFor,
   storedSettingsKey,
+  type ExtensionSettings,
 } from "./extension-settings.js";
 import { readFileSettingsReport, type FileSettingsReport } from "./file-settings-channel.js";
+
+/** What is typed and chosen in the page. */
+export interface TypedOptions {
+  readonly hostLines: string;
+  readonly indexPrivateWindows: boolean;
+  /** None until one is shown or chosen. */
+  readonly sharing: Sharing | undefined;
+}
 
 /** What the form shows and reads, however the page draws it. */
 export interface OptionsView {
   /** What is typed in the page now, saved or not. */
-  typed(): { readonly hostLines: string; readonly indexPrivateWindows: boolean };
+  typed(): TypedOptions;
   showHosts(hosts: readonly string[]): void;
   showPrivateWindows(indexPrivateWindows: boolean): void;
+  showSharing(sharing: Sharing): void;
   /** Whether the typed hosts were refused. */
   showHostsRefused(refused: boolean): void;
   allowSaving(allowed: boolean): void;
@@ -42,7 +52,7 @@ function storedText(stored: unknown): string {
 
 export class OptionsForm {
   /** The settings last read or saved; none while the stored ones are damaged. */
-  private saved: BridgeSettings | undefined;
+  private saved: ExtensionSettings | undefined;
   /** What the storage held when this page last read or wrote it; none when a save may not replace what is there. */
   private lastStored: string | undefined;
   /** Counts the changes heard, so one heard during the first read has it read again. */
@@ -69,28 +79,38 @@ export class OptionsForm {
     return this.next(() => this.readFirst());
   }
 
-  /** Saves what is typed when its turn comes, or says which lines are no hosts. */
+  /**
+   * Saves what is typed when its turn comes, or says which lines are no
+   * hosts. No sharing choice is made only where the saved settings could not
+   * be read: what they held back is not known, so it is asked for and never
+   * taken for everything.
+   */
   save(): Promise<void> {
     return this.next(async () => {
-      const { hostLines, indexPrivateWindows } = this.view.typed();
+      const { hostLines, indexPrivateWindows, sharing } = this.view.typed();
       const excludedUrlHosts = this.lastStored === undefined ? undefined : this.typedHosts(hostLines);
-      if (excludedUrlHosts !== undefined) {
-        await this.store({ indexPrivateWindows, excludedUrlHosts }, "Saved.");
+      if (excludedUrlHosts === undefined) {
+        return;
       }
+      if (sharing === undefined) {
+        this.view.showOutcome("Not saved: choose how much of each tab to share.");
+        return;
+      }
+      await this.store({ indexPrivateWindows, excludedUrlHosts, sharing }, "Saved.");
     });
   }
 
   /**
    * Saves the file's hosts beside those typed and those saved, so it only
-   * ever adds: a host taken out of the page, or private windows ticked, but
-   * not saved, are left to a save.
+   * ever adds: a host taken out of the page, private windows ticked, or
+   * another choice of what to share, but not saved, are left to a save.
    */
   copyFileHosts(): Promise<void> {
     return this.next(async () => {
       if (this.lastStored === undefined || this.saved === undefined || this.report.state !== "known") {
         return;
       }
-      const { hostLines, indexPrivateWindows } = this.view.typed();
+      const { hostLines, indexPrivateWindows, sharing } = this.view.typed();
       const typed = this.typedHosts(hostLines);
       if (typed === undefined) {
         return;
@@ -107,9 +127,10 @@ export class OptionsForm {
         doubtful.length === 0 ? "" : ` Not copied, as not likely to be a site's host name: the file's ${rulePositionsText(doubtful)}.`;
       const choiceUnsaved =
         indexPrivateWindows === this.saved.indexPrivateWindows ? "" : " The choice for private windows is not saved yet.";
+      const sharingUnsaved = sharing === this.saved.sharing ? "" : " The choice of how much to share is not saved yet.";
       await this.store(
-        { indexPrivateWindows: this.saved.indexPrivateWindows, excludedUrlHosts: together },
-        `Saved, with the file's hosts among the extension's own.${leftOut}${choiceUnsaved}`,
+        { ...this.saved, excludedUrlHosts: together },
+        `Saved, with the file's hosts among the extension's own.${leftOut}${choiceUnsaved}${sharingUnsaved}`,
       );
     });
   }
@@ -168,9 +189,10 @@ export class OptionsForm {
       this.saved = reading.settings;
       this.view.showHosts(reading.settings.excludedUrlHosts);
       this.view.showPrivateWindows(reading.settings.indexPrivateWindows);
+      this.view.showSharing(reading.settings.sharing);
     } else {
       this.view.showOutcome(
-        `The saved settings cannot be read, so nothing is reported to tfii: ${reading.reason}. Saving replaces them, so first write every host to leave out.`,
+        `The saved settings cannot be read, so nothing is reported to tfii: ${reading.reason}. Saving replaces them, so first write every host to leave out and choose how much to share.`,
       );
     }
     this.showAllowed();
@@ -180,7 +202,7 @@ export class OptionsForm {
    * Stores the settings, if the storage still holds what this page last
    * knew. What is typed meanwhile stays as it is, and is said not to be saved.
    */
-  private async store(settings: BridgeSettings, outcome: string): Promise<void> {
+  private async store(settings: ExtensionSettings, outcome: string): Promise<void> {
     const before = this.view.typed();
     try {
       if (storedText(await this.storage.local.get(storedSettingsKey)) !== this.lastStored) {
@@ -201,7 +223,11 @@ export class OptionsForm {
     this.saved = settings;
     this.lastStored = storedText(values);
     const after = this.view.typed();
-    if (after.hostLines === before.hostLines && after.indexPrivateWindows === before.indexPrivateWindows) {
+    if (
+      after.hostLines === before.hostLines &&
+      after.indexPrivateWindows === before.indexPrivateWindows &&
+      after.sharing === before.sharing
+    ) {
       this.view.showHosts(settings.excludedUrlHosts);
       this.view.showOutcome(outcome);
     } else {

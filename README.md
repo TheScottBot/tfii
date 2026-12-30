@@ -45,6 +45,25 @@ sh products/tfii-panel/scripts/build-rust-library.sh
 
 Each product's README says how to build it from inside its own directory.
 
+## Is it for you
+
+tfii lists the titles of your open windows and the titles and addresses of your
+browser tabs. Any program you run, under your own account, can ask it for that
+list, and can ask it to bring something to the front. That is on purpose: a
+script, or a tool working for you, finds things as you do.
+
+- **It suits you** if you trust the programs you run, as on most people's own
+  computers.
+- **To share less,** the browser extension's options can leave whole sites out,
+  or send only each tab's site and title, or its title alone
+  ([how](products/browser-bridge/README.md#how-much-is-shared)). Private windows
+  are left out unless you turn them on.
+- **Do not install it** where a program you run must not see what you have open,
+  such as on a computer that handles other people's confidential records.
+
+Nothing is sent over a network. [SECURITY.md](SECURITY.md) says what tfii does
+and does not protect against, and [PRIVACY.md](PRIVACY.md) what it reads.
+
 ## Installing on macOS
 
 ```sh

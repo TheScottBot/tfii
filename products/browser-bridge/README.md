@@ -69,9 +69,13 @@ add-on is kept in `extension/signed`, which git ignores.
 The first command asks for the two keys Mozilla gives at
 <https://addons.mozilla.org/developers/addon/api/key/>, without showing them,
 unless `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` hold them. They are kept
-nowhere. The signing tool, `web-ext`, has a lock file of its own in
-`extension/signing`, so what is given the keys is what was last reviewed, and
-the checks do not install it.
+nowhere. Nothing but Node and this repository's own code is given them:
+`extension/tools/addon-signing.ts` speaks to Mozilla's
+[add-on API](https://mozilla.github.io/addons-server/topics/api/addons.html),
+sends the keys' tokens to `addons.mozilla.org` alone, and uses no package.
+
+If it is stopped, or Mozilla takes long, run it again: a version Mozilla
+already has is downloaded and checked, not sent again.
 
 A copy of this project published by someone else needs identities of its own:
 Mozilla signs `firefox_extension_id`, in `bridge-values.json`, for its owner

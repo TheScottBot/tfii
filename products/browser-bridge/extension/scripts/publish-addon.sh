@@ -9,12 +9,13 @@
 #
 # The keys come from https://addons.mozilla.org/developers/addon/api/key/.
 # They are taken from WEB_EXT_API_KEY and WEB_EXT_API_SECRET, or else asked for
-# without being shown. They are given to web-ext in its environment only, and
-# are never written down, printed or put on a command line.
+# without being shown. They are given to sign-addon.mjs in its environment
+# only, and are never written down, printed or put on a command line. That
+# script needs nothing but Node, so no package is near the keys.
+# TFII_SIGN_ADDON names another program in its place, for the tests.
 #
-# web-ext and all it depends on are held at the versions in
-# `extension/signing/pnpm-lock.yaml`, since it is given the keys.
-# TFII_WEB_EXT names another program in its place, for the tests.
+# A run that was stopped is taken up by the next: a version Mozilla already
+# has is downloaded and checked, not sent again.
 set -eu
 
 fail() {
@@ -63,14 +64,6 @@ ask_without_showing() {
     [ -n "$answer" ] || fail "nothing was entered"
 }
 
-if [ -n "${TFII_WEB_EXT:-}" ]; then
-    web_ext="$TFII_WEB_EXT"
-else
-    say "installing the signing tool at its locked versions"
-    (cd "$extension_directory/signing" && pnpm install --frozen-lockfile --silent)
-    web_ext="$extension_directory/signing/node_modules/.bin/web-ext"
-fi
-
 if [ -z "${WEB_EXT_API_KEY:-}" ]; then
     ask_without_showing "JWT issuer, with its user: prefix" WEB_EXT_API_KEY
     WEB_EXT_API_KEY="$answer"
@@ -81,24 +74,26 @@ if [ -z "${WEB_EXT_API_SECRET:-}" ]; then
 fi
 export WEB_EXT_API_KEY WEB_EXT_API_SECRET
 
-say "sending $version to Mozilla, and waiting for it to be signed"
-mkdir -p "$signed_directory"
-# A configuration file for web-ext in the home folder could change what is
-# sent or where, so none is read.
-if ! "$web_ext" sign --no-config-discovery --no-input --channel unlisted \
-    --source-dir "$build_directory" --artifacts-dir "$signed_directory"; then
-    fail "web-ext failed. The upload may still have arrived: look for $version on the Developer Hub before trying again, and if it is signed there, download it into $signed_directory"
-fi
+packing_directory="$(mktemp -d "${TMPDIR:-/tmp}/tfii-publish-addon.XXXXXX")"
+trap 'rm -rf "$packing_directory"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+(cd "$build_directory" && zip -q -X -r "$packing_directory/build.zip" .)
+signed_addon="$packing_directory/signed.xpi"
+if [ -n "${TFII_SIGN_ADDON:-}" ]; then
+    "$TFII_SIGN_ADDON" "$packing_directory/build.zip" "$signed_addon"
+else
+    node "$extension_directory/scripts/sign-addon.mjs" "$packing_directory/build.zip" "$signed_addon"
+fi || fail "$version was not signed. Run this again to go on from where Mozilla is, or look for it on the Developer Hub"
 
-for signed_addon in "$signed_directory"/*-"$version".xpi; do
-    [ -f "$signed_addon" ] || fail "web-ext left no signed add-on for $version in $signed_directory"
-    # web-ext leaves a note of the upload in the build, which is not part of it.
-    rm -f "$build_directory/.amo-upload-uuid" "$build_directory/.web-extension-id"
-    # One that is something else is kept to look at, under a name nothing installs.
-    if ! sh "$extension_directory/scripts/check-signed-addon.sh" "$signed_addon"; then
-        mv "$signed_addon" "$signed_addon.refused"
-        fail "what came back is not this build: it is kept as $signed_addon.refused, and must not be installed"
-    fi
-done
+mkdir -p "$signed_directory"
+kept_addon="$signed_directory/tfii-browser-bridge-$version.xpi"
+# One that is something else is kept to look at, under a name nothing installs.
+if ! sh "$extension_directory/scripts/check-signed-addon.sh" "$signed_addon"; then
+    mv "$signed_addon" "$kept_addon.refused"
+    fail "what came back is not this build: it is kept as $kept_addon.refused, and must not be installed"
+fi
+mv "$signed_addon" "$kept_addon"
+say "kept as $kept_addon"
 say "$version holds the build of commit $commit: record it and the SHA-256 above in products/browser-bridge/CHANGELOG.md"
 say "to install it: mise run firefox:install, or open it in Firefox"

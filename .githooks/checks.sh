@@ -14,7 +14,7 @@
 #   swift-format      swift format lint, strict, on the panel
 #   typescript        the browser extension: tsc, eslint with no warnings,
 #                     its tests, its build for each browser family, and
-#                     its signing script against a stand in for web-ext
+#                     its signing script against a stand in for Mozilla
 #   clippy            clippy over the workspace
 #   rust-tests        the workspace's tests, side by side where cargo-nextest
 #                     is installed, else one test program after another

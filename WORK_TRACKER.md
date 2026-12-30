@@ -116,6 +116,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T71 | The browser extension holds its own exclusions and private window choice, which the configuration file can only tighten | T70, T28 | dev-T70 | Complete, 30 December 2026; in the signed add-on 0.4.0 |
 | T72 | No test that fails by chance: every test searched for real time, races and random input, and what was found mended | T47 | coordinator | Complete, 30 December 2026 |
 | T73 | The Firefox add-on is built, signed and checked by one command, and the everyday scripts are mise tasks | T42, T64 | coordinator | Complete, 30 December 2026; the first real signing with it still to be seen |
+| T74 | No open security alert: the add-on is signed by code of our own in place of `web-ext`, and `minimatch` is at a fixed version | T73 | coordinator | Complete, 30 December 2026 |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1648,3 +1649,11 @@ Files: `mise.toml`, `products/browser-bridge/extension/scripts`, `products/brows
 
 - 2026-12-30: `publish-addon.sh` refuses a tree with changes not committed and a version signed already, asks for the keys without showing them, and refuses an add-on that is not the build, keeping it under a name nothing installs. It was tested against a stand in for `web-ext`, and its questions in a real terminal; nothing was sent to Mozilla.
 - 2026-12-30, dependency record (datum 0.13): `web-ext` 10.10.0, Mozilla's own signing tool, MPL-2.0, a development tool only. It replaces `npx web-ext`, which took whatever version was newest and gave it the keys. In the main lock file it would have more than doubled what every check installs, so it has its own, installed only to sign. What it depends on has 12 open advisories, 3 of them high: all are ways for a hostile document or pattern to slow or stop it, and it reads only this project's own build. Replacement cost: one script, or the Developer Hub's web page.
+
+### T74: no open security alert
+
+Files: `products/browser-bridge/extension/tools/addon-signing.ts`, its tests and scripts, `pnpm-lock.yaml`.
+
+- 2026-12-30: six alerts were in `web-ext`, all through its linter or its matcher of file names, which signing does not need. Forcing fixed versions under it would have crossed major versions it was not made for, and left 317 packages beside the keys. Signing is a handful of requests, so it is now written here with Node alone, and `web-ext` and its lock file are gone.
+- 2026-12-30: it follows Mozilla's API documents and what `web-ext` 10.10.0 sends. It was tested against a server on the same computer, for the order of requests, the token, a refused build, refused keys, a run taken up again, and that no token goes to any other server. Mozilla read a token made with a made up key and refused only the key; no build has been sent yet.
+- 2026-12-30: the seventh alert was `minimatch` 11.0.12, under `eslint` and `typescript-eslint`, in the development tools. It is now 11.0.30; the fix came in 11.0.25.

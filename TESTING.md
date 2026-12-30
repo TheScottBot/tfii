@@ -19,7 +19,7 @@ recorded. Each product's TESTING.md names its own suites.
 | `clippy` | clippy over the workspace | pre-push; CI `rust` |
 | `leftover-check` | the leftover process check below, against planted leftovers, through the real stages with a stand in for cargo; skipped where the check is | pre-push; CI `rust` on macOS |
 | `rust-tests` | every Rust test in the workspace | pre-push; CI `rust` |
-| `typescript` | the browser extension: `tsc`, `eslint`, its tests, its build, and its signing script against a stand in for `web-ext` | pre-push; CI `typescript` |
+| `typescript` | the browser extension: `tsc`, `eslint`, its tests, its build, and its signing script against a stand in for Mozilla | pre-push; CI `typescript` |
 | `swift-build`, `swift-tests` | the panel and its tests | pre-push on macOS; CI `macos-panel` |
 | `swift-release` | the panel's release build links only the release Rust library | pre-push on macOS; CI `macos-release`, as part of that stage |
 | `csharp-tests` | the Windows panel's C# compiled, and its portable core's tests | pre-push where the .NET SDK is installed; CI `windows-panel` by its own steps |

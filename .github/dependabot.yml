@@ -39,10 +39,8 @@ updates:
         versions: [">=0.9.0"]
 
   - package-ecosystem: npm
-    # The tool that signs the Firefox add-on has a lock file of its own.
     directories:
       - /
-      - /products/browser-bridge/extension/signing
     schedule:
       interval: monthly
     cooldown:

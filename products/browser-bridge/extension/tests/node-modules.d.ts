@@ -21,12 +21,37 @@ declare module "node:crypto" {
     digest(encoding: "hex"): string;
   }
   export function createHash(algorithm: "sha256"): Hash;
+  interface Hmac {
+    update(text: string): Hmac;
+    digest(encoding: "base64url"): string;
+  }
+  export function createHmac(algorithm: "sha256", secret: string): Hmac;
+  export function randomUUID(): string;
 }
 
 declare module "node:buffer" {
   export const Buffer: {
-    from(text: string, encoding: "base64"): Uint8Array;
+    from(text: string, encoding: "base64" | "utf8"): Uint8Array & { toString(encoding: "base64url"): string };
   };
+}
+
+declare module "node:http" {
+  export interface IncomingMessage extends AsyncIterable<string> {
+    readonly method: string;
+    readonly url: string;
+    readonly headers: Readonly<Record<string, string | undefined>>;
+    setEncoding(encoding: "latin1"): void;
+  }
+  interface ServerResponse {
+    writeHead(status: number, headers: Readonly<Record<string, string>>): void;
+    end(text: string): void;
+  }
+  export interface Server {
+    listen(port: number, host: string, listening: () => void): void;
+    address(): { readonly port: number };
+    close(): void;
+  }
+  export function createServer(answer: (message: IncomingMessage, response: ServerResponse) => void): Server;
 }
 
 declare module "node:os" {
@@ -51,6 +76,8 @@ declare module "node:fs" {
   export function rmSync(path: string, options: { readonly recursive: true; readonly force: true }): void;
   export function cpSync(source: string, destination: string, options: { readonly recursive: true }): void;
 }
+
+declare function atob(encoded: string): string;
 
 declare function structuredClone<Value>(value: Value): Value;
 

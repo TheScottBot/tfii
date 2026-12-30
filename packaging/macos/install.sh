@@ -52,6 +52,7 @@ requested_applications_folder=
 link_choice=
 
 usage() {
+    ! is_packaged || fail "usage: tfii-setup [--applications-folder FOLDER] [--dry-run]"
     fail "usage: install.sh [--from RELEASE] [--applications-folder FOLDER] [--link-command | --no-link-command] [--dry-run]"
 }
 

@@ -15,9 +15,10 @@
 # A package is for people who cannot look at what is in it, so this refuses
 # one that is not the release it says it is: signed ad hoc, by more than one
 # certificate, or by another than homebrew/release-certificate.sha256 names; with browsers added, which are the builder's own choice; of
-# another version than the repository's; for another processor; made before the
-# commit, or from a repository with changes, or from a commit without the tag
-# vVERSION; holding a path of the builder's; or with a crate whose licence is
+# another version than the repository's; for another processor; built from
+# another commit, or from a repository with changes, or from a commit without
+# the tag vVERSION; holding a link, a file a release does not have, or a path
+# of the builder's; or with a crate whose licence is
 # not known. `--test-package` lifts only what the commit and the tag ask and
 # which certificate it has to be, and says in the package that it is a test.
 
@@ -78,30 +79,46 @@ extension_version=$(plutil -extract extension_version raw -o - \
 built_extension_version=$(plutil -extract version raw -o - "$extension_folder/manifest.json")
 [ "$built_extension_version" = "$extension_version" ] ||
     fail "the extension at $extension_folder is of version $built_extension_version, not $extension_version: build it again"
+plutil -extract minimum_chrome_version raw -o - "$extension_folder/manifest.json" >/dev/null 2>&1 ||
+    fail "the extension at $extension_folder is not the one for browsers made from Chromium"
 
-# A release is what one tagged commit builds, so anyone can look at its
-# source. What was built is held to be of that commit when it was built after
-# it, with nothing changed since.
-check_built_after_commit() {
-    [ "$(stat -f %m "$1")" -ge "$commit_time" ] ||
-        fail "$1 was made before the commit $commit: build it again"
+# All that is in the two folders is given away, so a file left in one, or a
+# link, which names a place on this Mac, stops the package. What is inside an
+# app bundle is held by its signature.
+check_holds_only() {
+    unexpected_entries=$(printf '%s\n' "$2" | grep -v -x -F -e "$3") || return 0
+    fail "$1 holds what a package does not have, so nothing was packaged: $unexpected_entries"
 }
 
+package_links=$(find "$release_folder/" "$extension_folder/" -type l)
+[ -z "$package_links" ] || fail "a package holds no links, so nothing was packaged: $package_links"
+check_holds_only "$release_folder" "$(ls -A "$release_folder" && cd "$release_folder" && find bin -maxdepth 1)" \
+    "$(printf '%s\n' .tfii-assembly "$release_source_name" "$panel_bundle_name" bin
+        printf 'bin/%s\n' $bare_executables
+        printf 'bin/%s.app\n' $launch_agent_executables)"
+check_holds_only "$extension_folder" "$(cd "$extension_folder" && find .)" \
+    "$(printf '%s\n' . ./manifest.json ./fonts ./fonts/JetBrainsMono-Regular.woff2 ./fonts/OFL.txt
+        cd "$repository_root/products/browser-bridge/extension" &&
+            find ./pages ./src ! -name '*.d.ts' | sed 's/\.ts$/.js/')"
+
+# A release is what one tagged commit builds, so anyone can look at its
+# source. The release says which commit it was built from. The extension does
+# not, so it is held to be newer than the commit; mise builds it each time.
 if [ "$is_test" = yes ]; then
     package_version="$version$test_package_ending"
     say "making a test package: it is not checked against a commit, and is not to be published"
 else
     package_version=$version
     commit=$(git -C "$repository_root" rev-parse HEAD) || fail "$repository_root has no commit"
-    repository_changes=$(git -C "$repository_root" status --porcelain) ||
-        fail "git cannot say whether $repository_root has changes"
-    [ -z "$repository_changes" ] ||
+    [ "$(describe_source "$repository_root")" = "$commit" ] ||
         fail "there are changes not committed: commit them, build again, or make a test package with --test-package"
     [ "$(git -C "$repository_root" rev-parse --verify --quiet "refs/tags/v$version^{commit}")" = "$commit" ] ||
         fail "the commit $commit does not have the tag v$version: tag it first, or make a test package with --test-package"
     commit_time=$(git -C "$repository_root" log --max-count=1 --format=%ct "$commit")
-    check_built_after_commit "$release_folder/.tfii-assembly"
-    check_built_after_commit "$extension_folder/manifest.json"
+    [ "$(cat "$release_folder/$release_source_name" 2>/dev/null)" = "$commit" ] ||
+        fail "the release was not built from the commit $commit with nothing changed: build it again"
+    [ "$(stat -f %m "$extension_folder/manifest.json")" -ge "$commit_time" ] ||
+        fail "the extension at $extension_folder was made before the commit $commit: build it again"
 fi
 
 # Everything is put together in a private folder, removed however this ends.

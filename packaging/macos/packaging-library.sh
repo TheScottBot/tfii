@@ -462,6 +462,25 @@ files_naming_the_builder() {
     printf '%s\n' "$builder_folders" | LC_ALL=C grep -r -l -a -F -f - "$@" || [ $? -eq 1 ]
 }
 
+# What a repository holds, in one line that build-release.sh keeps in the
+# release and package-release.sh compares: the commit, which nothing follows
+# only when every file is as committed. A file git was told to stop looking at
+# counts as changed, since git would not say.
+release_source_name=.tfii-source
+
+describe_source() {
+    described_commit=$(git -C "$1" rev-parse HEAD 2>/dev/null) || {
+        printf 'no commit\n'
+        return 0
+    }
+    if described_changes=$(git -C "$1" status --porcelain 2>/dev/null) &&
+        [ -z "$described_changes" ] && ! git -C "$1" ls-files -v | grep -q '^[a-zS]'; then
+        printf '%s\n' "$described_commit"
+    else
+        printf '%s with changes\n' "$described_commit"
+    fi
+}
+
 # The identifier an artefact is signed with, or nothing if it is unsigned.
 signed_identifier() {
     signature_description "$1" | sed -n 's/^Identifier=//p'

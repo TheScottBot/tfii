@@ -195,6 +195,11 @@ run it by itself in a terminal.
 
 ## Removing tfii
 
+If you ran `brew uninstall tfii` before `tfii-remove`, tfii is still installed
+and running, and the command that removes it is gone. Install the package again
+with `brew install thescottbot/tfii/tfii`, run `tfii-remove`, then
+`brew uninstall tfii`.
+
 `packaging/macos/uninstall.sh`, or `tfii-remove` if you installed tfii with
 Homebrew, removes everything the installer placed, but
 it cannot remove the grants: macOS offers no way to remove a grant other

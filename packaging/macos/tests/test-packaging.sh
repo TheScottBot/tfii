@@ -2452,6 +2452,7 @@ warnings
 --remap-path-prefix=$signing_target=/target
 --remap-path-prefix=$signing_repository=/tfii"
     check_equal "the compiler's flags" "$(flags_given_to_cargo)" "$expected_flags"
+    check_equal "what it was built from" "$(cat "$built/$release_source_name")" "no commit"
     planted_program="$signing_target/release/$command_line_executable"
     for builders_folder in "$signing_home" "$signing_repository"; do
         cp "$executables_source/$command_line_executable" "$planted_program"
@@ -2530,9 +2531,9 @@ prepare_package() {
     in_package_repository commit --quiet --message "test"
     in_package_repository tag "v$package_version"
     # A release is built from the commit, and this one names its certificate.
-    touch "$signed_release/.tfii-assembly"
+    in_package_repository rev-parse HEAD >"$signed_release/$release_source_name"
     cat >"$package_extension/manifest.json" <<MANIFEST
-{"name": "tfii", "version": "$(plutil -extract extension_version raw -o - \
+{"name": "tfii", "minimum_chrome_version": "111", "version": "$(plutil -extract extension_version raw -o - \
         "$repository_root/products/browser-bridge/bridge-values.json")"}
 MANIFEST
     printf 'export {};\n' >"$package_extension/src/background.js"
@@ -2673,15 +2674,22 @@ test_a_release_package_is_made_only_from_its_tagged_commit() {
     cp "$repository_root/$certificate_file" "$package_repository/$certificate_file"
     in_package_repository commit --quiet --all --message "another certificate"
     in_package_repository tag --force "v$package_version" >/dev/null
-    touch "$signed_release/.tfii-assembly" "$package_extension/manifest.json"
+    in_package_repository rev-parse HEAD >"$signed_release/$release_source_name"
+    touch "$package_extension/manifest.json"
     check_package_refused "another certificate" "not signed with the certificate every release has" \
         "$signed_release"
     in_package_repository reset --quiet --hard HEAD~1
     in_package_repository tag --force "v$package_version" >/dev/null
-    early_release="$scratch_root/early-release"
-    ditto "$signed_release" "$early_release"
-    touch -t 200001010000 "$early_release/.tfii-assembly"
-    check_package_refused "a release made before the commit" "was made before the commit" "$early_release"
+    in_package_repository rev-parse HEAD >"$signed_release/$release_source_name"
+    other_release="$scratch_root/other-release"
+    ditto "$signed_release" "$other_release"
+    for other_source in "0123456789012345678901234567890123456789" \
+        "$(in_package_repository rev-parse HEAD) with changes" ""; do
+        printf '%s\n' "$other_source" >"$other_release/$release_source_name"
+        check_package_refused "a release built from '$other_source'" "was not built from the commit" "$other_release"
+    done
+    rm "$other_release/$release_source_name"
+    check_package_refused "a release that does not say" "was not built from the commit" "$other_release"
 }
 
 install_with_homebrew() {
@@ -2874,6 +2882,134 @@ test_tfii_setup_refuses_what_it_cannot_install_on() {
     package="$homebrew_prefix/opt/tfii/libexec"
     printf 'damaged\n' >"$package/$packaged_release_archive"
     check_setup_refused "a damaged package" "brew reinstall tfii"
+    : >"$package/$packaged_release_archive"
+    check_setup_refused "an empty package" "brew reinstall tfii"
+    check_contains "its own usage" "$(in_packaged_home "$homebrew_prefix/bin/tfii-remove" --help 2>&1)" \
+        "usage: tfii-remove"
+}
+
+
+test_a_package_is_refused_for_a_second_certificate_or_an_old_extension() {
+    second_home="$scratch_root/second-signing-home"
+    mkdir -p "$second_home/Library/Preferences"
+    in_signing_home_at_a_terminal "$signing_password
+$signing_password" "$second_home" sh "$signing_repository/packaging/macos/setup-signing.sh" ||
+        record_failure "a second certificate was not made"
+    (
+        signing_home=$second_home
+        assemble_with_the_signing_keychain "$signing_password" "" "$scratch_root/second-release"
+    ) >/dev/null || record_failure "the release with the second certificate was not assembled"
+    ditto "$signed_release" "$scratch_root/two-certificates"
+    cp "$scratch_root/second-release/bin/$command_line_executable" \
+        "$scratch_root/two-certificates/bin/$command_line_executable"
+    check_package_refused "two certificates" "is not signed with the panel's certificate" \
+        "$scratch_root/two-certificates" --test-package
+
+    built_extension=$package_extension
+    package_extension="$scratch_root/changed-extension"
+    ditto "$built_extension" "$package_extension"
+    touch -t 200001010000 "$package_extension/manifest.json"
+    check_package_refused "an extension built before the commit" "was made before the commit" "$signed_release"
+    printf '// %s/planted.ts\n' "$signing_home" >>"$package_extension/src/background.js"
+    check_package_refused "an extension that names the builder" "so nothing was packaged" \
+        "$signed_release" --test-package
+}
+
+test_tfii_setup_stopped_part_way_leaves_no_temporary_folder() {
+    new_packaged_home
+    install_with_homebrew "$packages_made/Formula/tfii.rb" \
+        "$packages_made/tfii-$package_version-macos-arm64.tar.gz" >/dev/null
+    before=$(snapshot "$test_home")
+    stopping_programs="$scratch_root/stopping-programs"
+    mkdir -p "$stopping_programs"
+    # Unpacks, then stops tfii-setup, whose child it is.
+    printf '#!/bin/sh\n/usr/bin/tar "$@"\nkill -TERM "$PPID"\n' >"$stopping_programs/tar"
+    chmod +x "$stopping_programs/tar"
+    status=0
+    in_packaged_home env PATH="$stopping_programs:$package_programs:$tripwire_folder:$PATH" \
+        "$signing_programs/heed-signals" "$homebrew_prefix/bin/tfii-setup" >/dev/null 2>&1 || status=$?
+    check_equal "the signal ends it" "$status" 143
+    check_equal "temporary folders left" "$(ls -A "$package_temporary")" ""
+    check_equal "nothing is installed" "$(snapshot "$test_home")" "$before"
+}
+
+test_a_half_placed_extension_is_known_by_its_marker() {
+    new_packaged_home
+    install_with_homebrew "$packages_made/Formula/tfii.rb" \
+        "$packages_made/tfii-$package_version-macos-arm64.tar.gz" >/dev/null
+    half_placed="$test_home/Library/Application Support/tfii/browser-extension.partial"
+    mkdir -p "$half_placed"
+    printf 'mine\n' >"$half_placed/precious.txt"
+    before=$(snapshot "$test_home")
+    if refusal=$(in_packaged_home "$homebrew_prefix/bin/tfii-setup" 2>&1); then
+        record_failure "it was installed beside a folder of the person's own"
+    fi
+    check_contains "it says why" "$refusal" "nothing was changed"
+    check_equal "nothing changed" "$(snapshot "$test_home")" "$before"
+    rm "$half_placed/precious.txt"
+    printf '%s\n' "$extension_marker_text" >"$half_placed/$extension_marker_name"
+    run_uninstall >/dev/null
+    check "tfii's own half placed copy is removed" test ! -e "$half_placed"
+}
+
+test_another_certificate_on_the_provider_alone_is_told() {
+    new_packaged_home
+    install_with_homebrew "$packages_made/Formula/tfii.rb" \
+        "$packages_made/tfii-$package_version-macos-arm64.tar.gz" >/dev/null
+    run_install >/dev/null
+    rm -r "$test_home/Applications/$panel_bundle_name"
+    ditto "$signed_release/$panel_bundle_name" "$test_home/Applications/$panel_bundle_name"
+    check_contains "it says so" "$(in_packaged_home "$homebrew_prefix/bin/tfii-setup")" "another certificate"
+}
+
+test_a_package_holds_nothing_a_release_does_not_have() {
+    built_release=$signed_release
+    built_extension=$package_extension
+    for planted_entry in notes.txt bin/planted "bin/$daemon_executable"; do
+        stray_release="$scratch_root/stray-release"
+        rm -rf "$stray_release"
+        ditto "$built_release" "$stray_release"
+        printf 'planted\n' >"$stray_release/$planted_entry"
+        check_package_refused "$planted_entry in the release" "nothing was packaged: $planted_entry" \
+            "$stray_release" --test-package
+    done
+    rm "$stray_release/bin/$daemon_executable"
+    ln -s /etc/hosts "$stray_release/bin/planted"
+    check_package_refused "a link in the release" "holds no links" "$stray_release" --test-package
+    package_extension="$scratch_root/stray-extension"
+    ditto "$built_extension" "$package_extension"
+    printf 'planted\n' >"$package_extension/src/planted.js"
+    check_package_refused "a stray file in the extension" "nothing was packaged: ./src/planted.js" \
+        "$built_release" --test-package
+    rm "$package_extension/src/planted.js"
+    ln -s /etc/hosts "$package_extension/src/browser-api.js"
+    check_package_refused "a link in the extension" "holds no links" "$built_release" --test-package
+    rm "$package_extension/src/browser-api.js"
+    sed 's/"minimum_chrome_version": "111", //' "$built_extension/manifest.json" \
+        >"$package_extension/manifest.json"
+    check_package_refused "the extension for Firefox" "not the one for browsers made from Chromium" \
+        "$built_release" --test-package
+    package_extension=$built_extension
+}
+
+test_a_release_says_what_it_was_built_from() {
+    described_repository="$scratch_root/described-repository"
+    mkdir -p "$described_repository"
+    check_equal "no repository" "$(describe_source "$described_repository")" "no commit"
+    in_described_repository() {
+        git -C "$described_repository" -c user.name=example -c user.email=example@example.org \
+            -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
+    }
+    in_described_repository init --quiet
+    printf 'one\n' >"$described_repository/tracked"
+    in_described_repository add --all
+    in_described_repository commit --quiet --message "test"
+    described=$(in_described_repository rev-parse HEAD)
+    check_equal "as committed" "$(describe_source "$described_repository")" "$described"
+    printf 'two\n' >"$described_repository/tracked"
+    check_equal "changed" "$(describe_source "$described_repository")" "$described with changes"
+    in_described_repository update-index --assume-unchanged tracked
+    check_equal "changed unseen by git" "$(describe_source "$described_repository")" "$described with changes"
 }
 
 # The words for whoever built tfii from source are as they were.

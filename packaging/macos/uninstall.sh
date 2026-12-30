@@ -33,6 +33,7 @@ dry_run=no
 requested_applications_folder=
 
 usage() {
+    ! is_packaged || fail "usage: tfii-remove [--applications-folder FOLDER] [--dry-run]"
     fail "usage: uninstall.sh [--applications-folder FOLDER] [--dry-run]"
 }
 

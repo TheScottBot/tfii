@@ -13,6 +13,8 @@
 
 set -eu
 
+# sysctl is in a folder some people's PATH leaves out.
+PATH="$PATH:/usr/bin:/bin:/usr/sbin:/sbin"
 script_name=tfii-setup
 package_folder=$(cd "$(dirname "$0")" && pwd)
 packaging_folder="$package_folder/packaging/macos"
@@ -37,7 +39,8 @@ remove_unpacked_folder() {
 clean_up_at_exit remove_unpacked_folder
 unpacked_folder=$(mktemp -d "${TMPDIR:-/tmp}/tfii-setup.XXXXXX") ||
     fail "no temporary folder can be made in ${TMPDIR:-/tmp}: set TMPDIR to a folder you can write in"
-tar -x -f "$package_folder/$packaged_release_archive" -C "$unpacked_folder" ||
+tar -x -f "$package_folder/$packaged_release_archive" -C "$unpacked_folder" &&
+    [ -d "$unpacked_folder/$packaged_release_folder" ] ||
     fail "the package is damaged: run brew reinstall tfii, then this again"
 
 # The package's own `tfii` is on PATH, so no link is made or asked about.

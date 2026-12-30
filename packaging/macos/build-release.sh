@@ -107,6 +107,7 @@ MACOSX_DEPLOYMENT_TARGET=27.2
 export MACOSX_DEPLOYMENT_TARGET
 
 cd "$repository_root"
+source_before_building=$(describe_source "$repository_root")
 say "building the four executables for release"
 # shellcheck disable=SC2046,SC2086 # the names are divided on purpose
 cargo build --quiet --locked --release $(printf ' -p %s' $command_line_packages)
@@ -154,4 +155,10 @@ if [ -n "$signing_keychain" ]; then
     printf '%s\n' "$signing_password" | assemble --password-on-input
 else
     assemble --identity "$signing_identity"
+fi
+# What it was built from, unless that changed meanwhile.
+if [ "$(describe_source "$repository_root")" = "$source_before_building" ]; then
+    printf '%s\n' "$source_before_building" >"$output_folder/$release_source_name"
+else
+    printf 'changed while it was built\n' >"$output_folder/$release_source_name"
 fi

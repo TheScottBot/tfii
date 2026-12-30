@@ -22,11 +22,11 @@ class Tfii < Formula
 
   def caveats
     <<~EOS
-      @PACKAGE_KIND@ is not running yet. Homebrew may not write in your home folder, so
-      finish with this command, now and after each upgrade:
+      @PACKAGE_KIND@ needs one more step. Homebrew may not write in your home folder, so
+      run this command, now and after each upgrade:
         tfii-setup
 
-      Before you uninstall it, run:
+      Before you uninstall it, run this, or tfii stays and keeps running:
         tfii-remove
     EOS
   end

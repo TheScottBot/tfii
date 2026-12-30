@@ -1730,9 +1730,12 @@ Files: `packaging/macos`, `shared/rust/tfii-licence-notices`, `shared/rust/remap
 
 - 2026-12-30: `mise run release:package` makes an archive and a formula from a signed release, and refuses anything that is not the tagged release it says it is. `tfii-setup` installs from it with the same `install.sh` a source install uses, and `tfii-remove` removes it. Nothing is published.
 - 2026-12-30: the extension for Chrome and Edge is copied into tfii's own folder and not loaded from Homebrew's `opt` folder, as was planned. As far as is known, Chromium follows links in the path of an unpacked extension before it keeps it, so it would keep the folder of one version, which Homebrew removes at the next upgrade. Chromium's source was not at hand to confirm it; the copy is right either way.
-- 2026-12-30: the programs held the builder's home folder: the Rust ones in the paths of sources that can panic, and the panel in its debugging records. Both are gone from every build, and a build that still holds one is not signed.
+- 2026-12-30: the programs held the builder's home folder: the Rust ones in the paths of sources that can panic, and the panel in its debugging records. Both are gone from every release build, and one that still holds a path is not signed.
 - 2026-12-30: 49 crates from crates.io are linked, not the 180 of the lock file, and none is under the MPL-2.0. The seven crates of the objc2 project hold no licence text; the project's own MIT text is given for them.
-- 2026-12-30: not tried: Homebrew itself, with a real tap; the package on a second Mac; and `brew style`, which would have downloaded its checker.
+- 2026-12-30: a public package is made only from a release signed with tfii's own certificate, whose SHA-256 is in `homebrew/release-certificate.sha256`.
+- 2026-12-30, test-T81: Homebrew 7.0.22, from a scratch copy, installed, upgraded and removed the package, and the signed release came through byte for byte. Two medium findings, both fixed: a release built from another commit, and stray files or links in the release or extension folder, were packaged. The release now records its commit, and anything a package does not have is refused. Of 13 planted faults 6 survived; tests are added for them.
+- 2026-12-30: accepted: two runs over one release give archives of different digests, as nobody else can make the signatures in them either.
+- 2026-12-30: not tried: a tap on GitHub, a second Mac, and `brew test`, `brew style` and `brew audit`, which download their tools.
 
 ### T82: an older minimum macOS
 

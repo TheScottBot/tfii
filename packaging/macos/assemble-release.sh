@@ -101,7 +101,8 @@ esac
 
 # The output folder is removed before assembling, so it must be new, empty,
 # or an earlier assembly: one holding the marker file below with its fixed
-# text, and nothing else but bin and the panel. bin may hold only what an
+# text, and nothing else but bin, the panel and the name of the commit it was
+# built from. bin may hold only what an
 # assembly puts there: each of the four executables bare as a file, as an
 # assembly before the background bundles held them, and each background
 # bundle as a folder; none of them a link. Any other folder, such as a
@@ -137,7 +138,7 @@ if [ -e "$output_folder" ] || [ -L "$output_folder" ]; then
         # space or a wildcard is compared as written.
         while IFS= read -r output_entry; do
             case $output_entry in
-                "$assembly_marker_name") ;;
+                "$assembly_marker_name" | "$release_source_name") ;;
                 bin | "$panel_bundle_name")
                     [ -d "$output_folder/$output_entry" ] && [ ! -L "$output_folder/$output_entry" ] ||
                         refuse_output "holds $output_entry, which is not a folder"

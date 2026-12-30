@@ -197,12 +197,11 @@ host signed ad hoc checks no browser.
 
 ### What a build leaves out
 
-No program holds the path of the builder's home folder, of the repository or of
-the folder it was built in. The Rust compiler writes the path of each source
+No program of a release holds the path of the builder's home folder, of the
+repository or of the folder it was built in. The Rust compiler writes the path of each source
 file that can panic into the program, so `shared/rust/remap-builder-paths.sh`,
-which `build-release.sh` and the panel's `build-rust-library.sh` both use, has
-it write `/tfii`, `/cargo`, `/rustup`, `/target` and `/home` in their place. The
-panel is linked without its debugging records, which name every source and
+which `build-release.sh` uses, has it write `/tfii`, `/cargo`, `/rustup`,
+`/target` and `/home` in their place. The panel is linked without its debugging records, which name every source and
 object file. `build-release.sh` looks through everything it built and signs
 nothing if a path is left.
 
@@ -227,7 +226,9 @@ SHA-256. It publishes nothing. It refuses:
 - one of another version than `Cargo.toml` and the panel's `Info.plist`, or a
   built extension of another version than `bridge-values.json`;
 - a repository with anything not committed, a commit without the tag
-  `vVERSION`, and a release or extension built before that commit;
+  `vVERSION`, a release built from any other commit or from changed files, which
+  `.tfii-source` in it records, and an extension built before that commit;
+- a link, or any file a release or the extension for Chromium does not have;
 - anything that holds the path of the builder's home folder or repository;
 - a crate whose licence text is not known, or a program that holds a crate the
   lock file does not link.

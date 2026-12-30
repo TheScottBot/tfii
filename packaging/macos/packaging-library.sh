@@ -473,7 +473,7 @@ describe_source() {
         printf 'no commit\n'
         return 0
     }
-    if described_changes=$(git -C "$1" status --porcelain 2>/dev/null) &&
+    if described_changes=$(git -C "$1" status --porcelain --untracked-files=normal 2>/dev/null) &&
         [ -z "$described_changes" ] && ! git -C "$1" ls-files -v | grep -q '^[a-zS]'; then
         printf '%s\n' "$described_commit"
     else

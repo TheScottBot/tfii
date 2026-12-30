@@ -2515,7 +2515,7 @@ in_package_repository() {
 }
 
 prepare_package() {
-    mkdir -p "$package_repository" "$package_extension/src" "$package_programs" "$packages_made"
+    mkdir -p "$package_repository" "$package_extension/fonts" "$package_programs" "$packages_made"
     (cd "$repository_root" && COPYFILE_DISABLE=1 tar -c -f - --exclude ./.git --exclude ./target \
         --exclude node_modules --exclude .build --exclude ./products/browser-bridge/extension/build \
         --exclude ./products/browser-bridge/extension/signed --exclude '*/bin/*' --exclude '*/obj/*' .) |
@@ -2536,7 +2536,19 @@ prepare_package() {
 {"name": "tfii", "minimum_chrome_version": "111", "version": "$(plutil -extract extension_version raw -o - \
         "$repository_root/products/browser-bridge/bridge-values.json")"}
 MANIFEST
-    printf 'export {};\n' >"$package_extension/src/background.js"
+    (
+        cd "$package_repository/products/browser-bridge/extension"
+        find pages src -type d
+    ) | while IFS= read -r extension_subfolder; do
+        mkdir -p "$package_extension/$extension_subfolder"
+    done
+    (
+        printf 'fonts/%s\n' JetBrainsMono-Regular.woff2 OFL.txt
+        cd "$package_repository/products/browser-bridge/extension"
+        find pages src -type f ! -name '*.d.ts' | sed 's/\.ts$/.js/'
+    ) | while IFS= read -r extension_file; do
+        printf 'export {};\n' >"$package_extension/$extension_file"
+    done
     for described_program in sw_vers sysctl; do
         printf '#!/bin/sh\nprintf "%%s\\n" "$TFII_TEST_%s"\n' "$described_program" \
             >"$package_programs/$described_program"
@@ -2976,15 +2988,30 @@ test_a_package_holds_nothing_a_release_does_not_have() {
     rm "$stray_release/bin/$daemon_executable"
     ln -s /etc/hosts "$stray_release/bin/planted"
     check_package_refused "a link in the release" "holds no links" "$stray_release" --test-package
+    rm "$stray_release/bin/planted"
+    mkdir "$stray_release/$panel_bundle_name/Contents/Resources/planted"
+    check_package_refused "an empty folder in a bundle" "holds no empty folders" "$stray_release" --test-package
+    rmdir "$stray_release/$panel_bundle_name/Contents/Resources/planted"
+    for shown_folder in . bin "$panel_bundle_name/Contents/Resources"; do
+        printf 'planted\n' >"$stray_release/$shown_folder/.DS_Store"
+    done
+    make_package "$stray_release" --test-package --output "$scratch_root/shown-in-finder" ||
+        record_failure "folders shown in Finder were refused: $package_output"
+    mkdir "$scratch_root/shown-contents"
+    tar -x -f "$scratch_root/shown-in-finder"/*.tar.gz -C "$scratch_root/shown-contents"
+    tar -x -f "$scratch_root/shown-contents"/*/"$packaged_release_archive" -C "$scratch_root/shown-contents"
+    check_equal "what Finder left is not packed" "$(find "$scratch_root/shown-contents" -name .DS_Store)" ""
     package_extension="$scratch_root/stray-extension"
     ditto "$built_extension" "$package_extension"
     printf 'planted\n' >"$package_extension/src/planted.js"
     check_package_refused "a stray file in the extension" "nothing was packaged: ./src/planted.js" \
         "$built_release" --test-package
     rm "$package_extension/src/planted.js"
-    ln -s /etc/hosts "$package_extension/src/browser-api.js"
+    ln -sf /etc/hosts "$package_extension/src/browser-api.js"
     check_package_refused "a link in the extension" "holds no links" "$built_release" --test-package
     rm "$package_extension/src/browser-api.js"
+    check_package_refused "an extension with a file missing" "it has no ./src/browser-api.js" \
+        "$built_release" --test-package
     sed 's/"minimum_chrome_version": "111", //' "$built_extension/manifest.json" \
         >"$package_extension/manifest.json"
     check_package_refused "the extension for Firefox" "not the one for browsers made from Chromium" \
@@ -3006,10 +3033,67 @@ test_a_release_says_what_it_was_built_from() {
     in_described_repository commit --quiet --message "test"
     described=$(in_described_repository rev-parse HEAD)
     check_equal "as committed" "$(describe_source "$described_repository")" "$described"
+    in_described_repository config status.showUntrackedFiles no
+    printf 'new\n' >"$described_repository/untracked"
+    check_equal "a new file" "$(describe_source "$described_repository")" "$described with changes"
+    rm "$described_repository/untracked"
     printf 'two\n' >"$described_repository/tracked"
     check_equal "changed" "$(describe_source "$described_repository")" "$described with changes"
     in_described_repository update-index --assume-unchanged tracked
     check_equal "changed unseen by git" "$(describe_source "$described_repository")" "$described with changes"
+}
+
+# A build says so when the commit moved under it, and one over its own earlier
+# release, which says what it was built from, replaces it.
+test_a_build_says_when_the_source_changed_under_it() {
+    in_signing_repository() {
+        git -C "$signing_repository" -c user.name=example -c user.email=example@example.org \
+            -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
+    }
+    in_signing_repository init --quiet
+    in_signing_repository add --all
+    in_signing_repository commit --quiet --message "test"
+    built="$scratch_root/built-from-a-commit"
+    check "the build finishes" build_with_the_signing_keychain "$signing_password" "$built"
+    check_equal "what it was built from" "$(cat "$built/$release_source_name")" \
+        "$(in_signing_repository rev-parse HEAD)"
+    cp "$signing_programs/cargo" "$scratch_root/unchanged-cargo"
+    cat >>"$signing_programs/cargo" <<COMMITTING
+git -C "$signing_repository" -c user.name=example -c user.email=example@example.org \
+    -c commit.gpgsign=false -c core.hooksPath=/dev/null commit --quiet --allow-empty --message "meanwhile"
+COMMITTING
+    check "it builds over its earlier release" build_with_the_signing_keychain "$signing_password" "$built"
+    cp "$scratch_root/unchanged-cargo" "$signing_programs/cargo"
+    check_equal "a commit made meanwhile" "$(cat "$built/$release_source_name")" "changed while it was built"
+    rm -rf "$signing_repository/.git"
+}
+
+test_a_file_git_was_told_to_skip_counts_as_changed() {
+    skipping_repository="$scratch_root/skipping-repository"
+    mkdir -p "$skipping_repository"
+    git -C "$skipping_repository" init --quiet
+    printf 'one\n' >"$skipping_repository/tracked"
+    git -C "$skipping_repository" add --all
+    git -C "$skipping_repository" -c user.name=example -c user.email=example@example.org \
+        -c commit.gpgsign=false -c core.hooksPath=/dev/null commit --quiet --message "test"
+    git -C "$skipping_repository" update-index --skip-worktree tracked
+    printf 'two\n' >"$skipping_repository/tracked"
+    check_contains "skipped by git" "$(describe_source "$skipping_repository")" "with changes"
+}
+
+# The real sysctl is asked, as a stand in would have to be on PATH.
+test_tfii_setup_needs_no_system_folder_on_path_and_gives_its_own_usage() {
+    new_packaged_home
+    install_with_homebrew "$packages_made/Formula/tfii.rb" \
+        "$packages_made/tfii-$package_version-macos-arm64.tar.gz" >/dev/null
+    check_contains "its own usage" "$(in_packaged_home "$homebrew_prefix/bin/tfii-setup" --help 2>&1)" \
+        "usage: tfii-setup"
+    [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || return 0
+    only_sw_vers="$scratch_root/only-sw-vers"
+    mkdir -p "$only_sw_vers"
+    cp "$package_programs/sw_vers" "$only_sw_vers/"
+    check "a dry run with neither sbin folder on PATH" in_packaged_home \
+        env PATH="$only_sw_vers:$tripwire_folder:/usr/bin:/bin" "$homebrew_prefix/bin/tfii-setup" --dry-run >/dev/null
 }
 
 # The words for whoever built tfii from source are as they were.

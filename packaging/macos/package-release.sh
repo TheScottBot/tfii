@@ -84,22 +84,30 @@ plutil -extract minimum_chrome_version raw -o - "$extension_folder/manifest.json
 
 # All that is in the two folders is given away, so a file left in one, or a
 # link, which names a place on this Mac, stops the package. What is inside an
-# app bundle is held by its signature.
+# app bundle is held by its signature, which says nothing of an empty folder.
+# Finder leaves a .DS_Store in a folder it shows, which is never packed.
 check_holds_only() {
-    unexpected_entries=$(printf '%s\n' "$2" | grep -v -x -F -e "$3") || return 0
+    unexpected_entries=$(printf '%s\n' "$2" | grep -v -E '(^|/)\.DS_Store$' | grep -v -x -F -e "$3") || return 0
     fail "$1 holds what a package does not have, so nothing was packaged: $unexpected_entries"
 }
 
 package_links=$(find "$release_folder/" "$extension_folder/" -type l)
 [ -z "$package_links" ] || fail "a package holds no links, so nothing was packaged: $package_links"
+empty_folders=$(find "$release_folder/" "$extension_folder/" -type d -empty)
+[ -z "$empty_folders" ] || fail "a package holds no empty folders, so nothing was packaged: $empty_folders"
 check_holds_only "$release_folder" "$(ls -A "$release_folder" && cd "$release_folder" && find bin -maxdepth 1)" \
     "$(printf '%s\n' .tfii-assembly "$release_source_name" "$panel_bundle_name" bin
         printf 'bin/%s\n' $bare_executables
         printf 'bin/%s.app\n' $launch_agent_executables)"
-check_holds_only "$extension_folder" "$(cd "$extension_folder" && find .)" \
-    "$(printf '%s\n' . ./manifest.json ./fonts ./fonts/JetBrainsMono-Regular.woff2 ./fonts/OFL.txt
-        cd "$repository_root/products/browser-bridge/extension" &&
-            find ./pages ./src ! -name '*.d.ts' | sed 's/\.ts$/.js/')"
+extension_entries=$(cd "$extension_folder" && find .)
+expected_extension_entries=$(
+    printf '%s\n' . ./manifest.json ./fonts ./fonts/JetBrainsMono-Regular.woff2 ./fonts/OFL.txt
+    cd "$repository_root/products/browser-bridge/extension" &&
+        find ./pages ./src ! -name '*.d.ts' ! -name .DS_Store | sed 's/\.ts$/.js/'
+)
+check_holds_only "$extension_folder" "$extension_entries" "$expected_extension_entries"
+missing_entries=$(printf '%s\n' "$expected_extension_entries" | grep -v -x -F -e "$extension_entries") || missing_entries=
+[ -z "$missing_entries" ] || fail "the extension at $extension_folder is not whole, build it again: it has no $missing_entries"
 
 # A release is what one tagged commit builds, so anyone can look at its
 # source. The release says which commit it was built from. The extension does
@@ -163,7 +171,7 @@ done
 # Everyone who has tfii gave Accessibility to programs of one certificate, and
 # would have to give it again for another.
 release_certificate_file="$packaging_folder/homebrew/release-certificate.sha256"
-[ "$is_test" = yes ] || [ "$release_certificate" = "$(cat "$release_certificate_file")" ] ||
+[ "$is_test" = yes ] || [ "$release_certificate" = "$(cat "$release_certificate_file" 2>/dev/null)" ] ||
     fail "the release is not signed with the certificate every release has, which $release_certificate_file names: build it again with that one"
 
 # Asked of the program itself, with nothing of this environment.
@@ -221,7 +229,7 @@ done <"$working_folder/crates-in-the-programs"
 # notes beside a file.
 pack_folder() {
     chmod -R u+rwX,go+rX,go-w "$1/$2"
-    COPYFILE_DISABLE=1 tar -c -z -f "$3" --no-xattrs --no-acls --no-fflags \
+    COPYFILE_DISABLE=1 tar -c -z -f "$3" --no-xattrs --no-acls --no-fflags --exclude .DS_Store \
         --uid 0 --gid 0 --uname root --gname wheel -C "$1" "$2"
 }
 

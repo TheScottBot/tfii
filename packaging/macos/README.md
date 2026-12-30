@@ -228,7 +228,8 @@ SHA-256. It publishes nothing. It refuses:
 - a repository with anything not committed, a commit without the tag
   `vVERSION`, a release built from any other commit or from changed files, which
   `.tfii-source` in it records, and an extension built before that commit;
-- a link, or any file a release or the extension for Chromium does not have;
+- a link, an empty folder, any file a release or the extension for Chromium does
+  not have, and an extension with one missing;
 - anything that holds the path of the builder's home folder or repository;
 - a crate whose licence text is not known, or a program that holds a crate the
   lock file does not link.

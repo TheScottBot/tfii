@@ -1669,6 +1669,7 @@ Files: `packaging/macos`, `mise.toml`, `docs/TROUBLESHOOTING.md`.
 - 2026-12-30: `mise run signing:setup` makes a self signed certificate in a keychain of its own, whose password each build asks for before it compiles. Nothing changes for a build where it was not run.
 - 2026-12-30: `security import -x`, which is to stop a key being exported, does nothing for a PKCS 12 file and says nothing. The key and the certificate are therefore imported one at a time, and a test reads the key's own flag and access list.
 - 2026-12-30, test-T75: Control and backslash, and a second Control and C, could end a run before it had cleaned up. Every handler now ignores further signals first. `kill -9` during the setup can still leave a keychain nobody has the password of; the messages say how to remove it.
+- 2026-12-30: continuous integration, on macOS 26, found no identity in the keychain named to `codesign`, where macOS 27 does. `codesign` there looks only in keychains on the search list, so it is now run with a temporary home folder whose list holds this keychain alone; the list of the person building is not changed. A test reads the list each `codesign` was given, so it holds on either version.
 - 2026-12-30: not tried: a real Accessibility grant kept across a rebuild with this certificate, which follows from WF7, and a whole build with it, since the compilers were stand ins.
 
 ### T76: how much the extension shares

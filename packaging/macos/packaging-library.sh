@@ -85,6 +85,21 @@ lock_signing_keychain() {
     fi
 }
 
+# Signs with the certificate in tfii's own keychain, given what codesign is to
+# do. Up to macOS 26 codesign looks only in keychains on the search list, even
+# in the one --keychain names. The list is kept in the home folder, so codesign
+# is given one of its own that lists this keychain alone, and the person's list
+# is never changed. FOLDER is private, and removed by whoever made it.
+make_signing_home() {
+    signing_home=$1
+    mkdir -p "$signing_home/Library/Preferences"
+    HOME=$signing_home security list-keychains -d user -s "$signing_keychain"
+}
+
+sign_with_own_keychain() {
+    HOME=$signing_home codesign --keychain "$signing_keychain" "$@"
+}
+
 # Runs the commands given whatever ends the script, short of a kill that
 # cannot be caught. sh carries on after a trap that does not exit. The signals
 # are ignored from the first of them, and so by every program the commands
@@ -102,10 +117,16 @@ ignore_signals() {
     trap '' HUP INT QUIT TERM
 }
 
-# Whatever ends the script, the terminal shows what is typed again and the
-# keychain is locked.
+# Whatever ends the script, the terminal shows what is typed again, the
+# keychain is locked and the folder codesign was given is removed.
 guard_signing_keychain() {
-    clean_up_at_exit 'restore_terminal; lock_signing_keychain'
+    signing_home=
+    clean_up_at_exit 'restore_terminal; lock_signing_keychain; remove_signing_home'
+}
+
+remove_signing_home() {
+    [ -z "$signing_home" ] || rm -rf "$signing_home"
+    signing_home=
 }
 
 # Asks for the password of tfii's own keychain and leaves it in

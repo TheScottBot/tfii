@@ -180,7 +180,7 @@ assembled_panel="$output_folder/$panel_bundle_name"
 # keychain is named to codesign, as macOS is never told to look in it.
 sign_with_identifier() {
     if [ -n "$signing_keychain" ]; then
-        codesign --force --options runtime --keychain "$signing_keychain" \
+        sign_with_own_keychain --force --options runtime \
             --sign "$signing_certificate" --identifier "$2" "$1"
     else
         codesign --force --options runtime --sign "$signing_certificate" --identifier "$2" "$1"
@@ -188,6 +188,9 @@ sign_with_identifier() {
 }
 
 open_signing_keychain() {
+    signing_home=$(mktemp -d "${TMPDIR:-/tmp}/tfii-signing-home.XXXXXX") ||
+        fail "no temporary folder can be made in ${TMPDIR:-/tmp}: set TMPDIR to a folder you can write in"
+    make_signing_home "$signing_home"
     unlock_signing_keychain_or_fail
     signing_certificate=$(own_certificate_hash)
 }
@@ -271,6 +274,7 @@ perform "sign $panel_bundle_name as $panel_identifier with '$signing_identity'" 
     sign_with_identifier "$assembled_panel" "$panel_identifier"
 if [ -n "$signing_keychain" ]; then
     perform "lock $signing_keychain" lock_signing_keychain
+    [ "$dry_run" = yes ] || remove_signing_home
 fi
 
 if [ "$dry_run" != yes ]; then

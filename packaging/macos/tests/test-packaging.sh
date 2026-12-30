@@ -287,6 +287,8 @@ signing_programs="$scratch_root/signing/programs"
 recorded_arguments="$scratch_root/signing/arguments"
 seen_by_cargo="$scratch_root/signing/seen-by-cargo"
 seen_by_setup_signing="$scratch_root/signing/seen-by-setup-signing"
+searched_by_codesign="$scratch_root/signing/searched-by-codesign"
+signing_temporary="$scratch_root/signing/temporary"
 
 # Types each line of TFII_TEST_ANSWERS at a question for a password, in turn;
 # the line INTERRUPT is Control and C, and QUIT is Control and backslash.
@@ -317,7 +319,7 @@ in_signing_home() {
     used_signing_home=$1
     shift
     (cd "$scratch_root" && env HOME="$used_signing_home" CARGO_TARGET_DIR="$signing_target" \
-        PATH="$signing_programs:$tripwire_folder:$PATH" "$@")
+        TMPDIR="$signing_temporary" PATH="$signing_programs:$tripwire_folder:$PATH" "$@")
 }
 
 # The same at a terminal of its own. What it shows is in $signing_transcript.
@@ -342,7 +344,7 @@ signing_keychain_state() {
 }
 
 prepare_signing() {
-    mkdir -p "$signing_home/Library/Preferences" "$signing_programs" \
+    mkdir -p "$signing_home/Library/Preferences" "$signing_programs" "$signing_temporary" \
         "$signing_repository/packaging/macos" "$signing_target/release/examples" \
         "$signing_repository/products/tfii-panel/scripts"
     : >"$recorded_arguments"
@@ -410,9 +412,16 @@ if [ $recorded_program = codesign ] && [ "\$1" != --display ] && [ "\$1" != --ve
             # The trial signing: what is in the folder the setup works in.
             for signed_path in "\$@"; do :; done
             cd "\${signed_path%/*}"
-            { stat -f 'mode %Lp' . *; grep -h PRIVATE *; } >"$seen_by_setup_signing"
+            {
+                stat -f 'mode %Lp' .
+                find . -type f -exec stat -f 'mode %Lp' {} +
+                grep -r -h PRIVATE .
+            } >"$seen_by_setup_signing"
             cd "$scratch_root"
             ;;
+    esac
+    case "\$*" in
+        *"-keychain "*) /usr/bin/security list-keychains -d user >>"$searched_by_codesign" ;;
     esac
     case \${TFII_TEST_CODESIGN:-} in
         '') ;;
@@ -1641,6 +1650,7 @@ test_the_signing_setup_makes_a_locked_keychain_only_codesign_may_use() {
         "$(in_signing_home "$signing_home" security list-keychains -d user)" ""
     check_equal "no preference is written" "$(ls -A "$signing_home/Library/Preferences")" ""
     recorded=$(cat "$recorded_arguments")
+    check_equal "what codesign was told to search" "$(tr -d ' ' <"$searched_by_codesign")" "\"$keychain\""
     check_contains "it locks by itself" "$recorded" "[set-keychain-settings] [-l] [-u] [-t] [300]"
     check_not_contains "no trust setting" "$recorded" trust
     check "its password is the one typed" open_keychain_directly "$signing_home" "$signing_password"
@@ -1762,12 +1772,18 @@ one" "$test_home" env PATH="$refusing_programs:$PATH" sh "$packaging_folder/setu
 # writes down its environment too, so a password in either would be found.
 test_a_build_signs_with_tfiis_own_certificate_and_locks_its_keychain() {
     : >"$seen_by_cargo"
+    : >"$searched_by_codesign"
     built="$scratch_root/signed-by-build"
     check "the build finishes" build_with_the_signing_keychain "$signing_password" "$built"
     check_equal "the keychain is locked afterwards" "$(signing_keychain_state "$signing_home")" locked
     check_contains "it was asked for once, before compiling" \
         "$(cat "$signing_transcript")" "password of tfii's signing keychain"
     check_equal "questions asked" "$(grep -c "password of tfii's" "$signing_transcript")" 1
+    # macOS 27 signs without this, and macOS 26 finds no identity.
+    check_equal "what each codesign was told to search" \
+        "$(tr -d ' ' <"$searched_by_codesign" | sort -u)" "\"$(signing_keychain_in "$signing_home")\""
+    check_equal "the person's own list" "$(in_signing_home "$signing_home" security list-keychains -d user)" ""
+    check_equal "temporary folders left" "$(ls "$signing_temporary")" ""
     check_equal "the keychain while it compiles" \
         "$(grep '^keychain ' "$seen_by_cargo" | sort -u)" "keychain locked"
     check_not_contains "the password in the compiler's environment" \
@@ -1811,6 +1827,7 @@ test_the_signing_keychain_is_locked_when_signing_fails_or_is_stopped() {
             ending="${codesign_ending%:*}, interrupted while cleaning up: $second_interrupt"
             check_equal "how it ends at $ending" "$assembly_status" "${codesign_ending#*:}"
             check_equal "the keychain at $ending" "$(signing_keychain_state "$signing_home")" locked
+            check_equal "temporary folders left at $ending" "$(ls "$signing_temporary")" ""
             # Locked again here, so that one failure is not counted twice.
             close_keychain_directly "$signing_home"
         done

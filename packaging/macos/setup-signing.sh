@@ -173,7 +173,15 @@ security_step "letting codesign use the key" \
 # Signing something shows it works before anything depends on it.
 printf 'tfii\n' >"$work_folder/signed"
 signing_certificate=$(own_certificate_hash)
-make_quietly "signing with the certificate" codesign --keychain "$signing_keychain" \
+make_signing_home "$work_folder/home"
+# What macOS finds in the keychain is said if codesign cannot use it.
+try_signing() {
+    sign_with_own_keychain "$@" || {
+        HOME=$signing_home security find-identity -p codesigning "$signing_keychain"
+        return 1
+    }
+}
+make_quietly "signing with the certificate" try_signing \
     --sign "$signing_certificate" --identifier "$identifier_prefix.signing-setup" "$work_folder/signed"
 
 security_step "setting the password" \

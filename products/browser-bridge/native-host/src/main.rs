@@ -5,17 +5,20 @@
 //! for the daemon if it is not there yet, and relays until either side ends.
 //!
 //! Run by hand, `register` writes the manifests that let each supported
-//! browser present on this machine start it, and `unregister` removes them;
-//! no browser passes either word, since a browser's first argument is an
+//! browser present on this machine start it, `unregister` removes them, and
+//! `added-browsers` prints the browsers it was built to accept besides those;
+//! no browser passes any of these words, since a browser's first argument is an
 //! origin or an absolute path.
 
 use std::ffi::OsString;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use tfii_browser_native_host::added_browsers::ADDED_BROWSERS;
 use tfii_browser_native_host::bridge_settings::{BridgeSettings, SettingsChannel};
 use tfii_browser_native_host::bridge_values::BridgeValues;
-use tfii_browser_native_host::caller::identify_caller;
+use tfii_browser_native_host::browser_program::{BrowserRefusal, StartedBy};
+use tfii_browser_native_host::caller::{BrowserFamily, CallerRefusal, identify_caller};
 use tfii_browser_native_host::configuration_watch::{
     ConfigurationWatch, LOOK_TIMES, keep_watching,
 };
@@ -31,6 +34,7 @@ use tfii_client::DaemonEndpoint;
 
 const REGISTER_COMMAND: &str = "register";
 const UNREGISTER_COMMAND: &str = "unregister";
+const ADDED_BROWSERS_COMMAND: &str = "added-browsers";
 
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -44,20 +48,42 @@ fn main() -> ExitCode {
     match arguments.first().and_then(|first| first.to_str()) {
         Some(REGISTER_COMMAND) if arguments.len() == 1 => register_manifests(&values),
         Some(UNREGISTER_COMMAND) if arguments.len() == 1 => unregister_manifests(&values),
+        // For the build, which asks again only when this list changes.
+        Some(ADDED_BROWSERS_COMMAND) if arguments.len() == 1 => {
+            println!("{ADDED_BROWSERS}");
+            ExitCode::SUCCESS
+        }
         _ => serve_browser(&arguments, &values),
     }
 }
 
+/// The browser's family, from the arguments, and what is known of the browser
+/// itself; or the category of the refusal.
+fn accept_caller(
+    arguments: &[OsString],
+    values: &BridgeValues,
+) -> Result<(BrowserFamily, StartedBy), &'static str> {
+    let family = identify_caller(arguments, values).map_err(CallerRefusal::category)?;
+    let started_by = check_what_started_this(family).map_err(BrowserRefusal::category)?;
+    Ok((family, started_by))
+}
+
 fn serve_browser(arguments: &[OsString], values: &BridgeValues) -> ExitCode {
-    let family = match identify_caller(arguments, values) {
-        Ok(family) => family,
-        Err(refusal) => {
-            eprintln!("{}", start_refused_line(refusal.category()));
+    let (family, started_by) = match accept_caller(arguments, values) {
+        Ok(accepted) => accepted,
+        Err(category) => {
+            eprintln!("{}", start_refused_line(category));
             return ExitCode::FAILURE;
         }
     };
-    let browser_process_id = browser_process_id();
-    eprintln!("{}", started_line(family, browser_process_id.is_some()));
+    let browser_process_id = match started_by {
+        StartedBy::CheckedBrowser(process_id) => Some(process_id),
+        StartedBy::Unchecked => browser_process_id(),
+    };
+    eprintln!(
+        "{}",
+        started_line(family, started_by, browser_process_id.is_some())
+    );
     // This fails when `HOME` is not set or makes too long a socket path, and
     // on Windows when this process's own user or session cannot be read.
     let Ok(endpoint) = DaemonEndpoint::for_current_user() else {
@@ -149,6 +175,29 @@ fn serve_browser(arguments: &[OsString], values: &BridgeValues) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Asks macOS whether a browser started the host, before anything is read
+/// from it. It takes a few milliseconds.
+#[cfg(target_os = "macos")]
+fn check_what_started_this(family: BrowserFamily) -> Result<StartedBy, BrowserRefusal> {
+    use tfii_program_identity::macos::{RunningProcesses, own_signature};
+    tfii_browser_native_host::browser_program::check_browser(
+        family,
+        own_signature(),
+        &RunningProcesses,
+        ADDED_BROWSERS,
+    )
+}
+
+/// Nothing is asked elsewhere yet (T80).
+#[cfg(not(target_os = "macos"))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as on macOS, where it can refuse"
+)]
+const fn check_what_started_this(_family: BrowserFamily) -> Result<StartedBy, BrowserRefusal> {
+    Ok(StartedBy::Unchecked)
 }
 
 /// The browser that started the host is its parent (Plan record, section

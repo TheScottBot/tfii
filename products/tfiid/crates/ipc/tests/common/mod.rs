@@ -21,6 +21,7 @@ use tfiid_ipc::configuration::{
 use tfiid_ipc::daemon::{Daemon, DaemonSettings};
 use tfiid_ipc::events::QuietEventLog;
 use tfiid_ipc::peer::{PeerUser, current_user};
+use tfiid_ipc::provider_program::{PeerProgram, ProviderPrograms};
 use tfiid_ipc::transport::{
     AcceptedConnection, ConnectionListener, PeerCredentials, UnixSocketListener,
 };
@@ -78,6 +79,9 @@ pub struct PeerRewrite {
     /// connection, as the Windows pipe reads them (WD23); a connection after
     /// they run out has none.
     pub process_ids: Option<VecDeque<u32>>,
+    /// What the transport read of each accepted peer's program, in order;
+    /// once used up, what it really read.
+    pub programs: VecDeque<Option<PeerProgram>>,
 }
 
 /// Rewrites every accepted peer as its [`PeerRewrite`] says.
@@ -96,6 +100,9 @@ impl ConnectionListener for ImpersonatingListener {
         }
         if let Some(process_ids) = self.rewrite.process_ids.as_mut() {
             accepted.peer_process_id = process_ids.pop_front();
+        }
+        if let Some(program) = self.rewrite.programs.pop_front() {
+            accepted.peer_program = program;
         }
         Ok(accepted)
     }
@@ -119,7 +126,7 @@ pub fn start_daemon_reporting(
         bounds,
         reported.map(|credentials| PeerRewrite {
             credentials: Some(credentials),
-            process_ids: None,
+            ..PeerRewrite::default()
         }),
     )
 }
@@ -131,14 +138,23 @@ pub fn start_daemon_reading_process_ids(process_ids: &[u32]) -> TestDaemon {
     start_daemon_rewriting(
         test_bounds(),
         Some(PeerRewrite {
-            credentials: None,
             process_ids: Some(process_ids.iter().copied().collect()),
+            ..PeerRewrite::default()
         }),
     )
 }
 
 /// Starts a daemon; with `rewrite`, every accepted peer is rewritten so.
 pub fn start_daemon_rewriting(bounds: DaemonBounds, rewrite: Option<PeerRewrite>) -> TestDaemon {
+    start_daemon_checking(bounds, ProviderPrograms::AnyOfTheUser, rewrite)
+}
+
+/// Starts a daemon that asks `provider_programs` what a provider is.
+pub fn start_daemon_checking(
+    bounds: DaemonBounds,
+    provider_programs: ProviderPrograms,
+    rewrite: Option<PeerRewrite>,
+) -> TestDaemon {
     let scratch = ScratchDirectory::new();
     let endpoint =
         DaemonEndpoint::for_home_directory(scratch.path()).expect("a short scratch path");
@@ -169,6 +185,7 @@ pub fn start_daemon_rewriting(bounds: DaemonBounds, rewrite: Option<PeerRewrite>
             owned_providers,
             bounds,
             daemon_user,
+            provider_programs,
             clock: clock.clone(),
             event_log: Arc::new(QuietEventLog),
         })

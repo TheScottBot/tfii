@@ -34,6 +34,22 @@ description = "Make a certificate to sign tfii with on this Mac, once, so rebuil
 raw = true
 run = "sh packaging/macos/setup-signing.sh"
 
+[tasks."browser:add"]
+description = "Let another browser work with tfii, such as Brave: pass its app, or drag it in when asked"
+usage = 'arg "[app]" help="The browser, such as /Applications/NAME.app"'
+# It asks before it adds one, so it needs the terminal to itself.
+raw = true
+run = 'sh packaging/macos/browsers.sh add "${usage_app:-}"'
+
+[tasks."browser:list"]
+description = "Show the browsers the next build works with"
+run = "sh packaging/macos/browsers.sh list"
+
+[tasks."browser:remove"]
+description = "Take out a browser that was added"
+usage = 'arg "<identifier>" help="As browser:list shows it"'
+run = 'sh packaging/macos/browsers.sh remove "$usage_identifier"'
+
 [tasks.preview]
 description = "Show what installing the last build would do, changing nothing"
 run = "sh packaging/macos/install.sh --dry-run --link-command"

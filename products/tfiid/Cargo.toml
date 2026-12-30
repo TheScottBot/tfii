@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 serde_json.workspace = true
 tfii-client = { path = "../../shared/rust/tfii-client" }
+tfii-program-identity = { path = "../../shared/rust/tfii-program-identity" }
 tfii-protocol = { path = "../../shared/rust/tfii-protocol" }
 tfiid-ipc = { path = "crates/ipc" }
 tokio.workspace = true

@@ -16,6 +16,9 @@ pub const UNSAFE_ALLOWED_PATH_PREFIXES: &[&str] = &[
     // The daemon's pipe: its security descriptor, the peer's process id
     // and token user.
     "products/tfiid/crates/ipc/src/win32/",
+    // The three calls of macOS's that say who signed a program, which program
+    // a process runs and which one started it (sections 10 and 11, WD6; T78).
+    "shared/rust/tfii-program-identity/src/macos/calls.rs",
     // The Windows transport tests' own token and descriptor reads.
     "products/tfiid/crates/ipc/tests/win32_support/",
 ];

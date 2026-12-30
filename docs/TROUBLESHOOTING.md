@@ -145,6 +145,24 @@ run it by itself in a terminal.
   per line, with event names and reason categories but never a title, URL,
   path or query. A provider that reports `degraded` with an accessibility
   reason needs its grant checked as above. The logs are not rotated.
+- **A browser's tabs, or every window, are missing.** Where tfii is signed with
+  a certificate, the daemon takes them only from its own programs. Its log then
+  has a `refused` line: `provider_program_unrecognised` means the daemon and
+  that program are from different builds or signed with different certificates,
+  and installing one release again mends it; `provider_program_replaced` means
+  the program's file was replaced while it ran, and restarting the browser
+  mends it at once. The native host writes to the browser's own log. There
+  `browser_not_recognised` means the browser is not Edge, Chrome or Firefox as
+  their vendors sign them, nor one added when tfii was built.
+- **Another browser.** A tfii signed with a certificate works with Edge, Chrome
+  and Firefox, and with the browsers added before it was built. To add one, run
+  `mise run browser:add` in the repository and drag the browser in, then
+  `mise run refresh`. It says so when a browser cannot be added: one whose maker
+  does not sign it with an Apple Developer ID, as some makers of Firefox forks
+  do not, or one that looks for helpers in a folder where tfii does not put any,
+  as most browsers made from Chromium do, though not Brave. If one made from
+  Firefox was added and still shows no tabs, it probably has a folder of its
+  own too.
 - **A daemon or provider that cannot start.** launchd starts each again
   after it ends, at most once every 10 seconds (its default throttling, WD2),
   so one that fails at every start writes a line to its log each time, about

@@ -9,6 +9,8 @@ products/tfii-panel-windows/**/bin/
 products/tfii-panel-windows/**/obj/
 .DS_Store
 /.idea/
+packaging/macos/added-browsers.txt
+packaging/macos/added-browsers.txt.partial
 shared/rust/tfii-protocol/fuzz/target/
 shared/rust/tfii-protocol/fuzz/corpus/
 shared/rust/tfii-protocol/fuzz/artifacts/

@@ -295,14 +295,19 @@ create_recorded_folder "$logs_folder"
 create_recorded_folder "$launch_agents_folder"
 create_recorded_folder "$applications_folder"
 
-for executable in $launch_agent_executables; do
-    stop_launch_agent_if_loaded "$executable"
-done
-
+# The native host is replaced before the daemon stops. A browser starts its
+# host again a second after the daemon ends the last one, and a host whose
+# file is replaced after that is one macOS can no longer vouch for: a daemon
+# signed with a certificate refuses it (WD6), and the browser then waits up to
+# a minute before it tries again.
 for executable in $bare_executables; do
     perform "install $executable in $executables_folder" \
         place_executable "$release_folder/bin/$executable" "$executables_folder/$executable"
 done
+for executable in $launch_agent_executables; do
+    stop_launch_agent_if_loaded "$executable"
+done
+
 for executable in $launch_agent_executables; do
     perform "install $executable.app in $executables_folder" \
         place_background_bundle "$(background_bundle_in "$release_folder/bin" "$executable")" \

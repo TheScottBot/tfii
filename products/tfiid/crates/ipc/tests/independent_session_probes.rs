@@ -701,6 +701,7 @@ fn daemon_writing_to(
         owned_providers: OwnedProviderTable::default(),
         bounds: test_bounds(),
         daemon_user: user,
+        provider_programs: tfiid_ipc::provider_program::ProviderPrograms::AnyOfTheUser,
         clock: Arc::new(ManualClock::new()),
         event_log: log,
     };

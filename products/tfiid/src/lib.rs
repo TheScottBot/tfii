@@ -25,6 +25,7 @@ use tfiid_ipc::configuration::{
 use tfiid_ipc::daemon::{Daemon, DaemonSettings};
 use tfiid_ipc::events::EventLog;
 use tfiid_ipc::peer::PeerUser;
+use tfiid_ipc::provider_program::ProviderPrograms;
 use tfiid_ipc::transport::BindError;
 
 /// The providers tfii owns, each with whether it runs as a single instance
@@ -43,6 +44,69 @@ pub const OWNED_PROVIDERS: [(&str, bool); 1] = [(
 /// The browser bridge's native host. Each browser and profile starts its own,
 /// so its lifecycle belongs to the browser and it is not in the owned table.
 pub const BROWSER_BRIDGE_PROVIDER_ID: &str = "browser-bridge";
+
+/// The program each provider id belongs to, by the signing identifier
+/// `packaging/macos/packaging-library.sh` gives it (WD12). A test holds the
+/// two to each other, since a program renamed in one alone would be refused.
+#[cfg(target_os = "macos")]
+pub const PROVIDER_SIGNING_IDENTIFIERS: [(&str, &str); 2] = [
+    (
+        "macos-windows",
+        "io.github.thescottbot.tfii-provider-macos-windows",
+    ),
+    (
+        BROWSER_BRIDGE_PROVIDER_ID,
+        "io.github.thescottbot.tfii-browser-native-host",
+    ),
+];
+
+/// Whether this daemon asks what program a provider is, which its own
+/// signature alone decides: signed with a certificate it does, and signed ad
+/// hoc or not at all, as a development build is, it has nothing to compare
+/// with (WD6).
+///
+/// # Errors
+///
+/// When its own signature cannot be read, which is never taken for having
+/// none.
+#[cfg(target_os = "macos")]
+pub fn provider_programs() -> Result<ProviderPrograms, StartError> {
+    tfii_program_identity::macos::own_signature()
+        .map(provider_programs_for)
+        .map_err(|_| StartError::OwnSignatureUnreadable)
+}
+
+/// As [`provider_programs`], for a daemon signed so.
+#[cfg(target_os = "macos")]
+#[must_use]
+pub fn provider_programs_for(own: tfii_program_identity::OwnSignature) -> ProviderPrograms {
+    use tfii_program_identity::OwnSignature;
+    use tfiid_ipc::provider_program::SignedPrograms;
+    match own {
+        OwnSignature::WithoutCertificate => ProviderPrograms::AnyOfTheUser,
+        OwnSignature::Certificate(certificate) => {
+            ProviderPrograms::Checked(Arc::new(SignedPrograms {
+                certificate,
+                programs: PROVIDER_SIGNING_IDENTIFIERS
+                    .iter()
+                    .map(|(provider_id, identifier)| {
+                        (provider_id_of(provider_id), (*identifier).to_owned())
+                    })
+                    .collect(),
+            }))
+        }
+    }
+}
+
+/// Any program of the user, until T80 settles what is asked on Windows.
+///
+/// # Errors
+///
+/// None.
+#[cfg(not(target_os = "macos"))]
+pub fn provider_programs() -> Result<ProviderPrograms, StartError> {
+    Ok(ProviderPrograms::AnyOfTheUser)
+}
 
 /// The platform's listener: the Unix domain socket on macOS.
 #[cfg(unix)]
@@ -95,6 +159,9 @@ pub enum StartError {
     /// The daemon's own user could not be read; on Windows, its security
     /// identifier or its session id.
     UserUnknown,
+    /// The daemon's own signature could not be read, or its file no longer
+    /// holds the program that is running.
+    OwnSignatureUnreadable,
     /// No socket path: no home directory, or a path too long.
     EndpointUnknown,
     /// The async runtime could not start.
@@ -106,15 +173,17 @@ pub enum StartError {
 pub const CONFIGURATION_SOURCE: &str = "in_memory_seam_pending_section_15";
 
 /// The structured line written when the daemon starts listening: the
-/// protocol version it speaks and where its configuration came from. It
+/// protocol version it speaks, where its configuration came from, and whether
+/// it asks what program a provider is. It
 /// names no path (section 21), not even the daemon's own socket, which lies
 /// in the user's home directory.
 #[must_use]
-pub fn started_line() -> String {
+pub fn started_line(provider_programs: &ProviderPrograms) -> String {
     serde_json::json!({
         "event": "daemon_started",
         "protocol": PROTOCOL_VERSION,
         "configuration": CONFIGURATION_SOURCE,
+        "provider_programs": provider_programs.name(),
     })
     .to_string()
 }
@@ -149,6 +218,7 @@ impl StartError {
             Self::Bind(BindError::PipeNameTaken) => "pipe_name_taken",
             Self::Bind(BindError::Io(_)) => "bind_failed",
             Self::UserUnknown => "user_unknown",
+            Self::OwnSignatureUnreadable => "own_signature_unreadable",
             Self::EndpointUnknown => "endpoint_unknown",
             Self::RuntimeUnavailable => "runtime_unavailable",
         }
@@ -188,6 +258,11 @@ impl StartError {
                     .to_owned()
             }
             Self::UserUnknown => "the daemon's own user could not be read".to_owned(),
+            Self::OwnSignatureUnreadable => {
+                "the daemon's own signature could not be read, or its file was replaced as it \
+                 started"
+                    .to_owned()
+            }
             Self::EndpointUnknown => "no socket path".to_owned(),
             Self::RuntimeUnavailable => "the runtime could not start".to_owned(),
         }
@@ -220,6 +295,9 @@ impl std::fmt::Display for StartError {
                 write!(formatter, "the daemon could not listen: {bind_error}")
             }
             Self::UserUnknown => write!(formatter, "the daemon's own user could not be read"),
+            Self::OwnSignatureUnreadable => {
+                write!(formatter, "the daemon's own signature could not be read")
+            }
             Self::EndpointUnknown => write!(formatter, "no socket path"),
             Self::RuntimeUnavailable => write!(formatter, "the runtime could not start"),
         }
@@ -236,6 +314,7 @@ impl std::error::Error for StartError {}
 pub async fn compose(
     endpoint: &DaemonEndpoint,
     daemon_user: PeerUser,
+    provider_programs: ProviderPrograms,
     event_log: Arc<dyn EventLog>,
 ) -> Result<(Daemon, PlatformListener), StartError> {
     let daemon = Daemon::new(DaemonSettings {
@@ -243,6 +322,7 @@ pub async fn compose(
         owned_providers: owned_provider_table(),
         bounds: DaemonBounds::PROPOSED,
         daemon_user,
+        provider_programs,
         clock: Arc::new(RuntimeClock),
         event_log,
     })

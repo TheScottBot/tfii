@@ -15,7 +15,8 @@ use crate::configuration::{
 };
 use crate::connection::serve_connection;
 use crate::events::{DaemonCounters, EventLog, RefusalCategory};
-use crate::peer::{PeerUser, PeerUserCheck};
+use crate::peer::PeerUser;
+use crate::provider_program::ProviderPrograms;
 use crate::state::DaemonShared;
 use crate::transport::ConnectionListener;
 
@@ -31,6 +32,8 @@ pub struct DaemonSettings {
     pub bounds: DaemonBounds,
     /// The user the daemon runs as; every peer must be this user.
     pub daemon_user: PeerUser,
+    /// Whether a provider must be the program tfii signs for its id.
+    pub provider_programs: ProviderPrograms,
     pub clock: Arc<dyn DaemonClock>,
     pub event_log: Arc<dyn EventLog>,
 }
@@ -77,15 +80,7 @@ impl Daemon {
             run_epoch_base(),
         );
         Ok(Self {
-            shared: Arc::new(DaemonShared::new(
-                registry,
-                settings.configuration,
-                settings.owned_providers,
-                settings.bounds,
-                PeerUserCheck::new(settings.daemon_user),
-                settings.clock,
-                settings.event_log,
-            )),
+            shared: Arc::new(DaemonShared::new(registry, settings)),
         })
     }
 

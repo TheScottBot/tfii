@@ -7,6 +7,14 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+- On macOS, a native host signed with a certificate runs only when Edge, Chrome
+  or Firefox, as signed by its vendor, or a browser added when it was built
+  (`mise run browser:add`), started it (T78, specification revision
+  51). Otherwise it exits with `native_host_start_refused` and one of
+  `browser_not_recognised`, `browser_changed_since_start`, `browser_gone` and
+  `own_signature_unreadable`. `native_host_started` says in
+  `browser_signature_checked` whether it asked. `added-browsers` prints the
+  browsers it was built with. The extension is unchanged.
 - The options page has the look of the Thyme theme: its colours, outline and
   glow, dark whatever the browser's scheme is. The glow goes when more contrast
   or less transparency is asked for. Its font, JetBrains Mono, comes with the

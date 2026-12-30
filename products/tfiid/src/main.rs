@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use tfii_client::DaemonEndpoint;
-use tfiid::{StartError, compose, start_failed_line, started_line};
+use tfiid::{StartError, compose, provider_programs, start_failed_line, started_line};
 use tfiid_ipc::events::StandardErrorEventLog;
 
 fn main() -> ExitCode {
@@ -37,9 +37,15 @@ async fn serve() -> ExitCode {
     let Ok(daemon_user) = tfiid_ipc::peer::current_user() else {
         return failed(&StartError::UserUnknown);
     };
-    match compose(&endpoint, daemon_user, Arc::new(StandardErrorEventLog)).await {
+    let provider_programs = match provider_programs() {
+        Ok(provider_programs) => provider_programs,
+        Err(start_error) => return failed(&start_error),
+    };
+    let started = started_line(&provider_programs);
+    let event_log = Arc::new(StandardErrorEventLog);
+    match compose(&endpoint, daemon_user, provider_programs, event_log).await {
         Ok((daemon, listener)) => {
-            eprintln!("{}", started_line());
+            eprintln!("{started}");
             daemon.serve(listener).await;
             ExitCode::SUCCESS
         }

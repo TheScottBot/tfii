@@ -6,18 +6,31 @@
 
 use serde_json::json;
 
+use crate::browser_program::{BrowserRefusal, StartedBy};
 use crate::caller::BrowserFamily;
 
-/// The host refused to start, before it connected to anything.
+/// The host refused to start, before it connected to anything. A browser it
+/// does not know is one whoever builds tfii can add, so the line says where to
+/// read how.
 #[must_use]
 pub fn start_refused_line(category: &str) -> String {
-    json!({"event": "native_host_start_refused", "category": category}).to_string()
+    let mut line = json!({"event": "native_host_start_refused", "category": category});
+    if category == BrowserRefusal::NotABrowser.category() {
+        line["see"] = json!("docs/TROUBLESHOOTING.md, Another browser");
+    }
+    line.to_string()
 }
 
 /// The host started for this extension and is connecting to the daemon, or
 /// waiting for it. A wait is a normal start, so nothing more is written of it.
+/// It says whether the browser's signature was checked, which a host without
+/// a certificate does not do.
 #[must_use]
-pub fn started_line(family: BrowserFamily, browser_process_id_known: bool) -> String {
+pub fn started_line(
+    family: BrowserFamily,
+    started_by: StartedBy,
+    browser_process_id_known: bool,
+) -> String {
     let family_name = match family {
         BrowserFamily::Chromium => "chromium",
         BrowserFamily::Firefox => "firefox",
@@ -26,6 +39,7 @@ pub fn started_line(family: BrowserFamily, browser_process_id_known: bool) -> St
         "event": "native_host_started",
         "browser_family": family_name,
         "browser_process_id_known": browser_process_id_known,
+        "browser_signature_checked": matches!(started_by, StartedBy::CheckedBrowser(_)),
     })
     .to_string()
 }
@@ -125,13 +139,23 @@ pub fn ended_line(category: &str, orderly: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::{ended_line, start_refused_line, started_line};
+    use crate::browser_program::{BrowserRefusal, StartedBy};
     use crate::caller::BrowserFamily;
+
+    #[test]
+    fn a_browser_that_is_not_known_is_told_where_to_read_how_to_add_it() {
+        let guide = include_str!("../../../../docs/TROUBLESHOOTING.md");
+        assert!(guide.contains("**Another browser.**") && guide.contains("mise run browser:add"));
+        let line = start_refused_line(BrowserRefusal::NotABrowser.category());
+        assert!(line.contains("docs/TROUBLESHOOTING.md, Another browser"));
+        assert!(!start_refused_line("caller_not_allowed").contains("see"));
+    }
 
     #[test]
     fn each_line_is_one_json_object_naming_its_event() {
         for line in [
             start_refused_line("caller_not_allowed"),
-            started_line(BrowserFamily::Firefox, true),
+            started_line(BrowserFamily::Firefox, StartedBy::Unchecked, true),
             ended_line("extension_closed", true),
         ] {
             assert!(!line.contains('\n'));

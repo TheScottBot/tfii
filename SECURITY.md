@@ -39,9 +39,13 @@ disk and never logged. Thing contents are never collected.
 - Every value a provider supplies. Providers are untrusted with respect to
   the registry: they run as the same user but could be any program that user
   runs. Every message is bounded by the schema, unknown fields and methods
-  are refused, and a provider id is accepted only if it is enabled.
+  are refused, and a provider id is accepted only if it is enabled and, on
+  macOS where tfii is signed with a certificate, only from the program tfii
+  signs for it.
 - The browser extension's messages to the native host, which accepts only
-  the extension ids it was built with.
+  the extension ids it was built with and, on macOS where it is signed with a
+  certificate, runs only for Edge, Chrome or Firefox as their vendors sign
+  them, or a browser whoever built tfii added.
 - The configuration file. It can add to what the browser extension leaves out
   and never take from it.
 - On macOS, the `tfii://summon` link, which any web page or application can
@@ -81,21 +85,48 @@ what to do about it (WD6) is weighed:
 
 ## Limitations
 
-- A process running as the same user can also connect as a provider under an
+- On Windows, and on macOS where tfii is signed ad hoc or not at all, a
+  process running as the same user can also connect as a provider under an
   enabled provider id that is not owned, such as the browser bridge's, and
   publish Things. It can also stand in for a real window: a Thing that names
   the same window number or frame, and holds more Things, is shown in the
   window's place, and choosing it tells that process so. The owned window
   provider's id admits one session at a time (section 15), but goes to
-  whichever process asks first. The daemon cannot tell a real provider from
-  another process of the user.
+  whichever process asks first. The daemon's start line says
+  `any_of_the_user` where this is so.
+- On macOS, where tfii is signed with a certificate, the daemon accepts a
+  provider only from tfii's own signed program, and the native host runs only
+  for a real browser. That stops a program that merely says it is the browser
+  or the window provider. It does not stop one that:
+  - starts the real browser with a profile it controls, or changes the
+    profile or the extension in use;
+  - changes the browser's manifest so that the browser starts it, and then
+    becomes the genuine native host with its own input in place of the
+    browser's;
+  - connects and becomes one of tfii's own programs before the daemon looks
+    (shared/protocol/TRANSPORT.md, section 2);
+  - reads the list, which any program of yours still can.
+- A native host signed with a certificate refuses to run for any other browser,
+  unless it was added before tfii was built. The added ones are part of the
+  signed program; no file, setting or variable adds one to it later.
+  `mise run browser:add` takes only an app signed with an Apple Developer ID
+  that opens web pages, shows who signed it, and asks. The build shows the
+  list and asks again whenever it is not the installed tfii's. That does not
+  stop:
+  - a person who says yes without reading, or a maker who is not honest: an app
+    can look like a browser and be signed by anyone with a Developer ID;
+  - a program able to sign with the builder's certificate, or to change this
+    repository's own scripts and sources before a build, or to answer in the
+    builder's terminal;
+  - an earlier build that still holds a browser since taken out. The daemon
+    takes it for its own, as the same certificate signed it, so a copy kept on
+    disk can still be used: delete it.
 - A process of the user can stop the daemon and listen in its place, and can
   replace tfii's programs and LaunchAgents, which are in the user's own
   folders. The programs then send what they find to the impostor.
-- Checking the code signature of whatever connects would not by itself end
-  this. Any process can run the genuine command line and read its output, or
-  the genuine native host and send it false tabs, and on macOS a socket shows
-  only which program last used it, not which wrote to it.
+- Checking the code signature of consumers as well would not keep the list
+  from other programs: any process can run the genuine command line and read
+  its output.
 - On Windows tfii's programs are not signed (WD20), so nothing shows whether
   a copy is genuine. Windows lets any program of the user read other windows'
   titles without tfii.

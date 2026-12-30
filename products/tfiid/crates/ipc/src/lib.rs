@@ -4,7 +4,8 @@
 //! on a Unix domain socket in a per user directory, and Windows on the per
 //! user, per session named pipe of WD15. Every accepted connection's user is
 //! checked against the daemon's own ([`peer`]), then says hello with its
-//! version and role. Consumers list, search, get, focus, list providers and
+//! version and role, and a provider is checked to be the program it should be
+//! ([`provider_program`]). Consumers list, search, get, focus, list providers and
 //! subscribe; providers run the lifecycle of section 5 through the registry.
 //! Subscriptions never replay: a subscriber that returns or falls behind gets
 //! a fresh snapshot. A subscription may carry a filter query, parsed once by
@@ -13,7 +14,8 @@
 //! daemon starts nothing itself (WD2).
 //!
 //! No `unsafe` is needed on macOS: the peer's credentials come from the
-//! runtime's safe `peer_cred` (Plan record, section 7). On Windows the pipe's
+//! runtime's safe `peer_cred` (Plan record, section 7), its audit token from
+//! `nix`, and what macOS says of it from `tfii-program-identity`. On Windows the pipe's
 //! security descriptor and its client's process id need Win32 calls, which
 //! sit in `src/win32` alone (section 3's allowlist).
 #![cfg_attr(not(windows), forbid(unsafe_code))]
@@ -26,6 +28,7 @@ pub mod daemon;
 pub mod events;
 mod filtered_feed;
 pub mod peer;
+pub mod provider_program;
 mod provider_session;
 mod replacement_window;
 mod state;

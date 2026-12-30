@@ -164,6 +164,33 @@ a grant given to that certificate is keyed to. Installing replaces the
 installed copies and building replaces `target/tfii-macos-release`; delete any
 other old copy.
 
+### Browsers besides Edge, Chrome and Firefox
+
+```sh
+mise run browser:add        # or: sh packaging/macos/browsers.sh add /Applications/NAME.app
+mise run browser:list
+mise run browser:remove IDENTIFIER
+```
+
+A native host signed with a certificate runs only for a browser it knows (WD6).
+`browser:add` reads an app's signature, shows who Apple says signed it beside
+what the app calls itself, and asks. It takes only an app signed with a
+Developer ID and the hardened runtime that opens web pages and would find
+tfii's manifest: one made from Firefox, or one made from Chromium that reads
+Chrome's or Edge's folder, as Brave does. The other Chromium browsers read a
+folder of their own, where tfii registers nothing, so adding them would do
+nothing. At most eight can be added.
+
+The choice is kept in `added-browsers.txt` in this folder, which git ignores.
+Any program of yours could write that file, so it decides nothing. The build
+reads it once, refuses a line that is not exactly right, shows every browser in
+it and asks, after the keychain's password and before it compiles. It does not
+ask when the installed native host has the same browsers, which it reads from
+the host once macOS says the same certificate signed it. Then the list is
+compiled into the host, and signed with it. With no browsers added there is no
+question. A build with `--identity -` checks the file and does not ask, since a
+host signed ad hoc checks no browser.
+
 ## Installing
 
 ```sh
@@ -194,10 +221,15 @@ From the release folder (`--from` to name another), the installer:
    folder, or a link to anything else there is refused, as is a
    `~/.local` or `~/.local/bin` that is not a folder), all before changing
    anything, so a refused install leaves a running install running;
-2. stops the LaunchAgents if they are running;
-3. copies the executables and the background bundles into
+2. copies the native host and the command line into
    `~/Library/Application Support/tfii/bin`, each beside its final name
-   first and then moved into place, and removes the bare `tfiid` and
+   first and then moved into place. This comes before the daemon stops: a
+   browser starts its host again as soon as the daemon goes, and a host
+   whose file is replaced under it is refused by a daemon signed with a
+   certificate (section 11), which would leave the browser's tabs out for up
+   to a minute;
+3. stops the LaunchAgents if they are running, and places the background
+   bundles in the same way, then removes the bare `tfiid` and
    `tfii-provider-macos-windows` an install from before the bundles left;
    when linking, it creates `~/.local/bin` if it is missing and links
    `~/.local/bin/tfii` to the installed `tfii`, leaving a link already
@@ -300,6 +332,15 @@ including what a daemon leaves; the user's own files kept; uninstalling twice;
 a failed `unregister` reported while everything else is still removed, and a
 second run finishing; refusing to remove another app; that no script names a
 tool that changes a privacy setting; and that the real launchctl was never run;
+the native host replaced before the daemon is stopped; a daemon signed with
+tfii's own certificate accepting only the program signed for a provider's id,
+and any program as a consumer, and a native host signed with it refusing to
+run for a shell; a browser added after a yes at a terminal, with a crafted name
+or signature unable to change what is shown, and one that is unsigned, signed
+ad hoc, altered, no browser or unable to find tfii refused; a list with
+anything else in it stopping the build; a build asking about a list only when
+the installed host, signed by the same certificate, does not hold it, and
+stopping where there is no one to ask;
 a home folder and the scripts reached through a linked folder, as macOS's own
 temporary folders under `/var` are; and refusing to assemble into a folder that
 is not an earlier assembly: a user's folder, an unmarked one shaped like an

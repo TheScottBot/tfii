@@ -16,15 +16,21 @@ use tfiid::{
 use tfiid_ipc::configuration::ProviderLifecycle;
 use tfiid_ipc::events::QuietEventLog;
 use tfiid_ipc::peer::current_user;
+use tfiid_ipc::provider_program::ProviderPrograms;
 
 #[tokio::test]
 async fn the_composed_daemon_serves_an_enabled_provider_and_a_consumer_over_its_socket() {
     let scratch = ScratchDirectory::new();
     let endpoint = DaemonEndpoint::for_home_directory(scratch.path()).expect("short");
     let user = current_user().expect("own user");
-    let (daemon, listener) = compose(&endpoint, user, Arc::new(QuietEventLog))
-        .await
-        .expect("composes");
+    let (daemon, listener) = compose(
+        &endpoint,
+        user,
+        ProviderPrograms::AnyOfTheUser,
+        Arc::new(QuietEventLog),
+    )
+    .await
+    .expect("composes");
     let daemon = Arc::new(daemon);
     let serving_daemon = Arc::clone(&daemon);
     let serving = tokio::spawn(async move { serving_daemon.serve(listener).await });
@@ -140,7 +146,7 @@ fn neither_the_daemon_nor_its_transport_ever_starts_a_process() {
 
 #[test]
 fn the_start_line_is_one_json_object_naming_the_version_and_configuration_seam() {
-    let line = tfiid::started_line();
+    let line = tfiid::started_line(&ProviderPrograms::AnyOfTheUser);
     assert!(!line.contains('\n'));
     let written: serde_json::Value = serde_json::from_str(&line).expect("one JSON object");
     assert_eq!(written["event"], "daemon_started");
@@ -153,6 +159,58 @@ fn the_start_line_is_one_json_object_naming_the_version_and_configuration_seam()
         written["configuration"],
         "in_memory_seam_pending_section_15"
     );
+    assert_eq!(written["provider_programs"], "any_of_the_user");
+}
+
+/// This test's own executable is a development build, as the daemon a
+/// contributor builds is.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_daemon_without_a_certificate_asks_no_provider_what_it_is() {
+    let programs = tfiid::provider_programs().expect("its own signature is readable");
+    assert!(matches!(programs, ProviderPrograms::AnyOfTheUser));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_daemon_with_a_certificate_checks_a_program_for_every_provider_it_enables() {
+    use tfii_program_identity::{CertificateHash, OwnSignature};
+    let programs =
+        tfiid::provider_programs_for(OwnSignature::Certificate(CertificateHash([7; 20])));
+    assert!(matches!(programs, ProviderPrograms::Checked(_)));
+    assert!(tfiid::started_line(&programs).contains("\"provider_programs\":\"signature_checked\""));
+    let enabled: Vec<String> = in_memory_configuration()
+        .enabled_providers()
+        .map(|provider_id| provider_id.to_string())
+        .collect();
+    let mut with_a_program =
+        tfiid::PROVIDER_SIGNING_IDENTIFIERS.map(|(provider_id, _)| provider_id);
+    with_a_program.sort_unstable();
+    assert_eq!(enabled, with_a_program);
+}
+
+/// The names the assembly signs with, read by running the packaging
+/// scripts' own function, so a program renamed there cannot lock its
+/// provider out.
+#[cfg(target_os = "macos")]
+#[test]
+fn each_provider_is_known_by_the_identifier_the_assembly_signs_its_program_with() {
+    let library = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packaging/macos/packaging-library.sh");
+    let printed = std::process::Command::new("/bin/sh")
+        .args([
+            "-euc",
+            ". \"$1\"; identifier_for_executable \"$provider_executable\"; \
+             identifier_for_executable \"$native_host_executable\"",
+            "sh",
+        ])
+        .arg(library)
+        .output()
+        .expect("sh runs");
+    assert!(printed.status.success());
+    let signed_with = String::from_utf8(printed.stdout).expect("text");
+    let expected = tfiid::PROVIDER_SIGNING_IDENTIFIERS.map(|(_, identifier)| identifier);
+    assert_eq!(signed_with.lines().collect::<Vec<_>>(), expected);
 }
 
 #[test]
@@ -173,6 +231,10 @@ fn each_start_failure_is_one_json_object_with_its_category() {
             "directory_not_private",
         ),
         (tfiid::StartError::UserUnknown, "user_unknown"),
+        (
+            tfiid::StartError::OwnSignatureUnreadable,
+            "own_signature_unreadable",
+        ),
         (tfiid::StartError::EndpointUnknown, "endpoint_unknown"),
         (tfiid::StartError::RuntimeUnavailable, "runtime_unavailable"),
     ];
@@ -189,7 +251,7 @@ fn each_start_failure_is_one_json_object_with_its_category() {
 #[test]
 fn no_start_line_carries_a_path_even_one_the_os_gave() {
     let planted_home = "/Users/planted-home-name";
-    let mut lines = vec![tfiid::started_line()];
+    let mut lines = vec![tfiid::started_line(&ProviderPrograms::AnyOfTheUser)];
     for os_error in [
         std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,

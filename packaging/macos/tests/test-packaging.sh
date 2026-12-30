@@ -298,7 +298,7 @@ set answers [split $env(TFII_TEST_ANSWERS) "\n"]
 unset env(TFII_TEST_ANSWERS)
 spawn -noecho {*}$argv
 expect {
-    -re {(new password|same password again|signing keychain): $} {
+    -re {(new password|same password again|signing keychain|press Return|yes to agree): $} {
         set next_answer [lindex $answers 0]
         set answers [lrange $answers 1 end]
         switch -- $next_answer {
@@ -467,6 +467,9 @@ HEED_SIGNALS
     # The theme whose colours the app icon is drawn in.
     ditto "$repository_root/shared/theme" "$signing_repository/shared/theme"
     cp "$packaging_folder"/*.sh "$signing_repository/packaging/macos/"
+    mkdir -p "$signing_repository/products/browser-bridge/native-host/src"
+    cp "$repository_root/products/browser-bridge/native-host/src/browser_program.rs" \
+        "$signing_repository/products/browser-bridge/native-host/src/"
     # setup-signing.sh names macOS's openssl by its path, so the copy is
     # pointed at the one that writes down its arguments.
     sed "s|^certificate_maker=.*|certificate_maker=$signing_programs/openssl|" \
@@ -779,6 +782,22 @@ test_install_twice_leaves_the_same_result() {
     check_equal "loaded LaunchAgents" "$(loaded_labels)" "$(expected_loaded_labels)"
     check_contains "the running agent is stopped first" "$(launchctl_calls)" \
         "bootout gui/$(id -u)/$(identifier_for_executable "$daemon_executable")"
+}
+
+# A browser starts its host again as soon as the daemon stops, so by then the
+# new host has to be in place (WD6).
+test_an_install_replaces_the_native_host_before_it_stops_the_daemon() {
+    new_home
+    run_install >/dev/null
+    actions=$(run_install --dry-run)
+    host_replaced=$(line_number_of "$actions" "would install $native_host_executable in")
+    daemon_stopped=$(line_number_of "$actions" "would stop the LaunchAgent $(identifier_for_executable "$daemon_executable")")
+    check "the host ($host_replaced) comes before the stop ($daemon_stopped)" \
+        test "${host_replaced:-0}" -gt 0 -a "${host_replaced:-0}" -lt "${daemon_stopped:-0}"
+}
+
+line_number_of() {
+    printf '%s\n' "$1" | grep -n -F "$2" | head -n 1 | cut -d : -f 1
 }
 
 test_a_dry_run_install_prints_every_action_and_changes_nothing() {
@@ -1818,6 +1837,98 @@ test_a_build_signs_with_tfiis_own_certificate_and_locks_its_keychain() {
     check_not_contains "it is not called ad hoc" "$install_output" "ad hoc"
 }
 
+# A release signed with tfii's certificate, in which the window provider and
+# the command line are a small program that says one hello and prints the
+# answer. The daemon and the native host are the real ones, asking macOS.
+test_a_signed_release_knows_its_own_programs() {
+    cat >"$scratch_root/say-hello.c" <<'SAY_HELLO'
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+int main(int count, char **arguments) {
+    struct sockaddr_un place = {.sun_family = AF_UNIX};
+    int connection = socket(AF_UNIX, SOCK_STREAM, 0);
+    char letter = 0;
+    if (count != 3 || strlen(arguments[1]) >= sizeof place.sun_path) return 2;
+    strcpy(place.sun_path, arguments[1]);
+    if (connect(connection, (struct sockaddr *)&place, sizeof place) != 0) return 3;
+    dprintf(connection, "%s\n", arguments[2]);
+    while (letter != '\n' && read(connection, &letter, 1) == 1) putchar(letter);
+    return 0;
+}
+SAY_HELLO
+    peers="$scratch_root/peers"
+    mkdir -p "$peers"
+    cc -o "$peers/$provider_executable" "$scratch_root/say-hello.c" ||
+        fail "the program that says hello could not be built"
+    cp "$peers/$provider_executable" "$peers/$command_line_executable"
+    cp "$executables_source/$daemon_executable" "$executables_source/$native_host_executable" "$peers/"
+    signed_release="$scratch_root/signed-peers"
+    (executables_source=$peers && assemble_with_the_signing_keychain "$signing_password" "" "$signed_release") \
+        >/dev/null || record_failure "the release could not be signed"
+
+    # The certificate alone is missing.
+    imitation="$scratch_root/imitation"
+    cp "$peers/$provider_executable" "$imitation"
+    codesign --force --sign - --identifier "$(identifier_for_executable "$provider_executable")" "$imitation" 2>/dev/null
+
+    # A socket's path has room for no more than a short home folder.
+    daemon_home=$(mktemp -d /tmp/tfii-signed.XXXXXX)
+    daemon_process=
+    trap '[ -z "$daemon_process" ] || kill "$daemon_process" 2>/dev/null; rm -rf "$daemon_home"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    mkfifo "$daemon_home/log"
+    HOME="$daemon_home" "$(program_in "$signed_release/bin" "$daemon_executable")" \
+        2>"$daemon_home/log" >/dev/null &
+    daemon_process=$!
+    # The first line comes once the daemon listens, or the log ends.
+    exec 3<"$daemon_home/log"
+    IFS= read -r daemon_started <&3 || true
+    check_contains "the signed daemon says it checks" "$daemon_started" \
+        '"provider_programs":"signature_checked"'
+
+    signed_provider=$(program_in "$signed_release/bin" "$provider_executable")
+    signed_command_line=$(program_in "$signed_release/bin" "$command_line_executable")
+    check_contains "the program for the id" \
+        "$(say_hello_as_provider "$signed_provider" macos-windows)" '"role":"provider"'
+    check_contains "tfii's program for another id" \
+        "$(say_hello_as_provider "$signed_provider" browser-bridge)" role_not_permitted
+    check_contains "a program of tfii's that is no provider" \
+        "$(say_hello_as_provider "$signed_command_line" macos-windows)" role_not_permitted
+    check_contains "the right identifier without the certificate" \
+        "$(say_hello_as_provider "$imitation" macos-windows)" role_not_permitted
+    check_contains "any program as a consumer" "$(say_hello "$imitation" \
+        '{"role":"consumer","protocol":{"major":0,"minor":1},"client_name":"packaging-test"}')" \
+        '"role":"consumer"'
+
+    # As Firefox starts it: its manifest, named after the host, and the add-on.
+    bridge_values="$repository_root/products/browser-bridge/bridge-values.json"
+    manifest="$daemon_home/$(plutil -extract native_host_name raw -o - "$bridge_values").json"
+    add_on=$(plutil -extract firefox_extension_id raw -o - "$bridge_values")
+    if host_log=$(HOME="$daemon_home" "$signed_release/bin/$native_host_executable" \
+        "$manifest" "$add_on" </dev/null 2>&1); then
+        record_failure "a signed native host ran for a shell"
+    fi
+    check_contains "the signed host says why" "$host_log" '"category":"browser_not_recognised"'
+    host_log=$(HOME="$daemon_home" "$peers/$native_host_executable" \
+        "$manifest" "$add_on" </dev/null 2>&1) || true
+    check_contains "one without a certificate runs as before" "$host_log" \
+        '"browser_signature_checked":false'
+}
+
+say_hello() {
+    "$1" "$daemon_home/Library/Application Support/tfii/socket/tfiid.sock" \
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"hello\",\"params\":$2}"
+}
+
+say_hello_as_provider() {
+    say_hello "$1" "{\"role\":\"provider\",\"protocol\":{\"major\":0,\"minor\":1},\"provider_id\":\"$2\",\"display_name\":\"Test\",\"instance_label\":\"Test\",\"can_focus\":true,\"kinds\":[{\"kind\":\"test.thing\",\"continuity\":\"session\"}]}"
+}
+
 test_the_signing_keychain_is_locked_when_signing_fails_or_is_stopped() {
     for codesign_ending in fails:1 HUP:129 INT:130 QUIT:131 TERM:143; do
         for second_interrupt in no yes; do
@@ -1926,6 +2037,247 @@ CLOSED
         "$(grep '^security' "$closed_calls" | sort -u)" "security [find-identity] [-p] [codesigning]"
     check_equal "the first thing signed" "$(grep '^codesign \[--force\]' "$closed_calls" | head -n 1)" \
         "codesign [--force] [--options] [runtime] [--sign] [The Front Buttons Signing] [--identifier] [$(identifier_for_executable "$native_host_executable")] [$scratch_root/closed-release/bin/$native_host_executable]"
+}
+
+# An app folder that looks like a browser made from Firefox. What a stand in
+# codesign says of it is in its file `signature`, since a Developer ID cannot be
+# made here; `altered` in it makes the check of it fail.
+make_browser() {
+    made_app="$scratch_root/$1.app"
+    rm -rf "$made_app"
+    mkdir -p "$made_app/Contents/Resources" "$made_app/Contents/MacOS"
+    touch "$made_app/Contents/Resources/application.ini" "$made_app/Contents/MacOS/XUL"
+    plutil -create xml1 "$made_app/Contents/Info.plist"
+    plutil -insert CFBundleName -string "$2" "$made_app/Contents/Info.plist"
+    plutil -insert CFBundleURLTypes -json '[{"CFBundleURLSchemes":["http","https"]}]' \
+        "$made_app/Contents/Info.plist"
+    describe_signature org.example.fork ABCDE12345 >"$made_app/signature"
+    mkdir -p "$signing_home/Library/Application Support/Firefox" "$scratch_root/developer-id"
+    cat >"$scratch_root/developer-id/codesign" <<'DEVELOPER_ID'
+#!/bin/sh
+for app in "$@"; do :; done
+case $1 in
+    --display) cat "$app/signature" >&2 ;;
+    --verify) [ ! -e "$app/altered" ] ;;
+esac
+DEVELOPER_ID
+    chmod +x "$scratch_root/developer-id/codesign"
+}
+
+describe_signature() {
+    cat <<SIGNATURE
+Executable=/Applications/Fork.app/Contents/MacOS/fork
+Identifier=$1
+CodeDirectory v=20500 size=927 flags=0x10000(runtime) hashes=18+7 location=embedded
+Authority=Developer ID Application: Example Maker ($2)
+Authority=Developer ID Certification Authority
+Authority=Apple Root CA
+TeamIdentifier=$2
+SIGNATURE
+}
+
+added_list="$signing_repository/packaging/macos/added-browsers.txt"
+
+# Adds the app made last, giving each line of $1 as an answer. Its signature is
+# what the stand in says, or macOS's own answer when $2 is `real`.
+add_made_browser() {
+    codesign_folder="$scratch_root/developer-id:"
+    [ "${2:-}" != real ] || codesign_folder=
+    in_signing_home_at_a_terminal "$1" "$signing_home" \
+        env PATH="$codesign_folder$PATH" \
+        sh "$signing_repository/packaging/macos/browsers.sh" add ${3-"$made_app"}
+}
+
+check_not_added() {
+    if add_made_browser yes "${3:-}"; then
+        record_failure "$1: it was added"
+    fi
+    check_contains "$1" "$(cat "$signing_transcript")" "$2"
+    check "$1: nothing is kept" test ! -e "$added_list"
+}
+
+test_a_browser_is_added_once_a_person_says_yes() {
+    make_browser "A Fork" "Example Fork"
+    if add_made_browser no; then
+        record_failure "it was added after a no"
+    fi
+    check "a no keeps nothing" test ! -e "$added_list"
+    if in_signing_home "$signing_home" env PATH="$scratch_root/developer-id:$PATH" \
+        sh "$signing_repository/packaging/macos/browsers.sh" add "$made_app" </dev/null >/dev/null 2>&1; then
+        record_failure "it was added with no one to ask"
+    fi
+    # As Terminal writes a file dragged into it.
+    dragged=$(printf '%s' "$made_app" | sed 's/ /\\ /g')
+    check "it is added after a yes" add_made_browser "$dragged 
+yes" "" ""
+    check_contains "who signed it" "$(cat "$signing_transcript")" \
+        "It is signed by:   Example Maker (ABCDE12345)"
+    check_contains "what it calls itself" "$(cat "$signing_transcript")" '"Example Fork"'
+    check_equal "what is kept" "$(cat "$added_list")" "firefox ABCDE12345 org.example.fork"
+    check "adding it again changes nothing" add_made_browser yes
+    check_not_contains "and asks nothing" "$(cat "$signing_transcript")" "Type yes"
+    check_contains "it is listed" \
+        "$(in_signing_home "$signing_home" sh "$signing_repository/packaging/macos/browsers.sh" list)" \
+        "org.example.fork, signed by team ABCDE12345"
+    in_signing_home "$signing_home" sh "$signing_repository/packaging/macos/browsers.sh" \
+        remove org.example.fork >/dev/null || record_failure "it could not be taken out"
+    check_equal "what is kept once it is taken out" "$(cat "$added_list")" ""
+    rm -f "$added_list"
+}
+
+test_a_crafted_name_cannot_change_what_is_shown() {
+    make_browser crafted "$(printf 'Firefox"\n  It is signed by:   Mozilla Corporation\n\033[2A\342\200\256x')"
+    check "it is added" add_made_browser yes
+    check_equal "lines that say who signed it" \
+        "$(grep -c '^  It is signed by:' "$signing_transcript")" 1
+    check_equal "characters that could hide or move text" \
+        "$(LC_ALL=C tr -d '\r\n -~' <"$signing_transcript" | wc -c | tr -d ' ')" 0
+    rm -f "$added_list"
+
+    # A line break in what codesign prints before the certificate's own line.
+    { printf 'Authority=Developer ID Application: Mozilla Corporation (43AQ936H96)\n'
+        describe_signature org.example.fork ABCDE12345; } >"$made_app/signature"
+    check_not_added "a second signer's line" "not signed with a Developer ID"
+}
+
+test_what_is_not_a_browser_someone_vouches_for_is_not_added() {
+    make_browser refused Refused
+    touch "$made_app/altered"
+    check_not_added "an app altered since it was signed" "not as its maker signed it"
+    rm "$made_app/altered"
+    sed 's/runtime/none/' "$made_app/signature" >"$scratch_root/described" && cp "$scratch_root/described" "$made_app/signature"
+    check_not_added "no hardened runtime" "without the hardened runtime"
+    describe_signature 'org.example" or anchor apple' ABCDE12345 >"$made_app/signature"
+    check_not_added "an identifier that would change the question" "tfii does not take"
+    describe_signature org.example.fork ABCDE12345 >"$made_app/signature"
+
+    rm "$made_app/Contents/MacOS/XUL"
+    check_not_added "made from neither" "not made from Firefox or Chromium"
+    plutil -insert CrProductDirName -string Vivaldi "$made_app/Contents/Info.plist"
+    check_not_added "one that would never find tfii" "a folder of its own (Vivaldi)"
+    plutil -replace CrProductDirName -string Google/Chrome "$made_app/Contents/Info.plist"
+    check_not_added "one whose folder is not there yet" "open Google/Chrome once"
+    plutil -replace CFBundleURLTypes -json '[{"CFBundleURLSchemes":["ssh"]}]' "$made_app/Contents/Info.plist"
+    check_not_added "a terminal" "not a browser"
+
+    # macOS's own answers from here.
+    make_browser refused Refused
+    cp "$executables_source/$command_line_executable" "$made_app/Contents/MacOS/refused"
+    codesign --remove-signature "$made_app/Contents/MacOS/refused"
+    plutil -insert CFBundleExecutable -string refused "$made_app/Contents/Info.plist"
+    rm "$made_app/signature" "$made_app/Contents/MacOS/XUL"
+    check_not_added "an unsigned app" "not signed" real
+    codesign --force --sign - --options runtime "$made_app" 2>/dev/null
+    check_not_added "an app signed ad hoc" "not signed with a Developer ID" real
+    # Read only, where there is one: a real Developer ID, through every check.
+    if [ -d /Applications/Firefox.app ]; then
+        made_app=/Applications/Firefox.app
+        check "Firefox needs no adding" add_made_browser yes real
+        check_contains "and it says so" "$(cat "$signing_transcript")" "always allowed"
+    fi
+}
+
+test_a_list_with_anything_else_in_it_stops_the_build() {
+    nine=$(for number in 1 2 3 4 5 6 7 8 9; do echo "firefox ABCDE12345 org.example.$number"; done)
+    for bad_list in 'firefox ABCDE12345 a" or anchor apple' 'firefox abcde12345 org.example' \
+        'safari ABCDE12345 org.example' 'firefox ABCDE12345 org.example extra' "firefox ABCDE12345 org.example
+
+firefox ABCDE12345 org.other" "$nine"; do
+        printf '%s\n' "$bad_list" >"$added_list"
+        : >"$seen_by_cargo"
+        # Also for an ad hoc build, which asks nothing.
+        if refused_output=$(in_signing_home "$signing_home" \
+            sh "$signing_repository/packaging/macos/build-release.sh" --identity - \
+            --output "$scratch_root/never-written-list" </dev/null 2>&1); then
+            record_failure "a build took the list [$bad_list]"
+        fi
+        check_contains "[$bad_list] is named" "$refused_output" "browser:"
+        check_equal "nothing was compiled for [$bad_list]" "$(cat "$seen_by_cargo")" ""
+    done
+    rm -f "$added_list"
+}
+
+# The compiler stands in, so a small program stands for the native host it
+# makes: it prints the browsers it was built with, as the real one does.
+test_a_build_asks_about_added_browsers_only_when_they_are_new() {
+    cp "$signing_target/release/$native_host_executable" "$scratch_root/kept-host"
+    cp "$signing_programs/cargo" "$scratch_root/kept-cargo"
+    cat >>"$signing_programs/cargo" <<'BUILT_HOST'
+{
+    printf 'char browsers[] = {'
+    printf '%s\0' "$TFII_ADDED_BROWSERS" | xxd -i
+    printf '}; int puts(const char *); int main(void) { return puts(browsers) < 0; }\n'
+} | cc -x c -o "$CARGO_TARGET_DIR/release/tfii-browser-native-host" -
+BUILT_HOST
+    installed_folder="$signing_home/Library/Application Support/tfii/bin"
+    mkdir -p "$installed_folder"
+    installed_host="$installed_folder/$native_host_executable"
+    built="$scratch_root/with-browsers"
+    printf 'firefox ABCDE12345 org.example.fork\n' >"$added_list"
+    build_answering() {
+        : >"$seen_by_cargo"
+        build_with_the_signing_keychain "$signing_password
+$1" "$built"
+    }
+    check_asked_and_stopped() {
+        if build_answering no; then
+            record_failure "$1: it built after a no"
+        fi
+        check_contains "$1: it asks" "$(cat "$signing_transcript")" "org.example.fork, signed by team ABCDE12345"
+        check_equal "$1: nothing was compiled" "$(cat "$seen_by_cargo")" ""
+    }
+
+    check_asked_and_stopped "nothing installed"
+    check "it builds after a yes" build_answering yes
+    check_equal "the browsers in the signed host" \
+        "$("$built/bin/$native_host_executable" added-browsers)" "$(cat "$added_list")"
+
+    # A program that claims the same list, but not signed with the certificate.
+    cp "$signing_target/release/$native_host_executable" "$installed_host"
+    codesign --force --options runtime --sign - \
+        --identifier "$(identifier_for_executable "$native_host_executable")" "$installed_host" 2>/dev/null
+    check_asked_and_stopped "a host signed by no one"
+    # One of tfii's own programs, but another.
+    cp "$built/bin/$command_line_executable" "$installed_host"
+    check_asked_and_stopped "another of tfii's programs"
+
+    cp "$built/bin/$native_host_executable" "$installed_host"
+    check "the installed list builds" build_answering unused
+    check_not_contains "and is not asked about" "$(cat "$signing_transcript")" "Type yes"
+    printf 'chromium KL8N8XSYF4 com.brave.Browser\n' >>"$added_list"
+    check_asked_and_stopped "one more browser"
+
+    # With a certificate that needs no password, and no terminal.
+    cat >"$scratch_root/developer-id/security" <<'IDENTITIES'
+#!/bin/sh
+echo '  1) 0123456789ABCDEF0123456789ABCDEF01234567 "Stand In"'
+IDENTITIES
+    chmod +x "$scratch_root/developer-id/security"
+    : >"$seen_by_cargo"
+    if refused_output=$(in_signing_home "$signing_home" env PATH="$scratch_root/developer-id:$PATH" \
+        sh "$signing_repository/packaging/macos/build-release.sh" --identity "Stand In" \
+        --output "$built" </dev/null 2>&1); then
+        record_failure "a new list was built with no one to ask"
+    fi
+    check_contains "it says why" "$refused_output" "no terminal to ask about them in"
+    check_equal "nothing was compiled" "$(cat "$seen_by_cargo")" ""
+    rm "$scratch_root/developer-id/security"
+
+    # No browsers added, though the environment names one: as ever.
+    rm "$added_list"
+    TFII_ADDED_BROWSERS="firefox ABCDE12345 org.planted"
+    export TFII_ADDED_BROWSERS
+    check "a build with none" build_answering unused
+    unset TFII_ADDED_BROWSERS
+    check_not_contains "it asks nothing" "$(cat "$signing_transcript")" "yes"
+    check_equal "it says only what it always has" \
+        "$(grep -v '^make-app-icon: \|^build-release: \|^assemble-release: \|replacing existing signature' "$signing_transcript" | tr -d '\r' | sed '/^$/d')" \
+        "password of tfii's signing keychain: "
+    check_equal "the host has none" "$("$built/bin/$native_host_executable" added-browsers)" ""
+
+    cp "$scratch_root/kept-host" "$signing_target/release/$native_host_executable"
+    cp "$scratch_root/kept-cargo" "$signing_programs/cargo"
+    rm -rf "$signing_home/Library/Application Support"
 }
 
 test_a_second_signing_setup_is_refused_and_changes_nothing() {

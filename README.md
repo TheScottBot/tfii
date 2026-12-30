@@ -89,6 +89,11 @@ the build fails. `mise tasks` lists the other tasks in `mise.toml`, such as
 sign the Firefox add-on (products/browser-bridge/README.md). `signing:setup`
 makes the certificate. mise is optional: each task only calls a script.
 
+**Another browser?** tfii signed with a certificate works with Edge, Chrome and
+Firefox. To use another, run `mise run browser:add`, drag the browser in, check
+who signed it and type yes; then run `mise run refresh`. Not every browser can
+be added, and it tells you when one cannot.
+
 Without a certificate, `build-release.sh --identity -` builds too, and the grant
 must then be given again after every build. `install.sh --dry-run` shows every step first, and
 `uninstall.sh` removes everything the installer placed.

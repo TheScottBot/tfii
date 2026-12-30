@@ -57,6 +57,12 @@ pub enum RefusalCategory {
     HelloRepeated,
     UnsupportedVersion,
     ProviderNotEnabled,
+    /// A provider's hello from a process that does not run the program tfii
+    /// signs for that provider id, with the daemon's own certificate.
+    ProviderProgramUnrecognised,
+    /// A provider's hello from a program whose file was replaced or removed
+    /// after it started, so macOS can no longer say what it is.
+    ProviderProgramReplaced,
     TooManySessionsForProvider,
     SingleInstanceAlreadyLive,
     KindDeclaredTwice,

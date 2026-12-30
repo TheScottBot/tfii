@@ -1,0 +1,23 @@
+[package]
+name = "tfii-program-identity"
+description = "Which program a process is, by its signature as macOS holds it, for the daemon and the browser bridge's native host (WD6)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# macOS's own code signature checks behind a safe interface, and the types
+# they take. `libc` is for the kernel's record of a process, whose one call
+# and the three others neither crate offers are in `src/macos`.
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = { version = "=0.10.1", default-features = false, features = ["link"] }
+libc = { version = "=0.2.192", default-features = false }
+security-framework = { version = "=3.7.0", default-features = false }
+
+[dev-dependencies]
+tfii-provider-contract = { path = "../tfii-provider-contract" }
+
+[lints]
+workspace = true

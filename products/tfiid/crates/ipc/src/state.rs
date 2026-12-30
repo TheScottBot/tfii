@@ -34,9 +34,11 @@ use crate::clock::DaemonClock;
 use crate::configuration::{
     DaemonBounds, DaemonConfiguration, OwnedProviderTable, ProviderLifecycle,
 };
+use crate::daemon::DaemonSettings;
 use crate::events::{DaemonCounters, DaemonEvent, EventLog, RefusalCategory};
 use crate::filtered_feed::SubscriptionFilter;
 use crate::peer::PeerUserCheck;
+use crate::provider_program::ProviderPrograms;
 use crate::subscription::{PushOutcome, SubscriberQueue};
 
 /// The most recently focused Things remembered for recency ranking. Search
@@ -178,6 +180,7 @@ pub(crate) struct DaemonShared {
     pub(crate) owned_providers: OwnedProviderTable,
     pub(crate) bounds: DaemonBounds,
     pub(crate) peer_check: PeerUserCheck,
+    pub(crate) provider_programs: ProviderPrograms,
     pub(crate) clock: Arc<dyn DaemonClock>,
     /// Events on their way to the log's writer thread, which writes them off
     /// the state lock; a full queue drops events from the log, counted.
@@ -202,15 +205,7 @@ fn start_event_writer(event_log: Arc<dyn EventLog>, capacity: usize) -> SyncSend
 }
 
 impl DaemonShared {
-    pub(crate) fn new(
-        registry: Registry,
-        configuration: DaemonConfiguration,
-        owned_providers: OwnedProviderTable,
-        bounds: DaemonBounds,
-        peer_check: PeerUserCheck,
-        clock: Arc<dyn DaemonClock>,
-        event_log: Arc<dyn EventLog>,
-    ) -> Self {
+    pub(crate) fn new(registry: Registry, settings: DaemonSettings) -> Self {
         Self {
             state: Mutex::new(DaemonState {
                 registry,
@@ -231,12 +226,16 @@ impl DaemonShared {
                 display_names: BTreeMap::new(),
             }),
             changed: Notify::new(),
-            configuration,
-            owned_providers,
-            bounds,
-            peer_check,
-            clock,
-            event_sender: start_event_writer(event_log, bounds.event_log_queue_events),
+            configuration: settings.configuration,
+            owned_providers: settings.owned_providers,
+            peer_check: PeerUserCheck::new(settings.daemon_user),
+            provider_programs: settings.provider_programs,
+            clock: settings.clock,
+            event_sender: start_event_writer(
+                settings.event_log,
+                settings.bounds.event_log_queue_events,
+            ),
+            bounds: settings.bounds,
         }
     }
 
@@ -597,8 +596,10 @@ mod tests {
     use crate::configuration::{
         DaemonBounds, DaemonConfiguration, OwnedProviderTable, RecencyMode,
     };
+    use crate::daemon::DaemonSettings;
     use crate::events::QuietEventLog;
-    use crate::peer::{PeerUserCheck, current_user};
+    use crate::peer::current_user;
+    use crate::provider_program::ProviderPrograms;
 
     fn shared() -> DaemonShared {
         let bounds = DaemonBounds::PROPOSED;
@@ -610,12 +611,16 @@ mod tests {
                 },
                 AliasRuleSet::default(),
             ),
-            DaemonConfiguration::new(BTreeSet::new(), RecencyMode::Off).expect("valid"),
-            OwnedProviderTable::default(),
-            bounds,
-            PeerUserCheck::new(current_user().expect("this process's user")),
-            Arc::new(ManualClock::new()),
-            Arc::new(QuietEventLog),
+            DaemonSettings {
+                configuration: DaemonConfiguration::new(BTreeSet::new(), RecencyMode::Off)
+                    .expect("valid"),
+                owned_providers: OwnedProviderTable::default(),
+                bounds,
+                daemon_user: current_user().expect("this process's user"),
+                provider_programs: ProviderPrograms::AnyOfTheUser,
+                clock: Arc::new(ManualClock::new()),
+                event_log: Arc::new(QuietEventLog),
+            },
         )
     }
 

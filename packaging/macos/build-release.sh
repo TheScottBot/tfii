@@ -11,6 +11,8 @@
 # whose keychain's password is asked for before anything is built, and
 # otherwise to WD12's, The Front Buttons Signing, which must be in the
 # keychain; the first signing with that may ask, once, to use its key.
+# Browsers added with browsers.sh are then shown and agreed to, unless the
+# installed tfii has the same ones, and built in.
 # `--identity -` signs ad hoc, as continuous integration does. FOLDER
 # defaults to tfii-macos-release under CARGO_TARGET_DIR, or target. Warnings
 # are errors and the lock file is used as recorded, as in the checks.
@@ -44,7 +46,33 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# The list is an ordinary file. The browsers installed last are read from the
+# native host itself, once macOS says it is signed as this build will be, so
+# nothing but a build someone agreed to can have put them there. A host that
+# is missing, or signed otherwise, counts as having none.
+installed_added_browsers() {
+    installed_host="$executables_folder/$native_host_executable"
+    codesign --verify --strict -R "=identifier \"$(identifier_for_executable "$native_host_executable")\" and certificate leaf = H\"$1\"" \
+        "$installed_host" 2>/dev/null || return 0
+    env -i "$installed_host" added-browsers </dev/null 2>/dev/null || true
+}
+
+# Shows the browsers added since the last install and asks, before anything is
+# built. Given the SHA-1 of the certificate the build will be signed with.
+confirm_added_browsers() {
+    check_home_folder
+    set_install_paths
+    [ "$added_browsers" != "$(installed_added_browsers "$1")" ] || return 0
+    can_ask ||
+        fail "the added browsers are not those of the installed tfii, and there is no terminal to ask about them in: run this in a terminal by itself"
+    printf '\nBesides Edge, Chrome and Firefox, this build lets these browsers tell tfii\nwhich tabs are open:\n\n%s\n\n' "$(described_browsers)" >&2
+    confirmed "Did you add every one of them?" ||
+        fail "nothing was built: mise run browser:remove IDENTIFIER takes one out"
+}
+
+read_added_browsers
 [ "$identity_is_named" = yes ] || choose_default_signing_identity
+signing_certificate=
 if [ -n "$signing_keychain" ]; then
     # Asked for and tried now, so a wrong password or a missing terminal is
     # not found out at the end of a long build. The keychain is locked again
@@ -52,11 +80,22 @@ if [ -n "$signing_keychain" ]; then
     guard_signing_keychain
     ask_signing_password
     unlock_signing_keychain_or_fail
+    [ -z "$added_browsers" ] || signing_certificate=$(own_certificate_hash)
     lock_signing_keychain
 elif [ "$signing_identity" != - ] &&
     ! security find-identity -p codesigning | grep -q -F "\"$signing_identity\""; then
     fail "no code signing certificate named '$signing_identity' is in the keychain (WD12). Make one for tfii alone, once, with mise run signing:setup (or sh packaging/macos/setup-signing.sh), or use --identity - to sign ad hoc for a test build"
+elif [ -n "$added_browsers" ] && [ "$signing_identity" != - ]; then
+    signing_certificate=$(security find-identity -p codesigning |
+        grep -F "\"$signing_identity\"" | awk '{ print $2 }' | sort -u)
 fi
+# An ad hoc build checks no browser, so it has nothing to ask about.
+if [ -n "$added_browsers" ] && [ "$signing_identity" != - ]; then
+    confirm_added_browsers "$signing_certificate"
+fi
+# Set even when there are none, so one in the environment is never built in.
+TFII_ADDED_BROWSERS=$added_browsers
+export TFII_ADDED_BROWSERS
 
 RUSTFLAGS=${RUSTFLAGS:-"-D warnings"}
 export RUSTFLAGS
@@ -68,6 +107,8 @@ cd "$repository_root"
 say "building the four executables for release"
 cargo build --quiet --locked --release -p tfiid -p tfii-cli \
     -p tfii-provider-macos-windows -p tfii-browser-native-host
+[ "$("$target_folder/release/$native_host_executable" added-browsers)" = "$added_browsers" ] ||
+    fail "the native host was not built with the added browsers, so nothing was signed"
 
 say "making the app icon"
 cargo build --quiet --locked --release -p tfii-tray-icon --example app_iconset

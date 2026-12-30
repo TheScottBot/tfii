@@ -12,10 +12,16 @@ publish.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tfii-client = { path = "../../../../shared/rust/tfii-client" }
+tfii-program-identity = { path = "../../../../shared/rust/tfii-program-identity" }
 tfii-protocol = { path = "../../../../shared/rust/tfii-protocol" }
 tfiid-registry = { path = "../registry" }
 tfiid-search = { path = "../search" }
 tokio.workspace = true
+
+# The audit token of a connected process, which the runtime does not give
+# (TRANSPORT.md, section 2), with only that area switched on.
+[target.'cfg(target_os = "macos")'.dependencies]
+nix = { version = "=0.32.0", default-features = false, features = ["socket"] }
 
 # The Win32 calls of the daemon's named pipe, with only the areas
 # `src/win32` calls switched on: the security descriptor from its definition

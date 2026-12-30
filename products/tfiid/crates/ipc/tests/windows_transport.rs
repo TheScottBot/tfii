@@ -65,6 +65,7 @@ async fn serve_daemon(endpoint: &DaemonEndpoint) -> tokio::task::JoinHandle<()> 
         owned_providers: OwnedProviderTable::new(Vec::new()).expect("an empty table"),
         bounds: DaemonBounds::PROPOSED,
         daemon_user: own_user(),
+        provider_programs: tfiid_ipc::provider_program::ProviderPrograms::AnyOfTheUser,
         clock: Arc::new(RuntimeClock),
         event_log: Arc::new(QuietEventLog),
     })

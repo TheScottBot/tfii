@@ -7,6 +7,12 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+- On macOS, a daemon signed with a certificate accepts a provider only from the
+  program tfii signs for its id (T78, specification revision 51). Others are
+  refused with `role_not_permitted` and counted as
+  `provider_program_unrecognised` or `provider_program_replaced`. A daemon
+  without a certificate is as before, and `daemon_started` says which in
+  `provider_programs`.
 - A provider session has 2 seconds to replace the Things it holds, which is
   when it may hold more than a bound; past it the session is ended, counted
   as `replacement_never_finished` (T77, specification revision 50).

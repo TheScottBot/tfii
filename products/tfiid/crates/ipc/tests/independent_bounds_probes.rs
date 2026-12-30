@@ -675,6 +675,7 @@ async fn behind_a_stuck_event_log_the_daemon_serves_on_and_drops_exactly_what_th
         event_log: log.clone(),
         clock: Arc::new(ManualClock::new()),
         daemon_user: user,
+        provider_programs: tfiid_ipc::provider_program::ProviderPrograms::AnyOfTheUser,
         bounds: DaemonBounds {
             event_log_queue_events: QUEUE,
             ..common::test_bounds()

@@ -205,6 +205,66 @@ identifier_for_executable() {
     printf '%s.%s\n' "$identifier_prefix" "$1"
 }
 
+# The browsers added to Edge, Chrome and Firefox with browsers.sh: one on a
+# line, as FAMILY TEAM IDENTIFIER. It is an ordinary file that any program of
+# the user could write, so whoever uses it reads it once, here, and goes by
+# what was read. The native host holds its list to the same rule as it is
+# compiled (added_browsers.rs), since both words after the family end up in
+# what macOS is asked to match.
+added_browsers_file="${repository_root:-}/packaging/macos/added-browsers.txt"
+most_added_browsers=8
+
+# Leaves the list in added_browsers, sorted, or stops at one that is not right.
+read_added_browsers() {
+    added_browsers=
+    [ -e "$added_browsers_file" ] || return 0
+    [ -f "$added_browsers_file" ] || fail "$added_browsers_file is not a file: move it away"
+    # Longer than eight of the longest lines, so nothing cut off passes.
+    added_browsers=$(head -c 4096 "$added_browsers_file") || fail "$added_browsers_file cannot be read"
+    check_added_browsers
+}
+
+check_added_browsers() {
+    [ -n "$added_browsers" ] || return 0
+    added_browser_is_valid "$added_browsers" ||
+        fail "$added_browsers_file holds a line that mise run browser:add did not write: remove the file and add your browsers again"
+    added_browsers=$(printf '%s\n' "$added_browsers" | LC_ALL=C sort -u)
+    [ "$(printf '%s\n' "$added_browsers" | wc -l)" -le "$most_added_browsers" ] ||
+        fail "more than $most_added_browsers browsers are added: take one out with mise run browser:remove"
+}
+
+# Whether every line of $1 is right.
+added_browser_is_valid() {
+    right_lines=$(printf '%s\n' "$1" |
+        LC_ALL=C grep -c -x -E '(firefox|chromium) [A-Z0-9]{10} [A-Za-z0-9.-]{1,128}') &&
+        [ "$right_lines" -eq "$(printf '%s\n' "$1" | wc -l)" ]
+}
+
+described_browsers() {
+    printf '%s\n' "$added_browsers" | while read -r _ team identifier; do
+        printf '  %s, signed by team %s\n' "$identifier" "$team"
+    done
+}
+
+# What macOS holds a browser to: a Developer ID certificate Apple issued to the
+# team, and the identifier. The native host asks the same of the browser that
+# starts it (tfii-program-identity).
+developer_id_requirement() {
+    printf 'anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "%s" and (identifier "%s")' "$1" "$2"
+}
+
+# Whether there is a person to ask, and where they would see it.
+can_ask() {
+    [ -t 0 ] && [ -t 2 ]
+}
+
+confirmed() {
+    printf '%s Type yes to agree: ' "$1" >&2
+    unset answer
+    IFS= read -r answer || answer=
+    [ "$answer" = yes ]
+}
+
 # Where everything goes, all under the user's own folders, so nothing needs
 # administrator rights. HOME must already be checked by check_home_folder.
 set_install_paths() {

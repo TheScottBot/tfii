@@ -531,6 +531,7 @@ async fn a_blocked_event_log_never_stalls_the_daemon_and_its_drops_are_counted()
                 ..test_bounds()
             },
             daemon_user: user,
+            provider_programs: tfiid_ipc::provider_program::ProviderPrograms::AnyOfTheUser,
             clock: Arc::new(ManualClock::new()),
             event_log: log.clone(),
         })

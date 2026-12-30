@@ -20,8 +20,10 @@
 //! keeps or restarts it.
 #![forbid(unsafe_code)]
 
+pub mod added_browsers;
 pub mod bridge_settings;
 pub mod bridge_values;
+pub mod browser_program;
 pub mod caller;
 pub mod configuration_watch;
 pub mod manifests;

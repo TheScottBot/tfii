@@ -7,6 +7,12 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+- `tfii-program-identity`, a new crate, says which program a process is on
+  macOS, by its signature and what the kernel holds of it (T78). New
+  dependencies, on macOS only: `security-framework` 3.7.0 and
+  `core-foundation` 0.10.1.
+- `TRANSPORT.md` says which program a provider must be (specification revision
+  51). The schema is unchanged.
 - `tfii-provider-contract`: `processor_time` gives no cost off macOS, in
   place of the time on the wall, which a busy machine lengthens.
 - The checks give the tests of random input a fixed seed; a nightly job draws

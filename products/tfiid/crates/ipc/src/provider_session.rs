@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use tfii_client::envelope::{INVALID_PARAMS, success_response};
 use tfii_client::transport::TransportStream;
+use tfii_program_identity::ProgramDoubt;
 use tfii_protocol::bounded::BoundedVec;
 use tfii_protocol::codec::ProtocolMessage;
 use tfii_protocol::generated::{
@@ -68,7 +69,8 @@ impl HelloRefusal {
     }
 }
 
-/// Checks a provider's hello and opens its session, or refuses it. The
+/// Checks a provider's hello and opens its session, or refuses it. What its
+/// program is comes first, off this thread. The other
 /// checks and the opening happen under one lock, so two hellos of a single
 /// instance provider can never both pass. `None` means the connection is to
 /// close.
@@ -78,7 +80,10 @@ pub(crate) async fn open_provider_session<Stream: TransportStream>(
     protocol: ProtocolVersion,
     hello: HelloParams,
 ) -> Option<OpenedSession> {
-    let opened = admit(link, &hello);
+    let opened = match check_program(link, &hello).await {
+        Ok(()) => admit(link, &hello),
+        Err(refusal) => Err(refusal),
+    };
     let declared_kinds = match &hello {
         HelloParams::Provider { kinds, .. } => kinds.clone(),
         HelloParams::Consumer { .. } => BoundedVec::default(),
@@ -129,6 +134,48 @@ pub(crate) async fn open_provider_session<Stream: TransportStream>(
     }
 }
 
+/// Whether the peer may give this provider id at all: it is enabled, and the
+/// peer runs its program where the daemon checks that.
+async fn check_program<Stream>(
+    link: &PeerLink<Stream>,
+    hello: &HelloParams,
+) -> Result<(), HelloRefusal> {
+    let HelloParams::Provider { provider_id, .. } = hello else {
+        unreachable!("only a provider hello is checked here")
+    };
+    let shared = &link.shared;
+    if !shared.configuration.is_enabled(provider_id) {
+        return Err(HelloRefusal::with_reason(
+            RefusalCategory::ProviderNotEnabled,
+            RefusalReason::ProviderNotEnabled,
+            "this provider is not enabled",
+        ));
+    }
+    shared
+        .provider_programs
+        .check(provider_id, link.peer_program)
+        .await
+        .map_err(refusal_of_program)
+}
+
+fn refusal_of_program(doubt: ProgramDoubt) -> HelloRefusal {
+    let (category, message) = match doubt {
+        ProgramDoubt::AnotherProgram => (
+            RefusalCategory::ProviderProgramUnrecognised,
+            "only tfii's own signed program may be this provider",
+        ),
+        ProgramDoubt::Replaced => (
+            RefusalCategory::ProviderProgramReplaced,
+            "this program's file was replaced after it started; start it again",
+        ),
+        ProgramDoubt::Gone => (
+            RefusalCategory::ConnectionClosedBeforeCheck,
+            "the program that connected has ended",
+        ),
+    };
+    HelloRefusal::with_reason(category, RefusalReason::RoleNotPermitted, message)
+}
+
 fn admit<Stream>(
     link: &PeerLink<Stream>,
     hello: &HelloParams,
@@ -145,13 +192,6 @@ fn admit<Stream>(
         unreachable!("only a provider hello is admitted here")
     };
     let shared = &link.shared;
-    if !shared.configuration.is_enabled(provider_id) {
-        return Err(HelloRefusal::with_reason(
-            RefusalCategory::ProviderNotEnabled,
-            RefusalReason::ProviderNotEnabled,
-            "this provider is not enabled",
-        ));
-    }
     // Ownership comes only from the table built into the daemon; nothing a
     // provider says in its hello can make it owned (section 15).
     let lifecycle = shared.owned_providers.lifecycle_of(provider_id);

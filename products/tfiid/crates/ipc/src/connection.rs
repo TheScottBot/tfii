@@ -32,6 +32,7 @@ use tokio::sync::oneshot;
 use crate::consumer_session::serve_consumer;
 use crate::events::RefusalCategory;
 use crate::peer::PeerRefusal;
+use crate::provider_program::PeerProgram;
 use crate::provider_session::{open_provider_session, serve_provider};
 use crate::state::{AwaitingHello, DaemonShared};
 use crate::transport::AcceptedConnection;
@@ -132,6 +133,8 @@ pub(crate) struct PeerLink<Stream> {
     pub(crate) shared: Arc<DaemonShared>,
     /// The process id the transport read for this peer, if any (WD23).
     pub(crate) peer_process_id: Option<u32>,
+    /// What the transport read of the peer's program, if anything.
+    pub(crate) peer_program: Option<PeerProgram>,
 }
 
 impl<Stream: TransportStream> PeerLink<Stream> {
@@ -301,6 +304,7 @@ pub(crate) async fn serve_connection<Stream: TransportStream + Sync>(
         writer,
         shared,
         peer_process_id: accepted.peer_process_id,
+        peer_program: accepted.peer_program,
     };
     let Some((request_id, hello)) = await_hello(&mut link, place_taken).await else {
         link.close().await;

@@ -7,6 +7,13 @@ its own entries.
 
 ## Unreleased
 
+- On macOS, tfii signed with a certificate knows its own programs: the daemon
+  takes tabs and windows only from the programs tfii signs for them, and the
+  browser's native host runs only for Edge, Chrome or Firefox as their vendors
+  sign them (T78, specification revision 51). **Any other browser now has to be
+  added before tfii is built**: `mise run browser:add` guides you through it,
+  and `mise run refresh` brings it in. A build without a certificate
+  is as it was. Shared code: the new crate `tfii-program-identity`.
 - The drawn panel shapes text with `harfrust`, in place of `rustybuzz`, which
   is archived (T52). Shared code: the drawn panel's renderer; its C ABI is
   unchanged, and `unreadable_fallback_fonts` now also counts a font that

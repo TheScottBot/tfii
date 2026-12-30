@@ -2,7 +2,19 @@
 
 - **Who may start the host.** A browser passes the caller's identity; the
   host refuses to start for any extension id but the ones in
-  `bridge-values.json`.
+  `bridge-values.json`. Any program can pass the same, so on macOS a host
+  signed with a certificate also asks macOS what started it, and runs only for
+  Edge, Chrome or Firefox, in any release channel, as signed by Microsoft,
+  Google or Mozilla. It refuses a shell, a parent that has ended and one that
+  has become another program since. Whoever builds tfii can add other browsers
+  (`mise run browser:add`): they are compiled in, so the signature covers them,
+  and the host reads no list when it runs. What that cannot stop is in the
+  repository's SECURITY.md. A host without a certificate checks only
+  the arguments, and its start line says `browser_signature_checked` false.
+- **What that does not stop.** A program can start the real browser with a
+  profile it controls, or change the browser's manifest so the browser starts
+  it in the host's place; it can then become the genuine host, with input of
+  its own.
 - **The extension's messages.** Each native message is bounded at 1 MiB
   before it is read, and everything it carries is checked against the
   generated protocol types before it reaches the daemon.
@@ -44,5 +56,5 @@
 - **Its lifecycle.** The browser starts and stops the host; tfii never does,
   and its session ending is not counted as a failure (section 15).
 
-The repository's SECURITY.md has the rest, including that any process of the
-same user could connect under the enabled id `browser-bridge`.
+The repository's SECURITY.md has the rest, including when a process of the same
+user can still connect under the enabled id `browser-bridge`.

@@ -17,6 +17,7 @@ use tfii_protocol::generated::ClientName;
 
 pub use crate::peer::PeerCredentials;
 use crate::peer::{PeerUser, UserId};
+use crate::provider_program::PeerProgram;
 
 /// One accepted connection and the user the kernel says is at its other end.
 pub struct AcceptedConnection<Stream> {
@@ -33,6 +34,10 @@ pub struct AcceptedConnection<Stream> {
     /// may connect is never decided by it: on Windows it only reaches the
     /// client's token, as TRANSPORT.md, section 2, says.
     pub peer_process_id: Option<u32>,
+    /// What tells the peer's program from another, read at accept, for the
+    /// check of a provider ([`crate::provider_program`]); `None` where the
+    /// transport reads nothing, or the peer had already gone.
+    pub peer_program: Option<PeerProgram>,
 }
 
 /// Something the daemon accepts connections from.
@@ -274,6 +279,7 @@ mod unix_socket {
 
     use super::{AcceptedConnection, BindError, ConnectionListener};
     use crate::peer::{PeerUser, PeerUserCheck};
+    use crate::provider_program::PeerProgram;
 
     /// Only the user may enter the directory, and only the user may read and
     /// write the socket (section 11).
@@ -347,14 +353,31 @@ mod unix_socket {
             let peer = PeerUserCheck::credentials_from(
                 stream.peer_cred().map(|credentials| credentials.uid()),
             );
+            let peer_program = peer_program_of(&stream);
             // The process id is never read here: it can be reused, and
             // only Windows needs one, to lend the foreground (WD23).
             Ok(AcceptedConnection {
                 stream,
                 peer,
                 peer_process_id: None,
+                peer_program,
             })
         }
+    }
+
+    /// The audit token of the process that last used the other end, which a
+    /// peer just accepted connected with.
+    #[cfg(target_os = "macos")]
+    fn peer_program_of(stream: &UnixStream) -> Option<PeerProgram> {
+        use nix::sys::socket::{getsockopt, sockopt::LocalPeerToken};
+        getsockopt(stream, LocalPeerToken)
+            .ok()
+            .map(|token| tfii_program_identity::macos::AuditToken(token.val))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    const fn peer_program_of(_stream: &UnixStream) -> Option<PeerProgram> {
+        None
     }
 
     /// Makes the directory 0700 if it is missing, and otherwise checks it
@@ -562,6 +585,8 @@ mod named_pipe_listener {
                 stream: connected,
                 peer,
                 peer_process_id,
+                // T80 reads what tells one program from another here.
+                peer_program: None,
             })
         }
     }

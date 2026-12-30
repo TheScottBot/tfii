@@ -14,8 +14,17 @@ repository's SECURITY.md; this adds what the daemon itself enforces.
   bound.
 - **Providers.** Only enabled provider ids are accepted, and an owned
   provider's id admits one session at a time, so nothing can claim to be the
-  window provider while the real one is connected. Another process of the
-  user can when it is not. A provider's hello cannot make it owned.
+  window provider while the real one is connected. A provider's hello cannot
+  make it owned.
+- **Which program a provider is.** On macOS, a daemon signed with a certificate
+  accepts a provider only when macOS says the peer is the program tfii signs
+  for that id, with the daemon's own certificate. It is known by its audit
+  token, never by a process id alone. Without a certificate the daemon checks
+  only the user, and another process of the user can then be the browser
+  bridge, or the window provider while the real one is not connected. The start
+  line says which. Consumers are not checked, so any program of the user can
+  still read the list. The gap that is left is in
+  shared/protocol/TRANSPORT.md, section 2.
 - **No network.** It binds only the Unix socket; a test checks with `lsof`
   that it holds no Internet socket.
 - **No process.** It starts nothing, and a test scans its sources for any

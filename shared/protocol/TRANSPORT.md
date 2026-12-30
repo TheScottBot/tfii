@@ -309,10 +309,46 @@ daemon does not look for.
 
 A refused peer is sent nothing: the daemon closes the connection at once and
 counts the refusal (`peer_user_mismatch`, `peer_user_unknown` or
-`connection_closed_before_check`). Same user is the boundary: nothing here
-tells one program of the user from another (WD6). Any process of the user can
-therefore connect as a consumer and read every Thing, an accepted risk the
-specification states in section 22.
+`connection_closed_before_check`). For a consumer, same user is the boundary:
+any process of the user can connect as one and read every Thing, an accepted
+risk the specification states in section 22.
+
+### Which program a provider is
+
+On macOS a daemon signed with a certificate asks more of a provider (WD6,
+specification revision 51). At its hello the peer must be the program tfii
+signs for that provider id: the same signing certificate as the daemon's own,
+and the identifier listed for the id.
+
+| Provider id | Signing identifier |
+|---|---|
+| `macos-windows` | `io.github.thescottbot.tfii-provider-macos-windows` |
+| `browser-bridge` | `io.github.thescottbot.tfii-browser-native-host` |
+
+The daemon reads the peer's audit token (`LOCAL_PEERTOKEN`) as it accepts the
+connection. A token names a process and the program it runs, so neither a
+reused process id nor a process that has since become another program passes
+for the one that connected. macOS then says whether that program meets the
+requirement. This takes a few milliseconds, on a thread of its own, so nothing
+else waits for it. An enabled provider id that is not in the table is refused.
+
+The daemon's own signature alone decides whether it asks. Signed ad hoc or not
+at all, as a development build is, it checks the user only, and its start line
+says `any_of_the_user`. A daemon that cannot read its own signature does not
+start (`own_signature_unreadable`). On Windows nothing more than the user is
+checked yet.
+
+A program whose file is replaced while it runs is refused, since macOS can no
+longer say what it is; started again, it is accepted. The installer replaces
+the native host before it stops the daemon, so a browser that starts its host
+again finds the new one.
+
+One gap is left, and it lasts only until the daemon reads the token, as it
+accepts the connection. The kernel names the process that last used the other
+end, as it is at that moment. A program that connects, writes its hello and has
+become tfii's own signed program by then is taken for that program; one that
+changes later is refused. A process that holds the daemon up before it accepts
+can make that time longer.
 
 ## 3. Connection lifecycle
 
@@ -328,7 +364,10 @@ For each accepted connection the daemon:
 2. takes one of the 64 places on open connections (below);
 3. waits for hello, at most the hello timeout, 5 seconds, counted from this
    point;
-4. negotiates the version and the role, and sends the welcome or a refusal.
+4. negotiates the version and the role;
+5. for a provider, checks that its id is enabled and, where it is asked, which
+   program it is (section 2), then the rest of section 5;
+6. sends the welcome or a refusal.
 
 A connection that has not yet said hello may take any of the 64 places. When
 every place is taken, a new connection takes the place of the connection that
@@ -735,6 +774,9 @@ The daemon refuses the hello, answers once and closes the connection when:
 | Cause | Answer | Counted as |
 |---|---|---|
 | The provider id is not enabled in configuration | Refusal, `provider_not_enabled` | `provider_not_enabled` |
+| The peer is not the program tfii signs for that id (section 2) | Refusal, `role_not_permitted` | `provider_program_unrecognised` |
+| The peer's file was replaced or removed after it started (section 2) | Refusal, `role_not_permitted` | `provider_program_replaced` |
+| The peer ended before it could be checked (section 2) | Refusal, `role_not_permitted`, which nothing reads | `connection_closed_before_check` |
 | The provider is owned by tfii as a single instance and a session of it is live | Refusal, `too_many_sessions` | `single_instance_already_live` |
 | The provider id already holds 8 live sessions | Refusal, `too_many_sessions` | `too_many_sessions_for_provider` |
 | The hello declares a kind more than once | `-32602`, no refusal reason | `kind_declared_twice` |
@@ -1001,7 +1043,9 @@ the daemon; dropped lines are counted.
 | `subscriber_resnapshot` | None |
 | `report_partly_refused` | `provider_id`, `refusals`: how many registry refusals the report caused, counting refused Things and changes, each Thing removed early under `EvictedAtBound`, and a snapshot part refused for arriving out of order |
 
-Plus `daemon_started` and `daemon_start_failed` (section 1). A consumer is
+Plus `daemon_started` and `daemon_start_failed` (section 1). `daemon_started`
+carries `provider_programs`: `signature_checked` or `any_of_the_user`
+(section 2). A consumer is
 logged as connected once its welcome is sent, a provider once its session
 opens. The registry keeps its own counts by category, of refusals,
 associations and sessions, in memory; no protocol operation exposes the

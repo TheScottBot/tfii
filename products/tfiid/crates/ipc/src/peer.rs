@@ -1,6 +1,7 @@
 //! The peer user check (section 11): every accepted connection's user is
 //! compared with the daemon's own, and a mismatch is refused. Same user is
-//! the boundary WD6 settles on; code signature checks are later hardening.
+//! the boundary for whoever connects; a provider is asked more at its hello
+//! ([`crate::provider_program`]).
 
 /// How a user is known: its effective user id on Unix.
 #[cfg(unix)]

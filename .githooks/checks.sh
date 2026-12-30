@@ -92,6 +92,13 @@ set -eu
 RUSTFLAGS="-D warnings"
 export RUSTFLAGS
 
+# The tests of random input draw the same input on every run, so a push cannot
+# fail over what it did not change. Each night they draw other input
+# (`.github/workflows/nightly.yml`). `PROPTEST_RNG_SEED` set to another whole
+# number draws other input here too.
+PROPTEST_RNG_SEED=${PROPTEST_RNG_SEED:-20261230}
+export PROPTEST_RNG_SEED
+
 checks_git_directory=${CHECKS_GIT_DIR:-}
 checks_git_index_file=${CHECKS_GIT_INDEX_FILE:-}
 unset CHECKS_GIT_DIR CHECKS_GIT_INDEX_FILE

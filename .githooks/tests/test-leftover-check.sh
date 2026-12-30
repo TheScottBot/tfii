@@ -320,11 +320,10 @@ check_gone() {
 wait_for_foreground() {
     has_ended "$run_foreground_told" || check no "the stand in's own test started"
 }
-# Ends the foreground process of a run whose own stop has failed.
+# Ends the foreground process of a run whose own stop has failed. One that was
+# stopped may be there still for a moment, or end just before this signal.
 stop_foreground() {
-    if is_running "$(cat "$run_foreground")"; then
-        kill -KILL "$(cat "$run_foreground")"
-    fi
+    kill -KILL "$(cat "$run_foreground")" 2>/dev/null || true
 }
 is_running() {
     kill -0 "$1" 2>/dev/null

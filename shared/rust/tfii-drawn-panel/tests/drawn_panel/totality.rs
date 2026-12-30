@@ -16,10 +16,16 @@ use tfii_provider_contract::spawned_child::output_within_backstop;
 
 use crate::support::{FrameFixture, RowFixture, thyme_theme, vendored_fonts};
 
-/// No frame may take longer than this to draw. Real frames take
-/// milliseconds; this bound only says the work always ends, measured on the
-/// largest frame any valid theme draws.
+/// No frame may take more of the processor's time than this to draw. Real
+/// frames take milliseconds; this bound only says the work always ends,
+/// measured on the largest frame any valid theme draws.
 const FRAME_TIME_BOUND: Duration = Duration::from_secs(10);
+
+/// Whether a drawing kept to [`FRAME_TIME_BOUND`]. Where its cost cannot be
+/// read, that it ended is all there is to say.
+fn drawn_in_bounded_time(cost: Option<Duration>) -> bool {
+    cost.is_none_or(|cost| cost < FRAME_TIME_BOUND)
+}
 
 /// The limits the README states, on an Apple silicon Mac with the
 /// renderer built optimised, as the workspace builds it in development:
@@ -51,8 +57,9 @@ const CYCLES_ALLOWED: u64 = CYCLES_A_MILLISECOND * 3 / 2;
 /// run on the author's Mac before every push. CI's runners are shared
 /// virtual machines, which may not count instructions. So under CI (the `CI`
 /// variable set), and on any host that is not an Apple silicon Mac, a frame
-/// is held to `FRAME_TIME_BOUND`, which still shows the renderer finishes in
-/// bounded time without measuring another machine against the Mac's numbers.
+/// is held to `FRAME_TIME_BOUND` where its cost can be read, and elsewhere is
+/// only drawn to its end, without measuring another machine against the Mac's
+/// numbers.
 fn stated_limits_hold_here() -> bool {
     let reference_machine = cfg!(all(target_os = "macos", target_arch = "aarch64"));
     let running_under_continuous_integration = std::env::var_os("CI").is_some();
@@ -241,7 +248,7 @@ proptest! {
         let drawn_frame = drawn_frame.map_err(|refusal| {
             TestCaseError::fail(format!("a valid state was refused: {refusal}"))
         })?;
-        prop_assert!(cost < FRAME_TIME_BOUND, "took {cost:?}");
+        prop_assert!(drawn_in_bounded_time(cost), "took {cost:?}");
         prop_assert_eq!(drawn_frame.pixels.len(), drawn_frame.report.size.buffer_length());
         prop_assert!(drawn_frame.pixels.len() <= PanelRenderer::maximum_frame_bytes());
         prop_assert!(renderer.held_bytes() + drawn_frame.pixels.len() <= memory_bound());
@@ -285,7 +292,7 @@ fn the_largest_frame_of_the_largest_valid_theme_draws_within_the_bounds() {
     let (drawn_frame, cost) =
         with_its_processor_time(|| fixture.draw(&mut renderer, &theme, &fonts, MAXIMUM_SCALE));
     let drawn_frame = drawn_frame.expect("the largest valid frame draws");
-    assert!(cost < FRAME_TIME_BOUND, "took {cost:?}");
+    assert!(drawn_in_bounded_time(cost), "took {cost:?}");
     assert!(drawn_frame.pixels.len() <= PanelRenderer::maximum_frame_bytes());
     assert!(renderer.held_bytes() + drawn_frame.pixels.len() <= memory_bound());
 }
@@ -407,7 +414,7 @@ impl SlowFrames {
 
     /// Draws the frame of `text` `times` over with one renderer, and gives
     /// what each drawing cost.
-    fn draw(self, text: &str, times: usize) -> Vec<Duration> {
+    fn draw(self, text: &str, times: usize) -> Vec<Option<Duration>> {
         let (theme, scale) = self.theme_and_scale();
         let fixture = self.frame(text);
         let mut renderer = PanelRenderer::new();
@@ -473,7 +480,7 @@ fn assert_drawn_within_the_stated_limits(chosen: impl Fn(SlowFrames) -> bool) {
             if !stated_limits_hold_here() {
                 let costs = slow.draw(built, 2);
                 assert!(
-                    costs.iter().all(|cost| *cost < FRAME_TIME_BOUND),
+                    costs.iter().copied().all(drawn_in_bounded_time),
                     "{name}, {slow:?}, took {costs:?}"
                 );
                 continue;

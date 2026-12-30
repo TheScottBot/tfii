@@ -694,15 +694,16 @@ fn repeated(unit: &str, repeats: usize) -> String {
     unit.repeat(repeats)
 }
 
-/// What showing `text` costs, in this thread's processor time.
-fn cost_of_showing(text: &str) -> Duration {
+/// What showing `text` costs, in this thread's processor time, where that can
+/// be read.
+fn cost_of_showing(text: &str) -> Option<Duration> {
     let (shown, cost) = with_its_processor_time(|| displayable(text));
     assert!(shown.len() <= text.len());
     cost
 }
 
 /// The least of three, since the first run also pays for cold memory.
-fn least_cost_of_showing(text: &str) -> Duration {
+fn least_cost_of_showing(text: &str) -> Option<Duration> {
     [(); 3]
         .map(|()| cost_of_showing(text))
         .into_iter()
@@ -713,7 +714,9 @@ fn least_cost_of_showing(text: &str) -> Duration {
 /// Long adversarial text is shown in linear time: four times the text takes
 /// far less than sixteen times as long, which a rule that looked back over
 /// what it had shown for each joiner, or forward over the rest for each
-/// black flag, would take.
+/// black flag, would take. The rule is the same code on every system, so its
+/// cost is compared only where the machine's other work adds nothing to it;
+/// elsewhere the text is shown and its length checked.
 #[test]
 fn long_adversarial_text_is_shown_in_linear_time() {
     let units = [
@@ -728,8 +731,11 @@ fn long_adversarial_text_is_shown_in_linear_time() {
     for unit in units {
         let small = repeated(unit, 25_000);
         let large = repeated(unit, 100_000);
-        let small_time = least_cost_of_showing(&small).max(Duration::from_micros(200));
-        let large_time = least_cost_of_showing(&large);
+        let costs = least_cost_of_showing(&small).zip(least_cost_of_showing(&large));
+        let Some((small_time, large_time)) = costs else {
+            continue;
+        };
+        let small_time = small_time.max(Duration::from_micros(200));
         assert!(
             large_time < small_time * 10,
             "{:?}: {small_time:?} for 25,000 and {large_time:?} for 100,000",

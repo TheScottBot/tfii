@@ -7,7 +7,10 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- `tfii-provider-contract`: `processor_time` gives no cost off macOS, in
+  place of the time on the wall, which a busy machine lengthens.
+- The checks give the tests of random input a fixed seed; a nightly job draws
+  other input, more of it.
 
 ## v0.2.0, 26 December 2026
 

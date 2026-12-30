@@ -34,6 +34,22 @@ jobs:
             cargo audit --deny warnings --file "$lock_file" || refused=1
           done
           exit "$refused"
+  # The tests of random input, on other input each night: a push draws the
+  # same each time. The seed is the run's number, so running a failed job
+  # again fails the same way, as does
+  # `PROPTEST_RNG_SEED=<seed> PROPTEST_CASES=2048 cargo test -p <package>`.
+  random-input:
+    runs-on: macos-latest
+    env:
+      PROPTEST_RNG_SEED: ${{ github.run_id }}
+      PROPTEST_CASES: 2048
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: echo "seed $PROPTEST_RNG_SEED, $PROPTEST_CASES cases"
+      - run: >
+          cargo test --locked --no-fail-fast
+          -p tfiid-registry -p tfiid-search -p tfii-configuration
+          -p tfii-displayable-text -p tfii-drawn-panel -p tfii-tray-icon
   # The date is pinned so a run is reproducible. Miri covers the codec and
   # grammar crates; the fuzz runs give the codec, the query grammar and the
   # drawn panel renderer one minute each.

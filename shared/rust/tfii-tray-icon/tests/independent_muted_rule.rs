@@ -233,13 +233,18 @@ proptest! {
     /// contrast and never removes it.
     #[test]
     fn a_theme_lighter_or_darker_in_every_channel_mutes_to_no_more_contrast(
-        tile in any_colour(),
-        text in any_colour(),
+        one in any_colour(),
+        other in any_colour(),
+        text_is_lighter in any::<bool>(),
     ) {
-        let channel_pairs = [(text.red, tile.red), (text.green, tile.green), (text.blue, tile.blue)];
-        let lighter = channel_pairs.iter().all(|(text_channel, tile_channel)| text_channel >= tile_channel);
-        let darker = channel_pairs.iter().all(|(text_channel, tile_channel)| text_channel <= tile_channel);
-        prop_assume!(lighter || darker);
+        // Made so, since three pairs in four drawn at random are neither.
+        let of_each_channel = |choose: fn(u8, u8) -> u8| ThemeColour::new(
+            choose(one.red, other.red),
+            choose(one.green, other.green),
+            choose(one.blue, other.blue),
+        );
+        let (darkest, lightest) = (of_each_channel(u8::min), of_each_channel(u8::max));
+        let (tile, text) = if text_is_lighter { (darkest, lightest) } else { (lightest, darkest) };
         let colours = TrayIconColours { panel_fill: tile, outline_colour: text, primary_text: text };
         let muted = colours.for_state(TrayIconState::Muted).primary_text;
         let active_contrast = contrast_ratio(text, tile);

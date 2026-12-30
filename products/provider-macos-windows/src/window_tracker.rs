@@ -6,6 +6,9 @@
 //!
 //! Local ids are never reused within a session, so a closed window's id can
 //! never name a window opened later (WR13).
+//!
+//! An application whose windows macOS does not let the provider read has one
+//! entry of its own in their place, kept while it stays so.
 
 use std::collections::BTreeMap;
 
@@ -14,7 +17,8 @@ use tfii_protocol::generated::LocalId;
 use crate::observability::{ProviderCounters, category};
 use crate::provider_values::ProviderBounds;
 use crate::publishing_rule::{
-    Unpublishable, WindowFacts, constant_text, publishable_application, window_facts,
+    PublishedApplication, Unpublishable, WindowFacts, constant_text, publishable_application,
+    unreadable_application_facts, window_facts,
 };
 use crate::window_system::{ProcessIdentifier, RunningApplication, WindowReading};
 
@@ -52,11 +56,12 @@ enum Withheld {
     PublishedBound,
 }
 
-/// One window the provider has seen.
+/// One window the provider has seen, or an application it cannot read.
 #[derive(Debug, Clone)]
 struct TrackedWindow<Window> {
     local_id: LocalId,
-    window: Window,
+    /// Absent for the entry of an application whose windows cannot be read.
+    window: Option<Window>,
     /// The facts last read, when the window is published.
     published_facts: Option<WindowFacts>,
     /// Why it is not published, when it is not.
@@ -101,6 +106,26 @@ impl<Window: Clone + PartialEq> WindowTracker<Window> {
         readings: Vec<WindowReading<Window>>,
         counters: &mut ProviderCounters,
     ) -> Vec<WindowEvent> {
+        self.reconcile(application, Some(readings), counters)
+    }
+
+    /// Puts one entry, under the application's name, in place of the windows
+    /// of an application macOS does not let the provider read.
+    pub fn refuse_application(
+        &mut self,
+        application: &RunningApplication,
+        counters: &mut ProviderCounters,
+    ) -> Vec<WindowEvent> {
+        self.reconcile(application, None, counters)
+    }
+
+    /// `readings` is absent when the application's windows cannot be read.
+    fn reconcile(
+        &mut self,
+        application: &RunningApplication,
+        readings: Option<Vec<WindowReading<Window>>>,
+        counters: &mut ProviderCounters,
+    ) -> Vec<WindowEvent> {
         let previous = self.applications.remove(&application.process_id);
         let identity = publishable_application(application);
         let refusal = identity.as_ref().err().copied();
@@ -111,21 +136,32 @@ impl<Window: Clone + PartialEq> WindowTracker<Window> {
             counters.add(reason.category());
         }
         let mut unmatched = previous.map_or_else(Vec::new, |tracked| tracked.windows);
-        let mut verdicts = Vec::with_capacity(readings.len());
-        for reading in readings {
+        let judged =
+            |judge: &dyn Fn(&PublishedApplication) -> Result<WindowFacts, Unpublishable>| {
+                identity
+                    .as_ref()
+                    .map_err(|_| Withheld::Application)
+                    .and_then(|published| judge(published).map_err(Withheld::Rule))
+            };
+        let entries: Vec<_> = match readings {
+            Some(readings) => readings
+                .into_iter()
+                .map(|reading| {
+                    let verdict = judged(&|published| window_facts(published, &reading));
+                    (Some(reading.window), verdict)
+                })
+                .collect(),
+            None => vec![(None, judged(&unreadable_application_facts))],
+        };
+        let mut verdicts = Vec::with_capacity(entries.len());
+        for (window, verdict) in entries {
             let earlier = unmatched
                 .iter()
-                .position(|tracked| tracked.window == reading.window)
+                .position(|tracked| tracked.window == window)
                 .map(|index| unmatched.swap_remove(index));
-            let verdict = match &identity {
-                Ok(published_application) => {
-                    window_facts(published_application, &reading).map_err(Withheld::Rule)
-                }
-                Err(_) => Err(Withheld::Application),
-            };
             let tracked = earlier.unwrap_or_else(|| TrackedWindow {
                 local_id: self.fresh_local_id(),
-                window: reading.window,
+                window,
                 published_facts: None,
                 withheld: None,
                 ever_published: false,
@@ -293,12 +329,13 @@ impl<Window: Clone + PartialEq> WindowTracker<Window> {
     }
 
     /// The window, its application and its last facts for a published local
-    /// id.
+    /// id. The window is absent when the id is that of an application whose
+    /// windows cannot be read.
     #[must_use]
     pub fn published_window(
         &self,
         local_id: &LocalId,
-    ) -> Option<(ProcessIdentifier, Window, WindowFacts)> {
+    ) -> Option<(ProcessIdentifier, Option<Window>, WindowFacts)> {
         self.applications.iter().find_map(|(process_id, tracked)| {
             tracked.windows.iter().find_map(|window| {
                 let facts = window.published_facts.as_ref()?;

@@ -36,6 +36,17 @@ impl PublishedTitle {
         shown.ok().map(|shown| Self { shown, is_own })
     }
 
+    /// The name of an application whose windows cannot be read, standing for
+    /// all of them. `None` when it is past a title's bound.
+    #[must_use]
+    pub fn of_application(display_name: &DisplayName) -> Option<Self> {
+        let shown = Title::try_from(display_name.as_str()).ok()?;
+        Some(Self {
+            shown,
+            is_own: false,
+        })
+    }
+
     /// The title shown and searched.
     #[must_use]
     pub const fn shown(&self) -> &Title {

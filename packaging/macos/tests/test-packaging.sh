@@ -762,7 +762,13 @@ test_every_launch_agent_is_a_valid_property_list_in_the_user_domain() {
         check_equal "$label program, inside its bundle" \
             "$(plutil -extract ProgramArguments.0 raw -o - "$agent")" \
             "$test_home/Library/Application Support/tfii/bin/$executable.app/Contents/MacOS/$executable"
-        check_equal "$label one argument" "$(plutil -extract ProgramArguments raw -o - "$agent")" 1
+        if [ "$executable" = "$provider_executable" ]; then
+            check_equal "$label, and one option" "$(plutil -extract ProgramArguments raw -o - "$agent")" 2
+            check_equal "$label asks for its permission" \
+                "$(plutil -extract ProgramArguments.1 raw -o - "$agent")" "$ask_for_permission_option"
+        else
+            check_equal "$label one argument" "$(plutil -extract ProgramArguments raw -o - "$agent")" 1
+        fi
         check_equal "$label starts at login" "$(plutil -extract RunAtLoad raw -o - "$agent")" true
         check_equal "$label kept alive" "$(plutil -extract KeepAlive raw -o - "$agent")" true
         check_equal "$label log" "$(plutil -extract StandardErrorPath raw -o - "$agent")" \
@@ -770,6 +776,9 @@ test_every_launch_agent_is_a_valid_property_list_in_the_user_domain() {
         check_contains "$label bootstrapped in the user's domain" "$(launchctl_calls)" \
             "bootstrap gui/$(id -u) $agent"
     done
+    check "the window provider knows the option its LaunchAgent passes" \
+        grep -q "ASK_FOR_PERMISSION_OPTION: &str = \"$ask_for_permission_option\"" \
+        "$repository_root/products/provider-macos-windows/src/provider_values.rs"
     check_not_contains "the native host has no LaunchAgent" \
         "$(ls "$test_home/Library/LaunchAgents")" "$native_host_executable"
 }

@@ -7,7 +7,17 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- From macOS 27.3 a person may allow applications one at a time (T84). Each one
+  allowed works in full. Before, the first refusal was taken as the loss of the
+  permission, and nothing was listed. Each other application is listed once, by
+  its name, and comes to the front when chosen. The status says how many are
+  refused, and an application allowed or refused while the provider runs is
+  noticed within 15 seconds.
+- New option `--ask-for-permission`, which the installed LaunchAgent passes:
+  with no permission at all, the provider asks macOS once a run, so System
+  Settings lists it. Without the option it never asks, as before.
+- The status of a missing permission gives both names System Settings has for
+  it. Shared code: `tfii-provider-support` names an application by itself.
 
 ## v0.3.0, 30 December 2026
 

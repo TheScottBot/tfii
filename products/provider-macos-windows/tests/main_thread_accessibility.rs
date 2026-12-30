@@ -12,6 +12,9 @@
 //! cargo-nextest asks every test program for its tests with `--list`, so this
 //! one names itself, and says that it has none that is ignored.
 
+#[cfg(target_os = "macos")]
+use tfii_provider_macos_windows::window_system::{ReadFailure, RunningApplication, WindowSystem};
+
 /// Answers a request for this program's tests. Whether it was one.
 fn listed_its_test() -> bool {
     let arguments: Vec<String> = std::env::args().collect();
@@ -36,7 +39,6 @@ fn main() {
         AccessibilityWindowSystem, process_launch_identity,
     };
     use tfii_provider_macos_windows::provider_values::ProviderTimings;
-    use tfii_provider_macos_windows::window_system::{ReadFailure, WindowSystem};
 
     /// Passes over every call, after a warm up, and the growth allowed over
     /// them. Without the pools, listing applications alone grew about 550
@@ -77,15 +79,7 @@ fn main() {
         "no process, no identity"
     );
     if !trusted {
-        for application in &applications {
-            assert_eq!(
-                system
-                    .windows_of(application.process_id, 1)
-                    .map(|windows| windows.len()),
-                Err(ReadFailure::PermissionMissing),
-                "an untrusted read is refused as the permission missing"
-            );
-        }
+        assert_every_application_is_refused(&mut system, &applications);
     }
     assert_eq!(
         system.windows_of(u32::MAX, 1).map(|windows| windows.len()),
@@ -141,6 +135,32 @@ fn main() {
     );
     drop(system);
     println!("main thread accessibility: ok");
+}
+
+/// An untrusted process may read no application, and macOS says so of each.
+#[cfg(target_os = "macos")]
+fn assert_every_application_is_refused(
+    system: &mut impl WindowSystem,
+    applications: &[RunningApplication],
+) {
+    for application in applications {
+        assert_eq!(
+            system
+                .windows_of(application.process_id, 1)
+                .map(|windows| windows.len()),
+            Err(ReadFailure::PermissionMissing),
+            "an untrusted read is refused as the permission missing"
+        );
+        // Asks macOS without asking the person. What cannot be asked, for
+        // want of a name or of macOS 27.3, is left to the read.
+        let cannot_be_asked =
+            application.bundle_identifier.is_none() || !system.permission_is_per_application();
+        assert_eq!(
+            system.application_allowed(application),
+            cannot_be_asked,
+            "no application is allowed to an untrusted process"
+        );
+    }
 }
 
 /// This process's resident memory, as `ps` reports it.

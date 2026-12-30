@@ -98,7 +98,8 @@ Without a certificate, `build-release.sh --identity -` builds too, and the grant
 must then be given again after every build. `install.sh --dry-run` shows every step first, and
 `uninstall.sh` removes everything the installer placed.
 [packaging/macos/README.md](packaging/macos/README.md) covers both, and
-[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) covers permissions.
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) covers permissions. From
+macOS 27.3 you may allow tfii every app or only some; it lists the others by name.
 
 ### Installing with Homebrew
 

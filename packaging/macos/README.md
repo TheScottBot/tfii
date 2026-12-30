@@ -340,7 +340,8 @@ From the release folder (`--from` to name another), the installer:
 5. writes `io.github.thescottbot.tfiid.plist` and
    `io.github.thescottbot.tfii-provider-macos-windows.plist` in
    `~/Library/LaunchAgents`: each runs the executable inside its bundle with
-   no arguments, at
+   no arguments, but for the window provider's `--ask-for-permission`, which
+   has it ask macOS for its permission when it has none, at
    load and so at every login (`RunAtLoad`), kept running and restarted by
    launchd with its default throttling (`KeepAlive`, section 15, WD2), and
    sends standard error, where both write their structured lines, to

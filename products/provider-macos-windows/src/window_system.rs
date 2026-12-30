@@ -65,7 +65,8 @@ pub struct WindowReading<Window> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadFailure {
     /// The Accessibility API refused the call: this process is not a trusted
-    /// client, or tccd refuses a stale grant (WF14).
+    /// client, tccd refuses a stale grant (WF14), or, from macOS 27.3, the
+    /// person has not allowed this one application.
     PermissionMissing,
     /// The application did not answer within the messaging timeout.
     ApplicationUnresponsive,
@@ -108,7 +109,30 @@ pub trait WindowSystem {
     type Window: Clone + PartialEq;
 
     /// Whether this process is a trusted Accessibility client. Never prompts.
+    /// Where the permission is given application by application, it is so
+    /// with one application allowed, which may not even be running.
     fn accessibility_trusted(&mut self) -> bool;
+
+    /// Whether the permission can be given for some applications and not for
+    /// others, as from macOS 27.3. A refusal is then one application's while
+    /// the process is still trusted; otherwise it is always the loss of the
+    /// whole permission.
+    fn permission_is_per_application(&self) -> bool {
+        false
+    }
+
+    /// Whether the person allows this process to read `application`, asked
+    /// without sending the application anything. True when that cannot be
+    /// asked, so the read itself is tried. Never prompts.
+    fn application_allowed(&mut self, application: &RunningApplication) -> bool {
+        let _ = application;
+        true
+    }
+
+    /// Asks macOS for the permission, which may show the person a dialog and
+    /// lists this program where the permission is given. Called only when the
+    /// provider was told to ask.
+    fn ask_for_permission(&mut self) {}
 
     /// The regular applications running now.
     fn regular_applications(&mut self) -> Vec<RunningApplication>;

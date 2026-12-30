@@ -2,8 +2,12 @@
 //! window system double only (WE7). One test crate with shared fixtures and
 //! one double, so neither is written twice (datum 0.7).
 
+// Asking is timed by the session, so it is tested through one.
+#[cfg(unix)]
+mod asking;
 mod bounds;
 mod change_publishing;
+mod chosen_applications;
 mod coalescing;
 // The contract suite and the session tests run against the provider
 // contract's daemon double, which listens on a Unix domain socket and is built

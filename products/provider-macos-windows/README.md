@@ -30,10 +30,30 @@ cargo build --locked --release
 
 ## Permission
 
-Accessibility only. Without it the provider reports itself degraded with
-`permission_missing` and publishes nothing; it checks again at each resync
-and never prompts. docs/TROUBLESHOOTING.md says how to grant it, and what
-to do when a grant shows as on but is refused (WF14).
+Accessibility only, which macOS 27.3 calls System & App Protection Override.
+docs/TROUBLESHOOTING.md says how to grant it, and what to do when a grant
+shows as on but is refused (WF14). From macOS 27.3 a person may allow every
+application, or choose them one at a time, so there are three states:
+
+| macOS allows | What is listed | Status |
+|---|---|---|
+| every application | every window | healthy |
+| some applications | the windows of those, and each other application once, by its name alone | degraded, `permission_missing`, with the number refused |
+| none | nothing | degraded, `permission_missing` |
+
+Focusing an application listed by its name brings it to the front, which
+needs no permission. An application may be allowed or refused at any moment:
+the provider looks again at each resync, asking macOS about each refused one
+and sending that application nothing. With everything allowed it asks nothing
+more than before. Before macOS 27.3 there is no choosing, and any refusal
+means that the permission is missing. The two constants that ask about one
+application are looked up by name while the provider runs, so it still starts
+on macOS 27.2.
+
+It never asks for the permission unless started with `--ask-for-permission`,
+which the installed LaunchAgent passes. Then, with no permission at all, it
+asks macOS once a run, after it has met the daemon. A LaunchAgent written
+before this option still works, and never asks.
 
 ## Where it came from
 

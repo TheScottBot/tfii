@@ -233,6 +233,9 @@ write_launch_agent() {
     # privacy grants all see the bundle, its name and its icon.
     plutil -insert ProgramArguments -string \
         "$(background_program_in "$executables_folder" "$agent_executable")" -append "$partial_path"
+    if [ "$agent_executable" = "$provider_executable" ]; then
+        plutil -insert ProgramArguments -string "$ask_for_permission_option" -append "$partial_path"
+    fi
     # Started at login and kept running: launchd restarts it after any end,
     # throttled to once every ten seconds by default (section 15, WD2).
     plutil -insert RunAtLoad -bool true "$partial_path"
@@ -428,9 +431,13 @@ $script_name: installed. The daemon and the window provider are running and star
 Next steps, which are yours to take (tfii never changes a privacy setting):
   1. Open $installed_panel.
   2. When macOS asks, allow Accessibility for the panel (the summon key; System Settings lists
-     it as "tfii"). Add $(background_bundle_in "$executables_folder" "$provider_executable")
-     (reading and raising windows) with the plus button there, since it never asks; in the
-     file dialog, Shift-Command-G takes the path. Nothing else needs a permission. A grant made
+     it as "tfii"). Allow the window provider, $provider_executable, too (reading and
+     raising windows): macOS may ask, or list it under Recently Requested behind the plus button
+     there. If it is in neither place, choose the file, for which Shift-Command-G takes a path:
+         $(background_bundle_in "$executables_folder" "$provider_executable")
+     From macOS 27.3 the page is called System & App Protection Override. With Choose Apps there,
+     tfii lists every other application by its name alone, and an application allowed "until
+     tomorrow" stops being allowed then. Nothing else needs a permission. A grant made
      to the bare $executables_folder/$provider_executable of an earlier install does not
      carry over: remove that entry with the minus button.
   3. The panel asks on its first launch whether to start at login; Start at login in its menu

@@ -15,6 +15,11 @@ its own entries.
 - On macOS, no program of a release holds a path of the folders it was built in,
   so none names whoever built it.
 - A repository check refuses a real person's home folder in any file (T83).
+- On macOS 27.3 and later, tfii works when you allow it only some apps: it lists
+  the windows of those, and each other app by its name, and says how many it
+  cannot see. The window provider now asks macOS for its permission when it has
+  none, so System Settings lists it and you need not find its file (T84,
+  specification revision 53).
 
 ## v0.3.0, 30 December 2026
 

@@ -10,7 +10,8 @@ Only metadata needed to find and focus what is already open:
 - windows: their titles and the application each belongs to, from the macOS
   Accessibility interface. A browser's window is listed under the browser's
   name alone, such as "Firefox window", since its title is the page in
-  front;
+  front, and an application macOS does not let tfii read is listed by its
+  name;
 - browser tabs and windows: titles and URLs, from the browser extension. A
   URL is sent without anything from its first `?` or `#` on, which on some
   sites names what was searched for or carries a sign in token, and without a
@@ -69,7 +70,10 @@ package from GitHub, and Homebrew has settings and analytics of its own
 
 On macOS, Accessibility and nothing else (WR15):
 
-- **tfii-provider-macos-windows** reads window titles and raises windows.
+- **tfii-provider-macos-windows** reads window titles and raises windows. From
+  macOS 27.3, which calls the permission System & App Protection Override, you
+  may allow it some applications only: of any other, tfii lists the name and
+  nothing else.
 - **tfii.app**, the panel, watches for the summon key's double tap. It
   keeps no record of what is typed. A key chord needs no permission.
 

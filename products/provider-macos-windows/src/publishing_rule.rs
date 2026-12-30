@@ -15,6 +15,10 @@
 //! A browser's window is published without its title, which names the page in
 //! front ([`BROWSER_BUNDLE_IDENTIFIERS`]).
 //!
+//! An application macOS does not let the provider read is published as one
+//! Thing under its own name (revision 53), since it is open and can still be
+//! brought to the front.
+//!
 //! A value past its bound is refused, never truncated (datum 0.10): a
 //! shortened title would be a title the window never had.
 
@@ -81,13 +85,15 @@ pub struct WholeFrame {
     pub height: i64,
 }
 
-/// Everything published about one window. Compared as a whole, so a change
-/// to any part of it is a change to publish.
+/// Everything published about one window, or about an application whose
+/// windows cannot be read. Compared as a whole, so a change to any part of it
+/// is a change to publish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowFacts {
     pub application: PublishedApplication,
     pub title: PublishedTitle,
-    pub minimised: bool,
+    /// Absent for an application whose windows cannot be read.
+    pub minimised: Option<bool>,
     /// Absent when the frame could not be read or lies past the schema's
     /// coordinate bounds; the frame is an optional anchor, so the window is
     /// still published without it.
@@ -168,8 +174,27 @@ pub fn window_facts<Window>(
     Ok(WindowFacts {
         application: application.clone(),
         title,
-        minimised: reading.minimised,
+        minimised: Some(reading.minimised),
         frame: reading.frame.and_then(whole_frame),
+    })
+}
+
+/// The facts to publish about an application whose windows macOS does not let
+/// the provider read: its name, and nothing it cannot vouch for.
+///
+/// # Errors
+///
+/// When its name is past a title's bound.
+pub fn unreadable_application_facts(
+    application: &PublishedApplication,
+) -> Result<WindowFacts, Unpublishable> {
+    let title = PublishedTitle::of_application(&application.display_name)
+        .ok_or(Unpublishable::TitlePastBound)?;
+    Ok(WindowFacts {
+        application: application.clone(),
+        title,
+        minimised: None,
+        frame: None,
     })
 }
 
@@ -213,19 +238,22 @@ fn schema_bounds(frame: WholeFrame) -> Option<Bounds> {
     })
 }
 
-/// The Thing for one window.
+/// The Thing for one window, or for an application whose windows cannot be
+/// read.
 #[must_use]
 pub fn provided_thing(local_id: &LocalId, facts: &WindowFacts) -> ProvidedThing {
-    let minimised = if facts.minimised {
-        MINIMISED_VALUE
-    } else {
-        NOT_MINIMISED_VALUE
-    };
-    let metadata = MetadataList::new(vec![MetadataEntry {
-        name: constant_text(MINIMISED_METADATA_NAME),
-        value: constant_text(minimised),
-        searchable: false,
-    }]);
+    let metadata = facts.minimised.and_then(|minimised| {
+        let value = if minimised {
+            MINIMISED_VALUE
+        } else {
+            NOT_MINIMISED_VALUE
+        };
+        MetadataList::new(vec![MetadataEntry {
+            name: constant_text(MINIMISED_METADATA_NAME),
+            value: constant_text(value),
+            searchable: false,
+        }])
+    });
     let details = ThingDetails {
         anchors: Some(Anchors {
             bounds: facts.frame.and_then(schema_bounds),

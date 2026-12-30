@@ -61,10 +61,27 @@ pub enum DoublePermission {
     StaleGrant,
 }
 
+/// What one permission covers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PermissionScope {
+    /// Every application or none, as before macOS 27.3.
+    #[default]
+    AllOrNone,
+    /// Each application the person chooses.
+    EachApplication,
+}
+
 /// Everything the double knows and has been asked.
 #[derive(Debug, Default)]
 pub struct DoubleState {
     pub permission: DoublePermission,
+    pub permission_scope: PermissionScope,
+    /// Applications the person has not allowed, while others may be.
+    pub refused: BTreeSet<ProcessIdentifier>,
+    /// Applications whose permission alone was asked after, in order.
+    pub permission_checks: Vec<ProcessIdentifier>,
+    /// How many times macOS was asked for the permission.
+    pub permission_requests: usize,
     pub applications: Vec<DoubleApplication>,
     /// Applications whose observers cannot be created yet.
     pub unwatchable: BTreeSet<ProcessIdentifier>,
@@ -140,8 +157,18 @@ impl DoubleState {
                 .is_some_and(|deadline| deadline > self.elapsed)
     }
 
-    fn read_refused(&self) -> bool {
-        self.permission != DoublePermission::Granted
+    fn read_refused(&self, process_id: ProcessIdentifier) -> bool {
+        self.permission != DoublePermission::Granted || self.refused.contains(&process_id)
+    }
+
+    fn step_refused(&self, window: DoubleWindow) -> bool {
+        let owner = self.applications.iter().find(|application| {
+            application
+                .windows
+                .iter()
+                .any(|candidate| candidate.window == window)
+        });
+        self.read_refused(owner.map_or(0, |found| found.application.process_id))
     }
 }
 
@@ -227,6 +254,14 @@ impl WindowSystemDouble {
         let double = Self::untrusted();
         double.change(|state| state.permission = DoublePermission::Granted);
         double
+    }
+
+    /// The person allows every application but these, as from macOS 27.3.
+    pub fn choose_all_but(&self, refused: &[ProcessIdentifier]) {
+        self.change(|state| {
+            state.permission_scope = PermissionScope::EachApplication;
+            state.refused = refused.iter().copied().collect();
+        });
     }
 
     /// A double whose process holds no Accessibility grant.
@@ -456,6 +491,21 @@ impl WindowSystem for WindowSystemDouble {
         self.inspect(|state| state.permission != DoublePermission::Missing)
     }
 
+    fn permission_is_per_application(&self) -> bool {
+        self.inspect(|state| state.permission_scope == PermissionScope::EachApplication)
+    }
+
+    fn application_allowed(&mut self, application: &RunningApplication) -> bool {
+        self.change(|state| {
+            state.permission_checks.push(application.process_id);
+            application.bundle_identifier.is_none() || !state.read_refused(application.process_id)
+        })
+    }
+
+    fn ask_for_permission(&mut self) {
+        self.change(|state| state.permission_requests += 1);
+    }
+
     fn regular_applications(&mut self) -> Vec<RunningApplication> {
         self.inspect(|state| {
             state
@@ -475,7 +525,7 @@ impl WindowSystem for WindowSystemDouble {
         self.change(|state| {
             state.reads.push(process_id);
             state.largest_read_limit = state.largest_read_limit.max(limit);
-            if state.read_refused() {
+            if state.read_refused(process_id) {
                 return Err(ReadFailure::PermissionMissing);
             }
             let application = state
@@ -501,7 +551,7 @@ impl WindowSystem for WindowSystemDouble {
 
     fn watch_application(&mut self, process_id: ProcessIdentifier) -> Result<(), ReadFailure> {
         self.change(|state| {
-            if state.read_refused() {
+            if state.read_refused(process_id) {
                 return Err(ReadFailure::PermissionMissing);
             }
             if state.unwatchable.contains(&process_id) {
@@ -540,7 +590,7 @@ impl WindowSystem for WindowSystemDouble {
 
     fn unminimise(&mut self, window: &DoubleWindow) -> Result<(), StepFailure> {
         self.change(|state| {
-            if state.read_refused() {
+            if state.step_refused(*window) {
                 return Err(StepFailure::PermissionMissing);
             }
             let found = state.window_mut(*window).ok_or(StepFailure::WindowGone)?;
@@ -563,7 +613,7 @@ impl WindowSystem for WindowSystemDouble {
 
     fn raise(&mut self, window: &DoubleWindow) -> Result<(), StepFailure> {
         self.change(|state| {
-            if state.read_refused() {
+            if state.step_refused(*window) {
                 return Err(StepFailure::PermissionMissing);
             }
             if state.window_mut(*window).is_none() {

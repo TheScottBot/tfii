@@ -20,12 +20,12 @@ After installing:
 1. Open `tfii.app` from the Applications folder the installer named. macOS
    asks to allow it Accessibility; choose Open System Settings and switch
    the panel's entry on.
-2. The window provider is already running under its LaunchAgent, but it
-   never asks by itself. In System Settings, Privacy and Security,
-   Accessibility, switch `tfii-provider-macos-windows` on if it is listed;
-   if not, add it with the plus button: press Command, Shift and G, paste
-   `~/Library/Application Support/tfii/bin`, and choose
-   `tfii-provider-macos-windows.app`.
+2. The window provider is already running under its LaunchAgent, and asks
+   macOS each time it starts with no permission. On macOS 27.2 that shows a
+   dialog, and in System Settings, Privacy and Security, Accessibility, you
+   switch `tfii-provider-macos-windows` on. On macOS 27.3 and later there may
+   be no dialog; see
+   [Allowing the window provider](#allowing-the-window-provider-on-macos-273-and-later).
 3. The provider checks again at its next resync, within 15 seconds, and
    from then the panel's menu bar icon is no longer muted and its menu no
    longer reports the window provider as degraded with `permission_missing`.
@@ -35,6 +35,46 @@ list: it reads and focuses nothing itself. If it appears, remove it.
 
 A key chord, such as Option and Space, summons the panel with no permission
 at all, so the panel can be used while the double tap waits for its grant.
+
+### Allowing the window provider on macOS 27.3 and later
+
+macOS 27.3 calls the permission System & App Protection Override, in System
+Settings, Privacy and Security.
+
+1. Open that page and press the plus button. `tfii-provider-macos-windows` is
+   in its menu, under Recently Requested, because the provider has asked.
+   Choose it.
+2. If it is not there, choose the file instead: press Command, Shift and G,
+   paste `~/Library/Application Support/tfii/bin`, and choose
+   `tfii-provider-macos-windows.app`.
+3. macOS shows several red warnings before it lets a program control every
+   app. They are the same for any program that asks for this, and say how much
+   it allows, not that something is wrong with tfii. tfii uses it to read the
+   titles of windows and to bring a window to the front, and for nothing else
+   ([PRIVACY.md](../PRIVACY.md)).
+4. Allow everything, or press Choose Apps to allow only some.
+
+**With Choose Apps,** tfii lists every window of the apps you choose. Any other
+app that is open is listed once, by its name, and choosing it brings the app to
+the front, not one of its windows. `tfii providers` and the menu bar icon then
+report the window provider as degraded, with the number of apps it cannot see:
+"tfii works, but macOS does not let it see the windows of 3 applications".
+Nothing is broken, and if that is what you want, there is nothing to do.
+
+**"Until tomorrow".** An app you choose is allowed only until the next day at
+first. After that tfii lists it by its name again. To keep it, open the
+provider's entry on the same page and set the app to At Any Time.
+
+**An app that is not offered.** macOS may leave some apps, Finder among them,
+out of Choose Apps. tfii then lists that app by its name. Only allowing
+everything shows its windows.
+
+A change is noticed within 15 seconds, with nothing to restart. With no app
+allowed at all, tfii lists no windows.
+
+What macOS shows and does here was seen on macOS 27.3.1 with a small test
+program. The window provider itself has not yet been tried there with chosen
+apps.
 
 ### After upgrading from an install that ran the provider bare
 
@@ -83,10 +123,10 @@ To fix it:
 1. In System Settings, Privacy and Security, Accessibility, select the entry
    and remove it with the minus button. Switching it off and on again is not
    enough.
-2. Add it again: for the window provider, which never asks by itself, press
-   the plus button, press Command, Shift and G, paste
-   `~/Library/Application Support/tfii/bin`, choose
-   `tfii-provider-macos-windows.app`, and switch it on. For the panel, quit it
+2. Add it again: for the window provider, press the plus button and choose
+   `tfii-provider-macos-windows` under Recently Requested, or press Command,
+   Shift and G, paste `~/Library/Application Support/tfii/bin`, and choose
+   `tfii-provider-macos-windows.app`; then switch it on. For the panel, quit it
    and open it again, and it asks.
 3. The provider sees the grant at its next resync, within 15 seconds. To
    have it checked at once, without logging out, restart it:

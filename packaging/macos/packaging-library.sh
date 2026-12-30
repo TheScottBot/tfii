@@ -196,6 +196,12 @@ panel_resource_bundle=TfiiPanel_TfiiPanelModel.bundle
 launch_agent_executables="$daemon_executable $provider_executable"
 bare_executables="$native_host_executable $command_line_executable"
 
+# With it the window provider asks macOS for its permission once a run, if it
+# has none, so that System Settings lists it. Only its LaunchAgent passes it:
+# nobody running the program by hand meets macOS's dialog. The provider names
+# it as ASK_FOR_PERMISSION_OPTION in src/provider_values.rs.
+ask_for_permission_option=--ask-for-permission
+
 # The app icon, an .icns file make-app-icon.sh makes from the tray icon's
 # drawing, in the Resources of the panel and of each background bundle.
 app_icon_name=AppIcon

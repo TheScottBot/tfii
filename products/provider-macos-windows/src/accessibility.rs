@@ -6,8 +6,13 @@
 //! Window names come only from Accessibility, never from the window list, so
 //! the provider needs no Screen Recording permission. Without the
 //! Accessibility permission every application answers that the API is
-//! disabled, and nothing here asks for the permission: the provider reports
-//! degraded status instead, and System Settings is where the person grants it.
+//! disabled, and the provider reports degraded status; System Settings is
+//! where the person grants it. Only [`WindowSystem::ask_for_permission`] asks
+//! macOS for it, and only the installed `LaunchAgent` has that called.
+//!
+//! From macOS 27.3 the person may allow some applications and not others.
+//! What asks about one application is looked up at run time
+//! ([`ApplicationTargets`]), since the oldest macOS supported has none of it.
 //!
 //! Everything here belongs to the main thread. Notifications are delivered by
 //! the main run loop while [`WindowSystem::wait_for_signals`] runs it, and
@@ -16,7 +21,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::c_void;
+use std::ffi::{CStr, c_void};
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -32,10 +37,11 @@ use objc2_app_kit::{
     NSWorkspaceDidTerminateApplicationNotification,
 };
 use objc2_application_services::{
-    AXError, AXIsProcessTrusted, AXObserver, AXUIElement, AXValue, AXValueType,
+    AXError, AXIsProcessTrusted, AXIsProcessTrustedWithOptions, AXObserver, AXUIElement, AXValue,
+    AXValueType, kAXTrustedCheckOptionPrompt,
 };
 use objc2_core_foundation::{
-    CFArray, CFBoolean, CFRetained, CFRunLoop, CFRunLoopRunResult, CFRunLoopSource,
+    CFArray, CFBoolean, CFDictionary, CFRetained, CFRunLoop, CFRunLoopRunResult, CFRunLoopSource,
     CFRunLoopSourceContext, CFString, CFType, CGPoint, CGSize, kCFBooleanFalse, kCFBooleanTrue,
     kCFRunLoopDefaultMode,
 };
@@ -223,11 +229,64 @@ impl ProviderWaker for RunLoopWaker {
     }
 }
 
+/// The constants of `AXUIElement.h` that ask about named applications, new in
+/// macOS 27.3.
+#[derive(Clone, Copy)]
+struct ApplicationTargets {
+    /// `kAXTrustedCheckOptionTargetBundleIdentifier`
+    option: &'static CFString,
+    /// `kAXTrustedCheckTargetAllApplications`
+    every_application: &'static CFString,
+}
+
+impl ApplicationTargets {
+    /// `None` before macOS 27.3, where the permission is for every
+    /// application or for none.
+    fn find() -> Option<Self> {
+        Some(Self {
+            option: string_constant(c"kAXTrustedCheckOptionTargetBundleIdentifier")?,
+            every_application: string_constant(c"kAXTrustedCheckTargetAllApplications")?,
+        })
+    }
+}
+
+/// A framework's string constant, if this macOS has it. For names of
+/// `CFStringRef` constants only.
+fn string_constant(name: &CStr) -> Option<&'static CFString> {
+    // SAFETY: the name is a valid C string, and looking a symbol up in the
+    // images already loaded has no other precondition.
+    let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
+    let constant = NonNull::new(symbol.cast::<*const CFString>())?;
+    // SAFETY: the symbol is the address of a `CFStringRef` the framework set
+    // before `main` and never changes or frees; the framework is linked, so it
+    // is never unloaded.
+    unsafe { constant.as_ref().as_ref() }
+}
+
+/// The options of one trust check: whether to ask the person, and what about,
+/// if not the process as a whole.
+fn trust_options(
+    prompt: bool,
+    target: Option<(&CFString, &CFType)>,
+) -> CFRetained<CFDictionary<CFString, CFType>> {
+    // SAFETY: reading an immutable constant of the framework.
+    let prompt_option = unsafe { kAXTrustedCheckOptionPrompt };
+    let mut keys = vec![prompt_option];
+    let mut values: Vec<&CFType> = vec![CFBoolean::new(prompt)];
+    if let Some((option, asked_about)) = target {
+        keys.push(option);
+        values.push(asked_about);
+    }
+    CFDictionary::from_slices(&keys, &values)
+}
+
+fn trusted_with(options: &CFDictionary<CFString, CFType>) -> bool {
+    // SAFETY: the options are the documented keys, each with a value of its
+    // documented type, as `trust_options` makes them.
+    unsafe { AXIsProcessTrustedWithOptions(Some(options.as_opaque())) }
+}
+
 /// Whether this process is a trusted Accessibility client now. Never prompts.
-/// Asked when a call fails for a reason other than the API being disabled:
-/// an untrusted process's message can also come back as the messaging
-/// timeout on a busy machine, and the cause is then the permission, not the
-/// application.
 fn process_trusted() -> bool {
     // SAFETY: the function has no preconditions; it only reads whether this
     // process is trusted, and never prompts.
@@ -281,6 +340,8 @@ pub struct AccessibilityWindowSystem {
     waker: Arc<RunLoopWaker>,
     queue: Rc<RefCell<SignalQueue>>,
     watched: BTreeMap<ProcessIdentifier, WatchedApplication>,
+    /// Absent before macOS 27.3.
+    application_targets: Option<ApplicationTargets>,
     workspace_observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     notification_center: Retained<NSNotificationCenter>,
 }
@@ -385,6 +446,7 @@ impl AccessibilityWindowSystem {
             waker,
             queue,
             watched: BTreeMap::new(),
+            application_targets: ApplicationTargets::find(),
             workspace_observers,
             notification_center,
         })
@@ -422,6 +484,44 @@ impl AccessibilityWindowSystem {
     ) -> Option<Retained<NSRunningApplication>> {
         let process_id = i32::try_from(process_id).ok()?;
         NSRunningApplication::runningApplicationWithProcessIdentifier(process_id)
+    }
+
+    /// Whether the person allows this process the application with this
+    /// bundle identifier, or `None` before macOS 27.3. Never prompts, and
+    /// never remembered, as the SDK's header asks: it can change at any time.
+    fn trusted_for(&self, bundle_identifier: &str) -> Option<bool> {
+        let targets = self.application_targets?;
+        let identifier = CFString::from_str(bundle_identifier);
+        Some(trusted_with(&trust_options(
+            false,
+            Some((targets.option, &identifier)),
+        )))
+    }
+
+    /// Whether this process may read the application, as far as macOS can
+    /// say. Asked when a call fails for a reason other than the API being
+    /// disabled: a message that is not allowed can also come back as the
+    /// messaging timeout on a busy machine, and the cause is then the
+    /// permission, not the application.
+    fn trusted_for_process(&self, process_id: Option<ProcessIdentifier>) -> bool {
+        process_id
+            .and_then(Self::running_application)
+            .and_then(|running| running.bundleIdentifier())
+            .and_then(|identifier| self.trusted_for(&identifier.to_string()))
+            .unwrap_or_else(process_trusted)
+    }
+
+    /// As [`Self::trusted_for_process`], for a window's application.
+    fn trusted_for_window(&self, window: &AccessibilityWindow) -> bool {
+        let mut process_id: libc::pid_t = 0;
+        // SAFETY: the element is valid and the out pointer is a valid local.
+        // The element holds its process id, so no message is sent.
+        let error = unsafe { window.0.pid(NonNull::from(&mut process_id)) };
+        self.trusted_for_process(
+            (error == AXError::Success)
+                .then(|| ProcessIdentifier::try_from(process_id).ok())
+                .flatten(),
+        )
     }
 
     /// Reads one attribute. `Ok(None)` when the element has no such value.
@@ -657,6 +757,29 @@ impl AccessibilityWindowSystem {
         trusted
     }
 
+    fn unpooled_application_allowed(&self, application: &RunningApplication) -> bool {
+        application
+            .bundle_identifier
+            .as_deref()
+            .and_then(|identifier| self.trusted_for(identifier))
+            .unwrap_or(true)
+    }
+
+    /// For every application where that can be said, as a person who chooses
+    /// applications is still free to. On macOS 27.3.1 this shows no dialog,
+    /// but lists this program under Recently Requested in System Settings.
+    fn unpooled_ask_for_permission(&self) {
+        let options = self.application_targets.map_or_else(
+            || trust_options(true, None),
+            |targets| {
+                let asked_about = CFArray::from_objects(&[targets.every_application]);
+                trust_options(true, Some((targets.option, asked_about.as_opaque())))
+            },
+        );
+        // The answer is only whether it is trusted already.
+        let _ = trusted_with(&options);
+    }
+
     fn unpooled_regular_applications() -> Vec<RunningApplication> {
         NSWorkspace::sharedWorkspace()
             .runningApplications()
@@ -691,7 +814,11 @@ impl AccessibilityWindowSystem {
         };
         let list = match Self::attribute(&element, &self.names.windows) {
             Ok(list) => list,
-            Err(error) => return Some(Err(Self::read_failure(error, process_trusted))),
+            Err(error) => {
+                return Some(Err(Self::read_failure(error, || {
+                    self.trusted_for_process(Some(process_id))
+                })));
+            }
         };
         let Some(list) = list.and_then(|value| value.downcast::<CFArray>().ok()) else {
             return Some(Ok(Vec::new()));
@@ -711,7 +838,11 @@ impl AccessibilityWindowSystem {
                 Ok(WindowRead::Read(reading)) => readings.push(reading),
                 Ok(WindowRead::Closed) => {}
                 Ok(WindowRead::Interrupted) => return None,
-                Err(error) => return Some(Err(Self::read_failure(error, process_trusted))),
+                Err(error) => {
+                    return Some(Err(Self::read_failure(error, || {
+                        self.trusted_for_process(Some(process_id))
+                    })));
+                }
             }
         }
         Some(Ok(readings))
@@ -738,7 +869,9 @@ impl AccessibilityWindowSystem {
             )
         };
         if error != AXError::Success {
-            return Err(Self::read_failure(error, process_trusted));
+            return Err(Self::read_failure(error, || {
+                self.trusted_for_process(Some(process_id))
+            }));
         }
         // SAFETY: a successful create stores an observer the caller owns.
         let observer = NonNull::new(created)
@@ -762,7 +895,9 @@ impl AccessibilityWindowSystem {
                 // it cannot call back: the observer goes, then the target.
                 drop(observer);
                 release_target(target);
-                return Err(Self::read_failure(error, process_trusted));
+                return Err(Self::read_failure(error, || {
+                    self.trusted_for_process(Some(process_id))
+                }));
             }
         }
         // SAFETY: the observer is valid.
@@ -795,7 +930,9 @@ impl AccessibilityWindowSystem {
         if error == AXError::Success {
             Ok(())
         } else {
-            Err(Self::step_failure(error, process_trusted))
+            Err(Self::step_failure(error, || {
+                self.trusted_for_window(window)
+            }))
         }
     }
 
@@ -809,7 +946,9 @@ impl AccessibilityWindowSystem {
         // SAFETY: the element and action name are valid for the call.
         let error = unsafe { window.0.perform_action(&self.names.raise) };
         if error != AXError::Success {
-            return Err(Self::step_failure(error, process_trusted));
+            return Err(Self::step_failure(error, || {
+                self.trusted_for_window(window)
+            }));
         }
         // Making the window main moves keyboard focus to it within its
         // application (experiment 2). An application with no such attribute
@@ -819,7 +958,9 @@ impl AccessibilityWindowSystem {
         if error == AXError::Success || absent {
             Ok(())
         } else {
-            Err(Self::step_failure(error, process_trusted))
+            Err(Self::step_failure(error, || {
+                self.trusted_for_window(window)
+            }))
         }
     }
 
@@ -869,6 +1010,18 @@ impl WindowSystem for AccessibilityWindowSystem {
 
     fn accessibility_trusted(&mut self) -> bool {
         autoreleasepool(|_pool| self.unpooled_accessibility_trusted())
+    }
+
+    fn permission_is_per_application(&self) -> bool {
+        self.application_targets.is_some()
+    }
+
+    fn application_allowed(&mut self, application: &RunningApplication) -> bool {
+        autoreleasepool(|_pool| self.unpooled_application_allowed(application))
+    }
+
+    fn ask_for_permission(&mut self) {
+        autoreleasepool(|_pool| self.unpooled_ask_for_permission());
     }
 
     fn regular_applications(&mut self) -> Vec<RunningApplication> {
@@ -954,6 +1107,31 @@ mod tests {
 
     const UNTRUSTED: fn() -> bool = || false;
     const TRUSTED: fn() -> bool = || true;
+
+    // These build and look up what the trust checks take, and never call one.
+
+    #[test]
+    fn a_constant_this_macos_has_is_found_by_name_and_one_it_lacks_is_not() {
+        let found = string_constant(c"kAXTrustedCheckOptionPrompt").expect("in every macOS");
+        // SAFETY: reading an immutable constant of the framework.
+        assert_eq!(found, unsafe { kAXTrustedCheckOptionPrompt });
+        assert!(string_constant(c"kAXTrustedCheckOptionThatNeverWas").is_none());
+    }
+
+    #[test]
+    fn a_trust_check_asks_the_person_only_when_told_and_names_its_target() {
+        // SAFETY: reading an immutable constant of the framework.
+        let prompt = unsafe { kAXTrustedCheckOptionPrompt };
+        let quiet = trust_options(false, None);
+        assert_eq!(quiet.len(), 1);
+        assert_eq!(quiet.get(prompt).as_deref(), Some(&**CFBoolean::new(false)));
+        let option = CFString::from_static_str("the target option");
+        let target = CFString::from_static_str("org.example.editor");
+        let asking = trust_options(true, Some((&option, &target)));
+        assert_eq!(asking.len(), 2);
+        assert_eq!(asking.get(prompt).as_deref(), Some(&**CFBoolean::new(true)));
+        assert_eq!(asking.get(&option).as_deref(), Some(&**target));
+    }
 
     #[test]
     fn a_read_timing_out_in_an_untrusted_process_is_the_permission_missing() {

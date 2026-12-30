@@ -188,14 +188,16 @@ impl Drop for SessionLink {
     }
 }
 
-/// Requests the session gave up on its own, for the logic's thread to take
-/// into its counts and log.
+/// What the session tells the logic's thread: requests it gave up on its
+/// own, to count and log, and that it has met the daemon.
 #[derive(Default)]
 struct SessionCounts {
     /// Answered busy because the focus queue was full.
     focus_queue_full: AtomicU64,
     /// Dropped by the client's reader before the session could take them.
     focus_requests_dropped: AtomicU64,
+    /// The daemon has welcomed the session.
+    daemon_met: AtomicBool,
 }
 
 impl SessionCounts {
@@ -302,6 +304,10 @@ pub async fn serve_session_waiting(
         Ok(client) => client,
         Err(failure) => return SessionEnd::not_connected(&failure),
     };
+    link.session_counts
+        .daemon_met
+        .store(true, Ordering::Release);
+    link.waker.wake();
     loop {
         link.note_dropped(client.counters().dropped_requests());
         let next_deadline = link.next_deadline();
@@ -515,6 +521,11 @@ fn serve_engine<System: WindowSystem>(
         let timeout = provider.next_wake(clock.now());
         let signals = provider.system_mut().wait_for_signals(timeout);
         provider.note_signals(signals, clock.now());
+        // Not before: launchd starts a provider that finds no daemon again
+        // and again, and each start would raise macOS's dialog.
+        if side.link.session_counts.daemon_met.load(Ordering::Acquire) {
+            provider.ask_once_if_missing();
+        }
         side.answer_focuses(provider)?;
         let due = provider.due_work_until(clock.now(), &mut || side.focus_waiting());
         side.deliver(provider, due)?;

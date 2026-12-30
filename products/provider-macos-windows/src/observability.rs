@@ -41,6 +41,11 @@ pub mod category {
     pub const READ_OTHER: &str = "read_failed_other";
     /// Starting to observe an application failed; retried at the next resync.
     pub const WATCH_FAILED: &str = "watch_failed";
+    /// An application macOS stopped, or never started, letting the provider
+    /// read while others may be read.
+    pub const APPLICATIONS_REFUSED: &str = "applications_refused";
+    /// macOS was asked for the permission.
+    pub const PERMISSION_ASKED: &str = "permission_asked";
     /// A focus request answered while the focus queue was full.
     pub const FOCUS_QUEUE_FULL: &str = "focus_queue_full";
     pub const OUTGOING_QUEUE_FULL: &str = "outgoing_queue_full";

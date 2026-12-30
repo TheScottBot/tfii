@@ -13,6 +13,12 @@ use tfii_client::DaemonWait;
 /// it.
 pub const PROVIDER_ID: &str = "macos-windows";
 
+/// The option with which the provider asks macOS for its permission once a
+/// run, if it has none. Only the installed `LaunchAgent` passes it
+/// (`packaging/macos/packaging-library.sh`), so no test, and nobody running
+/// the program by hand, meets macOS's dialog.
+pub const ASK_FOR_PERMISSION_OPTION: &str = "--ask-for-permission";
+
 /// How the provider is shown in the providers list.
 pub const PROVIDER_DISPLAY_NAME: &str = "macOS windows";
 

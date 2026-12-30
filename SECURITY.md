@@ -63,6 +63,9 @@ disk and never logged. Thing contents are never collected.
   the window provider and the panel, each under its own signing identifier,
   and never by the daemon. On Windows it asks for none, and never for
   administrator rights.
+- From macOS 27.3 the window provider works with chosen applications only: it
+  reads those, and knows any other by its name. Its LaunchAgent has it ask
+  macOS for the permission when it has none, which grants nothing by itself.
 - Its installer and uninstaller never change a privacy setting.
 - On macOS its executables are signed with the hardened runtime and no
   entitlements, and the installer refuses any that is not.

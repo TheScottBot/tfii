@@ -146,11 +146,17 @@ pub(crate) fn stop_every_child() {
 
 /// Ends this program at once, whatever its threads are doing. macOS files a
 /// crash report of a program that aborts, and none of one that is killed.
+/// Returns only when the signal could not be sent.
 #[cfg(unix)]
 pub(crate) fn kill_this_program() {
-    let _ = Command::new("/bin/kill")
+    let sent = Command::new("/bin/kill")
         .args(["-KILL", &std::process::id().to_string()])
         .status();
+    // `kill` can end before its signal has ended this program, so what
+    // follows the call would run. Nothing can hold the signal back.
+    while sent.as_ref().is_ok_and(std::process::ExitStatus::success) {
+        std::thread::park();
+    }
 }
 
 /// Whether any process, a zombie not yet reaped included, has the

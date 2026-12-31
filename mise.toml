@@ -84,6 +84,10 @@ run = [
     "\"$HOME/Library/Application Support/tfii/bin/tfii\" providers",
 ]
 
+[tasks.demo]
+description = "Remake the README's demonstration from invented windows and tabs"
+run = "sh products/tfii-panel/scripts/record-demo.sh"
+
 [tasks.remove]
 description = "Uninstall tfii"
 confirm = "Uninstall tfii from this Mac?"

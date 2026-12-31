@@ -7,6 +7,8 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+- `scripts/record-demo.sh` makes the README's demonstration from the real panel
+  and daemon, with invented windows and tabs (T86).
 - The minimum macOS is 15, down from 27.2 (T82, specification revision 56).
 - No part of the panel uses an isolated deinit, which aborts on macOS 15 outside
   a task. A chord that could not be registered would have closed the panel

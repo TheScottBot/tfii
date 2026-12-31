@@ -565,14 +565,7 @@ final class DrawnPanelReplacementRangeTests: UnseenWindowsTestCase {
   private func summonedPanel() async throws -> (PanelViewModel, DrawnPanelController) {
     _ = NSApplication.shared
     let viewModel = PanelViewModel(client: FixedClient(results: []), log: PanelLog { _ in })
-    let theme = try PanelResources.loadBuiltInTheme(.thyme).get().theme
-    let controller = DrawnPanelController(
-      viewModel: viewModel, styleSheet: PanelStyleSheet(theme: theme, preferences: .none),
-      announce: { _ in },
-      makeSurface: { panel, firstResponder in
-        KeyedWindowSurface(UnseenWindows.surface(panel: panel, firstResponder: firstResponder))
-      })
-    viewModel.onChange = { [weak controller] _ in controller?.render() }
+    let controller = try UnseenWindows.drawnPanel(viewModel: viewModel)
     await viewModel.summon(by: .link)
     return (viewModel, controller)
   }

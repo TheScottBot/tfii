@@ -1,5 +1,6 @@
 import AppKit
 import TfiiPanelInterface
+import TfiiPanelModel
 import XCTest
 
 /// In seconds, what stands behind a wait, only to end a test that would
@@ -46,6 +47,25 @@ enum UnseenWindows {
   /// The real surface for a native panel no one sees.
   static func surface(panel: PanelWindow, queryField: NSTextField) -> PanelWindowSurface {
     surface(panel: panel, firstResponder: queryField)
+  }
+
+  /// A drawn panel in Thyme that no one sees, drawn again as its view model
+  /// changes.
+  static func drawnPanel(
+    viewModel: PanelViewModel,
+    pointerLocation: @escaping @MainActor () -> NSPoint = { NSEvent.mouseLocation }
+  ) throws -> DrawnPanelController {
+    let theme = try PanelResources.loadBuiltInTheme(.thyme).get().theme
+    let controller = DrawnPanelController(
+      viewModel: viewModel, styleSheet: PanelStyleSheet(theme: theme, preferences: .none),
+      announce: { _ in },
+      makeSurface: { panel, firstResponder in
+        KeyedWindowSurface(
+          surface(
+            panel: panel, firstResponder: firstResponder, pointerLocation: pointerLocation))
+      })
+    viewModel.onChange = { [weak controller] _ in controller?.render() }
+    return controller
   }
 
   /// A status item whose window in the menu bar is fully transparent. The

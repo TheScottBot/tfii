@@ -11,6 +11,11 @@ typing and focuses it, without the user needing to know which application
 holds it. Nothing leaves the machine, nothing is written to disk, and nothing
 is ever launched. The specification is [docs/SPECIFICATION.md](docs/SPECIFICATION.md).
 
+![The search panel finds an invoice among 24 browser tabs from the word "invoice" and brings that tab to the front, then finds a Terminal window from the word "deploy"](docs/images/tfii-demo.gif)
+
+*A demonstration with invented windows and tabs: the panel and its results are
+tfii's own, and the desktop behind it is drawn.*
+
 ## What is here
 
 Several products implement one contract, the tfii protocol, and share code

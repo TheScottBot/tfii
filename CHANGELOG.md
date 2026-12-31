@@ -9,7 +9,7 @@ its own entries.
 
 - tfii needs macOS 15 or later, down from 27.2 (T82, specification revision 56).
   CI runs its tests on macOS 15 and 26, and starts the built release there.
-  Nobody has yet used it by hand on a version before 27.2.
+  Before 27.2 it is unverified: nobody has used it there by hand.
 - `tfii-setup` opens the panel when it is done. An upgrade closes the panel to
   replace it, and left it closed, so tfii seemed to have stopped (T85).
 

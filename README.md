@@ -120,6 +120,9 @@ signed by its author and not checked by Apple; [SECURITY.md](SECURITY.md) says
 what installing it trusts. It works with Edge, Chrome and Firefox only: another
 browser can be added only by building tfii yourself.
 
+**Before macOS 27.2 tfii is unverified.** Its automatic tests pass on macOS 15
+and 26, but nobody has used it there by hand.
+
 ## Documents
 
 - [TESTING.md](TESTING.md): every check and suite, and the author's gates

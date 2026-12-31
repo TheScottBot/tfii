@@ -150,7 +150,7 @@ never work, so it would need a notice of its own.
 of modifier changes read a count of 0 at a press of Right Command and of 1 at its
 release, with one key pressed in between (`count-keys-pressed.swift`, T82). So the
 count moves before 27.3, and in time. The safeguard is not needed. The keys were
-pressed by a program, and by hand it is still to be tried.
+pressed by a program. By hand it is unverified, and accepted as such.
 
 **Covering test:** `DoubleTapMonitorTests` for both sides of 27.3, with the
 version given by the test, and `DoubleTapWatchTests` for the count. None for what

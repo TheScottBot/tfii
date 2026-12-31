@@ -123,7 +123,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T78 | On macOS the daemon accepts a provider only from tfii's own signed program, and the browser helper runs only for a signed browser that started it; builds without a certificate stay as they are | T77, T75 | dev-T78, test-T78 | Complete, 30 December 2026; in use with Firefox |
 | T79 | The 2 seconds for replacing Things are shared by all of a provider's sessions, so reconnecting or taking turns gains nothing | T77 | coordinator, test-T79 | Complete, 30 December 2026 |
 | T80 | The Windows executables are signed with a self signed certificate, and the daemon checks its helpers by it; SignPath is asked once a Windows release is out | T13, T78 | | Waiting: Windows machine |
-| T81 | People with Homebrew and without Rust, Xcode, Node.js or mise can install tfii | T10, T75, T78 | dev-T81, test-T81 | Complete, 30 December 2026; not published yet |
+| T81 | People with Homebrew and without Rust, Xcode, Node.js or mise can install tfii | T10, T75, T78 | dev-T81, test-T81 | Complete, 30 December 2026; published with v0.3.1, 31 December 2026 |
 | T82 | tfii runs on macOS older than 27.2: find the oldest version it can work on, and lower the minimum to it | T81 | | Not started |
 | T83 | Nothing in the repository or the built programs names a particular person's home folder | T81 | coordinator | Complete, 30 December 2026 |
 | T84 | On macOS 27.3 and later, tfii asks for the full override once at most, works for chosen apps alone, says which apps it cannot see, and explains the prompt before it comes | T81 | coordinator, dev-T84, test-T84 | Complete, 31 December 2026; two gates left |

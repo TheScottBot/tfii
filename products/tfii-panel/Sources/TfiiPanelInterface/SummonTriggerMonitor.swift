@@ -17,8 +17,9 @@ public final class ChordHotKey {
   /// The four character signature Carbon files the hot key under: "tfii".
   private static let signature: OSType = 0x7466_6969
 
-  private var hotKeyReference: EventHotKeyRef?
-  private var handlerReference: EventHandlerRef?
+  // Used on the main actor alone, and in `deinit`, when nothing else can.
+  private nonisolated(unsafe) var hotKeyReference: EventHotKeyRef?
+  private nonisolated(unsafe) var handlerReference: EventHandlerRef?
   private let onPressed: () -> Void
 
   /// Carbon's modifier bits and virtual key code for a chord.
@@ -76,7 +77,9 @@ public final class ChordHotKey {
     }
   }
 
-  isolated deinit {
+  /// Not `isolated`, which macOS 15 aborts on (AccessibilityTrustWatch).
+  /// The panel holds it on the main actor alone, so it is released there.
+  deinit {
     if let hotKeyReference {
       UnregisterEventHotKey(hotKeyReference)
     }

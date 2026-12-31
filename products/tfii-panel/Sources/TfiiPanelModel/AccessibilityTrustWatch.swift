@@ -57,8 +57,12 @@ public final class AccessibilityTrustWatch {
     }
   }
 
-  isolated deinit {
-    stop()
+  /// Not `isolated`: macOS 15 aborts when an object with an isolated deinit is
+  /// released outside a task (seen on 15.8.3, T82).
+  deinit {
+    DistributedNotificationCenter.default().removeObserver(listener)
+    slowLooks?.cancel()
+    settling?.cancel()
   }
 
   public func stop() {

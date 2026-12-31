@@ -8,6 +8,9 @@ CHANGELOG.md says what applies to every product.
 ## Unreleased
 
 - The minimum macOS is 15, down from 27.2 (T82, specification revision 56).
+- No part of the panel uses an isolated deinit, which aborts on macOS 15 outside
+  a task. A chord that could not be registered would have closed the panel
+  there (T82).
 
 ## v0.3.1, 31 December 2026
 

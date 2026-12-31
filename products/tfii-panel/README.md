@@ -272,8 +272,8 @@ once, but there is no menu to open it from again. The decisions are in
   grant and says while it is missing. `MacOSPermission` is
   the one place that tells the versions apart. The tray menu, the link and a
   chord need no permission on any version.
-- Whether macOS's count of keys pressed moves before 27.3 has not been tried
-  (IMPLEMENTATION_DEVIATIONS.md DP4).
+- Before 27.3 macOS's count of keys pressed has been seen to move in CI, on
+  15.8.3 and 26.7.3, and not yet by hand (IMPLEMENTATION_DEVIATIONS.md DP4).
 - The panel is told of modifier changes only, and reads macOS's count of keys
   pressed with each (`DoubleTapWatch`). The count does not say when a key was
   pressed. So a key pressed just after the second release can hide the double

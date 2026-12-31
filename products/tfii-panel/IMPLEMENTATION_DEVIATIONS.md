@@ -145,8 +145,12 @@ key had been pressed yet, and if the count never moved, the double tap would
 never work, so it would need a notice of its own.
 
 **Author's decision:** the minimum stays, and the grant is watched before 27.3.
-Pending: the safeguard, or one look at the count on a version before 27.3.
-CI's `older-macos` job reports it on macOS 15 and 26 (T82).
+
+**Seen since:** on 31 December 2026, in CI on macOS 15.8.3 and 26.7.3, a monitor
+of modifier changes read a count of 0 at a press of Right Command and of 1 at its
+release, with one key pressed in between (`count-keys-pressed.swift`, T82). So the
+count moves before 27.3, and in time. The safeguard is not needed. The keys were
+pressed by a program, and by hand it is still to be tried.
 
 **Covering test:** `DoubleTapMonitorTests` for both sides of 27.3, with the
 version given by the test, and `DoubleTapWatchTests` for the count. None for what

@@ -58,7 +58,10 @@ disk and never logged. Thing contents are never collected.
   test runs the daemon and checks with `lsof` that it holds no Internet
   socket (products/tfiid/TESTING.md).
 - It runs, opens or launches nothing (WR1). The protocol has no operation
-  that does, so it cannot become a general purpose remote control.
+  that does, so it cannot become a general purpose remote control. There is one
+  exception, on macOS: the button Open System Settings, in the panel's window
+  about the permission, opens the page with that permission. The address is fixed
+  in the panel, only pressing the button opens it, and it changes no setting.
 - It asks for no permission but Accessibility on macOS (WR15), for the window
   provider alone, under its own signing identifier, and never for the daemon.
   The panel needs none from macOS 27.3; before it, its double tap needs

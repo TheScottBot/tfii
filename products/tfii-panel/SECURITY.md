@@ -16,6 +16,11 @@ own trust boundaries:
 - **User themes.** Read from the user's own folder, at most 64, with every
   token checked; a bad one is refused and the last good theme kept.
 
+It opens one thing (WR1): the button Open System Settings in its window about the
+permission opens the page of System Settings that holds it. The address is a
+constant, never made from a title, a setting or a link, and nothing but the
+button opens it.
+
 Its monitors ask macOS for modifier changes only, never key presses, which a test
 guards. From macOS 27.3 it needs no permission. Before macOS 27.3 the double tap
 needs Accessibility, held under the panel's own identifier,

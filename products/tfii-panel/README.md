@@ -83,7 +83,8 @@ panel cannot load its built in themes or JetBrains Mono.
   resources (`Themes` and `Fonts` are links to `shared/theme` and
   `third_party/jetbrainsmono`, IMPLEMENTATION_DEVIATIONS.md DP1).
 - `Sources/TfiiPanelInterface`: AppKit only: the panel window, the tray icon,
-  the trigger monitors, Start at login and the application delegate.
+  the trigger monitors, Start at login, the permission window and the application
+  delegate.
 - `Sources/CTfiiDrawnPanelFFI`: the module map declaring the Rust library's C
   ABI; `Sources/CTfiiDrawnPanelFFIDebugLink` and
   `Sources/CTfiiDrawnPanelFFIReleaseLink` each link one profile's library.
@@ -210,8 +211,8 @@ Settings are kept in the app's user defaults (domain
 file's format is settled (IMPLEMENTATION_DEVIATIONS.md DP2): `summon_trigger`
 (such as `double right-command` or `option+space`),
 `double_tap_interval_milliseconds` (100 to 1000), `theme`, `panel_style`
-(`native` or `drawn`), `show_in_tray`, `last_warned_trigger` and
-`login_question_asked`. User themes are read from
+(`native` or `drawn`), `show_in_tray`, `last_warned_trigger`,
+`login_question_asked` and `permission_explained`. User themes are read from
 `~/Library/Application Support/tfii/themes/*.json`, at most 64.
 
 ## Start at login
@@ -234,6 +235,30 @@ since an agent app is not active at launch; Return chooses Start at login,
 Escape Not now, and VoiceOver reads the window's title, question and
 buttons. The decision is `PanelCoordinator.askAboutStartAtLoginIfNeverAsked`
 in `TfiiPanelModel`, and the window `LoginQuestionWindow`.
+
+## The permission window
+
+The panel needs no permission from macOS 27.3, but the window provider does, and
+macOS shows several red warnings before giving it. `PermissionWindow` explains
+them first: what the permission is for, where to click, what tfii does, and what
+Choose Apps does. Before macOS 27.3 its text is shorter and names Accessibility.
+
+It opens by itself once, the first time the daemon says that the provider
+`macos-windows` lacks the permission, for every app or for some, and after the
+question about Start at login if that is open. `permission_explained` is set as it
+opens, so it does not come back at a later launch even if the app quits while it
+is open. After that, "Choose what tfii can see…" in the menu opens it, and is
+there only while the permission is missing. Chosen while the question about Start
+at login is open, it opens once that is answered.
+
+Open System Settings opens the page with the permission, the one address the panel
+ever opens (specification, section 13), and leaves the window open, since its
+steps are for that page. Return presses it. Not Now, Escape or the close button
+closes the window. It closes by itself once the provider reports itself healthy,
+which it does not while some apps are refused. If the page cannot be opened, the
+menu and the panel say so. With the menu bar icon hidden, the window still opens
+once, but there is no menu to open it from again. The decisions are in
+`PanelCoordinator`, and the words in `PermissionExplanation`.
 
 ## Known limitations
 

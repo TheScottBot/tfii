@@ -1,3 +1,4 @@
+import Foundation
 import TfiiPanelCore
 import TfiiPanelModel
 
@@ -6,12 +7,16 @@ import TfiiPanelModel
 @MainActor
 func thymeOnlyCoordinator(
   storage: any PanelSettingsStorage, loginItem: any LoginItemControl,
-  viewModel: PanelViewModel? = nil
+  viewModel: PanelViewModel? = nil,
+  systemVersion: OperatingSystemVersion = OperatingSystemVersion(
+    majorVersion: 27, minorVersion: 3, patchVersion: 0),
+  openSettingsPage: @escaping @MainActor (String) -> Bool = { _ in false }
 ) throws -> PanelCoordinator {
   PanelCoordinator(
     viewModel: viewModel ?? PanelViewModel(client: PanelClientDouble(), log: PanelLog { _ in }),
     settingsStore: PanelSettingsStore(storage: storage), loginItem: loginItem,
     themes: ThemeCatalogue(
       builtIn: [try PanelResources.loadBuiltInTheme(.thyme).get()], user: []),
-    quit: {}, log: PanelLog { _ in })
+    quit: {}, log: PanelLog { _ in }, systemVersion: systemVersion,
+    openSettingsPage: openSettingsPage)
 }

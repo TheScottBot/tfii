@@ -431,19 +431,17 @@ $script_name: installed. The daemon and the window provider are running and star
 
 Next steps, which are yours to take (tfii never changes a privacy setting):
   1. Open $installed_panel.
-  2. Allow the window provider, $provider_executable, to read and raise windows, in
-     System Settings, Privacy and Security, Accessibility, which macOS 27.3 calls System & App
-     Protection Override. macOS may ask, or list it under Recently Requested behind the plus
-     button there. If it is in neither place, choose the file, for which Shift-Command-G takes
-     a path:
+  2. Allow the window provider, $provider_executable, to read and raise windows. The
+     panel opens a window that explains this and what macOS will show, with a button for the
+     right page of System Settings; "Choose what tfii can see…" in its menu bar menu opens it
+     again. That page is Privacy and Security, Accessibility, which macOS 27.3 calls System &
+     App Protection Override. If the provider is not listed there, choose the file, for which
+     Shift-Command-G takes a path:
          $(background_bundle_in "$executables_folder" "$provider_executable")
-     From macOS 27.3, several red warnings come first, the same for any program that asks for
-     this. With Choose Apps there, tfii lists every other application by its name alone, and an
-     application allowed "until tomorrow" stops being allowed then. Nothing else needs a
-     permission. Before macOS 27.3, allow the panel there too, listed as "The fuck is it?"
-     or "tfii", or its double tap does nothing. A grant made
-     to the bare $executables_folder/$provider_executable of an earlier install does not
-     carry over: remove that entry with the minus button.
+     Before macOS 27.3, allow the panel there too, listed as "The fuck is it?" or "tfii", or
+     its double tap does nothing. A grant made to the bare
+     $executables_folder/$provider_executable
+     of an earlier install does not carry over: remove that entry with the minus button.
   3. The panel asks on its first launch whether to start at login; Start at login in its menu
      bar menu changes that later.
 $command_line_step

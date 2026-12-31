@@ -13,6 +13,10 @@ its own entries.
   provider's. **Before macOS 27.3 nothing changes**: the double tap needs the
   panel's entry, and the panel says so while it is missing
   ([docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)).
+- On macOS the panel explains the permission before macOS's red warnings, once by
+  itself and then from "Choose what tfii can see…" in its menu, and its button
+  opens the right page of System Settings. That page is the one thing tfii ever
+  opens (T84, specification revision 55).
 - tfii can be packaged for Homebrew, for people without Rust, Xcode, Node.js or
   mise (T81): `mise run release:package` makes the archive and the formula from
   a signed release, and `tfii-setup` and `tfii-remove` install and remove it.

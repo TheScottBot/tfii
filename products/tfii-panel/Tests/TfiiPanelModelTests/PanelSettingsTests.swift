@@ -35,9 +35,11 @@ final class PanelSettingsTests: XCTestCase {
     settings.showInTray = false
     settings.lastWarnedTriggerText = "option+space"
     settings.loginQuestionAsked = true
+    settings.permissionExplained = true
     store.save(settings)
     XCTAssertEqual(store.load().settings, settings)
     XCTAssertEqual(storage.values["login_question_asked"] as? Bool, true)
+    XCTAssertEqual(storage.values["permission_explained"] as? Bool, true)
     XCTAssertEqual(storage.values["show_in_tray"] as? Bool, false)
     XCTAssertEqual(storage.values["panel_style"] as? String, "drawn")
   }

@@ -52,7 +52,8 @@ of it (products/tfiid/TESTING.md).
 
 The logs, in `~/Library/Logs/tfii`, hold event names, counts and reason
 categories, never a title, URL, path or query (section 21). The panel keeps
-its settings, such as the trigger and theme, in its own user defaults; user
+its settings, such as the trigger and theme, and that it has explained the
+permission, in its own user defaults; user
 themes are read from `~/Library/Application Support/tfii/themes`. The
 browser extension keeps the hosts, the private window choice and the choice of
 how much to share, set on its options page, in the browser's own storage, and

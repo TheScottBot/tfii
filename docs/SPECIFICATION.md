@@ -57,6 +57,7 @@ Provisional, so revised in place, with each change recorded (datum 0.11).
 | 13 | 10 December 2026 | Windows decisions WD15 to WD19 opened, Windows Plan reading and experiments 9 to 14 added, findings WF17 to WF20 added, and Appendix A rows added; each blocks only the Windows phases | Windows has not been read or tried; the author's Windows machine is where the experiments run |
 | 13 | 10 December 2026 | Experiment 5's Chrome and Edge parts move to the Windows machine as experiment 14; WE1 runs CI on macOS and Windows runners | Author decision: Chrome and Edge are installed only on the author's Windows machine |
 | 14 | 10 December 2026 | The TypeScript project, its strict mode and its lint move from WE1 to WE8 (WE1, WE8) | No TypeScript exists before the extension, so the project would check nothing until then. Author decision |
+| 55 | 30 December 2026 | On macOS the panel explains the permission in a window of its own before macOS's warnings, once by itself and then from its menu, and its button opens one fixed page of System Settings: the one exception to WR1 (sections 3, 13 and 22) | From macOS 27.3 several red warnings, the same for any application, come before the grant, and nothing said beforehand what they mean, where to click or what tfii does. Opening the page at the person's own click was agreed |
 | 54 | 30 December 2026 | From macOS 27.3 the panel needs no permission. On every version it watches modifier changes alone and reads macOS's count of keys pressed. Before 27.3 the double tap still needs Accessibility, and the panel still watches the grant and says when it is missing (sections 13, 15, 17 and 22, WD9, WD11, WF15, WF16, Appendix A) | From macOS 27.3 five warnings stand before the grant. On 27.3.1 a test app allowed nothing received every modifier change made in other applications, and the count rose with each key |
 | 53 | 30 December 2026 | On macOS a refusal by one application is that application's alone: the others work in full, the refused one is listed once by its name and brought to the front when focused, and the status says how many are refused. The window provider's LaunchAgent has it ask macOS for the permission once a run, when it has none (sections 9 and 22, WE7) | From macOS 27.3 a person may choose applications one at a time, each allowed until the next day at first. The provider took the first refusal as the loss of everything and would have shown nothing |
 | 52 | 30 December 2026 | The replacement window is shared by all the sessions of a provider id, one after another or at once (section 11; `shared/protocol/TRANSPORT.md`, sections 5 and 6) | A provider that reconnected, or several sessions taking turns, had the whole window each time and could hold more than a bound nearly always |
@@ -146,7 +147,7 @@ Settled by the author.
 
 | ID | Rule |
 |---|---|
-| WR1 | **MUST NOT:** launch applications, open files or create tabs, including as a fallback when a search finds nothing. Discovery, not creation. |
+| WR1 | **MUST NOT:** launch applications, open files or create tabs, including as a fallback when a search finds nothing. Discovery, not creation. The one exception is the page of System Settings that the panel opens at a press of its button (section 13, The permission window; revision 55). |
 | WR2 | **MUST:** treat an application window as one kind of Thing, not as the unit of discovery. Things, not applications. |
 | WR3 | **MUST:** index, search and communicate locally. **MUST NOT:** require accounts, cloud services or external infrastructure. **MUST NOT:** open any network facing listener. |
 | WR4 | **MUST:** support new kinds of Thing without modifying the core registry. Extensible by contract. |
@@ -530,6 +531,7 @@ Each panel app shows an icon in the menu bar on macOS and the notification area 
 - **MUST:** when the daemon cannot be reached, or a provider reports itself degraded, the icon is drawn muted, as Punchline's is when it cannot act, and the menu says why. It is never only the colour that tells the user (datum 0.16): the menu's status line and the icon's accessible description say it too.
 - **MUST:** clicking the icon opens its menu:
   - a status line: the daemon connected or not, and each provider's state;
+  - on macOS, while the window provider reports `permission_missing`, "Choose what tfii can see…", which opens the permission window;
   - Search, which summons the panel, showing the configured trigger;
   - Panel style, native or drawn (WD21);
   - Theme, listing the built in and user themes;
@@ -537,6 +539,15 @@ Each panel app shows an icon in the menu bar on macOS and the notification area 
   - Quit, which quits the panel app only, never the daemon.
 - **MUST:** the icon and menu are reachable by keyboard and screen reader: on macOS through VoiceOver and the menu bar's keyboard navigation, on Windows through Win+B and arrow keys, as Thyme documents. The icon's accessible description is "The fuck is it?" with the status.
 - **MUST:** configuration may hide the icon (`show_in_tray`, true by default), because the trigger is the main way in. Hiding it never hides a failure: one the panel would show is still shown when summoned.
+
+### The permission window
+
+On macOS the panel explains the one permission tfii needs in a small window (revision 55).
+
+- **MUST:** it says what the permission is for, where to click, what tfii does with it, and that the permission is wide. From macOS 27.3 it also says that macOS shows several red warnings, the same for any application that asks, and what Choose Apps does. Before macOS 27.3 it names Accessibility and says nothing of those.
+- **MUST:** it opens by itself once only, the first time the window provider reports `permission_missing`, for every application or for some, and never over the question about Start at login. That it has opened is remembered as it opens. After that it opens only from the menu.
+- **MUST:** it closes when the provider reports itself healthy.
+- **MUST:** its button opens exactly `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility`, a constant in the panel, and only when the person presses it. No other address, no part of one from a provider, a Thing, a setting or a link, and no other event may open anything. It is the one exception to WR1, and changes no setting. An address that does not open is reported.
 
 ### The drawn panel (experiment, WD21)
 
@@ -959,7 +970,7 @@ The status of every provider, including degraded reasons, is visible through the
 - Each provider can be disabled in configuration.
 - **Data:** held in memory only; never written to disk; never logged; what is in private windows excluded by default (section 9); exclusion rules for applications, kinds and URL hosts, those for hosts held by the browser extension as well as the configuration file (revision 47). Thing contents are never collected, only the metadata needed to find and focus them.
 - **Telemetry:** none. Nothing about use leaves the machine.
-- **Command execution:** none. The protocol has no operation that runs, opens or launches anything (WR1). tfii must never become a general purpose remote control.
+- **Command execution:** none. The protocol has no operation that runs, opens or launches anything (WR1). The panel on macOS opens one fixed page of System Settings when its button is pressed (section 13, The permission window). tfii must never become a general purpose remote control.
 - **Accepted risk, to be recorded in SECURITY.md in the author's words until WD6 is settled:** any process running as the same user can read everything tfii lists, and ask it to bring a window or tab to the front, by connecting to the daemon or by running the command line. On macOS that can give it window titles it would otherwise need a permission to read, and on both platforms browser tab titles and addresses. tfii does not stop this today.
 
 ## Findings

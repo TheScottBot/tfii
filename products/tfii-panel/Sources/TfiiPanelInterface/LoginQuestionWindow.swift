@@ -10,7 +10,7 @@ import TfiiPanelModel
 
 @MainActor
 public final class LoginQuestionWindow: NSObject, NSWindowDelegate, LoginQuestionPresenter {
-  public let window: NSWindow
+  public private(set) lazy var window = QuestionWindow.make(delegate: self)
   public let titleLabel = NSTextField(labelWithString: "")
   public let messageLabel = NSTextField(wrappingLabelWithString: "")
   public let startButton = NSButton(title: "", target: nil, action: nil)
@@ -26,26 +26,15 @@ public final class LoginQuestionWindow: NSObject, NSWindowDelegate, LoginQuestio
     prepareWindow: (NSWindow) -> Void = { _ in },
     bringToFront: @escaping @MainActor (NSWindow) -> Void = LoginQuestionWindow.bringToFront
   ) {
-    window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 380, height: 140),
-      styleMask: [.titled, .closable], backing: .buffered, defer: true)
     self.bringToFront = bringToFront
     super.init()
-    window.title = TrayMenu.productName
-    window.isReleasedWhenClosed = false
-    window.collectionBehavior = [.moveToActiveSpace]
-    window.delegate = self
     buildViews()
     prepareWindow(window)
   }
 
   /// Activates the app and brings the window in front of every other.
   public static func bringToFront(_ window: NSWindow) {
-    NSApp.activate()
-    window.makeKeyAndOrderFront(nil)
-    // Activation may be declined while another app is in use; the window
-    // still comes to the front, and takes keys once clicked.
-    window.orderFrontRegardless()
+    QuestionWindow.bringToFront(window)
   }
 
   public func ask(_ question: LoginQuestion) async -> LoginQuestionAnswer {
@@ -55,9 +44,7 @@ public final class LoginQuestionWindow: NSObject, NSWindowDelegate, LoginQuestio
     messageLabel.stringValue = question.message
     startButton.title = question.startButton
     notNowButton.title = question.notNowButton
-    window.contentView?.setAccessibilityLabel(question.title)
-    window.contentView?.layoutSubtreeIfNeeded()
-    window.setContentSize(window.contentView?.fittingSize ?? window.frame.size)
+    QuestionWindow.fit(window, title: titleLabel, message: messageLabel, width: 380)
     window.center()
     return await withCheckedContinuation { continuation in
       pending = continuation
@@ -86,51 +73,12 @@ public final class LoginQuestionWindow: NSObject, NSWindowDelegate, LoginQuestio
   }
 
   private func buildViews() {
-    titleLabel.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-    messageLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-    messageLabel.preferredMaxLayoutWidth = 340
-
     startButton.target = self
     startButton.action = #selector(startAtLogin(_:))
-    // Return: the default button, drawn as such.
-    startButton.keyEquivalent = "\r"
-    startButton.bezelStyle = .push
     notNowButton.target = self
     notNowButton.action = #selector(notNow(_:))
-    notNowButton.keyEquivalent = "\u{1b}"
-    notNowButton.bezelStyle = .push
-
-    let buttons = NSStackView(views: [notNowButton, startButton])
-    buttons.orientation = .horizontal
-    buttons.spacing = 12
-    let spacer = NSView()
-    spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-    let buttonRow = NSStackView(views: [spacer, buttons])
-    buttonRow.orientation = .horizontal
-
-    let stack = NSStackView(views: [titleLabel, messageLabel, buttonRow])
-    stack.orientation = .vertical
-    stack.alignment = .leading
-    stack.spacing = 10
-    stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    buttonRow.translatesAutoresizingMaskIntoConstraints = false
-
-    let content = NSView()
-    content.addSubview(stack)
-    NSLayoutConstraint.activate([
-      stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-      stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-      stack.topAnchor.constraint(equalTo: content.topAnchor),
-      stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-      buttonRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40),
-      content.widthAnchor.constraint(equalToConstant: 380),
-    ])
-    // VoiceOver reads the window as the question it asks.
-    content.setAccessibilityElement(true)
-    content.setAccessibilityRole(.group)
-    window.contentView = content
-    window.defaultButtonCell = startButton.cell as? NSButtonCell
-    window.initialFirstResponder = startButton
+    QuestionWindow.fill(
+      window, title: titleLabel, message: messageLabel, defaultButton: startButton,
+      otherButton: notNowButton)
   }
 }

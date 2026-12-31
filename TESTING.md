@@ -186,7 +186,9 @@ named:
   double tap summons the panel without opening a terminal, and the success
   criteria of section 19 hold. On macOS 27.3 or later the panel, removed from
   Accessibility first, asks for nothing when it starts, and its double tap
-  summons it over other applications (T84). Also by eye (T10b, deviation DM2 in
+  summons it over other applications (T84). The panel's window about the
+  permission opens once, and its button opens the right page of System Settings
+  (T84, products/tfii-panel/TESTING.md). Also by eye (T10b, deviation DM2 in
   `packaging/macos`): System Settings, General, Login Items and Extensions,
   under Allow in the Background, lists `tfiid` and
   `tfii-provider-macos-windows` (with the generic icon; checked 14 December

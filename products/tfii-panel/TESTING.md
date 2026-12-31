@@ -22,8 +22,8 @@ AppKit's own answers in `TfiiPanelInterfaceTests`.
 |---|---|
 | `TfiiProtocolTests` | the generated Swift types decode and re-encode every example message, and refuse what the schema forbids |
 | `TfiiPanelCoreTests` | trigger parsing, the double tap detector, the theme format and contrast, the System theme's strengthening (DP3), and the native panel's geometry (`PanelGeometryTests`): the list ending where one of the table's rows does at 100%, 200% and 300% for every order of rows of two and three lines, one gap between any two rows, a row's lines and icon centred, the panel's parts filling it without overlap, for both built in themes and every token at the ends of its range |
-| `TfiiPanelModelTests` | the daemon client over a real Unix socket and against doubles, its wait for the daemon (`DaemonWaitTests` with time moved by hand, `DirectoryWatchTests` with real sockets in a scratch folder), the double tap told from modifier changes and the count of keys pressed (`DoubleTapWatchTests`, with both made in the test and never the keyboard's), when the Accessibility permission is read again (`AccessibilityTrustWatchTests`, with a notification name of its own and never the system's), the view model (a row's line as the daemon's context line, never with the kind and application put in front again, and its spoken label, which reads the neighbours' arrows as words, a tab's neighbours on a line of their own with the unseen mark before each arrow, and an arrow in a parent's title splitting nothing), the summon link, the tray menu, settings and the bundled resources |
-| `TfiiPanelInterfaceTests` | accessibility of every element, that the monitors ask for modifier changes and never key presses and that the permission is watched before macOS 27.3 and never from it (`DoubleTapMonitorTests`, which starts no real monitor, reads no real permission and gives the version itself), the tray menu and icon against the Rust golden images, contrast at run time, focus decisions with a window double, the drawn panel's presenter, the native panel's real views standing where the geometry puts them at the heights the real table's rows have on each screen, rows as tall and as many in both panels, the selected row whole all the way down and back up, hit testing by each row's own height, the selection and the text ending before a scroll bar that is always shown, neighbours kept on their sides whichever way their titles run, the information property list, and what each action costs the processor (Processor budgets, below), with no window seen on the screen |
+| `TfiiPanelModelTests` | the daemon client over a real Unix socket and against doubles, its wait for the daemon (`DaemonWaitTests` with time moved by hand, `DirectoryWatchTests` with real sockets in a scratch folder), the double tap told from modifier changes and the count of keys pressed (`DoubleTapWatchTests`, with both made in the test and never the keyboard's), when the Accessibility permission is read again (`AccessibilityTrustWatchTests`, with a notification name of its own and never the system's), the view model (a row's line as the daemon's context line, never with the kind and application put in front again, and its spoken label, which reads the neighbours' arrows as words, a tab's neighbours on a line of their own with the unseen mark before each arrow, and an arrow in a parent's title splitting nothing), the summon link, the tray menu, when the permission window opens and closes, what it says for each version of macOS and the one address it opens (`PermissionExplanationTests`, with the status, the settings, the version and what opens the address given by the test), settings and the bundled resources |
+| `TfiiPanelInterfaceTests` | accessibility of every element, that the monitors ask for modifier changes and never key presses and that the permission is watched before macOS 27.3 and never from it (`DoubleTapMonitorTests`, which starts no real monitor, reads no real permission and gives the version itself), the permission window's buttons, keys, labels and text fitting at up to twice its size (`PermissionWindowTests`), the tray menu and icon against the Rust golden images, contrast at run time, focus decisions with a window double, the drawn panel's presenter, the native panel's real views standing where the geometry puts them at the heights the real table's rows have on each screen, rows as tall and as many in both panels, the selected row whole all the way down and back up, hit testing by each row's own height, the selection and the text ending before a scroll bar that is always shown, neighbours kept on their sides whichever way their titles run, the information property list, and what each action costs the processor (Processor budgets, below), with no window seen on the screen |
 
 `sh products/tfii-panel/scripts/check-release-link.sh`, after both library
 profiles are built, proves the release build links only the release library
@@ -51,6 +51,9 @@ way the tests show real windows:
   could take the keys typed into another application while the tests ran;
 - a status item is made through `UnseenWindows.statusItemController`, whose
   window in the menu bar is made fully transparent the same way;
+- the question about Start at login and the permission window are made through
+  `UnseenWindows.loginQuestion` and `UnseenWindows.permission`, transparent in the
+  same way and shown without activating the test runner;
 - every interface test case derives from `UnseenWindowsTestCase`, whose
   tear down fails the test if any window of the test process is ordered
   in, not fully transparent and over a screen, and then orders out every
@@ -169,7 +172,20 @@ depend on what the person at the Mac is doing. That macOS gives the installed
 panel its modifier changes with nothing allowed, and shows no prompt when the
 monitors start, is confirmed at the author's gate.
 
+No test opens System Settings. That the address opens the page with the
+permission, and that the real app hands it on, is confirmed at the author's gate.
+
 ## Author gates
+
+T84, the permission window, on macOS 27.3 or later with the window provider
+allowed nothing and `permission_explained` not yet set: the window opens once,
+after the question about Start at login is answered, and not over it; its text
+matches what System Settings then shows; Open System Settings opens the page with
+the permission, with the window still open beside it; it can be used by keyboard
+alone and read with VoiceOver; it closes by itself within about a minute of
+allowing every app, and "Choose what tfii can see…" goes from the menu. With Choose
+Apps, the menu entry stays and opens the window. After quitting and opening the
+panel, the window does not open by itself.
 
 T84, on macOS 27.3 or later, with the panel's entry removed from Accessibility:
 starting the panel brings no prompt; the double tap summons over other

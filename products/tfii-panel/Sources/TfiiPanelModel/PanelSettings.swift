@@ -34,6 +34,8 @@ public struct PanelSettings: Equatable, Sendable {
   /// Whether the first launch question about Start at login was answered,
   /// or found needless because Start at login was already on (DM1, T27).
   public var loginQuestionAsked = false
+  /// Whether the window that explains the permission has opened by itself.
+  public var permissionExplained = false
 }
 
 public struct LoadedPanelSettings: Sendable {
@@ -56,6 +58,7 @@ public struct PanelSettingsStore {
     case showInTray = "show_in_tray"
     case lastWarnedTrigger = "last_warned_trigger"
     case loginQuestionAsked = "login_question_asked"
+    case permissionExplained = "permission_explained"
   }
 
   private let storage: any PanelSettingsStorage
@@ -118,6 +121,7 @@ public struct PanelSettingsStore {
       settings.lastWarnedTriggerText = lastWarned
     }
     settings.loginQuestionAsked = flag(.loginQuestionAsked, default: settings.loginQuestionAsked)
+    settings.permissionExplained = flag(.permissionExplained, default: settings.permissionExplained)
     return LoadedPanelSettings(settings: settings, problems: problems)
   }
 
@@ -129,6 +133,7 @@ public struct PanelSettingsStore {
     storage.set(settings.showInTray, forKey: Key.showInTray.rawValue)
     storage.set(settings.lastWarnedTriggerText, forKey: Key.lastWarnedTrigger.rawValue)
     storage.set(settings.loginQuestionAsked, forKey: Key.loginQuestionAsked.rawValue)
+    storage.set(settings.permissionExplained, forKey: Key.permissionExplained.rawValue)
   }
 
   /// A user default written as a number reads as a Bool too, and one written

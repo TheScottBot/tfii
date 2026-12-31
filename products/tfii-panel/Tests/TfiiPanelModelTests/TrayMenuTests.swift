@@ -50,6 +50,33 @@ final class TrayMenuTests: XCTestCase {
     XCTAssertEqual(menu.iconState, .active)
   }
 
+  func testThePermissionEntryStandsUnderTheStatusOnlyWhileTheWindowProviderLacksIt() throws {
+    let entry = TrayMenuEntry.action(
+      title: "Choose what tfii can see\u{2026}", command: .explainPermission, checked: false)
+    let missing = ProviderStatus.degraded(reason: .permissionMissing, detail: nil)
+    func entries(_ providers: [ProviderSummary]?) -> [TrayMenuEntry] {
+      TrayMenu.presentation(for: inputs(linkState: .connected(providers: providers))).entries
+    }
+    let shown = entries([
+      SampleThings.provider("macos-windows", name: "Windows", sessions: [missing])
+    ])
+    XCTAssertEqual(shown[2], entry)
+    XCTAssertEqual(shown[3], .separator)
+    XCTAssertEqual(shown.filter { shownEntry in shownEntry == entry }.count, 1)
+    for providers in [
+      nil, [], [healthyWindows],
+      [SampleThings.provider("macos-windows", name: "Windows", sessions: [])],
+      [
+        SampleThings.provider(
+          "macos-windows", name: "Windows",
+          sessions: [.degraded(reason: .apiUnavailable, detail: nil)])
+      ],
+      [healthyWindows, SampleThings.provider("browser", name: "Browser", sessions: [missing])],
+    ] {
+      XCTAssertFalse(entries(providers).contains(entry), "\(String(describing: providers))")
+    }
+  }
+
   func testAnUnreachableDaemonMutesTheIconAndSaysWhyInTextAndDescription() {
     let menu = TrayMenu.presentation(
       for: inputs(linkState: .unreachable(explanation: "no such file or directory")))

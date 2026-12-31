@@ -17,6 +17,14 @@ CHANGELOG.md says what applies to every product.
 - A key held down since before the first tap no longer stops a double tap,
   since macOS does not count its repeats.
 
+- A window explains the permission the window provider needs, where to give it and
+  what macOS's warnings mean (T84, specification revision 55). It opens by itself
+  once, after the question about Start at login, and then from "Choose what tfii
+  can see…" in the menu, which is there while the permission is missing for any
+  app. Open System Settings opens the right page. The window closes once every app
+  is allowed. The setting `permission_explained` keeps it from opening by itself
+  again.
+
 ## v0.3.0, 30 December 2026
 
 Built against the protocol schema at protocol 0.3; its digest, and the author

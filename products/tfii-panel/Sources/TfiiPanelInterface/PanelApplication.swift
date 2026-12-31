@@ -37,6 +37,7 @@ public final class PanelApplicationDelegate: NSObject, NSApplicationDelegate {
   private var displayOptionsObserver: NSObjectProtocol?
   private var appearanceObserver: NSObjectProtocol?
   private var loginQuestion: LoginQuestionWindow?
+  private var permissionWindow: PermissionWindow?
 
   public override init() {
     linkLedger = SummonLinkLedger(log: log)
@@ -65,7 +66,10 @@ public final class PanelApplicationDelegate: NSObject, NSApplicationDelegate {
       viewModel: viewModel, settingsStore: PanelSettingsStore(storage: UserDefaults.standard),
       loginItem: SystemLoginItem(), themes: themes.catalogue,
       quit: { NSApp.terminate(nil) }, log: log, drawnPanelAvailable: true,
-      screenReaderRunning: { NSWorkspace.shared.isVoiceOverEnabled })
+      screenReaderRunning: { NSWorkspace.shared.isVoiceOverEnabled },
+      openSettingsPage: { address in
+        URL(string: address).map { page in NSWorkspace.shared.open(page) } ?? false
+      })
     self.coordinator = coordinator
     let currentStyleSheet = styleSheet(for: coordinator.currentTheme.theme)
     let windowController = PanelWindowController(
@@ -116,10 +120,16 @@ public final class PanelApplicationDelegate: NSObject, NSApplicationDelegate {
     updateInterfaceProblems()
     // Asked once, on the first launch (DM1, T27), after the trigger is
     // installed and without waiting for the answer, so the trigger, the
-    // link and the tray work while the question is open.
+    // link and the tray work while the question is open. The permission is
+    // explained after it, never over it.
     let loginQuestion = LoginQuestionWindow()
     self.loginQuestion = loginQuestion
-    Task { await coordinator.askAboutStartAtLoginIfNeverAsked(using: loginQuestion) }
+    let permissionWindow = PermissionWindow()
+    self.permissionWindow = permissionWindow
+    Task {
+      await coordinator.askAtLaunch(
+        loginQuestion: loginQuestion, permissionExplanation: permissionWindow)
+    }
     // The app lives as long as its coordinator and view model, so they are
     // held strongly by these callbacks.
     Task {

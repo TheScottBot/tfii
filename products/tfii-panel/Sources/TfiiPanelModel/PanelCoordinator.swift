@@ -2,6 +2,7 @@
 // show between them, kept apart from AppKit so it is tested with doubles.
 // The interface layer only draws what this decides.
 
+import Foundation
 import TfiiPanelCore
 
 /// The system's login item for this app: SMAppService in the interface
@@ -82,12 +83,26 @@ public final class PanelCoordinator {
   private var drawnPanelProblem: String?
   /// Set while the first launch question about Start at login is open.
   private var loginQuestionOpen = false
+  private let systemVersion: OperatingSystemVersion
+  /// Opens an address, and says whether it could. Given only
+  /// `PermissionExplanation.settingsAddress`, and only on a person's click.
+  private let openSettingsPage: @MainActor (String) -> Bool
+  /// Set at launch once the login question is answered or not asked, so the
+  /// explanation never opens over it.
+  private var permissionPresenter: (any PermissionExplanationPresenter)?
+  private var permissionExplanationOpen = false
+  /// Set when the menu asks for the explanation while the login question is
+  /// open: it then follows that question.
+  private var permissionExplanationWanted = false
+  private var settingsPageProblem: String?
 
   public init(
     viewModel: PanelViewModel, settingsStore: PanelSettingsStore,
     loginItem: any LoginItemControl, themes: ThemeCatalogue, quit: @escaping () -> Void,
     log: PanelLog, drawnPanelAvailable: Bool = false,
-    screenReaderRunning: @escaping @MainActor () -> Bool = { false }
+    screenReaderRunning: @escaping @MainActor () -> Bool = { false },
+    systemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+    openSettingsPage: @escaping @MainActor (String) -> Bool = { _ in false }
   ) {
     self.viewModel = viewModel
     self.settingsStore = settingsStore
@@ -97,6 +112,8 @@ public final class PanelCoordinator {
     self.log = log
     self.drawnPanelAvailable = drawnPanelAvailable
     self.screenReaderRunning = screenReaderRunning
+    self.systemVersion = systemVersion
+    self.openSettingsPage = openSettingsPage
     let loaded = settingsStore.load()
     settings = loaded.settings
     settingsProblems = loaded.problems
@@ -110,6 +127,9 @@ public final class PanelCoordinator {
     switch command {
     case .search:
       await viewModel.summon(by: .trayMenu)
+    case .explainPermission:
+      permissionExplanationWanted = true
+      showPermissionExplanationIfDue()
     case .choosePanelStyle(let style):
       settings.panelStyle = style
       settingsStore.save(settings)
@@ -129,6 +149,66 @@ public final class PanelCoordinator {
       return
     }
     publishNotices()
+  }
+
+  /// What the panel says or asks by itself at launch, one window at a time:
+  /// the login question first, then the permission's explanation, now or
+  /// whenever the daemon first says that the permission is missing.
+  public func askAtLaunch(
+    loginQuestion: any LoginQuestionPresenter,
+    permissionExplanation: any PermissionExplanationPresenter
+  ) async {
+    await askAboutStartAtLoginIfNeverAsked(using: loginQuestion)
+    permissionPresenter = permissionExplanation
+    showPermissionExplanationIfDue()
+  }
+
+  /// Shows the explanation if the permission is missing and the menu asked
+  /// for it, or it has never opened by itself. That is remembered as it opens,
+  /// not once answered, so it never comes back by itself.
+  private func showPermissionExplanationIfDue() {
+    guard let permissionPresenter else { return }
+    guard WindowPermission(linkState) == .missing else {
+      permissionExplanationWanted = false
+      return
+    }
+    guard permissionExplanationWanted || !settings.permissionExplained else { return }
+    permissionExplanationWanted = false
+    permissionExplanationOpen = true
+    if !settings.permissionExplained {
+      settings.permissionExplained = true
+      settingsStore.save(settings)
+    }
+    permissionPresenter.show(.forMacOS(systemVersion)) { [weak self] answer in
+      switch answer {
+      case .openSettings: self?.openPermissionSettings()
+      case .notNow: self?.permissionExplanationOpen = false
+      }
+    }
+  }
+
+  private func openPermissionSettings() {
+    if openSettingsPage(PermissionExplanation.settingsAddress) {
+      settingsPageProblem = nil
+    } else {
+      settingsPageProblem =
+        "System Settings could not be opened. Open it yourself, at Privacy and Security"
+      log.record("settings_page_not_opened", [:])
+    }
+    publishNotices()
+  }
+
+  /// Once the permission is given, its explanation and any trouble in
+  /// reaching its page no longer matter.
+  private func permissionWasGranted() {
+    if permissionExplanationOpen {
+      permissionExplanationOpen = false
+      permissionPresenter?.close()
+    }
+    if settingsPageProblem != nil {
+      settingsPageProblem = nil
+      publishNotices()
+    }
   }
 
   /// The first launch question about Start at login (DM1, T27): asked
@@ -198,6 +278,10 @@ public final class PanelCoordinator {
 
   public func setLinkState(_ state: DaemonLinkState) {
     linkState = state
+    if WindowPermission(state) == .granted {
+      permissionWasGranted()
+    }
+    showPermissionExplanationIfDue()
     onTrayChange?()
   }
 
@@ -232,7 +316,8 @@ public final class PanelCoordinator {
       linkState: linkState, trigger: trigger, panelStyle: settings.panelStyle,
       themeNames: catalogue.names, currentThemeName: currentTheme.theme.name,
       startAtLogin: loginItem.state(),
-      standingProblems: interfaceProblems + [loginProblem].compactMap { problem in problem })
+      standingProblems: interfaceProblems
+        + [loginProblem, settingsPageProblem].compactMap { problem in problem })
   }
 
   private func chooseTheme(named name: String) {
@@ -267,6 +352,9 @@ public final class PanelCoordinator {
     }
     if let loginProblem {
       notices.append(loginProblem)
+    }
+    if let settingsPageProblem {
+      notices.append(settingsPageProblem)
     }
     if let styleNotice = panelStyleDecision.notice {
       notices.append(styleNotice)

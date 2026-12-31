@@ -749,6 +749,9 @@ test_install_places_everything_and_loads_every_launch_agent() {
     check_contains "the next steps name Accessibility" "$install_output" "Accessibility"
     check_contains "the next steps name the provider's bundle for its grant" "$install_output" \
         "bin/$provider_executable.app"
+    check_contains "the next steps point to the panel's window about the permission" \
+        "$install_output" "Choose what tfii can see…"
+    check_not_contains "the warnings are left to that window" "$install_output" "red warnings"
     check_not_contains "the panel is not said to ask" "$install_output" "When macOS asks"
     check_contains "what the panel needs before macOS 27.3" "$install_output" \
         "Before macOS 27.3, allow the panel there too"

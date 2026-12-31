@@ -16,13 +16,18 @@ After installing:
 1. Open `tfii.app`, the panel, from the Applications folder the installer
    named. From macOS 27.3 it needs no permission. Before macOS 27.3, allow it
    Accessibility too: see The panel and its double tap, below.
-2. The window provider is already running under its LaunchAgent, and asks
+2. The panel explains the permission in a window that opens by itself once, and
+   its button opens the right page of System Settings. While the permission is
+   missing, for every app or for some, "Choose what tfii can see…" in the panel's
+   menu bar menu opens the window again. The window closes by itself once every
+   app is allowed.
+3. The window provider is already running under its LaunchAgent, and asks
    macOS each time it starts with no permission. On macOS 27.2 that shows a
    dialog, and in System Settings, Privacy and Security, Accessibility, you
    switch `tfii-provider-macos-windows` on. On macOS 27.3 and later there may
    be no dialog; see
    [Allowing the window provider](#allowing-the-window-provider-on-macos-273-and-later).
-3. The provider checks again at its next resync, within 15 seconds, and
+4. The provider checks again at its next resync, within 15 seconds, and
    from then the panel's menu bar icon is no longer muted and its menu no
    longer reports the window provider as degraded with `permission_missing`.
 
@@ -54,7 +59,8 @@ the link `tfii://summon` open the panel with no permission.
 macOS 27.3 calls the permission System & App Protection Override, in System
 Settings, Privacy and Security.
 
-1. Open that page and press the plus button. `tfii-provider-macos-windows` is
+1. Open that page, with the button in the panel's window or by hand, and press
+   the plus button. `tfii-provider-macos-windows` is
    in its menu, under Recently Requested, because the provider has asked.
    Choose it.
 2. If it is not there, choose the file instead: press Command, Shift and G,
@@ -97,7 +103,7 @@ It now runs from its own app bundle, `tfii-provider-macos-windows.app` in
 the same folder, so that System Settings shows it, and the daemon, with the
 interrobang icon. macOS keeps a grant for a bare executable against its path,
 and the bundle has another path, so the old grant does not carry over:
-grant it once more, as in step 2 above, and remove the old entry, which
+grant it once more, as in step 3 above, and remove the old entry, which
 still names the bare path, with the minus button. The installer removes the
 bare files and says so. This is needed once, not after every upgrade.
 

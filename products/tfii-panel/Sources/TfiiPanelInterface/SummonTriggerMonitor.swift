@@ -105,10 +105,9 @@ public final class DoubleTapMonitor {
     AccessibilityTrustWatch
 
   /// Whether macOS gives modifier changes only to an application allowed
-  /// Accessibility. Seen on 27.2.1, and no longer on 27.3.1. The one place that
-  /// tells the versions apart.
+  /// Accessibility. Seen on 27.2.1, and no longer on 27.3.1.
   static func needsAccessibility(on version: OperatingSystemVersion) -> Bool {
-    (version.majorVersion, version.minorVersion) < (27, 3)
+    !MacOSPermission.isProtectionOverride(on: version)
   }
 
   /// Where the events and the count of keys pressed come from. The tests give

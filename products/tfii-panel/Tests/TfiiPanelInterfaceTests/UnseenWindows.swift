@@ -68,6 +68,13 @@ enum UnseenWindows {
     LoginQuestionWindow(prepareWindow: makeUnseen, bringToFront: bringToFront)
   }
 
+  /// The window that explains the permission, unseen in the same way.
+  static func permission(
+    bringToFront: @escaping @MainActor (NSWindow) -> Void
+  ) -> PermissionWindow {
+    PermissionWindow(prepareWindow: makeUnseen, bringToFront: bringToFront)
+  }
+
   /// A window with nothing in it, for what is drawn while a panel is hidden.
   /// Every interface test case orders it out at the end of the test.
   static func emptyWindow() -> NSWindow {

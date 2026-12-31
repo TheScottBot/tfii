@@ -57,6 +57,8 @@ public struct TrayMenuInputs: Sendable {
 
 public enum TrayMenuCommand: Equatable, Sendable {
   case search
+  /// Opens the window that explains the permission.
+  case explainPermission
   case choosePanelStyle(PanelStyle)
   case chooseTheme(String)
   case setStartAtLogin(Bool)
@@ -87,12 +89,19 @@ public struct TrayPresentation: Equatable, Sendable {
 
 public enum TrayMenu {
   public static let productName = "The fuck is it?"
+  /// Shown while the window provider lacks the permission, for every
+  /// application or for some.
+  public static let explainPermissionTitle = "Choose what tfii can see\u{2026}"
 
   public static func presentation(for inputs: TrayMenuInputs) -> TrayPresentation {
     let (statusLines, faulted) = status(of: inputs.linkState)
     let allStatusLines = statusLines + inputs.standingProblems
+    let permissionEntries: [TrayMenuEntry] =
+      WindowPermission(inputs.linkState) == .missing
+      ? [.action(title: explainPermissionTitle, command: .explainPermission, checked: false)]
+      : []
     let entries: [TrayMenuEntry] =
-      allStatusLines.map(TrayMenuEntry.status) + [
+      allStatusLines.map(TrayMenuEntry.status) + permissionEntries + [
         .separator,
         .action(
           title: "Search (\(inputs.trigger.configurationText))", command: .search, checked: false),

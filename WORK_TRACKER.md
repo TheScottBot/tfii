@@ -1778,6 +1778,7 @@ macOS 27.3 shows five warnings before an app may control every app, or lets the 
 ### T85: the panel after an upgrade
 
 - 2026-12-31: v0.3.1 installed from Homebrew on the author's Mac, over a build from source. Every program is the release's, byte for byte, the window provider kept its permission, and both providers are healthy. The panel was left closed, as a source install leaves it for `mise run refresh` to open. `install.sh` now opens it when it runs from a package, and says so if it cannot. A source install is unchanged.
+- 2026-12-31: v0.3.2 is published, and upgraded from v0.3.1 with Homebrew on the author's Mac. `tfii-setup` opened the panel by itself, every program is the release's, byte for byte, the window provider kept its permission, and both providers are healthy.
 
 ### T86: the demonstration
 

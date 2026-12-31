@@ -356,10 +356,11 @@ probe_a_relative_release_folder_from_elsewhere_installs() {
 # room in the pipe, which no one makes, until it is signalled.
 start_stand_in_panel() {
     running="$1/Applications/$panel_bundle_name/Contents/MacOS/$panel_executable"
-    # A copy of a system executable is stopped at launch unless it is
-    # signed again.
-    cp /usr/bin/yes "$running"
-    codesign --force --sign - "$running" 2>/dev/null
+    # Compiled here: macOS 15 stops a copy of a system executable at launch,
+    # even one signed again.
+    rm -f "$running"
+    printf '#include <stdio.h>\nint main(void) { while (puts("y") >= 0) {} return 1; }\n' |
+        cc -x c -o "$running" -
     panel_output="$scratch_root/panel-output"
     rm -f "$panel_output"
     mkfifo "$panel_output"

@@ -236,8 +236,6 @@ jobs:
             xcode: "26.6"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    # Until each has passed once, a failure is shown and fails nothing.
-    continue-on-error: true
     defaults:
       run:
         shell: bash

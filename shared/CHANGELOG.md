@@ -7,7 +7,10 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- `packaging/macos/tests/start-release.sh` starts each program of a release in
+  CI, on the older versions of macOS (T82).
+- `shared/experiments/macos/count-keys-pressed.swift` reports, in CI, whether
+  macOS's count of keys pressed moves before a modifier change arrives (T82).
 
 ## v0.3.1, 31 December 2026
 

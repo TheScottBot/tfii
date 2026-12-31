@@ -124,7 +124,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T79 | The 2 seconds for replacing Things are shared by all of a provider's sessions, so reconnecting or taking turns gains nothing | T77 | coordinator, test-T79 | Complete, 30 December 2026 |
 | T80 | The Windows executables are signed with a self signed certificate, and the daemon checks its helpers by it; SignPath is asked once a Windows release is out | T13, T78 | | Waiting: Windows machine |
 | T81 | People with Homebrew and without Rust, Xcode, Node.js or mise can install tfii | T10, T75, T78 | dev-T81, test-T81 | Complete, 30 December 2026; published with v0.3.1, 31 December 2026 |
-| T82 | tfii runs on macOS older than 27.2: find the oldest version it can work on, and lower the minimum to it | T81 | | Not started |
+| T82 | tfii runs on macOS older than 27.2: find the oldest version it can work on, and lower the minimum to it | T81 | coordinator | In progress |
 | T83 | Nothing in the repository or the built programs names a particular person's home folder | T81 | coordinator | Complete, 30 December 2026 |
 | T84 | On macOS 27.3 and later, tfii asks for the full override once at most, works for chosen apps alone, says which apps it cannot see, and explains the prompt before it comes | T81 | coordinator, dev-T84, test-T84 | Complete, 31 December 2026; two gates left |
 | T85 | After an install or upgrade with Homebrew, `tfii-setup` leaves the panel running | T81 | coordinator | Complete, 31 December 2026; in the next release |
@@ -1743,9 +1743,11 @@ Files: `packaging/macos`, `shared/rust/tfii-licence-notices`, `shared/rust/remap
 
 ### T82: an older minimum macOS
 
-The minimum is macOS 27.2, set in `products/tfii-panel/Package.swift`, the panel's `Info.plist`, `build-release.sh` and `build-rust-library.sh`. WD11 makes it the oldest version on which Accessibility and the extension were verified, and only 27.2.1 and later have been. A download reaches only people on that version or later.
+The minimum was macOS 27.2, and is set in `products/tfii-panel/Package.swift`, the panel's `Info.plist`, `build-release.sh` and `build-rust-library.sh`. WD11 makes it the oldest version on which Accessibility and the extension were verified, and only 27.2.1 and later have been. A download reaches only people on that version or later.
 
-- To do: list what the panel and the providers use that is newer, starting from what the compiler reports at a lower target; choose a minimum from that and from what can be tested; run the panel's and the drawn panel's tests on it; and repeat experiments 1 to 4, 7 and 8 there, in a virtual machine if no Mac has it.
+- 2026-12-31: macOS 15 is the oldest version the panel and its tests compile for unchanged. For 14 it lacks `String(validating:as:)` and `Mutex`. The window provider builds for 13 and calls nothing newer. Homebrew supports 15 and later. Author decision: 15 (specification revision 56).
+- 2026-12-31: lowered in the four places and the formula. CI's `older-macos` job, on macOS 15 and 26, starts each program of the built release, runs the panel's tests, and on 15 the Rust tests and packaging suites too. It fails nothing until each version has passed once. It also reports whether the count of keys pressed moves (DP4).
+- Open: experiments 1 to 4, 7 and 8 by hand before 27.2, on a Mac or in a virtual machine.
 
 ### T83: agnostic of who builds it
 

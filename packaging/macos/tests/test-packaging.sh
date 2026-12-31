@@ -2101,7 +2101,12 @@ case $1 in
         ;;
 esac
 DEVELOPER_ID
-    chmod +x "$scratch_root/developer-id/codesign"
+    # As before macOS 26, where a complaint is given as output.
+    cat >"$scratch_root/developer-id/plutil" <<'OLDER_PLUTIL'
+#!/bin/sh
+exec /usr/bin/plutil "$@" 2>&1
+OLDER_PLUTIL
+    chmod +x "$scratch_root/developer-id/codesign" "$scratch_root/developer-id/plutil"
 }
 
 describe_signature() {

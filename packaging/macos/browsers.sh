@@ -29,7 +29,7 @@ shown() {
 }
 
 from_information_list() {
-    plutil -extract "$1" "${2:-raw}" -o - "$app_path/Contents/Info.plist" 2>/dev/null || true
+    property_list_value "$app_path/Contents/Info.plist" "$1" "${2:-raw}"
 }
 
 # The rest of the one line of codesign's description that starts with $1. A

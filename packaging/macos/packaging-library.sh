@@ -580,9 +580,18 @@ is_signed_ad_hoc() {
     signature_description "$1" | grep -q 'flags=.*adhoc'
 }
 
+# What a property list holds at a key, or nothing. Before macOS 26 plutil gives
+# its complaint about a missing key as output, where the value would be, so the
+# output counts only when it succeeds.
+property_list_value() {
+    if extracted_value=$(plutil -extract "$2" "${3:-raw}" -o - "$1" 2>/dev/null); then
+        printf '%s\n' "$extracted_value"
+    fi
+}
+
 # The identifier in a bundle's information property list, or nothing.
 bundle_identifier() {
-    plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null || true
+    property_list_value "$1/Contents/Info.plist" CFBundleIdentifier
 }
 
 launch_agent_is_loaded() {

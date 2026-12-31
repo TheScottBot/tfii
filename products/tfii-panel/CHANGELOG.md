@@ -7,6 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.3.2, 31 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
 - `scripts/record-demo.sh` makes the README's demonstration from the real panel
   and daemon, with invented windows and tabs (T86).
 - The minimum macOS is 15, down from 27.2 (T82, specification revision 56).

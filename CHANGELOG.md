@@ -7,6 +7,15 @@ its own entries.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.3.2, 31 December 2026
+
+Built against the protocol schema at protocol 0.3, unchanged since v0.1.0. Its
+SHA-256 is still
+`9f2ac3f500707892a257dd14b14c7d515cfd1ba6411649ea0179f66e68479f0a`. The
+browser extension is still 0.5.0.
+
 - The README shows tfii at work, with invented windows and tabs. `mise run demo`
   makes the picture again (T86).
 - tfii needs macOS 15 or later, down from 27.2 (T82, specification revision 56).
@@ -14,6 +23,9 @@ its own entries.
   Before 27.2 it is unverified: nobody has used it there by hand.
 - `tfii-setup` opens the panel when it is done. An upgrade closes the panel to
   replace it, and left it closed, so tfii seemed to have stopped (T85).
+- Author gates: none cleared since v0.3.1. Outstanding: the window provider with
+  only some apps chosen, the permission window on a real Mac (T84), and any use
+  by hand before macOS 27.2 (T82).
 
 ## v0.3.1, 31 December 2026
 

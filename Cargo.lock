@@ -1371,7 +1371,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-browser-native-host"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1385,7 +1385,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-cli"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "jsonschema 0.67.0",
  "serde",
@@ -1400,7 +1400,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-client"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "nix",
  "serde",
@@ -1413,7 +1413,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-configuration"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "proptest",
  "serde",
@@ -1422,7 +1422,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-csharp-codegen"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde_json",
  "tfii-rust-codegen",
@@ -1430,7 +1430,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-displayable-text"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "proptest",
  "serde",
@@ -1440,7 +1440,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-drawn-panel"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "harfrust",
  "png",
@@ -1452,7 +1452,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-drawn-panel-ffi"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde_json",
  "tfii-displayable-text",
@@ -1464,7 +1464,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-foreground-lending"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde_json",
  "tfii-protocol",
@@ -1473,14 +1473,14 @@ dependencies = [
 
 [[package]]
 name = "tfii-licence-notices"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "tfii-program-identity"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "core-foundation",
  "libc",
@@ -1490,7 +1490,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-protocol"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1498,7 +1498,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-provider-contract"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "nix",
  "serde_json",
@@ -1509,7 +1509,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-provider-macos-windows"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "block2",
  "libc",
@@ -1529,7 +1529,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-provider-support"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde_json",
  "tfii-client",
@@ -1538,7 +1538,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-provider-win32-windows"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde_json",
  "tfii-client",
@@ -1552,14 +1552,14 @@ dependencies = [
 
 [[package]]
 name = "tfii-repository-checks"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "tfii-rust-codegen"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "schemars",
  "serde_json",
@@ -1568,7 +1568,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-swift-codegen"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde_json",
  "tfii-rust-codegen",
@@ -1576,7 +1576,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-tray-icon"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "png",
  "proptest",
@@ -1585,7 +1585,7 @@ dependencies = [
 
 [[package]]
 name = "tfiid"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde_json",
  "tfii-client",
@@ -1598,7 +1598,7 @@ dependencies = [
 
 [[package]]
 name = "tfiid-ipc"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "nix",
  "serde",
@@ -1615,7 +1615,7 @@ dependencies = [
 
 [[package]]
 name = "tfiid-registry"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "proptest",
  "tfii-protocol",
@@ -1623,7 +1623,7 @@ dependencies = [
 
 [[package]]
 name = "tfiid-search"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "frizbee",
  "proptest",

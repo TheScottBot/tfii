@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "tfii-protocol"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -184,7 +184,7 @@ dependencies = [
 
 [[package]]
 name = "tfiid-search"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "frizbee",
  "tfii-protocol",

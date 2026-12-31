@@ -109,8 +109,8 @@ macOS 27.3 you may allow tfii every app or only some; it lists the others by nam
 ### Installing with Homebrew
 
 This comes with v0.3.1. It needs
-[Homebrew](https://brew.sh), a Mac with Apple silicon and macOS 27.2 or later
-(macOS 15 or later from the next release), and neither Rust, Xcode, Node.js nor mise:
+[Homebrew](https://brew.sh), a Mac with Apple silicon and macOS 15 or later
+(27.2 or later for v0.3.1), and neither Rust, Xcode, Node.js nor mise:
 
 ```sh
 brew install thescottbot/tap/tfii

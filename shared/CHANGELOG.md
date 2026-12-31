@@ -7,6 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.3.2, 31 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
 - `packaging/macos/tests/start-release.sh` starts each program of a release in
   CI, on the older versions of macOS (T82).
 - `shared/experiments/macos/count-keys-pressed.swift` reports, in CI, whether

@@ -127,6 +127,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T82 | tfii runs on macOS older than 27.2: find the oldest version it can work on, and lower the minimum to it | T81 | | Not started |
 | T83 | Nothing in the repository or the built programs names a particular person's home folder | T81 | coordinator | Complete, 30 December 2026 |
 | T84 | On macOS 27.3 and later, tfii asks for the full override once at most, works for chosen apps alone, says which apps it cannot see, and explains the prompt before it comes | T81 | coordinator, dev-T84, test-T84 | Complete, 31 December 2026; two gates left |
+| T85 | After an install or upgrade with Homebrew, `tfii-setup` leaves the panel running | T81 | coordinator | Complete, 31 December 2026; in the next release |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1767,3 +1768,7 @@ macOS 27.3 shows five warnings before an app may control every app, or lets the 
 - Open (DP4): whether the count of keys moves before 27.3.
 - 2026-12-31, on the author's Mac with macOS 27.3.1, at commit 9a40b13: the panel's entry was removed and the panel restarted, and the double tap summons it. Every provider is healthy.
 - Left to confirm on a real Mac: with a few apps chosen, their windows and the other apps' names are listed; the permission window opens once, its button opens the right page and its words match; Option with a letter twice does not summon with that Option as trigger.
+
+### T85: the panel after an upgrade
+
+- 2026-12-31: v0.3.1 installed from Homebrew on the author's Mac, over a build from source. Every program is the release's, byte for byte, the window provider kept its permission, and both providers are healthy. The panel was left closed, as a source install leaves it for `mise run refresh` to open. `install.sh` now opens it when it runs from a package, and says so if it cannot. A source install is unchanged.

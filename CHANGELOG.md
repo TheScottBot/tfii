@@ -7,7 +7,8 @@ its own entries.
 
 ## Unreleased
 
-Nothing yet.
+- `tfii-setup` opens the panel when it is done. An upgrade closes the panel to
+  replace it, and left it closed, so tfii seemed to have stopped (T85).
 
 ## v0.3.1, 31 December 2026
 

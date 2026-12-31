@@ -124,7 +124,7 @@ snapshot() {
     done)
 }
 
-# The real launchctl must never run. Its place on PATH is taken by a
+# The real launchctl and open must never run. Their place on PATH is taken by a
 # tripwire that records the call and fails.
 tripwire_folder="$scratch_root/tripwire"
 mkdir -p "$tripwire_folder"
@@ -134,6 +134,7 @@ printf '%s\n' "\$*" >>"$scratch_root/tripwire-calls"
 exit 99
 TRIPWIRE
 chmod +x "$tripwire_folder/launchctl"
+cp "$tripwire_folder/launchctl" "$tripwire_folder/open"
 
 # A fresh home for the running test, with only a Firefox profile folder, so
 # the native host's registration has one browser to write a manifest for.
@@ -2545,6 +2546,13 @@ in_package_repository() {
 
 prepare_package() {
     mkdir -p "$package_repository" "$package_extension/fonts" "$package_programs" "$packages_made"
+    # Notes what it was to open, and whether that was there yet, and opens nothing.
+    cat >"$package_programs/open" <<'OPEN'
+#!/bin/sh
+[ -d "$1/Contents" ] && printf '%s\n' "$*" >>"$TFII_TEST_OPENED"
+exit "${TFII_TEST_OPEN_STATUS:-0}"
+OPEN
+    chmod +x "$package_programs/open"
     (cd "$repository_root" && COPYFILE_DISABLE=1 tar -c -f - --exclude ./.git --exclude ./target \
         --exclude node_modules --exclude .build --exclude ./products/browser-bridge/extension/build \
         --exclude ./products/browser-bridge/extension/signed --exclude '*/bin/*' --exclude '*/obj/*' .) |
@@ -2740,6 +2748,7 @@ install_with_homebrew() {
 # As a person runs a command of the package, on an Apple silicon Mac.
 in_packaged_home() {
     in_test_home env TMPDIR="$package_temporary" PATH="$package_programs:$tripwire_folder:$PATH" \
+        TFII_TEST_OPENED="$opened_list" \
         TFII_TEST_sw_vers="${described_macos:-27.2}" TFII_TEST_sysctl="${described_arm64:-1}" "$@" </dev/null
 }
 
@@ -2747,7 +2756,9 @@ new_packaged_home() {
     new_home
     homebrew_prefix="$scratch_root/homebrew/$current_test"
     package_temporary="$scratch_root/temporary-$current_test"
+    opened_list="$scratch_root/opened-$current_test"
     mkdir -p "$package_temporary"
+    : >"$opened_list"
 }
 
 test_a_package_installs_the_signed_release_and_removes_it() {
@@ -2787,7 +2798,11 @@ test_a_package_installs_the_signed_release_and_removes_it() {
         record_failure "the dry run failed"
     check_contains "a dry run names the extension" "$dry_output" "would place the browser extension"
     check_equal "a dry run changes nothing" "$(snapshot "$test_home")" "$before"
+    check_equal "and opens nothing" "$(cat "$opened_list")" ""
     setup_output=$(in_packaged_home "$homebrew_prefix/bin/tfii-setup") || record_failure "tfii-setup failed"
+    placed_panel="$test_home/Applications/$panel_bundle_name"
+    check_equal "the panel is opened, once and in place" "$(cat "$opened_list")" "$placed_panel"
+    check_contains "the closing words say so" "$setup_output" "1. The panel is open"
     check_equal "temporary folders left" "$(ls -A "$package_temporary")" ""
     installed_bin="$test_home/Library/Application Support/tfii/bin"
     check "every program is the signed one, byte for byte" diff -r "$signed_release/bin" "$installed_bin"
@@ -2813,7 +2828,11 @@ test_a_package_installs_the_signed_release_and_removes_it() {
     check_equal "and the exit status back" "$status" 7
 
     touch "$placed_extension/from-an-older-version"
-    in_packaged_home "$homebrew_prefix/bin/tfii-setup" >/dev/null || record_failure "a second tfii-setup failed"
+    setup_output=$(in_packaged_home env TFII_TEST_OPEN_STATUS=1 "$homebrew_prefix/bin/tfii-setup") ||
+        record_failure "a second tfii-setup failed"
+    check_equal "an upgrade opens the panel again" "$(cat "$opened_list")" "$placed_panel
+$placed_panel"
+    check_contains "one that does not open is said" "$setup_output" "1. Open $placed_panel."
     check "an upgrade replaces the extension whole" test ! -e "$placed_extension/from-an-older-version"
     removal_output=$(in_packaged_home "$homebrew_prefix/bin/tfii-remove") || record_failure "tfii-remove failed"
     check_contains "it says how to remove the package" "$removal_output" "brew uninstall tfii"
@@ -3139,6 +3158,8 @@ test_the_closing_words_of_a_source_install_are_unchanged() {
 If a permission seems granted but tfii says it is missing, see docs/TROUBLESHOOTING.md."
     check_contains "the command line's step" "$install_output" "or run install.sh again
      with --link-command to link it into ~/.local/bin and run it by name."
+    check_contains "the panel's step, which opens nothing" "$install_output" \
+        "  1. Open $test_home/Applications/$panel_bundle_name."
     check_not_contains "no extension is placed" "$install_output" "browser extension in $test_home"
     run_install >/dev/null
     check_not_contains "nothing is said of another certificate" "$(run_install)" "another certificate"
@@ -3152,7 +3173,7 @@ test_no_script_can_change_a_privacy_setting() {
     check_contains "the scan sees a planted command" "$(scan_for_privacy_setting_commands "$planted")" tccutil
 }
 
-test_the_real_launchctl_was_never_run() {
+test_the_real_launchctl_and_open_were_never_run() {
     check "no call reached the tripwire" test ! -e "$scratch_root/tripwire-calls"
 }
 

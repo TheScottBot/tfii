@@ -113,7 +113,8 @@ tfii-setup
 ```
 
 The first command downloads tfii and the second installs it for you, since
-Homebrew may not write in your home folder. Run `tfii-setup` again after each
+Homebrew may not write in your home folder. If tfii's icon is not in the menu bar
+after that, open `tfii` from the Applications folder in your home folder. Run `tfii-setup` again after each
 `brew upgrade`, and `tfii-remove` before `brew uninstall tfii`. The package is
 signed by its author and not checked by Apple; [SECURITY.md](SECURITY.md) says
 what installing it trusts. It works with Edge, Chrome and Firefox only: another

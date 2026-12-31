@@ -426,11 +426,22 @@ OTHER_CERTIFICATE
     fi
 fi
 
+# Someone who upgrades from a package expects the panel to be there after it, as
+# before: it was closed to be replaced. `mise run refresh` opens the other's.
+panel_step="  1. Open $installed_panel."
+if is_packaged; then
+    if open "$installed_panel"; then
+        panel_step="  1. The panel is open, with its icon in the menu bar: $installed_panel."
+    else
+        say "the panel could not be opened, so open it yourself"
+    fi
+fi
+
 cat <<NEXT_STEPS
 $script_name: installed. The daemon and the window provider are running and start at every login.
 
 Next steps, which are yours to take (tfii never changes a privacy setting):
-  1. Open $installed_panel.
+$panel_step
   2. Allow the window provider, $provider_executable, to read and raise windows. The
      panel opens a window that explains this and what macOS will show, with a button for the
      right page of System Settings; "Choose what tfii can see…" in its menu bar menu opens it

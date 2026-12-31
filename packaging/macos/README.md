@@ -246,7 +246,8 @@ What the package holds, and why:
 - **`tfii-setup`.** Homebrew installs a formula with the home folder closed to
   it, so a second command does what is left: it unpacks the release into a
   private temporary folder, runs `install.sh` on it, which checks every
-  signature, and removes the folder however it ends. It takes the arguments of
+  signature, and removes the folder however it ends. It then opens the panel,
+  which an upgrade closes to replace it. It takes the arguments of
   `install.sh`, such as `--dry-run`, and makes no link.
 - **`tfii-remove`**, which runs `uninstall.sh`, and **`tfii`**, which runs the
   installed command line.

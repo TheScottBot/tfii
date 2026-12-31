@@ -800,6 +800,19 @@ test_install_twice_leaves_the_same_result() {
         "bootout gui/$(id -u)/$(identifier_for_executable "$daemon_executable")"
 }
 
+# An install from before the option wrote a LaunchAgent without it.
+test_an_upgrade_gives_the_window_provider_its_option() {
+    new_home
+    run_install >/dev/null
+    fresh_snapshot=$(snapshot "$test_home")
+    agent="$test_home/Library/LaunchAgents/$(identifier_for_executable "$provider_executable").plist"
+    plutil -remove ProgramArguments.1 "$agent"
+    check_equal "the earlier LaunchAgent has no option" \
+        "$(plutil -extract ProgramArguments raw -o - "$agent")" 1
+    run_install >/dev/null
+    check_equal "the upgrade leaves what a fresh install leaves" "$(snapshot "$test_home")" "$fresh_snapshot"
+}
+
 # A browser starts its host again as soon as the daemon stops, so by then the
 # new host has to be in place (WD6).
 test_an_install_replaces_the_native_host_before_it_stops_the_daemon() {

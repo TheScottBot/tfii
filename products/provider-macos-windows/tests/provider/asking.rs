@@ -3,14 +3,24 @@
 //! all, and only once the daemon is met. The double counts what it is asked;
 //! nothing here reaches macOS.
 
+use tfii_protocol::generated::RefusalReason;
 use tfii_provider_contract::daemon_double::{DaemonDouble, HelloAnswer};
 use tfii_provider_contract::fixtures::ScratchDirectory;
 use tfii_provider_contract::waits::HeldTime;
 use tfii_provider_macos_windows::provider_session::{SessionLink, link_pair, serve_session_until};
+use tfii_provider_macos_windows::provider_values::told_to_ask_for_permission;
 use tfii_provider_macos_windows::window_system::WindowSystem;
 
 use crate::fixtures::{EDITOR, desk_with_three_windows, drive_on_its_own_thread, provider_over};
 use crate::window_system_double::{DoublePermission, WindowSystemDouble};
+
+#[test]
+fn only_the_whole_option_tells_the_provider_to_ask() {
+    let told = |arguments: &[&str]| told_to_ask_for_permission(arguments.iter().map(Into::into));
+    assert!(told(&["provider", "--ask-for-permission"]));
+    assert!(!told(&["provider"]));
+    assert!(!told(&["provider", "--ask", "ask-for-permission"]));
+}
 
 fn driven(double: &WindowSystemDouble, told_to_ask: Option<bool>) -> SessionLink {
     let (session_link, engine_link) = link_pair(double.waker(), double.clock());
@@ -81,5 +91,25 @@ async fn told_to_ask_but_with_no_daemon_met_it_does_not_ask() {
     assert!(double.run_to_next_deadline().await, "still driven");
     assert!(double.wait_until_idle().await, "still driven");
     drop(session_link);
+    assert_eq!(double.inspect(|state| state.permission_requests), 0);
+}
+
+/// A daemon that is there but refuses the hello is not met either.
+#[tokio::test(start_paused = true)]
+async fn told_to_ask_but_refused_by_the_daemon_it_does_not_ask() {
+    let _time = HeldTime::hold();
+    let double = desk_without_the_permission();
+    let scratch = ScratchDirectory::new();
+    let answer = HelloAnswer::Refuse(RefusalReason::InternalError);
+    let daemon = DaemonDouble::listen(scratch.path(), answer).expect("binds");
+    let session_link = driven(&double, Some(true));
+    // Past its first message, so that the end of the session finds it waiting.
+    assert!(double.wait_until_idle().await, "still driven");
+    let _ = serve_session_until(daemon.endpoint(), session_link, std::future::pending()).await;
+    double
+        .wait_for("the provider's driver to return", |state| {
+            state.driver_ended
+        })
+        .await;
     assert_eq!(double.inspect(|state| state.permission_requests), 0);
 }

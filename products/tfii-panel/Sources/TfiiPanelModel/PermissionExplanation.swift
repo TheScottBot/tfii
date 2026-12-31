@@ -53,7 +53,8 @@ public struct PermissionExplanation: Equatable, Sendable {
 
   private static let accessibility = [
     "tfii needs one permission, Accessibility, to see your windows and bring them to the front.",
-    "In System Settings, under Accessibility, switch on tfii-provider-macos-windows.",
+    "In System Settings, under Accessibility, switch on tfii-provider-macos-windows. "
+      + "Switch on tfii too, or its double tap does nothing.",
     "The permission is wide: an app that has it can read and control other apps. "
       + "tfii uses it to read the titles of windows and to bring a window to the front. "
       + "It sends nothing off your Mac.",

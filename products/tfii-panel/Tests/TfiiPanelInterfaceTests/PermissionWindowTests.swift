@@ -134,4 +134,16 @@ final class PermissionWindowTests: UnseenWindowsTestCase {
       }
     }
   }
+
+  func testLargerTextWidensTheWindowInProportion() {
+    let widths = [1.0, 2.0].map { scale in
+      let shown = makeWindow()
+      shown.messageLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize * scale)
+      show(shown)
+      defer { shown.close() }
+      return shown.window.contentView?.bounds.width ?? 0
+    }
+    XCTAssertGreaterThan(widths[0], 0)
+    XCTAssertEqual(widths[1], 2 * widths[0], accuracy: 1)
+  }
 }

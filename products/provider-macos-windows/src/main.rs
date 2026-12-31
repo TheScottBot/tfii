@@ -21,7 +21,7 @@ fn main() -> ExitCode {
         SessionEnd, drive_provider, link_pair, serve_session_until,
     };
     use tfii_provider_macos_windows::provider_values::{
-        ASK_FOR_PERMISSION_OPTION, ProviderBounds, ProviderTimings,
+        ProviderBounds, ProviderTimings, told_to_ask_for_permission,
     };
     use tfii_provider_macos_windows::window_provider::WindowProvider;
     use tfii_provider_macos_windows::window_system::WindowSystem;
@@ -60,14 +60,13 @@ fn main() -> ExitCode {
     let Ok(session_thread) = session_thread else {
         return failed("session_thread_unavailable");
     };
-    let told_to_ask = std::env::args_os().any(|argument| argument == ASK_FOR_PERMISSION_OPTION);
     let provider = WindowProvider::new(
         system,
         Arc::new(SystemClock),
         timings,
         ProviderBounds::STANDARD,
     )
-    .asking_for_permission(told_to_ask);
+    .asking_for_permission(told_to_ask_for_permission(std::env::args_os()));
     drive_provider(provider, engine_link, &mut |line| eprintln!("{line}"));
     let session_end = match session_thread.join() {
         Ok(Some(session_end)) => session_end,

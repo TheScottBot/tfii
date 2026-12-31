@@ -1,7 +1,8 @@
 # Troubleshooting on macOS
 
 tfii needs one permission, Accessibility, for one of its parts, the window
-provider, and nothing else (WR15). Neither the installer nor anything else in
+provider, and nothing else (WR15). Before macOS 27.3 the panel needs it too, for
+its double tap. Neither the installer nor anything else in
 tfii changes a privacy setting: granting and removing are always yours, in
 System Settings.
 
@@ -27,9 +28,10 @@ After installing:
    switch `tfii-provider-macos-windows` on. On macOS 27.3 and later there may
    be no dialog; see
    [Allowing the window provider](#allowing-the-window-provider-on-macos-273-and-later).
-4. The provider checks again at its next resync, within 15 seconds, and
-   from then the panel's menu bar icon is no longer muted and its menu no
-   longer reports the window provider as degraded with `permission_missing`.
+4. The provider checks again at its next resync, within 15 seconds. The panel
+   reads that within another 30, and then its menu bar icon is no longer muted
+   and its menu no longer reports the window provider as degraded with
+   `permission_missing`.
 
 The daemon, `tfiid`, never needs a permission and should never be in the
 list: it reads and focuses nothing itself. If it appears, remove it.
@@ -78,7 +80,8 @@ app that is open is listed once, by its name, and choosing it brings the app to
 the front, not one of its windows. `tfii providers` and the menu bar icon then
 report the window provider as degraded, with the number of apps it cannot see:
 "tfii works, but macOS does not let it see the windows of 3 applications".
-Nothing is broken, and if that is what you want, there is nothing to do.
+Nothing is broken, and if that is what you want, there is nothing to do. The rare
+app with no bundle identifier is in that number but is not listed.
 
 **"Until tomorrow".** An app you choose is allowed only until the next day at
 first. After that tfii lists it by its name again. To keep it, open the

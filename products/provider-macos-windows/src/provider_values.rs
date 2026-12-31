@@ -1,6 +1,7 @@
 //! Every value the provider is built around, held once (datum 0.7). Values
 //! marked open are proposals awaiting the author (Appendix A).
 
+use std::ffi::OsString;
 use std::time::Duration;
 
 use tfii_client::DaemonWait;
@@ -18,6 +19,13 @@ pub const PROVIDER_ID: &str = "macos-windows";
 /// (`packaging/macos/packaging-library.sh`), so no test, and nobody running
 /// the program by hand, meets macOS's dialog.
 pub const ASK_FOR_PERMISSION_OPTION: &str = "--ask-for-permission";
+
+/// Whether the arguments the program was started with tell it to ask.
+pub fn told_to_ask_for_permission(arguments: impl IntoIterator<Item = OsString>) -> bool {
+    arguments
+        .into_iter()
+        .any(|argument| argument == ASK_FOR_PERMISSION_OPTION)
+}
 
 /// How the provider is shown in the providers list.
 pub const PROVIDER_DISPLAY_NAME: &str = "macOS windows";

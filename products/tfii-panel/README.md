@@ -269,7 +269,7 @@ once, but there is no menu to open it from again. The decisions are in
 - From macOS 27.3 the double tap needs no permission (tried on 27.3.1 with a test
   app). Before it, macOS gives modifier changes only to an app allowed
   Accessibility (seen on 27.2.1, experiment 7), so there the panel watches the
-  grant and says while it is missing. `DoubleTapMonitor.needsAccessibility` is
+  grant and says while it is missing. `MacOSPermission` is
   the one place that tells the versions apart. The tray menu, the link and a
   chord need no permission on any version.
 - Whether macOS's count of keys pressed moves before 27.3 has not been tried

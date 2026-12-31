@@ -78,6 +78,11 @@ fn main() {
         0,
         "no process, no identity"
     );
+    assert_eq!(
+        system.permission_is_per_application(),
+        macos_lets_applications_be_chosen(),
+        "the constants that ask about one application are found from macOS 27.3"
+    );
     if !trusted {
         assert_every_application_is_refused(&mut system, &applications);
     }
@@ -161,6 +166,22 @@ fn assert_every_application_is_refused(
             "no application is allowed to an untrusted process"
         );
     }
+}
+
+/// Whether this is macOS 27.3 or later, as `sw_vers` reports it.
+#[cfg(target_os = "macos")]
+fn macos_lets_applications_be_chosen() -> bool {
+    let output = std::process::Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .output()
+        .expect("sw_vers runs");
+    let version = String::from_utf8(output.stdout).expect("a version in text");
+    let parts: Vec<u32> = version
+        .trim()
+        .split('.')
+        .map(|part| part.parse().expect("a number"))
+        .collect();
+    parts >= vec![27, 3]
 }
 
 /// This process's resident memory, as `ps` reports it.

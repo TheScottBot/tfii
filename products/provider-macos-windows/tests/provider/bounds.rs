@@ -12,7 +12,7 @@ use crate::fixtures::{
 };
 use crate::window_system_double::WindowSystemDouble;
 
-fn bounds(applications: usize, per_application: usize, published: usize) -> ProviderBounds {
+pub fn bounds(applications: usize, per_application: usize, published: usize) -> ProviderBounds {
     ProviderBounds {
         maximum_applications: applications,
         maximum_windows_per_application: per_application,

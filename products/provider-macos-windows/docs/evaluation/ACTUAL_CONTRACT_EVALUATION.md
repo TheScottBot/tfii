@@ -203,14 +203,14 @@ seventh, has its own record below.
 
 | Field | `libc` 0.2.191, macOS only, default features off |
 |---|---|
-| Behaviour | The declaration of `proc_pidinfo` and `proc_bsdinfo`, from which a process's start time is read as its launch identity |
+| Behaviour | The declaration of `proc_pidinfo` and `proc_bsdinfo`, from which a process's start time is read as its launch identity, and of `dlsym`, which finds the constants macOS has from 27.3 only |
 | Why not the standard library or the platform alone | Rust's standard library has no binding for it, and declaring the structure by hand would mean a hand checked layout of 136 bytes; `libc` is the standard source of such declarations |
 | Maintenance | Maintained by the Rust project |
 | Licence | MIT OR Apache 2.0 |
 | Size and platforms | Already in the lock through the Objective C bindings and `tokio`; no new package, only this crate's dependency on it |
-| Security | One call, reading one process's start time, with no permission needed; the `unsafe` block is in `src/accessibility.rs` |
-| Test strategy | The main thread harness checks every listed application has an identity, that the process's own is non zero and stable, and that no process gives zero |
-| Replacement cost | One function in `src/accessibility.rs` |
+| Security | Two calls, neither needing a permission: one reads one process's start time, the other looks up two constants by fixed names; the `unsafe` blocks are in `src/accessibility.rs` |
+| Test strategy | The main thread harness checks every listed application has an identity, that the process's own is non zero and stable, and that no process gives zero, and that the constants are found exactly from macOS 27.3 |
+| Replacement cost | Two functions in `src/accessibility.rs` |
 
 Features unify across the workspace, so `tokio` builds with `signal` for
 every crate that uses it.

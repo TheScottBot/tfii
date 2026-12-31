@@ -21,6 +21,7 @@ mod enumeration;
 mod filtering;
 mod fixtures;
 mod focus;
+mod independent_chosen_applications;
 #[cfg(unix)]
 mod session;
 mod window_system_double;

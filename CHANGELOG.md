@@ -7,10 +7,19 @@ its own entries.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.3.1, 31 December 2026
+
+Built against the protocol schema at protocol 0.3, unchanged since v0.1.0. Its
+SHA-256 is still
+`9f2ac3f500707892a257dd14b14c7d515cfd1ba6411649ea0179f66e68479f0a`. The
+browser extension is still 0.5.0.
+
 - The panel is never given what you type in other applications, and from macOS
   27.3 it needs no permission (T84, specification revision 54). There you can
   remove its entry under Accessibility in System Settings, but keep the window
-  provider's. **Before macOS 27.3 nothing changes**: the double tap needs the
+  provider's. **Before macOS 27.3 keep both**: the double tap still needs the
   panel's entry, and the panel says so while it is missing
   ([docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)).
 - On macOS the panel explains the permission before macOS's red warnings, once by
@@ -20,8 +29,9 @@ its own entries.
 - tfii can be packaged for Homebrew, for people without Rust, Xcode, Node.js or
   mise (T81): `mise run release:package` makes the archive and the formula from
   a signed release, and `tfii-setup` and `tfii-remove` install and remove it.
-  Nothing is published yet. Shared code: the new crate `tfii-licence-notices`,
-  which writes the licences of the crates in the programs.
+  v0.3.1 is the first release published this way. Shared code: the new crate
+  `tfii-licence-notices`, which writes the licences of the crates in the
+  programs.
 - On macOS, no program of a release holds a path of the folders it was built in,
   so none names whoever built it.
 - A repository check refuses a real person's home folder in any file (T83).
@@ -30,6 +40,10 @@ its own entries.
   cannot see. The window provider now asks macOS for its permission when it has
   none, so System Settings lists it and you need not find its file (T84,
   specification revision 53).
+- Author gates cleared on macOS 27.3.1, at commit 9a40b13: with the panel's entry
+  removed and the panel restarted, the double tap summons it. Outstanding: the
+  window provider with only some apps chosen, the permission window on a real
+  Mac, and the double tap before macOS 27.3 (T84).
 
 ## v0.3.0, 30 December 2026
 

@@ -7,6 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.3.1, 31 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
 - From macOS 27.3 a person may allow applications one at a time (T84). Each one
   allowed works in full. Before, the first refusal was taken as the loss of the
   permission, and nothing was listed. Each other application is listed once, by

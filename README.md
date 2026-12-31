@@ -103,7 +103,7 @@ macOS 27.3 you may allow tfii every app or only some; it lists the others by nam
 
 ### Installing with Homebrew
 
-This comes with the next release and does not work yet. It needs
+This comes with v0.3.1. It needs
 [Homebrew](https://brew.sh), a Mac with Apple silicon and macOS 27.2 or later,
 and neither Rust, Xcode, Node.js nor mise:
 

@@ -9,6 +9,18 @@ CHANGELOG.md says what applies to every product.
 
 Nothing yet.
 
+## v0.3.1, 31 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
+- New crate `tfii-licence-notices`: writes the licences of every crate in the
+  programs, for the Homebrew package (T81).
+- `shared/rust/remap-builder-paths.sh`: a release build holds no path of the
+  folders it was built in (T81).
+- `tfii-repository-checks` refuses a real person's home folder in any file (T83).
+- `tfii-provider-support` makes a title from an application's name alone (T84).
+
 ## v0.3.0, 30 December 2026
 
 Built against the protocol schema at protocol 0.3; its digest, and the author

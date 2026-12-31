@@ -9,6 +9,13 @@ CHANGELOG.md says what applies to every product.
 
 Nothing yet.
 
+## v0.3.1, 31 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
+No change of its own.
+
 ## v0.3.0, 30 December 2026
 
 Built against the protocol schema at protocol 0.3; its digest, and the author

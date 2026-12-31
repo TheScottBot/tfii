@@ -7,6 +7,13 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.3.1, 31 December 2026
+
+Built against the protocol schema at protocol 0.3; its digest, and the author
+gates outstanding, are in the repository's own CHANGELOG.md.
+
 - From macOS 27.3 the panel needs no permission, and neither checks for one nor
   reports one missing (T84, specification revision 54). Before macOS 27.3 the
   double tap still needs Accessibility, and the panel still says when it is
@@ -16,7 +23,6 @@ CHANGELOG.md says what applies to every product.
   applications.
 - A key held down since before the first tap no longer stops a double tap,
   since macOS does not count its repeats.
-
 - A window explains the permission the window provider needs, where to give it and
   what macOS's warnings mean (T84, specification revision 55). It opens by itself
   once, after the question about Start at login, and then from "Choose what tfii

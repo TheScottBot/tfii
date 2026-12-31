@@ -25,6 +25,8 @@ func keysPressed() -> UInt32 {
   CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
 }
 
+let application = NSApplication.shared
+application.setActivationPolicy(.accessory)
 var countAtEachChange: [UInt32] = []
 
 @MainActor func press(_ key: CGKeyCode, down: Bool, flags: CGEventFlags) {
@@ -37,12 +39,15 @@ var countAtEachChange: [UInt32] = []
 @MainActor func listen(untilChanges wanted: Int) {
   let deadline = Date(timeIntervalSinceNow: longestWait)
   while countAtEachChange.count < wanted, Date() < deadline {
-    RunLoop.main.run(mode: .default, before: deadline)
+    // Monitors are called as the application's own events are taken.
+    if let event = application.nextEvent(
+      matching: .any, until: deadline, inMode: .default, dequeue: true)
+    {
+      application.sendEvent(event)
+    }
   }
 }
 
-let application = NSApplication.shared
-application.setActivationPolicy(.prohibited)
 let monitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { _ in
   MainActor.assumeIsolated { countAtEachChange.append(keysPressed()) }
 }

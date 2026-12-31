@@ -177,6 +177,14 @@ jobs:
       - run: sh .githooks/checks.sh swift-format
       - run: sh .githooks/checks.sh swift-build
       - run: sh .githooks/checks.sh swift-tests
+      # The older-macos job runs these same tests.
+      - run: tar -c -f panel-tests.tar products/tfii-panel/.build/out/Products/Debug
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: panel-tests
+          path: panel-tests.tar
+          retention-days: 1
+
   # The whole macOS release, signed ad hoc, set up as macos-panel is. It makes
   # the panel's release build and checks its library as the swift-release
   # stage does, so that stage does not run here a second time.
@@ -213,11 +221,11 @@ jobs:
           retention-days: 1
 
   # tfii on the versions of macOS before the one it is built on, from the
-  # oldest it supports (T82): the release built above starts, and the panel's
-  # tests pass. The rust and macos-packaging jobs cover macOS 26, so macOS 15
+  # oldest it supports (T82): the release and the panel's tests, as built
+  # above, start and pass. The rust and macos-packaging jobs cover macOS 26, so macOS 15
   # alone runs their stages here. Each image has its own newest Xcode.
   older-macos:
-    needs: macos-release
+    needs: [macos-panel, macos-release]
     strategy:
       fail-fast: false
       matrix:
@@ -240,9 +248,13 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: panel-tests
       - run: |
           mkdir release
           tar -x -f macos-release.tar -C release
+          tar -x -f panel-tests.tar
       - timeout-minutes: 5
         run: sh packaging/macos/tests/start-release.sh release
       # Reports what this macOS does, and fails nothing (the panel's DP4).
@@ -254,7 +266,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-bin: "false"
       - if: always()
-        run: sh .githooks/checks.sh swift-tests
+        timeout-minutes: 15
+        run: sh products/tfii-panel/scripts/run-built-tests.sh
       - if: always() && matrix.os == 'macos-15'
         uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:

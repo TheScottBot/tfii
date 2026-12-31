@@ -25,7 +25,7 @@ recorded. Each product's TESTING.md names its own suites.
 | `csharp-tests` | the Windows panel's C# compiled, and its portable core's tests | pre-push where the .NET SDK is installed; CI `windows-panel` by its own steps |
 | `macos-packaging` | the packaging scripts: assemble and sign ad hoc, install into and uninstall from temporary home folders with a stand in for launchctl, the Homebrew package made, installed and removed with a stand in for Homebrew, and the edge cases probed in testing (`probe-packaging-t10.sh`) | pre-push on macOS; CI `macos-packaging` |
 | `macos-release` | the whole macOS release built and signed ad hoc | CI `macos-release` |
-| `start-release.sh` | each program of that release starts and answers, on macOS 15 and 26 | CI `older-macos`, which also runs `swift-tests` on both, and `rust-tests` and `macos-packaging` on 15 (T82) |
+| `start-release.sh` | each program of that release starts and answers, on macOS 15 and 26 | CI `older-macos`, which also runs the panel's tests as `macos-panel` built them on both, and `rust-tests` and `macos-packaging` on 15 (T82) |
 | `experiment-kit` | the Windows experiment kit | pre-push on Windows; CI `experiment-kit` |
 | `commit-messages` | every commit message after the history baseline | CI `repository-checks` |
 

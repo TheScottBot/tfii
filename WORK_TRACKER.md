@@ -1747,6 +1747,7 @@ The minimum was macOS 27.2, and is set in `products/tfii-panel/Package.swift`, t
 
 - 2026-12-31: macOS 15 is the oldest version the panel and its tests compile for unchanged. For 14 it lacks `String(validating:as:)` and `Mutex`. The window provider builds for 13 and calls nothing newer. Homebrew supports 15 and later. Author decision: 15 (specification revision 56).
 - 2026-12-31: lowered in the four places and the formula. CI's `older-macos` job, on macOS 15 and 26, starts each program of the built release, runs the panel's tests, and on 15 the Rust tests and packaging suites too. It fails nothing until each version has passed once. It also reports whether the count of keys pressed moves (DP4).
+- 2026-12-31, first run (52995313507): the release starts on 15.8.3 and 26.7.3, and on 15 all 1882 Rust tests pass. With nothing granted to test against, since the runner is allowed Accessibility, the count of keys pressed moved on both. On 15 `browsers.sh` took plutil's complaint about a missing key for the value, corrected. The panel's tests could not be judged: an older Xcode copies the links to the themes and not the themes, and on 15 they crashed, cause not known. They now run as Xcode 27 built them, and again in the debugger when they fail.
 - Open: experiments 1 to 4, 7 and 8 by hand before 27.2, on a Mac or in a virtual machine.
 
 ### T83: agnostic of who builds it

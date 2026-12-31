@@ -2742,14 +2742,14 @@ test_a_release_package_is_made_only_from_its_tagged_commit() {
 }
 
 install_with_homebrew() {
-    TFII_TEST_MACOS=${3:-27.2} ruby "$tests_folder/stand-in-homebrew.rb" "$1" "$2" "$homebrew_prefix"
+    TFII_TEST_MACOS=${3:-15.0} ruby "$tests_folder/stand-in-homebrew.rb" "$1" "$2" "$homebrew_prefix"
 }
 
 # As a person runs a command of the package, on an Apple silicon Mac.
 in_packaged_home() {
     in_test_home env TMPDIR="$package_temporary" PATH="$package_programs:$tripwire_folder:$PATH" \
         TFII_TEST_OPENED="$opened_list" \
-        TFII_TEST_sw_vers="${described_macos:-27.2}" TFII_TEST_sysctl="${described_arm64:-1}" "$@" </dev/null
+        TFII_TEST_sw_vers="${described_macos:-15.0}" TFII_TEST_sysctl="${described_arm64:-1}" "$@" </dev/null
 }
 
 new_packaged_home() {
@@ -2922,15 +2922,15 @@ test_tfii_setup_refuses_what_it_cannot_install_on() {
         check_equal "$1: nothing changed" "$(snapshot "$test_home")" "$before"
         check_equal "$1: temporary folders left" "$(ls -A "$package_temporary")" ""
     }
-    for old_macos in 27.1.9 26.10 15.7; do
+    for old_macos in 14.8.3 14.10 13.7; do
         described_macos=$old_macos
-        check_setup_refused "macOS $old_macos" "needs macOS 27.2 or later, and this is $old_macos"
+        check_setup_refused "macOS $old_macos" "needs macOS 15.0 or later, and this is $old_macos"
         if install_with_homebrew "$packages_made/Formula/tfii.rb" \
             "$packages_made/tfii-$package_version-macos-arm64.tar.gz" "$old_macos" >/dev/null 2>&1; then
             record_failure "the formula installed on macOS $old_macos"
         fi
     done
-    described_macos=27.10
+    described_macos=15.10
     described_arm64=0
     check_setup_refused "another processor" "Apple silicon"
     described_arm64=1

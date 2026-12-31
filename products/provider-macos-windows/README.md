@@ -48,7 +48,7 @@ and sending that application nothing. With everything allowed it asks nothing
 more than before. Before macOS 27.3 there is no choosing, and any refusal
 means that the permission is missing. The two constants that ask about one
 application are looked up by name while the provider runs, so it still starts
-on macOS 27.2.
+on earlier versions, from macOS 15.
 
 It never asks for the permission unless started with `--ask-for-permission`,
 which the installed LaunchAgent passes. Then, with no permission at all, it

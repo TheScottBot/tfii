@@ -29,7 +29,7 @@ with this provider:
   behind the plus button in System Settings.
 
 Not yet seen: this provider itself with chosen applications, an application
-running out "until tomorrow", or either on macOS 27.2.
+running out "until tomorrow", or either before macOS 27.3.
 
 ## Author gates
 

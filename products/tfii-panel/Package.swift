@@ -11,8 +11,8 @@ let rustLibraryDirectory = Context.packageDirectory + "/.build/tfii-drawn-panel-
 
 let package = Package(
   name: "TfiiPanel",
-  // The only macOS version verified so far (WD11).
-  platforms: [.macOS("27.2")],
+  // The oldest macOS the panel compiles for and CI tests on (WD11).
+  platforms: [.macOS("15.0")],
   targets: [
     // The protocol types, generated from shared/protocol by tfii-swift-codegen.
     .target(name: "TfiiProtocol"),

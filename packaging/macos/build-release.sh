@@ -103,7 +103,7 @@ RUSTFLAGS=${RUSTFLAGS:-"-D warnings"}
 export RUSTFLAGS
 remap_builder_paths "$repository_root"
 # The panel's own minimum macOS, so every executable is built for it.
-MACOSX_DEPLOYMENT_TARGET=27.2
+MACOSX_DEPLOYMENT_TARGET=15.0
 export MACOSX_DEPLOYMENT_TARGET
 
 cd "$repository_root"

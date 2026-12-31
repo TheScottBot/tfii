@@ -23,7 +23,7 @@ After installing:
    menu bar menu opens the window again. The window closes by itself once every
    app is allowed.
 3. The window provider is already running under its LaunchAgent, and asks
-   macOS each time it starts with no permission. On macOS 27.2 that shows a
+   macOS each time it starts with no permission. Before macOS 27.3 that shows a
    dialog, and in System Settings, Privacy and Security, Accessibility, you
    switch `tfii-provider-macos-windows` on. On macOS 27.3 and later there may
    be no dialog; see

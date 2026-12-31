@@ -7,7 +7,7 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- The minimum macOS is 15, down from 27.2 (T82, specification revision 56).
 
 ## v0.3.1, 31 December 2026
 

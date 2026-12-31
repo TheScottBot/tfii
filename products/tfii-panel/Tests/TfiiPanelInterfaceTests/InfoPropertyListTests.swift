@@ -28,7 +28,7 @@ final class InfoPropertyListTests: UnseenWindowsTestCase {
     XCTAssertEqual(plist["CFBundleIdentifier"] as? String, "io.github.thescottbot.tfii-panel")
     XCTAssertEqual(plist["LSUIElement"] as? Bool, true)
     XCTAssertEqual(plist["CFBundleExecutable"] as? String, "TfiiPanel")
-    XCTAssertEqual(plist["LSMinimumSystemVersion"] as? String, "27.2")
+    XCTAssertEqual(plist["LSMinimumSystemVersion"] as? String, "15.0")
   }
 
   /// The release puts AppIcon.icns, drawn from the tray icon, in

@@ -120,8 +120,9 @@ whole theme in light and dark, a theme's own colour left alone, and the
 Recorded 30 December 2026.
 
 **Rule departed from:** WD11, by which the minimum macOS is the oldest version
-whose behaviour is verified. The minimum is 27.2, and there the double tap now
-rests on a count that has been read only on 27.3.1.
+whose behaviour is verified. The minimum was 27.2, and is 15 since T82
+(specification revision 56), and before 27.3 the double tap rests on a count that
+has been read only on 27.3.1.
 
 **What is done instead:** on every version the panel asks for modifier changes
 only, and learns from macOS's count of keys pressed that another key came in
@@ -144,7 +145,8 @@ key had been pressed yet, and if the count never moved, the double tap would
 never work, so it would need a notice of its own.
 
 **Author's decision:** the minimum stays, and the grant is watched before 27.3.
-Pending: the safeguard, or one look at the count on a Mac with 27.2.
+Pending: the safeguard, or one look at the count on a version before 27.3.
+CI's `older-macos` job reports it on macOS 15 and 26 (T82).
 
 **Covering test:** `DoubleTapMonitorTests` for both sides of 27.3, with the
 version given by the test, and `DoubleTapWatchTests` for the count. None for what

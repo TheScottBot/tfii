@@ -9,7 +9,7 @@ class Tfii < Formula
   license "MIT"
 
   depends_on arch: :arm64
-  depends_on macos: :golden_gate
+  depends_on macos: :sequoia
 
   def install
     # Homebrew itself tells only major versions of macOS apart.

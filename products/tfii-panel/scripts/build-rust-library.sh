@@ -41,7 +41,7 @@ fi
 
 # The library is built for the panel's own minimum macOS (Package.swift), so
 # the linker never meets objects built for a newer one.
-MACOSX_DEPLOYMENT_TARGET=27.2
+MACOSX_DEPLOYMENT_TARGET=15.0
 export MACOSX_DEPLOYMENT_TARGET
 
 cd "$repository_root"

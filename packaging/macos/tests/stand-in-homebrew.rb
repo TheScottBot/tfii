@@ -101,8 +101,8 @@ formula_path, package_path, root = ARGV
 load File.expand_path(formula_path)
 package_path = File.expand_path(package_path)
 stated = Tfii.stated
-unless stated.fetch(:depends_on) == [{ arch: :arm64 }, { macos: :golden_gate }]
-  abort "the formula does not ask for Apple silicon and macOS 27"
+unless stated.fetch(:depends_on) == [{ arch: :arm64 }, { macos: :sequoia }]
+  abort "the formula does not ask for Apple silicon and macOS 15"
 end
 abort "the package is not the formula's" unless Digest::SHA256.file(package_path).hexdigest == stated.fetch(:sha256)
 abort "the formula has no test" unless stated.key?(:test)

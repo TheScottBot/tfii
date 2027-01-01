@@ -15,7 +15,7 @@ public struct LoadedTheme: Equatable, Sendable {
 /// anything is parsed, and an unknown, duplicate, missing or malformed field
 /// refuses the whole file, naming the field.
 public enum ThemeLoader {
-  /// Thyme's file, notes included, is under 2 KB, an eighth of this bound.
+  /// Thyme's file, notes included, is under 3 KB, a fifth of this bound.
   /// `ThemeFormatTests` keeps it equal to the schema's `x-tfii-max-file-bytes`.
   public static let maximumFileBytes = 16_384
   public static let supportedFormatVersion = 1

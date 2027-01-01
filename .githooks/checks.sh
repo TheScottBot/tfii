@@ -9,7 +9,8 @@
 #
 # Stages:
 #   format            cargo fmt, checking only
-#   repository        the tree wide repository checks
+#   repository        the tree wide repository checks, and the Thyme theme
+#                     against the digest of the release it comes from
 #   duplicate-code    jscpd with .jscpd.json
 #   swift-format      swift format lint, strict, on the panel
 #   typescript        the browser extension: tsc, eslint with no warnings,
@@ -492,7 +493,12 @@ check_stage() {
         repository)
             build_repository_checks
             say "repository: the tree wide checks"
-            with_git_pointers "$checks_binary" all
+            with_git_pointers "$checks_binary" all || return 1
+            require shasum "install Perl, which brings it"
+            say "repository: the Thyme theme against its release's digest"
+            if ! (cd shared/theme && shasum -a 256 --strict -c SHA256SUMS); then
+                fail "shared/theme/thyme.json is not the release's copy: shared/theme/README.md says how it is replaced"
+            fi
             ;;
         duplicate-code)
             duplicate_code_detector=${JSCPD:-node_modules/.bin/jscpd}

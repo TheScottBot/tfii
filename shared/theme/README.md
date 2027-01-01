@@ -6,11 +6,31 @@ Swift and the Windows panel in C#, each with its standard JSON reader, so no
 colour or size is written in either panel's code.
 
 - `tfii-theme.schema.json` is the one definition of every name and bound.
-- `thyme.json` is the default theme, Thyme, from the author's Thyme clock.
+- `thyme.json` is the default theme, Thyme, as its own repository releases it.
+- `SHA256SUMS` is the digest of that release's `thyme.json`.
 - `system.json` is the System theme: the platform's own appearance, accent
   colour and font.
 - `name-confusables.json` is the table of look alike letters the built in name
   rule compares by.
+
+## Where Thyme comes from
+
+`thyme.json` is the file of release 1.1.0 of
+[punkdev-fyi/thyme-theme](https://github.com/punkdev-fyi/thyme-theme/releases/tag/v1.1.0),
+unchanged, which every punkdev tool takes its look from. Its
+`docs/SPECIFICATION.md` says what each colour is for. Its SHA-256 is
+
+    b4044e0fa40fe2f25b95ebe333184c0ca1eed330245d2274e7a6b066668918ad
+
+which the `repository` stage of `.githooks/checks.sh` checks at every commit and
+push and in CI. The file is never edited here. To take another release, copy its
+`thyme.json` over this one, write the digest from its `SHA256SUMS` in the one
+here, and put the version here and in section 13 of the specification. tfii never
+fetches the theme.
+
+The schema, `system.json` and `name-confusables.json` are tfii's own.
+
+## Adding a theme
 
 A user adds a theme as another file of this format in the configuration folder
 (section 15) and chooses it by its `name`.
@@ -52,7 +72,7 @@ A refusal names the field and the rule it breaks, never a value from the file.
 | `format_version` | yes | `1` |
 | `name` | yes | Visible text a user chooses the theme by |
 | `tokens` | yes | Every token below, each exactly once |
-| `notes` | no | A short note per token, saying where its value came from; keys must be token names |
+| `notes` | no | A short note per token, saying what it is for or where its value came from; keys must be token names |
 
 A user theme may not take a built in theme's name, `Thyme` or `System`; a name
 that looks like one is refused as a built in name. Names compare by their

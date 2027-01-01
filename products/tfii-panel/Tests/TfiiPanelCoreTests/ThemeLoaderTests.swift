@@ -115,7 +115,8 @@ final class ThemeLoaderTests: XCTestCase {
   /// Every value below is copied from Thyme's `internal/theme/theme.go`, read
   /// on 12 December 2026, rather than read from that file, because Thyme is a
   /// separate repository that CI does not check out. Each comment names the
-  /// Go identifier the value comes from.
+  /// Go identifier the value comes from. The theme file itself is now the
+  /// Thyme theme's release 1.1.0 (`shared/theme/README.md`), with these values.
   func testThymeValuesEqualThymesThemeGo() throws {
     let theme = try ThemeFixtures.loaded(ThemeFixtures.thymeFileContents()).theme
     // `PanelFill = color.RGBA{R: 0x12, G: 0x13, B: 0x1c, A: 0xff}`

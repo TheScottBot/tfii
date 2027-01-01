@@ -23,7 +23,8 @@ the rest of the workspace, or one crate at a time:
 Rust test that starts a process holds it in (T21); the repository's
 TESTING.md gives the rule.
 
-The repository checks themselves run as the stage `repository`. CI
+The repository checks themselves run as the stage `repository`, which also holds
+`theme/thyme.json` to the digest of its release in `theme/SHA256SUMS`. CI
 runs Miri over `tfii-protocol` and fuzzes `decode_line`, `render_frame` and
 `font_bytes` on every push. The Windows experiment kit is tested by the
 stage `experiment-kit` on Windows; the kit's README says which tests run

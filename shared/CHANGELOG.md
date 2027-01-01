@@ -11,6 +11,9 @@ CHANGELOG.md says what applies to every product.
   without the documents the datum always requires (T87).
 - `tfii-protocol` names its workspace, so Dependabot can find it.
 - `tfii-client` gives each focus request the time it arrived (T89).
+- `theme/thyme.json` is the file of release 1.1.0 of punkdev-fyi/thyme-theme,
+  unchanged, and every commit checks it against the release's digest. Only its
+  notes differ from before (T90).
 
 ## v0.3.2, 31 December 2026
 

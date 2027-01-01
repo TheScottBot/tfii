@@ -227,8 +227,8 @@ public enum BuiltInTheme: String, CaseIterable, Sendable {
   case thyme
   case system
 
-  /// Thyme, the author's clock's scheme, unless configuration says otherwise
-  /// (section 13).
+  /// Thyme, from its own repository's release, unless configuration says
+  /// otherwise (section 13).
   public static let defaultTheme = BuiltInTheme.thyme
 
   public var fileName: String {

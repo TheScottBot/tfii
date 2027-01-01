@@ -43,8 +43,12 @@ pub mod category {
     /// observing, never by this alone.
     pub const FOREGROUND_REQUEST_REFUSED: &str = "foreground_request_refused";
 
+    /// Focus requests the client's reader dropped before the session could
+    /// take them (`ConnectionCounters::dropped_requests`).
+    pub const FOCUS_REQUESTS_DROPPED: &str = "focus_requests_dropped";
+
     /// Categories worth a line the moment they change.
-    pub const URGENT: [&str; 2] = [SIGNALS_LOST, FOCUS_TIMED_OUT];
+    pub const URGENT: [&str; 3] = [SIGNALS_LOST, FOCUS_TIMED_OUT, FOCUS_REQUESTS_DROPPED];
 }
 
 /// Counts by category, listed in one order: the shared counts, with this

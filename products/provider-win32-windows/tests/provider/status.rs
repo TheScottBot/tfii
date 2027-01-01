@@ -2,10 +2,11 @@
 //! degraded with its reason, never by going quiet (datum 0.15), and healthy
 //! again once it can.
 
-use tfii_protocol::generated::DegradedReason;
-use tfii_provider_win32_windows::window_system::PlatformLimitation;
+use tfii_protocol::generated::{DegradedReason, ProviderStatus};
+use tfii_provider_win32_windows::window_provider::Outgoing;
+use tfii_provider_win32_windows::window_system::{DescribeFailure, PlatformLimitation};
 
-use crate::fixtures::{assert_none, desk_of_three, snapshot, started, statuses, titles};
+use crate::fixtures::{NOTES, assert_none, desk_of_three, snapshot, started, statuses, titles};
 
 const RESYNC: u64 = 30_000;
 
@@ -39,6 +40,41 @@ fn a_limitation_found_and_mended_at_resyncs_changes_the_status_each_time_once() 
     double.desk().limitations.clear();
     assert_eq!(
         statuses(&provider.due_work(moments.after(3 * RESYNC))),
+        [None]
+    );
+}
+
+/// Windows that cannot be listed are said, by how many programs they belong
+/// to and never by name, until those programs have gone.
+#[test]
+fn a_program_that_cannot_be_read_is_degraded_until_its_windows_close() {
+    let double = desk_of_three();
+    double
+        .desk()
+        .processes
+        .insert(NOTES, Err(DescribeFailure::Unreadable));
+    let (mut provider, moments, opening) = started(&double);
+    let details: Vec<String> = opening
+        .iter()
+        .filter_map(|message| match message {
+            Outgoing::Status(ProviderStatus::Degraded {
+                detail: Some(detail),
+                reason: DegradedReason::Other,
+            }) => Some(detail.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        details,
+        ["tfii works, but Windows does not let it read 1 program, whose windows are not listed"]
+    );
+    assert_none(&statuses(&provider.due_work(moments.after(RESYNC))));
+    double
+        .desk()
+        .windows
+        .retain(|window| window.process_id != NOTES);
+    assert_eq!(
+        statuses(&provider.due_work(moments.after(2 * RESYNC))),
         [None]
     );
 }

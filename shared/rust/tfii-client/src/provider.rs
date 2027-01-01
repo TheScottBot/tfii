@@ -20,6 +20,7 @@ use crate::envelope::success_response;
 use crate::framing::WriteError;
 use crate::transport::{TransportStream, connect};
 use crate::wire_budget::{ItemPastBudget, list_byte_budget, split_by_count_and_size};
+use tokio::time::Instant;
 
 /// What a provider says about itself in its hello.
 #[derive(Debug, Clone)]
@@ -83,6 +84,9 @@ impl std::error::Error for SendError {}
 pub struct FocusRequest {
     pub request_id: RequestId,
     pub local_id: LocalId,
+    /// When the request was read from the daemon, which counts its timeout
+    /// from about then, however long the request then waited to be taken.
+    pub received_at: Instant,
 }
 
 /// A provider session.
@@ -233,12 +237,13 @@ impl ProviderClient {
         loop {
             // The daemon sends a provider nothing else; anything else is a
             // daemon fault and is skipped.
-            if let Request::ProviderFocus { id, params, .. } =
+            if let (Request::ProviderFocus { id, params, .. }, received_at) =
                 self.connection.requests.recv().await?
             {
                 return Some(FocusRequest {
                     request_id: id,
                     local_id: params.local_id,
+                    received_at,
                 });
             }
         }

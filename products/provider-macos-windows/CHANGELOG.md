@@ -7,7 +7,9 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- An application that has answered no read by the second resync is reported
+  through the provider's status, by count and never by name (T89, specification
+  revision 59).
 
 ## v0.3.2, 31 December 2026
 

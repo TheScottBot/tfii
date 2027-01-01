@@ -102,7 +102,13 @@ pub async fn serve_session_waiting<System: WindowSystem>(
     if session.send_all(&mut client, opening).await.is_err() {
         return SessionEnd::SendFailed;
     }
+    let mut dropped_noted = 0;
     loop {
+        let dropped = client.counters().dropped_requests();
+        if dropped > dropped_noted {
+            provider.count_many(category::FOCUS_REQUESTS_DROPPED, dropped - dropped_noted);
+            dropped_noted = dropped;
+        }
         session.write_counts_if_worth(provider.counts());
         let wake = provider.next_deadline();
         tokio::select! {
@@ -115,7 +121,10 @@ pub async fn serve_session_waiting<System: WindowSystem>(
                 let Some(request) = request else {
                     return SessionEnd::ConnectionEnded;
                 };
-                let deadline = now() + FOCUS_ANSWER_BUDGET;
+                // From when the request arrived, not from its turn here: one
+                // that waited behind another may be past its time already, and
+                // is then answered without the window being touched.
+                let deadline = request.received_at.into_std() + FOCUS_ANSWER_BUDGET;
                 let outcome = focus(&mut provider, &request.local_id, deadline).await;
                 (session.write_line)(focus_line(&outcome));
                 if client.answer_focus(&request, outcome).await.is_err() {

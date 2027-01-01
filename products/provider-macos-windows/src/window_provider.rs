@@ -49,6 +49,12 @@ enum ReportedStatus {
     /// allows at least one that is not.
     AllRefused(usize),
     PermissionMissing,
+    /// Some applications have not answered since they were first seen, and
+    /// macOS refuses so many more.
+    SomeUnread {
+        unread: usize,
+        refused: usize,
+    },
 }
 
 impl ReportedStatus {
@@ -57,6 +63,7 @@ impl ReportedStatus {
     fn message(self) -> ProviderStatus {
         let detail = match self {
             Self::Healthy => return ProviderStatus::Healthy,
+            Self::SomeUnread { unread, refused } => return unread_status(unread, refused),
             Self::SomeRefused(refused) => format!(
                 "tfii works, but macOS does not let it see the windows of {}",
                 counted_applications(refused)
@@ -71,6 +78,34 @@ impl ReportedStatus {
             detail: Some(constant_text(&detail)),
             reason: DegradedReason::PermissionMissing,
         }
+    }
+}
+
+/// Applications that do not answer, with those refused, if any: a permission
+/// can be given, so it is the reason where both hold.
+fn unread_status(unread: usize, refused: usize) -> ProviderStatus {
+    let does_not_answer = if unread == 1 {
+        "1 application does not answer, so its windows are not listed".to_owned()
+    } else {
+        format!("{unread} applications do not answer, so their windows are not listed")
+    };
+    let (detail, reason) = if refused == 0 {
+        (
+            format!("tfii works, but {does_not_answer}"),
+            DegradedReason::Other,
+        )
+    } else {
+        (
+            format!(
+                "tfii works, but macOS does not let it see the windows of {}, and {does_not_answer}",
+                counted_applications(refused)
+            ),
+            DegradedReason::PermissionMissing,
+        )
+    };
+    ProviderStatus::Degraded {
+        detail: Some(constant_text(&detail)),
+        reason,
     }
 }
 
@@ -122,6 +157,15 @@ pub struct WindowProvider<System: WindowSystem> {
     /// Tracked applications macOS refuses while it allows others, each
     /// listed by its name alone and tried again at each resync.
     refused: BTreeSet<ProcessIdentifier>,
+    /// Tracked applications whose windows have been read at least once. Their
+    /// windows are kept while they do not answer, so none goes missing.
+    read_before: BTreeSet<ProcessIdentifier>,
+    /// Tracked applications whose every read so far has failed, so none of
+    /// their windows is listed.
+    unread: BTreeSet<ProcessIdentifier>,
+    /// Those of them that were unread at the last resync already. Only these
+    /// are reported, since one still starting soon answers.
+    still_unread: BTreeSet<ProcessIdentifier>,
     /// To ask macOS for the permission, if it is missing, once.
     ask_for_permission: bool,
     /// A focus found the permission gone; reported at the next step.
@@ -159,6 +203,9 @@ impl<System: WindowSystem> WindowProvider<System> {
             unwatched: BTreeSet::new(),
             watch_due: BTreeSet::new(),
             refused: BTreeSet::new(),
+            read_before: BTreeSet::new(),
+            unread: BTreeSet::new(),
+            still_unread: BTreeSet::new(),
             ask_for_permission: false,
             permission_lost_by_focus: false,
             at_window_bound: BTreeSet::new(),
@@ -280,7 +327,10 @@ impl<System: WindowSystem> WindowProvider<System> {
             return Vec::new();
         }
         let refused = self.refused.len();
-        let status = if refused == 0 {
+        let unread = self.still_unread.len();
+        let status = if unread > 0 {
+            ReportedStatus::SomeUnread { unread, refused }
+        } else if refused == 0 {
             ReportedStatus::Healthy
         } else if refused == self.tracker.tracked_applications().len() {
             ReportedStatus::AllRefused(refused)
@@ -461,6 +511,7 @@ impl<System: WindowSystem> WindowProvider<System> {
         }
         self.watch_due.append(&mut self.unwatched);
         self.applications_changed = false;
+        self.still_unread.clone_from(&self.unread);
         let events = self.synchronise_applications();
         self.dirty.extend(self.tracker.tracked_applications());
         self.read_by(now);
@@ -521,6 +572,9 @@ impl<System: WindowSystem> WindowProvider<System> {
         self.unwatched.clear();
         self.watch_due.clear();
         self.refused.clear();
+        self.read_before.clear();
+        self.unread.clear();
+        self.still_unread.clear();
         self.at_window_bound.clear();
         self.past_application_bound.clear();
         self.dirty.clear();
@@ -634,10 +688,27 @@ impl<System: WindowSystem> WindowProvider<System> {
         self.unwatched.remove(&process_id);
         self.watch_due.remove(&process_id);
         self.refused.remove(&process_id);
+        self.no_longer_unread(process_id);
+        self.read_before.remove(&process_id);
         self.at_window_bound.remove(&process_id);
         self.dirty.remove(process_id);
         self.reads_given_up.remove(&process_id);
         self.tracker.forget_application(process_id)
+    }
+
+    /// The application answered, was refused or has gone.
+    fn no_longer_unread(&mut self, process_id: ProcessIdentifier) {
+        self.unread.remove(&process_id);
+        self.still_unread.remove(&process_id);
+    }
+
+    /// A read failed for a reason of the application's own. Its windows are
+    /// kept as last read: an application busy for a moment has not closed
+    /// them. The next signal or resync reads it again.
+    fn note_failed_read(&mut self, process_id: ProcessIdentifier) {
+        if !self.read_before.contains(&process_id) {
+            self.unread.insert(process_id);
+        }
     }
 
     /// One application's step: its observer if it is due one, then its read.
@@ -688,6 +759,8 @@ impl<System: WindowSystem> WindowProvider<System> {
         if self.refused.insert(process_id) {
             self.counters.add(category::APPLICATIONS_REFUSED);
         }
+        self.no_longer_unread(process_id);
+        self.read_before.remove(&process_id);
         self.system.forget_application(process_id);
         self.unwatched.remove(&process_id);
         self.watch_due.insert(process_id);
@@ -727,6 +800,8 @@ impl<System: WindowSystem> WindowProvider<System> {
         match read {
             Ok(mut readings) => {
                 self.refused.remove(&process_id);
+                self.no_longer_unread(process_id);
+                self.read_before.insert(process_id);
                 if readings.len() > limit {
                     readings.truncate(limit);
                     if self.at_window_bound.insert(process_id) {
@@ -741,10 +816,8 @@ impl<System: WindowSystem> WindowProvider<System> {
             }
             Err(ReadFailure::PermissionMissing) => self.refuse(application),
             Err(ReadFailure::ApplicationUnresponsive) => {
-                // Its windows are kept as last read: an application busy for
-                // a moment has not closed them. The next signal or resync
-                // reads it again.
                 self.counters.add(category::READ_UNRESPONSIVE);
+                self.note_failed_read(process_id);
                 Ok(Vec::new())
             }
             Err(ReadFailure::ApplicationGone) => {
@@ -753,6 +826,7 @@ impl<System: WindowSystem> WindowProvider<System> {
             }
             Err(ReadFailure::Other) => {
                 self.counters.add(category::READ_OTHER);
+                self.note_failed_read(process_id);
                 Ok(Vec::new())
             }
         }

@@ -7,7 +7,12 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- A focus's time runs from when its request arrives, so one that waited past
+  it is never carried out after it was answered as timed out. Requests dropped
+  before they could be taken are counted in the log (T89, specification
+  revision 59).
+- Programs whose windows cannot be listed are reported through the provider's
+  status, by count and never by name (T89).
 
 ## v0.3.2, 31 December 2026
 

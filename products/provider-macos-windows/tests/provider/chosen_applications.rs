@@ -4,7 +4,7 @@
 //! refused; and an application gained or lost is noticed while running.
 
 use tfii_protocol::generated::{
-    FocusFailure, FocusOutcome, LocalId, ProvidedThing, ProviderStatus,
+    DegradedReason, FocusFailure, FocusOutcome, LocalId, ProvidedThing, ProviderStatus,
 };
 use tfii_provider_macos_windows::observability::category;
 use tfii_provider_macos_windows::provider_values::BROWSER_BUNDLE_IDENTIFIERS;
@@ -432,6 +432,96 @@ fn an_unresponsive_application_is_not_taken_for_a_refused_one() {
     double.change(|state| state.applications[0].unresponsive = true);
     editor_signalled(&mut provider, clock.at(0));
     assert!(provider.due_work(clock.at(100)).is_empty());
+}
+
+/// Applications that never answer, `hung`, on a desk where macOS refuses
+/// `refused`, started and then read again at the next resync.
+fn desk_with_hung(
+    refused: &[u32],
+    hung: &[u32],
+) -> (
+    WindowSystemDouble,
+    WindowProvider<WindowSystemDouble>,
+    TestClock,
+    Vec<Outgoing>,
+) {
+    let double = desk_refusing(refused);
+    set_unresponsive(&double, hung, true);
+    let (provider, clock, started) = started_over(&double);
+    (double, provider, clock, started)
+}
+
+fn set_unresponsive(double: &WindowSystemDouble, hung: &[u32], unresponsive: bool) {
+    double.change(|state| {
+        for application in &mut state.applications {
+            if hung.contains(&application.application.process_id) {
+                application.unresponsive = unresponsive;
+            }
+        }
+    });
+}
+
+#[test]
+fn an_application_that_never_answers_is_reported_from_the_next_resync_until_it_does() {
+    let (double, mut provider, clock, started) = desk_with_hung(&[], &[CHAT]);
+    assert_eq!(statuses_in(&started), vec![StatusSummary::Healthy]);
+    let hung = resync(&mut provider, clock, 1);
+    assert_eq!(
+        details_in(&hung),
+        says("tfii works, but 1 application does not answer, so its windows are not listed")
+    );
+    assert_eq!(
+        statuses_in(&hung),
+        vec![StatusSummary::Degraded(DegradedReason::Other)]
+    );
+    assert!(resync(&mut provider, clock, 2).is_empty());
+    set_unresponsive(&double, &[CHAT], false);
+    let answered = resync(&mut provider, clock, 3);
+    assert_eq!(statuses_in(&answered), vec![StatusSummary::Healthy]);
+    assert_eq!(changes_in(&answered), vec![added("General channel", 3)]);
+}
+
+#[test]
+fn an_application_that_answers_by_the_next_resync_is_never_reported() {
+    let (double, mut provider, clock, _) = desk_with_hung(&[], &[CHAT]);
+    set_unresponsive(&double, &[CHAT], false);
+    assert_eq!(statuses_in(&resync(&mut provider, clock, 1)), vec![]);
+}
+
+#[test]
+fn an_application_read_before_is_not_reported_while_it_does_not_answer() {
+    let (double, mut provider, clock, _) = desk_with_hung(&[], &[]);
+    set_unresponsive(&double, &[CHAT], true);
+    for round in 1..4 {
+        assert!(resync(&mut provider, clock, round).is_empty());
+    }
+}
+
+#[test]
+fn an_application_that_quits_unread_is_no_longer_reported() {
+    let (double, mut provider, clock, _) = desk_with_hung(&[], &[CHAT]);
+    resync(&mut provider, clock, 1);
+    double.terminate(CHAT);
+    assert_eq!(
+        statuses_in(&resync(&mut provider, clock, 2)),
+        vec![StatusSummary::Healthy]
+    );
+}
+
+#[test]
+fn refused_and_unanswering_applications_are_both_said_with_the_permission_as_the_reason() {
+    let (_, mut provider, clock, _) = desk_with_hung(&[EDITOR], &[CHAT]);
+    let both = resync(&mut provider, clock, 1);
+    assert_eq!(
+        details_in(&both),
+        says(
+            "tfii works, but macOS does not let it see the windows of 1 application, and 1 application does not answer, so its windows are not listed"
+        )
+    );
+    assert_eq!(
+        statuses_in(&both),
+        vec![StatusSummary::Degraded(DegradedReason::PermissionMissing)]
+    );
 }
 
 #[test]

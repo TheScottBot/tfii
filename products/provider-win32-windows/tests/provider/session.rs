@@ -116,6 +116,19 @@ fn said_goodbye(record: &DoubleRecord) -> bool {
     })
 }
 
+/// A welcomed session whose Windows refuses to bring `Garden plan` forward,
+/// with that window's id.
+async fn refusing_session(
+    scratch: &ScratchDirectory,
+) -> (Win32Double, DaemonDouble, RunningSession, LocalId) {
+    let double = desk_of_three();
+    double.desk().foreground = Some(21);
+    double.desk().foreground_answer = ForegroundAnswer::Refuse;
+    let (daemon, session) = welcomed(&double, scratch).await;
+    let local_id = sent_titled(&daemon.record(), "Garden plan").expect("published");
+    (double, daemon, session, local_id)
+}
+
 async fn welcomed(
     double: &Win32Double,
     scratch: &ScratchDirectory,
@@ -161,12 +174,8 @@ async fn a_window_signalled_by_the_event_hook_reaches_the_daemon_before_any_resy
 
 #[tokio::test(start_paused = true)]
 async fn a_refused_foreground_change_reaches_the_daemon_as_that_failure_within_the_budget() {
-    let double = desk_of_three();
-    double.desk().foreground = Some(21);
-    double.desk().foreground_answer = ForegroundAnswer::Refuse;
     let scratch = ScratchDirectory::new();
-    let (daemon, session) = welcomed(&double, &scratch).await;
-    let local_id = sent_titled(&daemon.record(), "Garden plan").expect("published");
+    let (_double, daemon, session, local_id) = refusing_session(&scratch).await;
     // Let go, the paused clock runs on through the looks for confirmation:
     // both ends are on this runtime, so it moves only when neither has
     // anything to do.
@@ -198,6 +207,41 @@ async fn a_refused_foreground_change_reaches_the_daemon_as_that_failure_within_t
             .any(|line| line.contains("provider_focus") && line.contains("foreground_refused")),
         "{lines:?}"
     );
+    session.task.abort();
+}
+
+/// A focus waits its turn behind another, and its time runs from when it
+/// arrived: past it, it is answered as timed out and Windows is never asked,
+/// since the person was told long ago that it failed.
+#[tokio::test(start_paused = true)]
+async fn a_focus_past_its_time_when_its_turn_comes_is_never_performed() {
+    let scratch = ScratchDirectory::new();
+    let (double, daemon, session, local_id) = refusing_session(&scratch).await;
+    drop(session.time);
+    let focus = || daemon.request_focus(local_id.clone());
+    // Six waits for confirmation fill the budget, so the seventh is past it.
+    let answers = tokio::join!(
+        focus(),
+        focus(),
+        focus(),
+        focus(),
+        focus(),
+        focus(),
+        focus()
+    );
+    let asked = double.desk().foreground_requests.len();
+    let Some((
+        FocusOutcome::Failed {
+            reason: FocusFailure::TimedOut,
+            ..
+        },
+        took,
+    )) = answers.6
+    else {
+        panic!("not timed out: {:?}", answers.6);
+    };
+    assert!(took <= FOCUS_ANSWER_BUDGET, "{took:?}");
+    assert_eq!(asked, 6, "{answers:?}");
     session.task.abort();
 }
 

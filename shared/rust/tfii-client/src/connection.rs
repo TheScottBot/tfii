@@ -16,6 +16,7 @@ use tfii_protocol::generated::{
 use tokio::io::{AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use crate::contract_values::{FOCUS_TIMEOUT, WRITE_TIMEOUT};
 use crate::framing::{BoundedLineReader, LineRead, WriteError, write_message};
@@ -149,7 +150,9 @@ fn count(counter: &AtomicU64) {
 pub(crate) struct ProtocolConnection {
     writer: Box<dyn AsyncWrite + Send + Unpin>,
     responses: mpsc::Receiver<Response>,
-    pub(crate) requests: mpsc::Receiver<Request>,
+    /// Each with when it was read, since it may wait here for a provider
+    /// busy with an earlier one.
+    pub(crate) requests: mpsc::Receiver<(Request, Instant)>,
     pub(crate) notifications: mpsc::Receiver<Notification>,
     pub(crate) lagged: Arc<AtomicBool>,
     pub(crate) counters: Arc<ConnectionCounters>,
@@ -311,7 +314,7 @@ impl ProtocolConnection {
 /// Where the reader sends each kind of message.
 struct Routes {
     responses: mpsc::Sender<Response>,
-    requests: mpsc::Sender<Request>,
+    requests: mpsc::Sender<(Request, Instant)>,
     notifications: mpsc::Sender<Notification>,
     lagged: Arc<AtomicBool>,
     counters: Arc<ConnectionCounters>,
@@ -395,7 +398,7 @@ async fn read_until_end<Reader: tokio::io::AsyncRead + Unpin>(
         match decode_line(&line) {
             Ok(ProtocolMessage::Response(response)) => routes.route_response(response),
             Ok(ProtocolMessage::Request(request)) => {
-                if routes.requests.try_send(request).is_err() {
+                if routes.requests.try_send((request, Instant::now())).is_err() {
                     count(&routes.counters.dropped_requests);
                 }
             }

@@ -83,6 +83,8 @@ pub struct WindowProvider<System: WindowSystem> {
     next_resync: Option<Instant>,
     /// The limitations the daemon was last told of, `None` before the start.
     reported: Option<Vec<PlatformLimitation>>,
+    /// How many processes the last status said could not be read.
+    reported_unreadable: usize,
     focus: Option<PendingFocus>,
 }
 
@@ -105,6 +107,7 @@ impl<System: WindowSystem> WindowProvider<System> {
             read_due: None,
             next_resync: None,
             reported: None,
+            reported_unreadable: 0,
             focus: None,
         }
     }
@@ -120,8 +123,10 @@ impl<System: WindowSystem> WindowProvider<System> {
             .iter()
             .map(|(local_id, facts)| provided_thing(local_id, facts))
             .collect();
-        let status = status_for(&limitations);
+        let unreadable = self.unreadable_processes();
+        let status = status_for(&limitations, unreadable);
         self.reported = Some(limitations);
+        self.reported_unreadable = unreadable;
         vec![Outgoing::Status(status), Outgoing::Snapshot(things)]
     }
 
@@ -168,11 +173,15 @@ impl<System: WindowSystem> WindowProvider<System> {
             self.next_resync = Some(now + self.timings.resync_interval);
             self.counts.bump(category::RESYNCS);
             let limitations = self.system.limitations();
-            if self.reported.as_ref() != Some(&limitations) {
-                outgoing.push(Outgoing::Status(status_for(&limitations)));
-                self.reported = Some(limitations);
-            }
             publications.extend(self.read_all(now));
+            let unreadable = self.unreadable_processes();
+            if self.reported.as_ref() != Some(&limitations)
+                || self.reported_unreadable != unreadable
+            {
+                outgoing.push(Outgoing::Status(status_for(&limitations, unreadable)));
+                self.reported = Some(limitations);
+                self.reported_unreadable = unreadable;
+            }
         } else if self.read_due.is_some_and(|due| now >= due) {
             if self.read_everything {
                 publications.extend(self.read_all(now));
@@ -309,6 +318,11 @@ impl<System: WindowSystem> WindowProvider<System> {
         self.counts.bump(category);
     }
 
+    /// Adds `amount` counts found outside the logic.
+    pub fn count_many(&mut self, category: &'static str, amount: u64) {
+        self.counts.add(category, amount);
+    }
+
     /// A focus target that has gone: not found, and read again soon so the
     /// daemon learns it has gone.
     fn gone(&mut self, window: WindowHandle, now: Instant) -> FocusOutcome {
@@ -401,6 +415,15 @@ impl<System: WindowSystem> WindowProvider<System> {
         described
     }
 
+    /// How many processes have windows that would be listed, had Windows let
+    /// the provider read which application they belong to.
+    fn unreadable_processes(&self) -> usize {
+        self.applications
+            .values()
+            .filter(|described| matches!(described, Err(Unpublishable::ProcessUnreadable)))
+            .count()
+    }
+
     /// Forgets the descriptions of processes no tracked window belongs to:
     /// such a process has ended, or has no window, and its id may be reused.
     fn forget_unused_applications(&mut self) {
@@ -412,10 +435,26 @@ impl<System: WindowSystem> WindowProvider<System> {
     }
 }
 
-/// Healthy with no limitation; otherwise degraded, naming the first.
-fn status_for(limitations: &[PlatformLimitation]) -> ProviderStatus {
+/// Healthy with no limitation and every process readable; otherwise degraded,
+/// naming the first limitation, or how many processes are not readable: a
+/// count, never a name.
+fn status_for(limitations: &[PlatformLimitation], unreadable: usize) -> ProviderStatus {
     let Some(first) = limitations.first() else {
-        return ProviderStatus::Healthy;
+        if unreadable == 0 {
+            return ProviderStatus::Healthy;
+        }
+        let detail = if unreadable == 1 {
+            "tfii works, but Windows does not let it read 1 program, whose windows are not listed"
+                .to_owned()
+        } else {
+            format!(
+                "tfii works, but Windows does not let it read {unreadable} programs, whose windows are not listed"
+            )
+        };
+        return ProviderStatus::Degraded {
+            detail: Some(fixed_text(&detail)),
+            reason: DegradedReason::Other,
+        };
     };
     let detail = match first {
         PlatformLimitation::WindowEventsUnavailable => {

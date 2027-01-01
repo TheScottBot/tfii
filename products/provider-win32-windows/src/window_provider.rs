@@ -335,6 +335,10 @@ impl<System: WindowSystem> WindowProvider<System> {
         self.read_everything = false;
         self.waiting.clear();
         self.read_due = None;
+        // A process that could not be read is tried again, since it may be
+        // readable by now.
+        self.applications
+            .retain(|_, described| !matches!(described, Err(Unpublishable::ProcessUnreadable)));
         let limit = self.bounds.maximum_tracked_windows;
         let mut listed = self.system.top_level_windows(limit.saturating_add(1));
         if listed.len() > limit {
@@ -436,37 +440,38 @@ impl<System: WindowSystem> WindowProvider<System> {
 }
 
 /// Healthy with no limitation and every process readable; otherwise degraded,
-/// naming the first limitation, or how many processes are not readable: a
+/// naming the first limitation and how many processes are not readable: a
 /// count, never a name.
 fn status_for(limitations: &[PlatformLimitation], unreadable: usize) -> ProviderStatus {
-    let Some(first) = limitations.first() else {
-        if unreadable == 0 {
-            return ProviderStatus::Healthy;
-        }
-        let detail = if unreadable == 1 {
-            "tfii works, but Windows does not let it read 1 program, whose windows are not listed"
-                .to_owned()
-        } else {
-            format!(
-                "tfii works, but Windows does not let it read {unreadable} programs, whose windows are not listed"
-            )
-        };
-        return ProviderStatus::Degraded {
-            detail: Some(fixed_text(&detail)),
-            reason: DegradedReason::Other,
-        };
-    };
-    let detail = match first {
+    let limitation = limitations.first().map(|first| match first {
         PlatformLimitation::WindowEventsUnavailable => {
             "window events are unavailable, so changes arrive only at each resync"
         }
         PlatformLimitation::VirtualDesktopsUnknown => {
             "virtual desktops cannot be read, so windows on other desktops are not listed"
         }
+    });
+    let unread = match unreadable {
+        0 => None,
+        1 => Some(
+            "Windows does not let tfii read 1 program, whose windows are not listed".to_owned(),
+        ),
+        _ => Some(format!(
+            "Windows does not let tfii read {unreadable} programs, whose windows are not listed"
+        )),
+    };
+    let (detail, reason) = match (limitation, unread) {
+        (None, None) => return ProviderStatus::Healthy,
+        (Some(limitation), None) => (limitation.to_owned(), DegradedReason::ApiUnavailable),
+        (None, Some(unread)) => (unread, DegradedReason::Other),
+        (Some(limitation), Some(unread)) => (
+            format!("{limitation}; {unread}"),
+            DegradedReason::ApiUnavailable,
+        ),
     };
     ProviderStatus::Degraded {
-        detail: Some(fixed_text(detail)),
-        reason: DegradedReason::ApiUnavailable,
+        detail: Some(fixed_text(&detail)),
+        reason,
     }
 }
 

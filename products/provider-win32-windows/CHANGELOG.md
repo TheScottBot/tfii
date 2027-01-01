@@ -12,7 +12,8 @@ CHANGELOG.md says what applies to every product.
   before they could be taken are counted in the log (T89, specification
   revision 59).
 - Programs whose windows cannot be listed are reported through the provider's
-  status, by count and never by name (T89).
+  status, by count and never by name, and are listed from the next resync once
+  they can be read (T89).
 
 ## v0.3.2, 31 December 2026
 

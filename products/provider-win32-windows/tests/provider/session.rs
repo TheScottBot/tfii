@@ -6,6 +6,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use tfii_client::connection::FOCUS_REQUEST_QUEUE_CAPACITY;
 use tfii_client::{DaemonEndpoint, DaemonWait};
 use tfii_protocol::codec::ProtocolMessage;
 use tfii_protocol::generated::{FocusFailure, FocusOutcome, LocalId, Notification, ProviderChange};
@@ -242,6 +243,34 @@ async fn a_focus_past_its_time_when_its_turn_comes_is_never_performed() {
     };
     assert!(took <= FOCUS_ANSWER_BUDGET, "{took:?}");
     assert_eq!(asked, 6, "{answers:?}");
+    session.task.abort();
+}
+
+/// One in hand and a full queue behind it: the rest are dropped, and the log
+/// says how many.
+#[tokio::test(start_paused = true)]
+async fn focus_requests_past_the_queue_are_counted_in_the_log() {
+    let scratch = ScratchDirectory::new();
+    let (_double, daemon, session, local_id) = refusing_session(&scratch).await;
+    drop(session.time);
+    let daemon = Arc::new(daemon);
+    let mut asking = tokio::task::JoinSet::new();
+    for _ in 0..FOCUS_REQUEST_QUEUE_CAPACITY + 8 {
+        let (daemon, local_id) = (Arc::clone(&daemon), local_id.clone());
+        asking.spawn(async move { daemon.request_focus(local_id).await });
+    }
+    asking.join_all().await;
+    let lines = session
+        .lines
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("focus_requests_dropped")),
+        "{lines:?}"
+    );
     session.task.abort();
 }
 

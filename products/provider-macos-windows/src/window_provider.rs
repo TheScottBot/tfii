@@ -706,6 +706,8 @@ impl<System: WindowSystem> WindowProvider<System> {
     /// kept as last read: an application busy for a moment has not closed
     /// them. The next signal or resync reads it again.
     fn note_failed_read(&mut self, process_id: ProcessIdentifier) {
+        // Sent a read at all, so macOS allows it, whatever it did before.
+        self.refused.remove(&process_id);
         if !self.read_before.contains(&process_id) {
             self.unread.insert(process_id);
         }

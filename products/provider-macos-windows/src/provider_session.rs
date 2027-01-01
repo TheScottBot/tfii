@@ -72,7 +72,7 @@ impl FocusClaim {
 }
 
 /// A focus request with the deadline for its answer, counted from the moment
-/// the session received it.
+/// it arrived.
 struct ReceivedFocus {
     request: FocusRequest,
     deadline: Instant,
@@ -108,7 +108,10 @@ impl SessionLink {
             return Err(request);
         };
         self.unclaimed.retain(|kept| !kept.claim.taken());
-        let deadline = self.clock.now() + FOCUS_ANSWER_BUDGET;
+        // It may have waited for this session, as behind a snapshot the
+        // daemon was slow to read.
+        let waited = request.received_at.elapsed();
+        let deadline = self.clock.now() + FOCUS_ANSWER_BUDGET.saturating_sub(waited);
         let claim = FocusClaim::default();
         let received = ReceivedFocus {
             request: request.clone(),
@@ -538,6 +541,10 @@ fn serve_engine<System: WindowSystem>(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use tfii_protocol::generated::{LocalId, RequestId};
+
     use super::*;
     use crate::clock::SystemClock;
 
@@ -545,6 +552,43 @@ mod tests {
 
     impl ProviderWaker for NoWaker {
         fn wake(&self) {}
+    }
+
+    /// A clock that stands still.
+    struct StoppedClock(Instant);
+
+    impl Clock for StoppedClock {
+        fn now(&self) -> Instant {
+            self.0
+        }
+
+        fn sleep_until(
+            &self,
+            _deadline: Instant,
+        ) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_focus_s_time_runs_from_its_arrival_not_from_when_it_is_taken() {
+        let now = Instant::now();
+        for (waited, left) in [
+            (Duration::ZERO, FOCUS_ANSWER_BUDGET),
+            (Duration::from_millis(1_500), Duration::from_millis(300)),
+            (Duration::from_secs(5), Duration::ZERO),
+        ] {
+            let (mut session_link, _engine_link) =
+                link_pair(Arc::new(NoWaker), Arc::new(StoppedClock(now)));
+            let request = FocusRequest {
+                request_id: RequestId::new(1).expect("a request id"),
+                local_id: LocalId::try_from("window-1").expect("a local id"),
+                received_at: tokio::time::Instant::now(),
+            };
+            tokio::time::advance(waited).await;
+            assert!(session_link.forward(request).is_ok());
+            assert_eq!(session_link.next_deadline(), Some(now + left));
+        }
     }
 
     #[test]

@@ -524,6 +524,62 @@ fn refused_and_unanswering_applications_are_both_said_with_the_permission_as_the
     );
 }
 
+/// An application once read, then out of reach and hung when it is allowed
+/// again: its windows went, so it counts as never read, and not as refused.
+#[test]
+fn an_application_allowed_again_but_hung_is_said_to_be_unread_alone() {
+    let unread =
+        says("tfii works, but 1 application does not answer, so its windows are not listed");
+    let (double, mut provider, clock, _) = desk_with_hung(&[], &[]);
+    double.choose_all_but(&[CHAT]);
+    assert_eq!(statuses_in(&resync(&mut provider, clock, 1)).len(), 1);
+    double.choose_all_but(&[]);
+    set_unresponsive(&double, &[CHAT], true);
+    assert_eq!(
+        statuses_in(&resync(&mut provider, clock, 2)),
+        vec![StatusSummary::Healthy]
+    );
+    assert_eq!(details_in(&resync(&mut provider, clock, 3)), unread);
+    double.change(|state| state.permission = DoublePermission::Missing);
+    assert_eq!(statuses_in(&resync(&mut provider, clock, 4)).len(), 1);
+    double.change(|state| state.permission = DoublePermission::Granted);
+    assert_eq!(
+        statuses_in(&resync(&mut provider, clock, 5)),
+        vec![StatusSummary::Healthy],
+        "given one resync to answer, as at the start"
+    );
+    assert_eq!(details_in(&resync(&mut provider, clock, 6)), unread);
+}
+
+/// A process id macOS gives to another application starts afresh.
+#[test]
+fn an_application_under_a_reused_process_id_is_not_taken_for_one_read_before() {
+    let (double, mut provider, clock, _) = desk_with_hung(&[], &[]);
+    double.terminate(CHAT);
+    double.launch(CHAT, "org.example.other", "Other");
+    set_unresponsive(&double, &[CHAT], true);
+    resync(&mut provider, clock, 1);
+    assert_eq!(
+        statuses_in(&resync(&mut provider, clock, 2)),
+        vec![StatusSummary::Degraded(DegradedReason::Other)]
+    );
+}
+
+/// Read before the whole permission went, hung when it came back.
+#[test]
+fn an_application_hung_since_the_permission_went_is_said_to_be_unread() {
+    let (double, mut provider, clock, _) = desk_with_hung(&[], &[]);
+    double.change(|state| state.permission = DoublePermission::Missing);
+    resync(&mut provider, clock, 1);
+    set_unresponsive(&double, &[CHAT], true);
+    double.change(|state| state.permission = DoublePermission::Granted);
+    resync(&mut provider, clock, 2);
+    assert_eq!(
+        statuses_in(&resync(&mut provider, clock, 3)),
+        vec![StatusSummary::Degraded(DegradedReason::Other)]
+    );
+}
+
 #[test]
 fn no_line_names_a_refused_application() {
     let double = desk_refusing(&[EDITOR]);

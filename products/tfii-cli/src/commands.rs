@@ -249,21 +249,21 @@ async fn focus(
     let shown_id = printable(&thing_id);
     match &outcome {
         FocusOutcome::Focused => {
-            printer.show(&outcome, || vec![format!("focused\t{shown_id}")])?;
-            Ok(CommandOutcome::Success)
+            let written = printer.show(&outcome, || vec![format!("focused\t{shown_id}")]);
+            Ok(printer.settled(CommandOutcome::Success, written))
         }
         FocusOutcome::NotFound => {
-            printer.show(&outcome, Vec::new)?;
             printer.explain(&format!("no Thing has the id {shown_id}"));
-            Ok(CommandOutcome::NotFound)
+            let written = printer.show(&outcome, Vec::new);
+            Ok(printer.settled(CommandOutcome::NotFound, written))
         }
         FocusOutcome::Failed { reason, detail } => {
-            printer.show(&outcome, Vec::new)?;
             let because = detail
                 .as_ref()
                 .map_or_else(String::new, |detail| format!(": {}", detail.as_str()));
             printer.explain(&format!("focus failed: {reason}{because}"));
-            Ok(CommandOutcome::FocusFailed)
+            let written = printer.show(&outcome, Vec::new);
+            Ok(printer.settled(CommandOutcome::FocusFailed, written))
         }
     }
 }
@@ -329,10 +329,10 @@ async fn focus_only_match(
                  narrow the query or focus one by its id",
                 matches.len()
             ));
-            for result in matches {
-                printer.show(result, || vec![search_result_line(result)])?;
-            }
-            Ok(CommandOutcome::Ambiguous)
+            let written = matches
+                .iter()
+                .try_for_each(|result| printer.show(result, || vec![search_result_line(result)]));
+            Ok(printer.settled(CommandOutcome::Ambiguous, written))
         }
     }
 }
@@ -469,6 +469,19 @@ impl Printer<'_> {
         }
         self.explain(&format!("could not write the output: {write_error}"));
         CommandOutcome::Failure
+    }
+
+    /// The exit code of a focus whose result is known, after trying to print
+    /// it. What became of the focus is what the caller asked, so a closed pipe
+    /// never hides it, and a focus that did not take never ends with success.
+    fn settled(&mut self, outcome: CommandOutcome, written: std::io::Result<()>) -> CommandOutcome {
+        let Err(write_error) = written else {
+            return outcome;
+        };
+        match (self.output_failed(&write_error), outcome) {
+            (output_outcome, CommandOutcome::Success) => output_outcome,
+            (_, outcome) => outcome,
+        }
     }
 
     /// The exit code for a call that did not produce its result.

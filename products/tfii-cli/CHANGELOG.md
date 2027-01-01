@@ -7,7 +7,9 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- `tfii focus` exits with what became of the focus even when its output has
+  been closed (T89, specification
+  revision 59).
 
 ## v0.3.2, 31 December 2026
 

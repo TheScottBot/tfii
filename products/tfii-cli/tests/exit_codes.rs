@@ -347,6 +347,68 @@ async fn output_to_a_closed_pipe_ends_quietly_with_success() {
     }
 }
 
+/// What became of a focus is its exit code, whether or not anyone reads the
+/// output: a closed pipe never turns a focus that did not take into success.
+#[tokio::test]
+async fn a_focus_keeps_its_own_exit_code_when_its_output_is_closed() {
+    let two_matches = || {
+        ["a", "b"].map(|name| {
+            search_result(
+                window(&format!("macos-windows:1:{name}"), "Notes"),
+                "Editor",
+            )
+        })
+    };
+    let failed: FocusOutcome = serde_json::from_value(
+        serde_json::json!({"result": "failed", "reason": "foreground_refused"}),
+    )
+    .expect("a valid outcome");
+    for (only_match, results, answer, expected) in [
+        (
+            false,
+            Vec::new(),
+            FocusOutcome::Focused,
+            CommandOutcome::Success,
+        ),
+        (
+            false,
+            Vec::new(),
+            FocusOutcome::NotFound,
+            CommandOutcome::NotFound,
+        ),
+        (false, Vec::new(), failed, CommandOutcome::FocusFailed),
+        (
+            true,
+            two_matches().to_vec(),
+            FocusOutcome::Focused,
+            CommandOutcome::Ambiguous,
+        ),
+    ] {
+        let words: &[&str] = if only_match {
+            &["focus", "--only-match", "notes"]
+        } else {
+            &["focus", "macos-windows:1:a"]
+        };
+        let arguments: Vec<std::ffi::OsString> =
+            words.iter().map(std::ffi::OsString::from).collect();
+        let script = DaemonScript {
+            search_results: results,
+            focus_outcome: Some(answer),
+            ..DaemonScript::default()
+        };
+        let outcome = tfii_cli::commands::perform_command_line(
+            &arguments,
+            &common::ScriptedConnector::new(script),
+            &RecordingLinkOpener::answering(),
+            None,
+            &mut ClosedPipe,
+            &mut Vec::new(),
+        )
+        .await;
+        assert_eq!(outcome, expected, "{words:?}");
+    }
+}
+
 /// A daemon that welcomes the client and then never reads again, over a
 /// stream whose buffer holds the hello but not a long search.
 struct DaemonThatStopsReading;

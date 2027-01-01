@@ -3,7 +3,7 @@
 # which rustup installs on first use, but for Miri and the fuzz targets, which
 # need a nightly one. What changes without a push is looked at each night, in
 # nightly.yml.
-name: ci
+name: CI
 
 on:
   push:

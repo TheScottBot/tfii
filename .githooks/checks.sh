@@ -27,7 +27,8 @@
 #                     warnings as errors, those that call Windows included,
 #                     and the portable core's tests run, on any platform
 #                     with the .NET SDK global.json names
-#   hook-install      the hooks' installer, in scratch repositories
+#   hook-install      the hooks' installer and every rule of the hooks, in
+#                     scratch repositories
 #   macos-packaging   the macOS packaging scripts, on macOS: the four
 #                     executables and the app icon's iconset writer built,
 #                     then assembled and signed ad hoc,
@@ -529,6 +530,8 @@ check_stage() {
             require git "install git"
             say "hook-install: only this repository's three hooks are run"
             sh .githooks/tests/test-install.sh
+            say "hook-install: each rule of the hooks refuses what breaks it"
+            sh .githooks/tests/test-hooks.sh
             ;;
         clippy)
             require cargo "install Rust through rustup"

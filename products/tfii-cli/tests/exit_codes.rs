@@ -309,17 +309,22 @@ async fn a_usage_error_strips_control_characters_from_what_it_echoes() {
     }
 }
 
-/// A writer whose reader has gone, as standard output is once `head` has
-/// read its lines.
-struct ClosedPipe;
+/// A writer every write to which fails.
+struct FailingOutput(std::io::ErrorKind);
 
-impl std::io::Write for ClosedPipe {
+/// As standard output is once its reader, such as `head`, has gone.
+const CLOSED_PIPE: FailingOutput = FailingOutput(std::io::ErrorKind::BrokenPipe);
+
+/// As standard output is when it goes to a file on a full disk.
+const FULL_DISK: FailingOutput = FailingOutput(std::io::ErrorKind::StorageFull);
+
+impl std::io::Write for FailingOutput {
     fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
-        Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+        Err(std::io::Error::from(self.0))
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+        Err(std::io::Error::from(self.0))
     }
 }
 
@@ -338,7 +343,7 @@ async fn output_to_a_closed_pipe_ends_quietly_with_success() {
             &common::ScriptedConnector::new(script.clone()),
             &RecordingLinkOpener::answering(),
             None,
-            &mut ClosedPipe,
+            &mut { CLOSED_PIPE },
             &mut diagnostics,
         )
         .await;
@@ -349,6 +354,8 @@ async fn output_to_a_closed_pipe_ends_quietly_with_success() {
 
 /// What became of a focus is its exit code, whether or not anyone reads the
 /// output: a closed pipe never turns a focus that did not take into success.
+/// One that took, with its result lost to anything but a closed pipe, is a
+/// failure, as it is for every command.
 #[tokio::test]
 async fn a_focus_keeps_its_own_exit_code_when_its_output_is_closed() {
     let two_matches = || {
@@ -389,23 +396,37 @@ async fn a_focus_keeps_its_own_exit_code_when_its_output_is_closed() {
         } else {
             &["focus", "macos-windows:1:a"]
         };
-        let arguments: Vec<std::ffi::OsString> =
-            words.iter().map(std::ffi::OsString::from).collect();
         let script = DaemonScript {
             search_results: results,
             focus_outcome: Some(answer),
             ..DaemonScript::default()
         };
-        let outcome = tfii_cli::commands::perform_command_line(
-            &arguments,
-            &common::ScriptedConnector::new(script),
-            &RecordingLinkOpener::answering(),
-            None,
-            &mut ClosedPipe,
-            &mut Vec::new(),
-        )
-        .await;
-        assert_eq!(outcome, expected, "{words:?}");
+        let lost = match expected {
+            CommandOutcome::Success => CommandOutcome::Failure,
+            kept => kept,
+        };
+        for (mut output, format, expected) in [
+            (CLOSED_PIPE, None, expected),
+            (CLOSED_PIPE, Some("--json"), expected),
+            (FULL_DISK, None, lost),
+        ] {
+            let arguments: Vec<std::ffi::OsString> = words
+                .iter()
+                .copied()
+                .chain(format)
+                .map(std::ffi::OsString::from)
+                .collect();
+            let outcome = tfii_cli::commands::perform_command_line(
+                &arguments,
+                &common::ScriptedConnector::new(script.clone()),
+                &RecordingLinkOpener::answering(),
+                None,
+                &mut output,
+                &mut Vec::new(),
+            )
+            .await;
+            assert_eq!(outcome, expected, "{arguments:?} {:?}", output.0);
+        }
     }
 }
 

@@ -143,6 +143,8 @@ class BrowserBridge {
   private unknowableTabsLogged = 0;
   private flushTimer: unknown;
   private reconnectTimer: unknown;
+  /** When a full session is tried again, while the bridge reports itself degraded. */
+  private degradedRetryTimer: unknown;
   /** Why the configuration file is refused, as the native host last said. */
   private configurationProblem: string | undefined;
   /** Why the native host's last settings message was refused, if it was. */
@@ -565,16 +567,6 @@ class BrowserBridge {
     session.sendsPositions = result.protocol.major === 0 && result.protocol.minor >= positionSinceProtocolMinor;
     this.log.info(`${logPrefix} session open, epoch`, result.session.epoch);
     this.reportWhenReady(session);
-    // The welcome alone does not show the daemon took the snapshot: a
-    // snapshot it cannot read ends the session at once. A session still
-    // open a while after its snapshot is counted a success.
-    this.scheduleFor(session, bridgeTimings.sessionAcceptedAfterMilliseconds, () => {
-      session.accepted = true;
-      this.reconnectWaitMilliseconds = bridgeTimings.firstReconnectWaitMilliseconds;
-      if (!session.degraded) {
-        this.failedSessionsInARow = 0;
-      }
-    });
   }
 
   /**
@@ -635,6 +627,16 @@ class BrowserBridge {
       return;
     }
     session.snapshotSent = true;
+    // The welcome alone does not show the daemon took the snapshot: a
+    // snapshot it cannot read ends the session at once. A session still
+    // open a while after its snapshot is counted a success.
+    this.scheduleFor(session, bridgeTimings.sessionAcceptedAfterMilliseconds, () => {
+      session.accepted = true;
+      this.reconnectWaitMilliseconds = bridgeTimings.firstReconnectWaitMilliseconds;
+      if (!session.degraded) {
+        this.failedSessionsInARow = 0;
+      }
+    });
     if (this.failedSessionsInARow >= bridgeTimings.failedSessionsBeforeDegraded) {
       this.sendDegradedSession(session);
     } else {
@@ -691,13 +693,24 @@ class BrowserBridge {
       detail: "The browser bridge's sessions keep ending after their snapshot",
     };
     this.send(session, { jsonrpc: "2.0", method: "provider.status", params: { status: degraded } });
-    this.scheduleFor(session, bridgeTimings.degradedRetryMilliseconds, () => {
-      // One more failure returns the bridge to degraded.
-      this.failedSessionsInARow = bridgeTimings.failedSessionsBeforeDegraded - 1;
+    // Counted from the first degraded session, whatever becomes of it, so a
+    // daemon that restarts meanwhile does not put the full session off.
+    this.degradedRetryTimer ??= this.environment.scheduler.schedule(() => {
+      this.tryFullSession();
+    }, bridgeTimings.degradedRetryMilliseconds);
+  }
+
+  /** Lets the next session be a full one, ending a degraded one still open. */
+  private tryFullSession(): void {
+    this.degradedRetryTimer = undefined;
+    // One more failure returns the bridge to degraded.
+    this.failedSessionsInARow = bridgeTimings.failedSessionsBeforeDegraded - 1;
+    const { session } = this;
+    if (session?.degraded === true) {
       session.accepted = true;
       this.reconnectWaitMilliseconds = bridgeTimings.firstReconnectWaitMilliseconds;
       this.endSession(session, "reconnect");
-    });
+    }
   }
 
   private sendSnapshot(session: Session): void {

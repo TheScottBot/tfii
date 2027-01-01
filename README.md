@@ -1,3 +1,5 @@
+![tfii: The fuck is it? I know it's open, I just can't find it](docs/images/banner.svg)
+
 # tfii
 
 **The fuck is it? finds things that are already open. It does not open new

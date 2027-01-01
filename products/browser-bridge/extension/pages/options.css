@@ -19,8 +19,7 @@
   --selection-text: #12131c;
   --outline-colour: #f59ef3;
   --corner-radius: 6.5px;
-  --glow-near: 0 0 6px color-mix(in srgb, var(--outline-colour) 40%, transparent);
-  --glow-far: 0 0 24px color-mix(in srgb, var(--outline-colour) 40%, transparent);
+  --glow: 0 0 17px color-mix(in srgb, var(--outline-colour) 40%, transparent);
 
   background: #000;
   color: var(--secondary-text);
@@ -40,7 +39,7 @@ main {
   background: var(--panel-fill);
   border: 1px solid var(--outline-colour);
   border-radius: var(--corner-radius);
-  box-shadow: var(--glow-near), var(--glow-far);
+  box-shadow: var(--glow);
   box-sizing: border-box;
   margin: 0 auto;
   max-width: 46rem;
@@ -157,7 +156,7 @@ input[type="radio"] {
 
 input:checked {
   background: var(--selection-fill);
-  box-shadow: inset 0 0 0 4px var(--panel-fill), var(--glow-near);
+  box-shadow: inset 0 0 0 4px var(--panel-fill), var(--glow);
 }
 
 button {
@@ -174,7 +173,7 @@ button {
 button:hover:enabled,
 button:active:enabled {
   background: var(--selection-fill);
-  box-shadow: var(--glow-near), var(--glow-far);
+  box-shadow: var(--glow);
   color: var(--selection-text);
 }
 
@@ -185,13 +184,13 @@ button:disabled {
 }
 
 :focus-visible {
-  box-shadow: var(--glow-near), var(--glow-far);
+  box-shadow: var(--glow);
   outline: 2px solid var(--primary-text);
   outline-offset: 3px;
 }
 
 input:checked:focus-visible {
-  box-shadow: inset 0 0 0 4px var(--panel-fill), var(--glow-near);
+  box-shadow: inset 0 0 0 4px var(--panel-fill), var(--glow);
 }
 
 #file-hosts {
@@ -209,8 +208,7 @@ input:checked:focus-visible {
 /* No glow and a solid outline, as the panel draws itself then (section 13). */
 @media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
   :root {
-    --glow-near: 0 0 transparent;
-    --glow-far: 0 0 transparent;
+    --glow: 0 0 transparent;
   }
 
   h1,

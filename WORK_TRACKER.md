@@ -133,6 +133,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T88 | The menu bar icon's tooltip follows the pointer | T9 | coordinator | Complete, 1 January 2027 |
 | T89 | The eight faults found by holding the software against its specification | T87 | coordinator, test subagent | Complete, 1 January 2027 |
 | T90 | The Thyme theme from its own repository's release | T9 | coordinator | Complete, 1 January 2027 |
+| T91 | The options page's glow as the Thyme theme has it | T90 | coordinator | Complete, 1 January 2027 |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1819,3 +1820,9 @@ Files: `docs/SPECIFICATION.md` (revision 59, WF26), `products/tfiid/crates/searc
 Files: `shared/theme/thyme.json`, `shared/theme/SHA256SUMS`, `shared/theme/README.md`, `.githooks/checks.sh`, the specification's section 13 (revision 60).
 - 2027-01-01: the file of release 1.1.0 of punkdev-fyi/thyme-theme, unchanged. Every token has the value and place it had; only the notes differ. No golden image changed. The digest check was seen to refuse a changed colour, an added line, and a missing or empty `SHA256SUMS`.
 - 2027-01-01: left as it is, for a decision: the browser extension's options page draws the glow as two shadows, of 6 and 24 pixels, where the theme has one of 17 (the theme's finding TF3).
+
+### T91: the options page's glow as the Thyme theme has it
+
+Files: `products/browser-bridge/extension/pages/options.css`, its test, the specification's section 10 (revision 61).
+
+- 2027-01-01: one shadow of 17 pixels in place of two of 6 and 24, wherever the page glows. The test works the 17 out from the theme's `glow_passes` and `glow_radius` and takes no other shadow. Seen failing with the former styles. The headings' own text glow is not the panel's glow and stays.

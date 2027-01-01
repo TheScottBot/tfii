@@ -11,6 +11,8 @@ CHANGELOG.md says what applies to every product.
   welcomed no longer count as failed, which could hold the tabs back for ten
   minutes (T89, specification
   revision 59).
+- The options page's glow is the Thyme theme's, one shadow in place of two, so it
+  is softer at the edge (T91, specification revision 61).
 
 ## v0.3.2, 31 December 2026
 

@@ -482,8 +482,18 @@ test("the options page has the colours and corners of the Thyme theme, and a glo
   }
   assert.ok(styles.includes(`--corner-radius: ${String(theme.tokens["corner_radius"])}px;`));
   assert.equal(theme.tokens["glow_colour"], theme.tokens["outline_colour"]);
-  const glow = `${String(Number(theme.tokens["glow_strength"]) * 100)}%, transparent);`;
-  assert.equal(styles.split(glow).length - 1, 2, "both parts of the glow have the theme's strength");
+  // The one Gaussian nearest the theme's box blurs, whose variances add up. A
+  // style's blur is twice its deviation.
+  const boxWidth = 2 * Number(theme.tokens["glow_radius"]) + 1;
+  const variance = (Number(theme.tokens["glow_passes"]) * (boxWidth ** 2 - 1)) / 12;
+  const blur = String(Math.round(2 * Math.sqrt(variance)));
+  const strength = String(Number(theme.tokens["glow_strength"]) * 100);
+  const glow = `--glow: 0 0 ${blur}px color-mix(in srgb, var(--outline-colour) ${strength}%, transparent);`;
+  assert.ok(styles.includes(glow), glow);
+  const shadows = styles.split("box-shadow: ").slice(1).map((rest) => rest.slice(0, rest.indexOf(";")));
+  for (const shadow of shadows) {
+    assert.ok(["var(--glow)", "inset 0 0 0 4px var(--panel-fill), var(--glow)"].includes(shadow), shadow);
+  }
   assert.ok(styles.includes("(prefers-contrast: more), (prefers-reduced-transparency: reduce)"));
 });
 

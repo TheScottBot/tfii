@@ -143,6 +143,13 @@ public final class StatusItemController {
       drawingProblem = "The tray icon could not be drawn: \(error)"
     }
     button.setAccessibilityLabel(presentation.accessibleDescription)
-    button.toolTip = presentation.accessibleDescription
+    // Set only when it says something else: macOS moves a tooltip already
+    // showing to the pointer each time it is set, and the daemon's providers
+    // are looked at every 30 seconds. Taken away first, so a tooltip with the
+    // old text goes instead of moving.
+    if button.toolTip != presentation.accessibleDescription {
+      button.toolTip = nil
+      button.toolTip = presentation.accessibleDescription
+    }
   }
 }

@@ -130,6 +130,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T85 | After an install or upgrade with Homebrew, `tfii-setup` leaves the panel running | T81 | coordinator | Complete, 31 December 2026; in v0.3.2 |
 | T86 | The README shows tfii at work in a short loop, with nothing of a real computer in it, and one command makes it again | T81 | coordinator | Complete, 31 December 2026; in v0.3.2 |
 | T87 | tfii follows version 3.1 of the engineering datum | T81 | coordinator | Complete, 1 January 2027; the author's gates and the clean machine reproduction stay outstanding |
+| T88 | The menu bar icon's tooltip follows the pointer | T9 | coordinator | Complete, 1 January 2027 |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1796,3 +1797,9 @@ Files: `docs/`, `.githooks`, `.github/workflows`, `shared/rust/tfii-repository-c
 - 2027-01-01: the analysis jobs run on Linux, where nothing waits for a Mac. Miri over the codec and the grammar passed as Linux on a Mac first; the fuzz targets run on Linux first in CI.
 - 2027-01-01: `testMovingTheSelectionDrawsOnlyTheTwoRowsItMovesBetween` failed once on macOS 15 (run 53170470339). Its mark was a row's spoken label, which stays when the table hands the row its old view back and the row says the same. The mark is now the row's icon, which every remake looks at. Seen failing with the rows kept over a summon, and with every row shown again on a move.
 - 2027-01-01: the analysis jobs' first CI run (53178630565) passed, but `parse_query` took 16 minutes to build for Intel, so the fuzz jobs run on Linux on Arm. `macos-panel` and `macos-release` got no Mac from GitHub and were run again.
+
+### T88: the menu bar icon's tooltip follows the pointer
+
+Files: `products/tfii-panel/Sources/TfiiPanelInterface/StatusItemController.swift`, its tests, the specification's section 13.
+
+- 2027-01-01: the running panel's tooltip window was seen to move to the pointer exactly 30 seconds apart, which is how often the panel looks at the providers. Each look set the tooltip again with the same text. It is now set only when its text changes, and taken away first, so a tooltip with the old text goes rather than moves. Seen failing with the check taken out.

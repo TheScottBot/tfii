@@ -73,6 +73,25 @@ final class TrayMenuBuilderTests: UnseenWindowsTestCase {
     XCTAssertTrue(controller.isVisible)
   }
 
+  /// macOS moves a tooltip already showing to the pointer each time it is
+  /// set, and the icon is brought up to date every 30 seconds.
+  func testTheTooltipIsSetOnlyWhenItSaysSomethingElse() throws {
+    let controller = UnseenWindows.statusItemController(target: TrayMenuTarget { _ in })
+    defer { controller.remove() }
+    controller.update(presentation: presentation(), style: .template, visible: true)
+    let button = try XCTUnwrap(controller.button)
+    var tooltipsSet: [String?] = []
+    let observation = button.observe(\.toolTip, options: [.new]) { _, change in
+      tooltipsSet.append(change.newValue ?? nil)
+    }
+    defer { observation.invalidate() }
+    controller.update(presentation: presentation(), style: .template, visible: true)
+    XCTAssertEqual(tooltipsSet, [])
+    let changed = presentation(standingProblems: ["Accessibility is not granted"])
+    controller.update(presentation: changed, style: .template, visible: true)
+    XCTAssertEqual(tooltipsSet, [nil, changed.accessibleDescription])
+  }
+
   func testHidingTheIconHidesOnlyTheIcon() {
     let controller = UnseenWindows.statusItemController(target: TrayMenuTarget { _ in })
     defer { controller.remove() }

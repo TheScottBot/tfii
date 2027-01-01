@@ -7,7 +7,9 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- The menu bar icon's tooltip no longer follows the pointer. It was set again
+  at every look at the providers, and macOS moves a showing tooltip to the
+  pointer each time (T88, specification revision 58).
 
 ## v0.3.2, 31 December 2026
 

@@ -432,7 +432,9 @@ final class PanelWindowTests: UnseenWindowsTestCase {
   }
 
   /// Making every row again for each arrow key took most of the panel's
-  /// processor time. A mark left on a row shows whether it was made again.
+  /// processor time. Another icon left on a row shows whether it was made
+  /// again: the table may hand a row its old view back, and a remake looks at
+  /// the icon even where the row says the same.
   func testMovingTheSelectionDrawsOnlyTheTwoRowsItMovesBetween() async throws {
     let (controller, viewModel) = try await shownWithMixedRows()
     func title(_ row: Int) throws -> ResultRowLine {
@@ -441,20 +443,21 @@ final class PanelWindowTests: UnseenWindowsTestCase {
     let selectedColour = try title(0).textColor
     let plainColour = try title(1).textColor
     XCTAssertNotEqual(selectedColour, plainColour)
-    try rowView(2, of: controller).setAccessibilityLabel("mark")
+    func iconCell() throws -> NSImageCell {
+      try XCTUnwrap(try rowView(2, of: controller) as? ResultRowView).iconCell
+    }
+    let mark = NSImage()
+    try iconCell().image = mark
 
     viewModel.moveSelection(.down)
     XCTAssertEqual(try title(0).textColor, plainColour)
     XCTAssertEqual(try title(1).textColor, selectedColour)
     XCTAssertEqual(controller.resultsTable.selectedRow, 1)
-    XCTAssertEqual(
-      try rowView(2, of: controller).accessibilityLabel(), "mark", "every row was made again")
+    XCTAssertTrue(try iconCell().image === mark, "every row was made again")
 
     await viewModel.dismiss(.escape)
     await viewModel.summon(by: .link)
-    XCTAssertNotEqual(
-      try rowView(2, of: controller).accessibilityLabel(), "mark",
-      "a summon shows rows from before it")
+    XCTAssertFalse(try iconCell().image === mark, "a summon shows rows from before it")
   }
 
   /// As many rows as before, for the same Things or in another order, are

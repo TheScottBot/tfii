@@ -790,7 +790,7 @@ final class ResultRowView: NSTableCellView {
 
   private(set) var lines: [ResultRowLine] = []
   private(set) var iconFrame = NSRect.zero
-  private let iconCell = NSImageCell()
+  let iconCell = NSImageCell()
   /// Set once a result is shown.
   private var shownRow: PanelResultRow?
   private var geometry: PanelGeometry?

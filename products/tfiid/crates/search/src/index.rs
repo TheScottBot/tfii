@@ -12,6 +12,7 @@ use tfii_protocol::generated::{
 use crate::context::{
     KindLabels, Neighbours, SiblingPlace, context_text, label_for_kind, positioned_context_text,
 };
+use crate::format_characters::without_format_characters;
 use crate::grammar::{Filter, FilterFieldName, ParsedQuery, QueryRefusal, parse_query};
 use crate::ranking::{MatchedField, RankingKey, compare, recency_adjusted};
 
@@ -214,7 +215,7 @@ struct OwnedHaystacks {
 
 impl OwnedHaystacks {
     fn push(&mut self, text: &str, owner: usize) {
-        self.texts.push(text.to_owned());
+        self.texts.push(without_format_characters(text));
         self.owners.push(owner);
     }
 }
@@ -258,6 +259,11 @@ impl SearchIndex {
         let mut alias_haystacks = OwnedHaystacks::default();
         let mut metadata_haystacks = OwnedHaystacks::default();
         let mut application_haystacks = OwnedHaystacks::default();
+        // The title each Thing is shown by, as the matcher sees it.
+        let matched_titles: Vec<String> = display_titles
+            .iter()
+            .map(|title| without_format_characters(title))
+            .collect();
         for (position, indexed) in things.iter().enumerate() {
             let (ancestors, chain_was_cut) = ancestors_of(position, &things, &positions_by_id)?;
             if chain_was_cut {
@@ -307,17 +313,17 @@ impl SearchIndex {
                 ancestors,
                 context,
                 collapsed: collapsed_into[position].is_some(),
-                title_character_count: display_titles[position].chars().count(),
-                folded_title: display_titles[position].to_lowercase(),
-                folded_application_name: details.application.display_name.to_lowercase(),
-                folded_bundle_identifier: details.application.bundle_identifier.to_lowercase(),
+                title_character_count: matched_titles[position].chars().count(),
+                folded_title: matched_titles[position].to_lowercase(),
+                folded_application_name: folded(details.application.display_name.as_str()),
+                folded_bundle_identifier: folded(details.application.bundle_identifier.as_str()),
                 thing: indexed.thing.clone(),
             });
         }
         merge_collapsed_recency(&mut entries, &collapsed_into);
         let title_haystacks = entries
             .iter()
-            .map(|entry| entry.thing.details.title.to_string())
+            .map(|entry| without_format_characters(entry.thing.details.title.as_str()))
             .collect();
         Ok(Self {
             entries,
@@ -527,6 +533,11 @@ fn matcher_config() -> Config {
         .max_typos(Some(0))
         .casing(CaseMatching::Ignore)
         .sort(SortStrategy::IndexAsc)
+}
+
+/// A field as an `app:` filter compares it.
+fn folded(text: &str) -> String {
+    without_format_characters(text).to_lowercase()
 }
 
 /// A query's filters with their values folded once per search.

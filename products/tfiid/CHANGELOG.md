@@ -7,7 +7,9 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- Search ignores invisible format characters in every field and in the query
+  (T89, specification
+  revision 59).
 
 ## v0.3.2, 31 December 2026
 

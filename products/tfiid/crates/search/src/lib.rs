@@ -146,13 +146,13 @@
 //!
 //! # Known limitations
 //!
-//! - Invisible characters other than control characters, such as zero width
-//!   joiners, are accepted in queries and matched as written, because they
-//!   are legitimate inside emoji.
+//! - Invisible characters outside Unicode's category Cf, such as variation
+//!   selectors, are accepted in queries and matched as written. Those in it
+//!   are ignored on both sides, so emoji that differ only by a joiner match.
 //! - Context lines shorten a parent's title by character, not by grapheme
 //!   cluster, so a shortened title can end part way through one.
-//! - Direction isolate and override characters in titles or queries are
-//!   passed through unchanged.
+//! - Direction isolate and override characters in titles are passed through
+//!   unchanged in the results, though matching ignores them.
 //! - Text is compared without Unicode normalisation, so canonically
 //!   equivalent spellings (a precomposed letter against a letter and a
 //!   combining mark) do not match each other. Normalising would need a
@@ -160,6 +160,7 @@
 #![forbid(unsafe_code)]
 
 pub mod context;
+mod format_characters;
 pub mod grammar;
 pub mod index;
 mod ranking;

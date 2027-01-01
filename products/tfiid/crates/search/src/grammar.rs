@@ -7,6 +7,8 @@ use std::fmt;
 
 use tfii_protocol::generated::{Detail, FilterField, Query};
 
+use crate::format_characters::is_format_character;
+
 /// The most free text terms one query may hold. A bound because every term
 /// is matched against every indexed field, so the term count multiplies the
 /// cost of a search (datum 0.10, Appendix A latency target).
@@ -245,7 +247,13 @@ pub fn parse_query(raw_text: &str) -> Result<ParsedQuery, QueryRefusal> {
     if Query::try_from(raw_text).is_err() {
         return Err(QueryRefusal::TooLong);
     }
-    let characters: Vec<char> = raw_text.chars().collect();
+    // Invisible format characters are ignored (section 7), so they are gone
+    // before anything is read, and a position in a refusal counts only the
+    // characters a person can see.
+    let characters: Vec<char> = raw_text
+        .chars()
+        .filter(|character| !is_format_character(*character))
+        .collect();
     if let Some(position) = characters
         .iter()
         .position(|character| is_refused_control(*character))

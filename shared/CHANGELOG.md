@@ -7,7 +7,9 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- `tfii-repository-checks` gains `required-documents`, which refuses a product
+  without the documents the datum always requires (T87).
+- `tfii-protocol` names its workspace, so Dependabot can find it.
 
 ## v0.3.2, 31 December 2026
 

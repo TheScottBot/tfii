@@ -13,10 +13,11 @@ recorded. Each product's TESTING.md names its own suites.
 | Stage | What it runs | Where it runs |
 |---|---|---|
 | `format` | `cargo fmt`, checking only | pre-commit; CI `rust` on macOS and Windows |
-| `repository` | the tree wide checks: typography and spelling, naming, the unsafe allowlist, dependency direction, generated file drift, duplicate files | pre-commit; CI `repository-checks` |
+| `repository` | the tree wide checks: typography and spelling, naming, the unsafe allowlist, dependency direction, generated file drift, duplicate files, required documents | pre-commit; CI `repository-checks` |
 | `duplicate-code` | `jscpd` within each language | pre-commit; CI `duplicate-code` |
 | `swift-format` | `swift format lint`, strict, on the panel | pre-commit where Swift is installed; CI `macos-panel` |
 | `clippy` | clippy over the workspace | pre-push; CI `rust` |
+| `hook-install` | the hooks' installer (`test-install.sh`) and each rule of the three hooks, seen to refuse what breaks it with its own reason (`test-hooks.sh`), in throwaway repositories | pre-push; CI `repository-checks` |
 | `leftover-check` | the leftover process check below, against planted leftovers, through the real stages with a stand in for cargo; skipped where the check is | pre-push; CI `rust` on macOS |
 | `rust-tests` | every Rust test in the workspace | pre-push; CI `rust` |
 | `typescript` | the browser extension: `tsc`, `eslint`, its tests, its build, and its signing script against a stand in for Mozilla | pre-push; CI `typescript` |
@@ -29,9 +30,12 @@ recorded. Each product's TESTING.md names its own suites.
 | `experiment-kit` | the Windows experiment kit | pre-push on Windows; CI `experiment-kit` |
 | `commit-messages` | every commit message after the history baseline | CI `repository-checks` |
 
-The nightly workflow, `.github/workflows/nightly.yml`, runs Miri and the fuzz
-targets apart, since they take about fourteen minutes. It also looks up every
-`Cargo.lock` in the RustSec advisories with `cargo-audit`, and fails for a
+On every push to `main` and every pull request, CI also runs Miri
+(`memory-analysis`) and each fuzz target for a minute (`fuzz`), on Linux and a
+pinned nightly toolchain. They are not stages, since no hook runs them.
+
+The nightly workflow, `.github/workflows/nightly.yml`, runs the tests of random
+input on other input each night. It also looks up every `Cargo.lock` in the RustSec advisories with `cargo-audit`, and fails for a
 crate that is vulnerable, unsound, yanked or marked unmaintained (T55).
 
 ## The test pyramid

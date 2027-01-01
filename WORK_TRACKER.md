@@ -129,6 +129,7 @@ changed says so in its signature. Signatures read `date, agent: state, note`.
 | T84 | On macOS 27.3 and later, tfii asks for the full override once at most, works for chosen apps alone, says which apps it cannot see, and explains the prompt before it comes | T81 | coordinator, dev-T84, test-T84 | Complete, 31 December 2026; two gates left |
 | T85 | After an install or upgrade with Homebrew, `tfii-setup` leaves the panel running | T81 | coordinator | Complete, 31 December 2026; in v0.3.2 |
 | T86 | The README shows tfii at work in a short loop, with nothing of a real computer in it, and one command makes it again | T81 | coordinator | Complete, 31 December 2026; in v0.3.2 |
+| T87 | tfii follows version 3.1 of the engineering datum | T81 | coordinator | Complete, 1 January 2027; the author's gates and the clean machine reproduction stay outstanding |
 | CI7 | Drawn panel time limits on CI's Windows runner: run 49162157507 failed `adversarial_text_draws_within_the_stated_limit_for_a_built_in_theme` at 103 ms against the 100 ms limit stated for an Apple silicon Mac; run 49163355200 then failed it on the macOS runner at 122 ms; the stated limits are asserted on an Apple silicon Mac outside CI (the pre-push checks), and CI and other hosts are held to the 10 s bound | T17 | coordinator | Complete, 13 December 2026 |
 | F1 | Shared invisible character set: one documented rule in `shared/rust/tfii-displayable-text` for the command line, the macOS provider's blank title test and the panel, removing tag characters, the soft hyphen, U+180E, U+FFF9 to U+FFFB and U+206A to U+206F with the rest, and keeping joiners between visible characters so joined emoji stay whole | T6, T7, T9 | dev-F1, test-F1 | Complete, 14 December 2026 |
 | S1 | Spike: one Rust panel on macOS (B4) | | spike-S1 | Done; recommends native panels; author decides B4 |
@@ -1786,3 +1787,10 @@ macOS 27.3 shows five warnings before an app may control every app, or lets the 
 Files: `products/tfii-panel/scripts/record-demo.sh`, `DemoRecording.swift`, `DemoScene.swift` and `InventedProvider.swift` in the panel's interface tests, `docs/images/tfii-demo.gif`.
 
 - 2026-12-31: the real daemon, in a home folder of its own, holds invented windows and tabs from two stand-in providers. The drawn panel searches it off screen, and each frame is laid over a drawn desktop. The recording fails unless both focuses reached the right provider. The README says the desktop is drawn.
+
+### T87: version 3.1 of the engineering datum
+
+Files: `docs/`, `.githooks`, `.github/workflows`, `shared/rust/tfii-repository-checks`, the documents of `shared/` and every product.
+
+- 2027-01-01: the whole datum was held against the repository, not only what changed from version 2. What was found and what was done is in `docs/evaluation/ACTUAL_CONTRACT_EVALUATION.md`.
+- 2027-01-01: the analysis jobs run on Linux, where nothing waits for a Mac. Miri over the codec and the grammar passed as Linux on a Mac first; the fuzz targets run on Linux first in CI.

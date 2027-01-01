@@ -7,7 +7,12 @@ its own entries.
 
 ## Unreleased
 
-Nothing yet.
+- tfii follows version 3.1 of the engineering datum, from version 2 (T87,
+  specification revision 57). Nothing in the programs changes. Miri and the fuzz
+  targets run on every push, the git hooks' rules are tested, and a missing
+  required document fails the checks.
+- Dependabot can update the protocol's fuzz target: `tfii-protocol` names its
+  workspace.
 
 ## v0.3.2, 31 December 2026
 

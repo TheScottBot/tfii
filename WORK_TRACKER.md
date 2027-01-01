@@ -1826,3 +1826,4 @@ Files: `shared/theme/thyme.json`, `shared/theme/SHA256SUMS`, `shared/theme/READM
 Files: `products/browser-bridge/extension/pages/options.css`, its test, the specification's section 10 (revision 61).
 
 - 2027-01-01: one shadow of 17 pixels in place of two of 6 and 24, wherever the page glows. The test works the 17 out from the theme's `glow_passes` and `glow_radius` and takes no other shadow. Seen failing with the former styles. The headings' own text glow is not the panel's glow and stays.
+- 2027-01-01: add-on 0.5.1 signed by Mozilla and installed. The signed file matches the build in every file but Mozilla's signature, and Firefox is listed as healthy.

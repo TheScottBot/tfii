@@ -13,8 +13,9 @@ CHANGELOG.md says what applies to every product.
   revision 59).
 - The options page's glow is the Thyme theme's, one shadow in place of two, so it
   is softer at the edge (T91, specification revision 61).
-- The extension is 0.5.1, with the two changes above, and has to be signed again
-  for Firefox.
+- The extension is 0.5.1, with the two changes above. The signed 0.5.1 holds the
+  build of commit afcb131; its SHA-256 is
+  `3dc80ce4b66db479f1011a25c3f1f538c3a37f5be37a0e20d3e9e1a9ab1f7bb5`.
 
 ## v0.3.2, 31 December 2026
 

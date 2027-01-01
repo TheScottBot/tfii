@@ -82,7 +82,11 @@ export const bridgeTimings = {
   settingsDeadlineMilliseconds: 2_000,
   /** A session still open this long after its snapshot was accepted by the daemon. */
   sessionAcceptedAfterMilliseconds: 5_000,
-  /** Sessions in a row ending before acceptance, after which the bridge reports itself degraded. */
+  /**
+   * Sessions in a row ending soon after their snapshot, after which the
+   * bridge reports itself degraded. One the daemon never welcomed sent no
+   * snapshot, so it says nothing of this: the daemon was only away.
+   */
   failedSessionsBeforeDegraded: 3,
   /** How long a degraded session runs before the bridge tries a full session again. */
   degradedRetryMilliseconds: 600_000,
@@ -474,7 +478,7 @@ class BrowserBridge {
     for (const timer of session.timers) {
       this.environment.scheduler.cancel(timer);
     }
-    if (!session.accepted) {
+    if (session.snapshotSent && !session.accepted) {
       this.failedSessionsInARow += 1;
     }
     try {

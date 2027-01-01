@@ -282,6 +282,20 @@ test("after sessions keep ending once their snapshot is sent, the bridge reports
   assert.ok(running.log.lines.some((line) => line[0] === "error" && String(line[1]).includes("degraded")));
 });
 
+test("sessions the daemon never welcomed do not count as failed, however many: the next reports every tab", async () => {
+  const { browser } = browserWithTwoTabs();
+  const running = await startBridge(browser);
+  for (let unanswered = 0; unanswered <= bridgeTimings.failedSessionsBeforeDegraded; unanswered += 1) {
+    await running.scheduler.advance(bridgeValues.welcomeDeadlineMilliseconds);
+    assert.ok(currentPort(running).disconnected);
+    await nextReconnectWait(running);
+  }
+  await hostWelcomes(running, 7);
+  assert.equal(snapshotThings(currentPort(running)).length, 3);
+  const status = postedMessages(currentPort(running)).find((message) => message["method"] === "provider.status");
+  assert.deepEqual((status?.["params"] as { status: unknown }).status, { state: "healthy" });
+});
+
 test("a message the bridge refuses is logged by its category, never with its contents", async () => {
   const { browser } = browserWithTwoTabs();
   const running = await startWelcomedBridge(browser);

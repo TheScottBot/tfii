@@ -111,7 +111,8 @@ within 10 seconds, and tries again after 1 second, then 2, 4 and so on up to
 60. A daemon that starts while a port is open is met at once; one that
 starts between two ports is met when the extension next tries, so after a
 long absence up to 60 seconds later. Only a change to the extension could
-mend that.
+mend that. However long the daemon was away, the first welcome is answered with
+every tab.
 
 ## Configuration
 

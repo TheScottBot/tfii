@@ -97,9 +97,10 @@ jobs:
       - run: cargo "+$NIGHTLY_TOOLCHAIN" miri test ${{ matrix.tests }}
 
   # A minute of each fuzz target: the codec, the query grammar, and the drawn
-  # panel's renderer with its font reading.
+  # panel's renderer with its font reading. On Arm, as on a Mac: frizbee has
+  # several times the code to compile for Intel, which took sixteen minutes.
   fuzz:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
       matrix:

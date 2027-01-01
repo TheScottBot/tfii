@@ -11,6 +11,7 @@ pub mod generated_drift;
 pub mod home_folders;
 pub mod naming;
 pub mod repository_rules;
+pub mod required_documents;
 pub mod rust_source_lexer;
 pub mod tracked_files;
 pub mod typography;

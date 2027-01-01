@@ -69,13 +69,17 @@ final class PanelClientDouble: PanelDaemonClient, @unchecked Sendable {
     lock.withLock { focusHeld = true }
   }
 
-  func releaseFocus() {
-    let held = lock.withLock {
+  /// Hands the held focus over, so another can be held beside it.
+  func takeHeldFocus() -> CheckedContinuation<Void, Never>? {
+    lock.withLock {
       let waiting = heldFocus
       heldFocus = nil
       return waiting
     }
-    held?.resume()
+  }
+
+  func releaseFocus() {
+    takeHeldFocus()?.resume()
   }
 
   func focus(_ thingId: ThingId) async -> Result<FocusOutcome, DaemonCallFailure> {

@@ -467,6 +467,14 @@ public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText d
             return;
         }
 
+        if (failuresSeen != focusFailureCount)
+        {
+            // The focus that failed since is what the person waits to hear of.
+            ClearRows();
+            OnChanged();
+            return;
+        }
+
         PanelNotice notice = answer.Failure is DaemonCallFailure.Refused { Reason: RefusalReason.InvalidQuery } refused
             ? new PanelNotice.QueryRefused(displayableText.Displayable(refused.Message))
             : FailureNotice(answer.Failure!);
@@ -544,12 +552,17 @@ public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText d
             details.Position is not null);
     }
 
-    private void ShowFailure(PanelNotice failureNotice)
+    private void ClearRows()
     {
         Rows = [];
         SelectedIndex = null;
-        SetNotice(failureNotice);
         announcedResultCount = null;
+    }
+
+    private void ShowFailure(PanelNotice failureNotice)
+    {
+        ClearRows();
+        SetNotice(failureNotice);
         Announce(failureNotice.Text);
         OnChanged();
     }

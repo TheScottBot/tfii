@@ -333,6 +333,122 @@ public sealed class PanelViewModelTests
     }
 
     [TestMethod]
+    public async Task ALostFocusWhileAReturnWaitsActsOnNothing()
+    {
+        (ScriptedClient client, PanelViewModel model, Task typing) = await WaitingForResultsAsync("c");
+        await model.ConfirmAsync(CancellationToken.None);
+        model.Dismiss(DismissReason.LostFocus);
+        client.SearchGate!.SetResult();
+        await typing;
+        Assert.IsFalse(model.IsShown);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        Assert.AreEqual(0, client.Focuses.Count);
+    }
+
+    [TestMethod]
+    public async Task AFailedSearchDropsTheReturn()
+    {
+        (ScriptedClient client, PanelViewModel model, Task typing) = await WaitingForResultsAsync("c");
+        await model.ConfirmAsync(CancellationToken.None);
+        client.SearchFailure = new DaemonCallFailure.TimedOut();
+        client.SearchGate!.SetResult();
+        await typing;
+        client.SearchFailure = null;
+        await model.QueryChangedAsync("ca", CancellationToken.None);
+        Assert.AreEqual(0, client.Focuses.Count);
+        Assert.AreEqual(2, model.Rows.Count);
+    }
+
+    [TestMethod]
+    public async Task AFailingSearchBegunBeforeTheFocusFailureLeavesItShown()
+    {
+        ScriptedClient client = new() { Outcome = new FocusOutcome.NotFound(), FocusGate = new TaskCompletionSource() };
+        (PanelViewModel model, Task confirming) = await FocusingAsync(client);
+        client.SearchGate = new TaskCompletionSource();
+        Task typing = model.QueryChangedAsync("c", CancellationToken.None);
+        client.FocusGate!.SetResult();
+        await confirming;
+        Assert.IsInstanceOfType(model.Notice, typeof(PanelNotice.ThingGone));
+        client.SearchFailure = new DaemonCallFailure.TimedOut();
+        client.SearchGate.SetResult();
+        await typing;
+        Assert.IsInstanceOfType(model.Notice, typeof(PanelNotice.ThingGone));
+    }
+
+    [TestMethod]
+    public async Task AFailureAfterEscapeKeepsItsReasonWhenItsSearchFails()
+    {
+        ScriptedClient client = new() { Outcome = new FocusOutcome.NotFound(), FocusGate = new TaskCompletionSource() };
+        (PanelViewModel model, Task confirming) = await FocusingAsync(client);
+        model.Dismiss(DismissReason.Escape);
+        client.SearchFailure = new DaemonCallFailure.TimedOut();
+        client.FocusGate!.SetResult();
+        await confirming;
+        Assert.IsTrue(model.IsShown);
+        Assert.IsInstanceOfType(model.Notice, typeof(PanelNotice.ThingGone));
+    }
+
+    [TestMethod]
+    public async Task TheLaterFocusSucceedsThenTheEarlierFails()
+    {
+        ScriptedClient client = new() { FocusGate = new TaskCompletionSource() };
+        (PanelViewModel model, Task confirming) = await FocusingAsync(client);
+        TaskCompletionSource first = client.FocusGate!;
+        model.Dismiss(DismissReason.Trigger);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        client.FocusGate = null;
+        await model.ConfirmAsync(CancellationToken.None);
+        Assert.IsFalse(model.IsShown);
+        client.Outcome = new FocusOutcome.NotFound();
+        first.SetResult();
+        await confirming;
+        Assert.IsFalse(model.IsShown);
+    }
+
+    [TestMethod]
+    public async Task AnEarlierFailureLeavesALaterFocusInFlightAndIsShown()
+    {
+        ScriptedClient client = new() { Outcome = new FocusOutcome.NotFound(), FocusGate = new TaskCompletionSource() };
+        (PanelViewModel model, Task confirming) = await FocusingAsync(client);
+        TaskCompletionSource first = client.FocusGate!;
+        model.Dismiss(DismissReason.Escape);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        client.FocusGate = new TaskCompletionSource();
+        Task second = model.ConfirmAsync(CancellationToken.None);
+        first.SetResult();
+        await confirming;
+        Assert.IsInstanceOfType(model.Notice, typeof(PanelNotice.ThingGone));
+        model.Dismiss(DismissReason.LostFocus);
+        Assert.IsTrue(model.IsShown);
+        client.Outcome = new FocusOutcome.Focused();
+        client.FocusGate.SetResult();
+        await second;
+        Assert.IsFalse(model.IsShown);
+    }
+
+    [TestMethod]
+    public async Task AFailureAfterEscapeWaitsBehindThePanelNotFocusedNotice()
+    {
+        ScriptedClient client = new() { Outcome = new FocusOutcome.NotFound(), FocusGate = new TaskCompletionSource() };
+        (PanelViewModel model, Task confirming) = await FocusingAsync(client);
+        model.Dismiss(DismissReason.Escape);
+        bool told = false;
+        model.Changed += (_, _) =>
+        {
+            if (model.IsShown && !told)
+            {
+                told = true;
+                model.PanelDidNotTakeFocus();
+            }
+        };
+        client.FocusGate!.SetResult();
+        await confirming;
+        Assert.IsInstanceOfType(model.Notice, typeof(PanelNotice.PanelNotFocused));
+        model.PanelTookFocus();
+        Assert.IsInstanceOfType(model.Notice, typeof(PanelNotice.ThingGone));
+    }
+
+    [TestMethod]
     public async Task ThePanelNotTakingFocusIsShownAboveAnyOtherNotice()
     {
         ScriptedClient client = new() { SearchFailure = new DaemonCallFailure.TimedOut() };

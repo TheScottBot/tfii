@@ -300,6 +300,10 @@ public final class PanelViewModel {
       if returnWaited {
         await confirm()
       }
+    case .failure where failuresSeen != focusFailureCount:
+      // The focus that failed since is what the person waits to hear of.
+      clearRows()
+      changed()
     case .failure(.refused(.invalidQuery, _, let message)):
       show(.queryRefused(message: ProviderText.displayable(message)))
     case .failure(.unreachable(let explanation)):
@@ -348,11 +352,15 @@ public final class PanelViewModel {
     shownAnswer = searchAnswer
   }
 
-  private func show(_ failureNotice: PanelNotice) {
+  private func clearRows() {
     rows = []
     selectedIndex = nil
-    showFailure(failureNotice)
     announcedResultCount = nil
+  }
+
+  private func show(_ failureNotice: PanelNotice) {
+    clearRows()
+    showFailure(failureNotice)
     announce(failureNotice.text)
     changed()
   }

@@ -1,5 +1,5 @@
 # The codec's fuzz target (datum 0.10, decision D5). cargo-fuzz needs a nightly
-# toolchain, so this crate is its own workspace, built only by the nightly job:
+# toolchain, so this crate is its own workspace, built only by CI's fuzz job:
 #     cargo +nightly fuzz run decode_line
 [package]
 name = "tfii-protocol-fuzz"

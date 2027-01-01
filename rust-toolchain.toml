@@ -1,5 +1,5 @@
 # Pinned so a reproduction on a clean machine builds with the same compiler
-# (datum Stage three). The nightly analysis job pins its own date in CI.
+# (datum Stage three). Miri and the fuzz targets pin a nightly one in CI.
 [toolchain]
 channel = "1.101.0"
 components = ["rustfmt", "clippy"]

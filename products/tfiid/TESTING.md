@@ -27,8 +27,8 @@ stops it too: `a_daemon_running_when_its_test_panics_is_stopped` panics with
 the daemon running and finds it gone, and failed before the guard (T21). The
 IPC probes that run their own test binary as a child hold it the same way. They run on macOS only, where `lsof` is.
 
-The nightly workflow runs Miri over the search crate's query grammar and
-context lines, and fuzzes `parse_query` (`crates/search/fuzz`).
+On every push CI runs Miri over the search crate's query grammar and context
+lines, and fuzzes `parse_query` (`crates/search/fuzz`).
 
 ## Author gates
 

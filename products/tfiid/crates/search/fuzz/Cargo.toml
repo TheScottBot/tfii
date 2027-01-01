@@ -1,6 +1,6 @@
 # The query grammar's fuzz target (datum 0.10, decision D5). cargo-fuzz needs a
-# nightly toolchain, so this crate is its own workspace, built only by the
-# nightly job:
+# nightly toolchain, so this crate is its own workspace, built only by
+# CI's fuzz job:
 #     cargo +nightly fuzz run --fuzz-dir products/tfiid/crates/search/fuzz parse_query
 [package]
 name = "tfiid-search-fuzz"

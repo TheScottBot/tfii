@@ -1,7 +1,8 @@
 # Continuous integration for the whole tree (WE1). Every job builds with
 # warnings as errors. Rust jobs use the toolchain pinned in rust-toolchain.toml,
-# which rustup installs on first use. The nightly analysis runs apart, once a
-# night, in nightly.yml.
+# which rustup installs on first use, but for Miri and the fuzz targets, which
+# need a nightly one. What changes without a push is looked at each night, in
+# nightly.yml.
 name: ci
 
 on:
@@ -22,11 +23,11 @@ permissions:
   contents: read
 
 # GitHub runs only a few Macs at a time, so a run nobody needs holds up the
-# next (T49). A pull request's run stops when a newer commit arrives. On main
-# a run that has started finishes, and of those still waiting only the newest
-# is kept.
+# next (T49). A pull request's run stops when a newer commit arrives. Every
+# push to main is checked to the end (datum Stage three), so each has a group
+# of its own: in a shared one, GitHub drops a waiting run for a newer one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The Rust jobs keep their compiled dependencies between runs (T49), never
@@ -67,6 +68,57 @@ jobs:
         run: sh .githooks/checks.sh commit-messages "${PULL_REQUEST_HEAD:-HEAD}"
         env:
           PULL_REQUEST_HEAD: ${{ github.event.pull_request.head.sha }}
+
+  # Miri over the codec and the query grammar (datum 0.10, decision D5). The
+  # toolchain's date is pinned here and in fuzz below, so a run is
+  # reproducible. Neither crate has platform code, so Linux serves, which has
+  # no wait for a Mac.
+  memory-analysis:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tests: -p tfii-protocol
+          # The whole search suite takes over fifteen minutes under Miri, so
+          # it covers the library, the grammar and the context lines, with
+          # fewer property cases; proptest needs the working directory, so
+          # isolation is off.
+          - tests: -p tfiid-search --lib --test query_grammar --test context_lines
+            cases: 8
+            flags: -Zmiri-disable-isolation
+    env:
+      NIGHTLY_TOOLCHAIN: nightly-2026-12-09
+      PROPTEST_CASES: ${{ matrix.cases || 256 }}
+      MIRIFLAGS: ${{ matrix.flags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install "$NIGHTLY_TOOLCHAIN" --profile minimal --component miri --component rust-src
+      - run: cargo "+$NIGHTLY_TOOLCHAIN" miri test ${{ matrix.tests }}
+
+  # A minute of each fuzz target: the codec, the query grammar, and the drawn
+  # panel's renderer with its font reading.
+  fuzz:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: decode_line
+            folder: shared/rust/tfii-protocol/fuzz
+          - target: parse_query
+            folder: products/tfiid/crates/search/fuzz
+          - target: render_frame
+            folder: shared/rust/tfii-drawn-panel/fuzz
+          - target: font_bytes
+            folder: shared/rust/tfii-drawn-panel/fuzz
+    env:
+      NIGHTLY_TOOLCHAIN: nightly-2026-12-09
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install "$NIGHTLY_TOOLCHAIN" --profile minimal
+      - run: cargo install cargo-fuzz --locked --version 0.13.2
+      - run: cargo "+$NIGHTLY_TOOLCHAIN" fuzz run --fuzz-dir ${{ matrix.folder }} ${{ matrix.target }} -- -max_total_time=60
 
   # Duplicate code within each language (DV1). jscpd is a development tool
   # only, pinned in package.json and pnpm-lock.yaml.

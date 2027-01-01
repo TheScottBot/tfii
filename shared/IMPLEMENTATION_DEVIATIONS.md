@@ -1,8 +1,8 @@
 # Implementation deviations: shared
 
 Every departure from a contract, from the project specification
-(`docs/SPECIFICATION.md`), or from the engineering datum (version 2, 20 September
-2026) that concerns what `shared/` holds or every product at once. Each entry
+(`docs/SPECIFICATION.md`), or from the engineering datum (version 3.1, 1 January
+2027) that concerns what `shared/` holds or every product at once. Each entry
 gives the rule, what is done instead, the reason, the author's decision and the
 covering test. Each product directory keeps its own file for its own departures.
 
@@ -39,9 +39,11 @@ reported and `jscpd` exited 1 (shared Plan record, section 10). Version 5.4.3
 also offers an experimental `--semantic` mode across languages, not adopted;
 the reasons are in the same section.
 
-## DV2: commits in small batches
+## DV2: commits in small batches (closed)
 
-Recorded 12 December 2026.
+Recorded 12 December 2026. Closed 1 January 2027: from version 3 the datum's 0.1
+lets the author permit git writes, and asks for small commits pushed to `main`,
+so this is no longer a departure. What follows is as it stood under version 2.
 
 **Rule departed from:** datum 0.1, which forbids every git write operation.
 

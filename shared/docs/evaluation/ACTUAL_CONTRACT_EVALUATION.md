@@ -8,6 +8,10 @@ platform facts more than one product leans on. Each product's own record, under
 `products/*/docs/evaluation/`, holds what only that product needs and points
 here for the rest.
 
+Since 1 January 2027 the project follows version 3.1 of the datum; what was
+read and found for that is in `docs/evaluation/ACTUAL_CONTRACT_EVALUATION.md` at
+the root. This record stays as it was written.
+
 Phase findings and reproduction reports are appended as phases complete.
 
 Every claim below says how it was obtained:

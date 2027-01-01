@@ -130,8 +130,20 @@ browser can be added only by building tfii yourself.
 **Before macOS 27.2 tfii is unverified.** Its automatic tests pass on macOS 15
 and 26, but nobody has used it there by hand.
 
+## Working on tfii
+
+Turn on the git hooks, once in every clone:
+
+```sh
+sh .githooks/install.sh
+```
+
+[.githooks/README.md](.githooks/README.md) says what they check.
+
 ## Documents
 
+- [docs/SPECIFICATION.md](docs/SPECIFICATION.md): the contract of what tfii is
+- [IMPLEMENTATION_DEVIATIONS.md](IMPLEMENTATION_DEVIATIONS.md): every departure from it
 - [TESTING.md](TESTING.md): every check and suite, and the author's gates
 - [SECURITY.md](SECURITY.md): trust boundaries, accepted risks and limitations
 - [PRIVACY.md](PRIVACY.md): what is indexed, what is never stored, and what each permission is for
@@ -142,9 +154,8 @@ and 26, but nobody has used it there by hand.
 ## Where it came from
 
 Written from scratch against its specification, under the author's
-engineering datum, version 2. Its working name gave its identifiers the
-prefix W. The signing identity is the one The Front Buttons, the author's
-earlier utility, already uses (WD12).
+engineering datum, version 3.1. Its working name gave its identifiers the
+prefix W. Releases are signed with a certificate of tfii's own (WD12).
 
 ## Licence
 

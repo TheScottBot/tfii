@@ -57,6 +57,12 @@ mod tests {
         for pair in FORMAT_CHARACTERS.windows(2) {
             assert!(pair[0].end() < pair[1].start(), "{pair:?}");
         }
+        // Unicode 17.0 has 170 characters of category Cf.
+        let listed: usize = FORMAT_CHARACTERS
+            .iter()
+            .map(|range| range.clone().count())
+            .sum();
+        assert_eq!(listed, 170);
     }
 
     #[test]

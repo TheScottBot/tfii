@@ -82,3 +82,60 @@ fn an_app_filter_ignores_an_invisible_character_in_the_applications_name() {
         assert_eq!(search_ids(&index, query, 10), ["t:edge"], "{query:?}");
     }
 }
+
+/// Each title, alias and metadata value ranks as it would without the
+/// characters, not merely still matches, since letters apart match too.
+#[test]
+fn every_field_ranks_as_it_would_without_them() {
+    let build = |invisible: &str| {
+        let broken = |text: &str| -> String {
+            text.chars()
+                .flat_map(|character| std::iter::once(character).chain(invisible.chars()))
+                .collect()
+        };
+        index_of(vec![
+            thing("t:1", "x one", "window", NOTES)
+                .alias("workbenches")
+                .build(),
+            thing("t:2", "x two", "window", NOTES)
+                .alias(&broken("workbench"))
+                .build(),
+            thing("t:3", "x three", "window", NOTES)
+                .metadata("branch", "hotfixes", true)
+                .build(),
+            thing("t:4", "x four", "window", NOTES)
+                .metadata("branch", &broken("hotfix"), true)
+                .build(),
+            thing("t:5", "quarterlyish", "window", NOTES).build(),
+            thing("t:6", &broken("quarterly"), "window", NOTES).build(),
+            thing("t:0", &format!("Re{invisible}port"), "window", NOTES).build(),
+            thing("t:a", "Report", "window", NOTES).build(),
+        ])
+    };
+    for query in ["workbench", "hotfix", "quarterly", "report", ""] {
+        assert_eq!(
+            search_ids(&build("\u{200b}"), query, 10),
+            search_ids(&build(""), query, 10),
+            "{query:?}"
+        );
+    }
+}
+
+#[test]
+fn a_query_reads_as_it_would_without_them() {
+    for (with, without) in [
+        ("\"foo ~bar\"", "\"foo bar\""),
+        ("~\"foo bar~\"~", "\"foo bar\""),
+        ("ki~nd~:~window", "kind:window"),
+        ("~ ~", " "),
+        ("kind:~", "kind:"),
+        ("app:\"~\"", "app:\"\""),
+        ("\"foo~", "\"foo"),
+    ] {
+        assert_eq!(
+            tfiid_search::parse_query(&with.replace('~', "\u{200b}")),
+            tfiid_search::parse_query(without),
+            "{with:?}"
+        );
+    }
+}

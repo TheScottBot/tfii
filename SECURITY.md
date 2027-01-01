@@ -199,6 +199,6 @@ what to do about it (WD6) is weighed:
 ## Reporting a vulnerability
 
 Report it privately at
-<https://github.com/TheScottBot/tfii/security/advisories/new>, or with
+<https://github.com/punkdev-fyi/tfii/security/advisories/new>, or with
 "Report a vulnerability" on the repository's Security tab. Please do not open
 a public issue for it.

@@ -2,7 +2,7 @@
 # template there: a change made only here is lost at the next release.
 class Tfii < Formula
   desc "Find and focus the windows and browser tabs that are already open"
-  homepage "https://github.com/TheScottBot/tfii"
+  homepage "https://github.com/punkdev-fyi/tfii"
   url "@URL@"
   version "@VERSION@"
   sha256 "@SHA256@"

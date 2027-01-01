@@ -289,7 +289,7 @@ is_packaged() {
 
 # Where a version is downloaded from: Homebrew takes the package from there,
 # and a person the signed add-on for Firefox.
-repository_address=https://github.com/TheScottBot/tfii
+repository_address=https://github.com/punkdev-fyi/tfii
 
 release_page_for() {
     printf '%s/releases/tag/v%s\n' "$repository_address" "$1"

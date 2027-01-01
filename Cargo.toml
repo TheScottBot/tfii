@@ -36,7 +36,7 @@ version = "0.3.2"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
-repository = "https://github.com/TheScottBot/tfii"
+repository = "https://github.com/punkdev-fyi/tfii"
 publish = false
 
 # Versions are those recorded in the shared Plan record (datum 0.13).

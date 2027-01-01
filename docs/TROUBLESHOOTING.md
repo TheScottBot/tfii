@@ -230,7 +230,7 @@ run it by itself in a terminal.
   own too. **If you installed tfii with Homebrew, no browser can be added:** the
   browsers are part of the signed programs, and those of the package work with
   Edge, Chrome and Firefox only. For another, build tfii yourself, as the
-  README of <https://github.com/TheScottBot/tfii> says.
+  README of <https://github.com/punkdev-fyi/tfii> says.
 - **Installed with Homebrew.** `brew install` and `brew upgrade` only bring the
   package; `tfii-setup` installs it, so run it after each. If `tfii` says it is
   not set up, that is what is missing. If the extension in Chrome or Edge is

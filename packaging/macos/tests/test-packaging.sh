@@ -2776,7 +2776,7 @@ test_a_package_installs_the_signed_release_and_removes_it() {
     check "the formula is Ruby" ruby -c "$formula" >/dev/null
     check_equal "its version, address and digest" \
         "$(sed -n 's/^  url //p; s/^  version //p; s/^  sha256 //p' "$formula")" \
-        "\"https://github.com/TheScottBot/tfii/releases/download/v$package_version/tfii-$package_version-macos-arm64.tar.gz\"
+        "\"https://github.com/punkdev-fyi/tfii/releases/download/v$package_version/tfii-$package_version-macos-arm64.tar.gz\"
 \"$package_version\"
 \"$package_digest\""
     check_not_contains "nothing is left to fill in" "$(cat "$formula")" "@"
@@ -2818,7 +2818,7 @@ test_a_package_installs_the_signed_release_and_removes_it() {
     check "the extension is placed" cmp -s "$package_extension/src/background.js" "$placed_extension/src/background.js"
     check_contains "the closing words name it" "$setup_output" "$placed_extension"
     check_contains "and where Firefox's is" "$setup_output" \
-        "https://github.com/TheScottBot/tfii/releases/tag/v$package_version"
+        "https://github.com/punkdev-fyi/tfii/releases/tag/v$package_version"
     check_contains "and the package's own document" "$setup_output" "$package/docs/TROUBLESHOOTING.md"
     check "which is there" test -f "$package/docs/TROUBLESHOOTING.md"
     for builders_word in repository Rust rust mise products/ .sh ad\ hoc "another certificate" "test package"; do

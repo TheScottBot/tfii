@@ -36,7 +36,9 @@ final class PanelSettingsTests: XCTestCase {
     settings.lastWarnedTriggerText = "option+space"
     settings.loginQuestionAsked = true
     settings.permissionExplained = true
-    store.save(settings)
+    for key in PanelSettingsStore.Key.allCases {
+      store.save(key, of: settings)
+    }
     XCTAssertEqual(store.load().settings, settings)
     XCTAssertEqual(storage.values["login_question_asked"] as? Bool, true)
     XCTAssertEqual(storage.values["permission_explained"] as? Bool, true)

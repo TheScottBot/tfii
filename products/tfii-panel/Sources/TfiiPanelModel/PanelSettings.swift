@@ -50,7 +50,8 @@ public struct PanelSettingsStore {
   /// refused before it is looked at.
   public static let maximumTextBytes = 256
 
-  private enum Key: String {
+  /// Each setting, by the name it is stored under.
+  public enum Key: String, CaseIterable {
     case trigger = "summon_trigger"
     case interval = "double_tap_interval_milliseconds"
     case theme
@@ -125,15 +126,21 @@ public struct PanelSettingsStore {
     return LoadedPanelSettings(settings: settings, problems: problems)
   }
 
-  public func save(_ settings: PanelSettings) {
-    storage.set(settings.triggerText, forKey: Key.trigger.rawValue)
-    storage.set(settings.doubleTapIntervalMilliseconds, forKey: Key.interval.rawValue)
-    storage.set(settings.themeName, forKey: Key.theme.rawValue)
-    storage.set(settings.panelStyle.rawValue, forKey: Key.panelStyle.rawValue)
-    storage.set(settings.showInTray, forKey: Key.showInTray.rawValue)
-    storage.set(settings.lastWarnedTriggerText, forKey: Key.lastWarnedTrigger.rawValue)
-    storage.set(settings.loginQuestionAsked, forKey: Key.loginQuestionAsked.rawValue)
-    storage.set(settings.permissionExplained, forKey: Key.permissionExplained.rawValue)
+  /// Stores one setting and leaves every other as it is, since the others
+  /// may have been edited by hand since the panel read them (section 15).
+  public func save(_ key: Key, of settings: PanelSettings) {
+    let value: Any? =
+      switch key {
+      case .trigger: settings.triggerText
+      case .interval: settings.doubleTapIntervalMilliseconds
+      case .theme: settings.themeName
+      case .panelStyle: settings.panelStyle.rawValue
+      case .showInTray: settings.showInTray
+      case .lastWarnedTrigger: settings.lastWarnedTriggerText
+      case .loginQuestionAsked: settings.loginQuestionAsked
+      case .permissionExplained: settings.permissionExplained
+      }
+    storage.set(value, forKey: key.rawValue)
   }
 
   /// A user default written as a number reads as a Bool too, and one written

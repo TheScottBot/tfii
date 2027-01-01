@@ -10,6 +10,12 @@ CHANGELOG.md says what applies to every product.
 - The menu bar icon's tooltip no longer follows the pointer. It was set again
   at every look at the providers, and macOS moves a showing tooltip to the
   pointer each time (T88, specification revision 58).
+- Return waits for the results of the query as typed, and a focus never acts on
+  a later summon of the panel. What is typed during a focus is searched
+  (T89, specification
+  revision 59).
+- Choosing something in the menu stores that setting alone, so the others keep
+  what was edited by hand (T89).
 
 ## v0.3.2, 31 December 2026
 

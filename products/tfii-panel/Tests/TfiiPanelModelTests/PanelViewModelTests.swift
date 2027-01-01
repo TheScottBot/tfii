@@ -377,6 +377,151 @@ final class PanelViewModelTests: XCTestCase {
     XCTAssertEqual(viewModel.notice, .focusFailed(reason: .other, detail: "bad[2Jtitle"))
   }
 
+  // MARK: A focus and the query or summon it belongs to
+
+  func testReturnWaitsForTheResultsOfTheQueryAsTyped() async throws {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    client.answer("zsh", with: [three[2]])
+    await viewModel.summon(by: .trigger)
+    let heldClient = client
+    heldClient.hold("zsh")
+    async let typing: Void = viewModel.queryChanged(to: "zsh")
+    await until("the search is held") { heldClient.isHolding("zsh") }
+    await viewModel.confirm()
+    XCTAssertEqual(client.focusedThings, [])
+    heldClient.release("zsh")
+    await typing
+    XCTAssertEqual(client.focusedThings, [try ThingId("three")])
+    XCTAssertFalse(viewModel.isShown)
+  }
+
+  func testTypingOnWithdrawsAReturnThatWaited() async {
+    let viewModel = makeViewModel()
+    await viewModel.summon(by: .trigger)
+    client.answer("zsh", with: [three[2]])
+    let heldClient = client
+    heldClient.hold("zs")
+    async let typing: Void = viewModel.queryChanged(to: "zs")
+    await until("the search is held") { heldClient.isHolding("zs") }
+    await viewModel.confirm()
+    await viewModel.queryChanged(to: "zsh")
+    heldClient.release("zs")
+    await typing
+    XCTAssertEqual(client.focusedThings, [])
+    XCTAssertTrue(viewModel.isShown)
+  }
+
+  func testARowThePersonChoseIsFocusedWithoutWaiting() async throws {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    await viewModel.summon(by: .trigger)
+    let heldClient = client
+    heldClient.hold("z")
+    async let typing: Void = viewModel.queryChanged(to: "z")
+    await until("the search is held") { heldClient.isHolding("z") }
+    viewModel.select(rowAt: 1)
+    await viewModel.confirm()
+    XCTAssertEqual(client.focusedThings, [try ThingId("two")])
+    heldClient.release("z")
+    await typing
+  }
+
+  func testWhatIsTypedDuringAFailedFocusIsSearchedAndKeepsTheFailure() async {
+    let viewModel = makeViewModel()
+    client.answer("", with: three)
+    client.answer("zsh", with: [three[2]])
+    client.focusAnswer = .success(.notFound)
+    await viewModel.summon(by: .trigger)
+    let heldClient = client
+    heldClient.holdFocus()
+    async let confirming: Void = viewModel.confirm()
+    await until("the focus is in flight") { heldClient.isHoldingFocus }
+    heldClient.hold("zsh")
+    async let typing: Void = viewModel.queryChanged(to: "zsh")
+    await until("the search is held") { heldClient.isHolding("zsh") }
+    heldClient.releaseFocus()
+    await confirming
+    heldClient.release("zsh")
+    await typing
+    XCTAssertEqual(viewModel.rows.map(\.title), ["zsh"])
+    XCTAssertEqual(viewModel.notice, .thingGone)
+    await viewModel.queryChanged(to: "")
+    XCTAssertNil(viewModel.notice)
+  }
+
+  /// Starts a focus that is held, dismisses the panel, then runs `meanwhile`
+  /// before the focus is answered.
+  private func answerAFocusAfterEscape(
+    _ viewModel: PanelViewModel, meanwhile: () async -> Void
+  ) async {
+    client.answer("", with: three)
+    await viewModel.summon(by: .trigger)
+    let heldClient = client
+    heldClient.holdFocus()
+    async let confirming: Void = viewModel.confirm()
+    await until("the focus is in flight") { heldClient.isHoldingFocus }
+    viewModel.dismiss(.escape)
+    await meanwhile()
+    heldClient.releaseFocus()
+    await confirming
+  }
+
+  func testAnEarlierSummonsFocusNeverDismissesANewOne() async throws {
+    let viewModel = makeViewModel()
+    await answerAFocusAfterEscape(viewModel) {
+      await viewModel.summon(by: .trigger)
+      await viewModel.queryChanged(to: "new")
+    }
+    XCTAssertTrue(viewModel.isShown)
+    XCTAssertEqual(viewModel.query, "new")
+  }
+
+  func testANewSummonFocusesAndLosesFocusWhateverAnEarlierOneWaitsFor() async throws {
+    let viewModel = makeViewModel()
+    await answerAFocusAfterEscape(viewModel) {
+      await viewModel.summon(by: .trigger)
+      viewModel.dismiss(.lostFocus)
+      XCTAssertFalse(viewModel.isShown)
+      await viewModel.summon(by: .trigger)
+      viewModel.moveSelection(.down)
+      await viewModel.confirm()
+      XCTAssertEqual(client.focusedThings, [try? ThingId("one"), try? ThingId("two")])
+    }
+    XCTAssertFalse(viewModel.isShown)
+  }
+
+  func testAFailureAfterEscapeShowsThePanelAgainWithItsResults() async {
+    let viewModel = makeViewModel()
+    client.focusAnswer = .success(.notFound)
+    await answerAFocusAfterEscape(viewModel) {}
+    XCTAssertTrue(viewModel.isShown)
+    XCTAssertEqual(viewModel.notice, .thingGone)
+    XCTAssertEqual(viewModel.rows.count, 3)
+  }
+
+  func testAnEarlierSummonsFailureIsShownInANewOneWithItsRows() async {
+    let viewModel = makeViewModel()
+    client.focusAnswer = .success(.notFound)
+    client.answer("zsh", with: [three[2]])
+    await answerAFocusAfterEscape(viewModel) {
+      await viewModel.summon(by: .trigger)
+      await viewModel.queryChanged(to: "zsh")
+    }
+    XCTAssertEqual(viewModel.notice, .thingGone)
+    XCTAssertEqual(viewModel.rows.map(\.title), ["zsh"])
+  }
+
+  func testAFailureIsNotShownOnceALaterSummonWasDismissedToo() async {
+    let viewModel = makeViewModel()
+    client.focusAnswer = .success(.notFound)
+    await answerAFocusAfterEscape(viewModel) {
+      await viewModel.summon(by: .trigger)
+      viewModel.dismiss(.escape)
+    }
+    XCTAssertFalse(viewModel.isShown)
+  }
+
   // MARK: Dismissal
 
   func testEscapeAndLosingFocusDismissWithoutActing() async {

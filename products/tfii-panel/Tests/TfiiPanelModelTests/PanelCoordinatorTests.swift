@@ -162,6 +162,21 @@ final class PanelCoordinatorTests: XCTestCase {
     XCTAssertTrue(warning.contains(":1, below 4.5:1"), warning)
   }
 
+  func testAChoiceInTheMenuKeepsTheSettingsEditedByHandSinceTheStart() async throws {
+    let coordinator = try makeCoordinator()
+    let edited: [String: Any] = [
+      "summon_trigger": "option+space", "double_tap_interval_milliseconds": 500,
+      "show_in_tray": false, "theme": "Mine",
+    ]
+    storage.values.merge(edited) { _, new in new }
+    await coordinator.perform(.choosePanelStyle(.native))
+    XCTAssertEqual(storage.values["panel_style"] as? String, "native")
+    XCTAssertEqual(storage.values["summon_trigger"] as? String, "option+space")
+    XCTAssertEqual(storage.values["double_tap_interval_milliseconds"] as? Int, 500)
+    XCTAssertEqual(storage.values["show_in_tray"] as? Bool, false)
+    XCTAssertEqual(storage.values["theme"] as? String, "Mine")
+  }
+
   func testAClashingTriggerIsWarnedOnceAndRemembered() throws {
     let coordinator = try makeCoordinator()
     storage.values["summon_trigger"] = "option+space"

@@ -226,6 +226,112 @@ public sealed class PanelViewModelTests
         Assert.IsInstanceOfType(model.Notice, typeof(PanelNotice.ThingGone));
     }
 
+    /// <summary>A shown panel whose query was just typed, its results held.</summary>
+    private static async Task<(ScriptedClient Client, PanelViewModel Model, Task Typing)> WaitingForResultsAsync(string query)
+    {
+        ScriptedClient client = new();
+        PanelViewModel model = Model(client);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        client.SearchGate = new TaskCompletionSource();
+        return (client, model, model.QueryChangedAsync(query, CancellationToken.None));
+    }
+
+    /// <summary>A shown panel with a focus asked for, which the client may hold.</summary>
+    private static async Task<(PanelViewModel Model, Task Confirming)> FocusingAsync(ScriptedClient client)
+    {
+        PanelViewModel model = Model(client);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        return (model, model.ConfirmAsync(CancellationToken.None));
+    }
+
+    [TestMethod]
+    public async Task ReturnWaitsForTheResultsOfTheQueryAsTyped()
+    {
+        (ScriptedClient client, PanelViewModel model, Task typing) = await WaitingForResultsAsync("cal");
+        await model.ConfirmAsync(CancellationToken.None);
+        Assert.AreEqual(0, client.Focuses.Count);
+        client.SearchGate!.SetResult();
+        await typing;
+        Assert.AreEqual(1, client.Focuses.Count);
+        Assert.IsFalse(model.IsShown);
+    }
+
+    [TestMethod]
+    public async Task TypingOnWithdrawsAReturnThatWaited()
+    {
+        (ScriptedClient client, PanelViewModel model, Task typing) = await WaitingForResultsAsync("c");
+        await model.ConfirmAsync(CancellationToken.None);
+        Task typingOn = model.QueryChangedAsync("ca", CancellationToken.None);
+        client.SearchGate!.SetResult();
+        await Task.WhenAll(typing, typingOn);
+        Assert.AreEqual(0, client.Focuses.Count);
+        Assert.IsTrue(model.IsShown);
+    }
+
+    [TestMethod]
+    public async Task ARowThePersonChoseIsFocusedWithoutWaiting()
+    {
+        (ScriptedClient client, PanelViewModel model, Task typing) = await WaitingForResultsAsync("c");
+        model.MoveSelection(SelectionMove.Down);
+        await model.ConfirmAsync(CancellationToken.None);
+        Assert.AreEqual("t2", client.Focuses.Single().Thing);
+        client.SearchGate!.SetResult();
+        await typing;
+    }
+
+    [TestMethod]
+    public async Task WhatIsTypedDuringAFailedFocusIsSearchedAndKeepsTheFailure()
+    {
+        ScriptedClient client = new() { Outcome = new FocusOutcome.NotFound(), FocusGate = new TaskCompletionSource() };
+        (PanelViewModel model, Task confirming) = await FocusingAsync(client);
+        client.ReversedResults = true;
+        client.SearchGate = new TaskCompletionSource();
+        Task typing = model.QueryChangedAsync("c", CancellationToken.None);
+        client.FocusGate!.SetResult();
+        await confirming;
+        client.SearchGate.SetResult();
+        await typing;
+        Assert.AreEqual("t2", model.Rows[0].ThingId.Value);
+        Assert.IsInstanceOfType(model.Notice, typeof(PanelNotice.ThingGone));
+        await model.QueryChangedAsync("ca", CancellationToken.None);
+        Assert.IsNull(model.Notice);
+    }
+
+    [TestMethod]
+    public async Task AnEarlierSummonsFocusNeverDismissesANewOne()
+    {
+        ScriptedClient client = new() { FocusGate = new TaskCompletionSource() };
+        (PanelViewModel model, Task confirming) = await FocusingAsync(client);
+        model.Dismiss(DismissReason.Escape);
+        await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+        await model.QueryChangedAsync("new", CancellationToken.None);
+        client.FocusGate!.SetResult();
+        await confirming;
+        Assert.IsTrue(model.IsShown);
+        Assert.AreEqual("new", model.QueryText);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AFailureAfterEscapeShowsThePanelAgainUnlessALaterSummonWasDismissedToo(bool summonedAgain)
+    {
+        ScriptedClient client = new() { Outcome = new FocusOutcome.NotFound(), FocusGate = new TaskCompletionSource() };
+        (PanelViewModel model, Task confirming) = await FocusingAsync(client);
+        model.Dismiss(DismissReason.Escape);
+        if (summonedAgain)
+        {
+            await model.SummonAsync(SummonOrigin.Trigger, CancellationToken.None);
+            model.Dismiss(DismissReason.Escape);
+        }
+
+        client.FocusGate!.SetResult();
+        await confirming;
+        Assert.AreEqual(!summonedAgain, model.IsShown);
+        Assert.AreEqual(summonedAgain ? 0 : 2, model.Rows.Count);
+        Assert.AreEqual(!summonedAgain, model.Notice is PanelNotice.ThingGone);
+    }
+
     [TestMethod]
     public async Task ThePanelNotTakingFocusIsShownAboveAnyOtherNotice()
     {
@@ -269,25 +375,40 @@ public sealed class PanelViewModelTests
 
         public System.Action? DuringFocus { get; set; }
 
-        public Task<DaemonAnswer<DaemonSearchAnswer>> SearchAsync(Query query, CancellationToken cancellation)
+        /// <summary>Holds the answers of searches and focuses until completed.</summary>
+        public TaskCompletionSource? SearchGate { get; set; }
+
+        public TaskCompletionSource? FocusGate { get; set; }
+
+        public async Task<DaemonAnswer<DaemonSearchAnswer>> SearchAsync(Query query, CancellationToken cancellation)
         {
             Queries.Add(query.Value);
+            if (SearchGate is TaskCompletionSource gate)
+            {
+                await gate.Task;
+            }
+
             if (SearchFailure is not null)
             {
-                return Task.FromResult(DaemonAnswer<DaemonSearchAnswer>.Failed(SearchFailure));
+                return DaemonAnswer<DaemonSearchAnswer>.Failed(SearchFailure);
             }
 
             SearchResult[] results = [Result("t1", "Inbox", FirstResultHasPosition), Result("t2", "Calendar", false)];
             KindDeclaration window = KindDeclaration.FromJson(JsonDocument.Parse("""{"kind":"window","continuity":"session","display_name":"Window"}""").RootElement);
-            return Task.FromResult(DaemonAnswer<DaemonSearchAnswer>.Success(
-                new DaemonSearchAnswer(ReversedResults ? Enumerable.Reverse(results).ToArray() : results, [window])));
+            return DaemonAnswer<DaemonSearchAnswer>.Success(
+                new DaemonSearchAnswer(ReversedResults ? Enumerable.Reverse(results).ToArray() : results, [window]));
         }
 
-        public Task<DaemonAnswer<FocusOutcome>> FocusAsync(ThingId thing, ProviderId provider, CancellationToken cancellation)
+        public async Task<DaemonAnswer<FocusOutcome>> FocusAsync(ThingId thing, ProviderId provider, CancellationToken cancellation)
         {
             Focuses.Add((thing.Value, provider.Value));
             DuringFocus?.Invoke();
-            return Task.FromResult(DaemonAnswer<FocusOutcome>.Success(Outcome));
+            if (FocusGate is TaskCompletionSource gate)
+            {
+                await gate.Task;
+            }
+
+            return DaemonAnswer<FocusOutcome>.Success(Outcome);
         }
 
         private static SearchResult Result(string thingId, string title, bool hasPosition)

@@ -132,7 +132,7 @@ public final class PanelCoordinator {
       showPermissionExplanationIfDue()
     case .choosePanelStyle(let style):
       settings.panelStyle = style
-      settingsStore.save(settings)
+      settingsStore.save(.panelStyle, of: settings)
       // Chosen again, the drawn panel is tried again at the next summon.
       drawnPanelProblem = nil
     case .chooseTheme(let name):
@@ -177,7 +177,7 @@ public final class PanelCoordinator {
     permissionExplanationOpen = true
     if !settings.permissionExplained {
       settings.permissionExplained = true
-      settingsStore.save(settings)
+      settingsStore.save(.permissionExplained, of: settings)
     }
     permissionPresenter.show(.forMacOS(systemVersion)) { [weak self] answer in
       switch answer {
@@ -243,7 +243,7 @@ public final class PanelCoordinator {
 
   private func rememberLoginQuestionAsked() {
     settings.loginQuestionAsked = true
-    settingsStore.save(settings)
+    settingsStore.save(.loginQuestionAsked, of: settings)
   }
 
   /// The drawn panel could not draw, such as when its font's file cannot
@@ -300,7 +300,7 @@ public final class PanelCoordinator {
     triggerNotices = outcome.problems + outcome.warningsToShow
     if let remembered = outcome.triggerTextToRemember {
       settings.lastWarnedTriggerText = remembered
-      settingsStore.save(settings)
+      settingsStore.save(.lastWarnedTrigger, of: settings)
     }
     publishNotices()
     return outcome
@@ -331,7 +331,7 @@ public final class PanelCoordinator {
     let changed = chosen.theme != currentTheme.theme
     currentTheme = chosen
     settings.themeName = chosen.theme.name
-    settingsStore.save(settings)
+    settingsStore.save(.theme, of: settings)
     if changed {
       onThemeChange?(chosen)
     }

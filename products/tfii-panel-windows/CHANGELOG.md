@@ -7,7 +7,10 @@ CHANGELOG.md says what applies to every product.
 
 ## Unreleased
 
-Nothing yet.
+- Return waits for the results of the query as typed, and a focus never acts on
+  a later summon of the panel. What is typed during a focus is searched
+  (T89, specification
+  revision 59).
 
 ## v0.3.2, 31 December 2026
 

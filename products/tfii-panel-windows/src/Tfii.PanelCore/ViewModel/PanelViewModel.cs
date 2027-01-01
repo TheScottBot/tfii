@@ -165,7 +165,30 @@ public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText d
 {
     private int searchGeneration;
     private int? announcedResultCount;
-    private bool focusInFlight;
+
+    /// <summary>
+    /// The focus in flight that this summon asked for. While there is one,
+    /// losing focus is the focus working, so it does not dismiss. A new
+    /// summon leaves an earlier one's focus behind, whose answer never
+    /// dismisses it.
+    /// </summary>
+    private int? focusInFlight;
+    private int focusCount;
+
+    /// <summary>
+    /// Raised by every failed focus shown, so a search begun before it does
+    /// not take its notice away.
+    /// </summary>
+    private int focusFailureCount;
+
+    /// <summary>Whether the query as it now stands still waits for its results.</summary>
+    private bool queryUnanswered;
+
+    /// <summary>Return pressed while the query waited: acted on with its results.</summary>
+    private bool returnHeld;
+
+    /// <summary>Whether the person moved to the selected row themselves since typing.</summary>
+    private bool selectionWasChosen;
     private PanelNotice? noticeBehindFocus;
 
     public bool IsShown { get; private set; }
@@ -222,19 +245,23 @@ public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText d
         Notice = null;
         noticeBehindFocus = null;
         announcedResultCount = null;
+        focusInFlight = null;
+        QueryNeedsAnswer();
         OnChanged();
         await SearchAsync(cancellation).ConfigureAwait(true);
     }
 
     public void Dismiss(DismissReason reason)
     {
-        if (!IsShown || (reason == DismissReason.LostFocus && focusInFlight))
+        if (!IsShown || (reason == DismissReason.LostFocus && focusInFlight is not null))
         {
             return;
         }
 
         IsShown = false;
         searchGeneration++;
+        queryUnanswered = false;
+        returnHeld = false;
         Rows = [];
         SelectedIndex = null;
         Notice = null;
@@ -250,6 +277,7 @@ public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText d
         }
 
         QueryText = text;
+        QueryNeedsAnswer();
         await SearchAsync(cancellation).ConfigureAwait(true);
     }
 
@@ -267,6 +295,7 @@ public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText d
             SelectionMove.First => 0,
             _ => Rows.Count - 1,
         };
+        selectionWasChosen = true;
         OnChanged();
     }
 
@@ -278,20 +307,39 @@ public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText d
         }
 
         SelectedIndex = index;
+        selectionWasChosen = true;
         OnChanged();
     }
 
-    /// <summary>Focuses the selected Thing; the panel goes on a success and stays with a notice otherwise.</summary>
+    /// <summary>
+    /// Focuses the selected Thing; the panel goes on a success and stays with
+    /// a notice otherwise. Until the query has its results, the row selected
+    /// for it is not known, so a Return waits for them, unless the person
+    /// chose a row they could see.
+    /// </summary>
     public async Task ConfirmAsync(CancellationToken cancellation)
     {
-        if (focusInFlight || !IsShown || SelectedIndex is not int index || index >= Rows.Count)
+        if (focusInFlight is not null || !IsShown)
+        {
+            return;
+        }
+
+        if (queryUnanswered && !selectionWasChosen)
+        {
+            returnHeld = true;
+            return;
+        }
+
+        if (SelectedIndex is not int index || index >= Rows.Count)
         {
             return;
         }
 
         PanelResultRow row = Rows[index];
-        searchGeneration++;
-        focusInFlight = true;
+        returnHeld = false;
+        int thisFocus = ++focusCount;
+        focusInFlight = thisFocus;
+        bool summonedSince;
         DaemonAnswer<FocusOutcome> answer;
         try
         {
@@ -299,29 +347,41 @@ public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText d
         }
         finally
         {
-            focusInFlight = false;
+            summonedSince = focusInFlight != thisFocus;
+            if (!summonedSince)
+            {
+                focusInFlight = null;
+            }
         }
+
+        PanelNotice failure;
 
         switch (answer.Value)
         {
             case FocusOutcome.Focused:
                 Record("focus_result", "focused");
-                Dismiss(DismissReason.Focused);
+                if (!summonedSince)
+                {
+                    Dismiss(DismissReason.Focused);
+                }
+
                 return;
             case FocusOutcome.NotFound:
                 Record("focus_result", "not_found");
-                ShowAfterFocus(new PanelNotice.ThingGone());
-                return;
+                failure = new PanelNotice.ThingGone();
+                break;
             case FocusOutcome.Failed failed:
                 Record("focus_result", "failed");
-                ShowAfterFocus(new PanelNotice.FocusFailed(
+                failure = new PanelNotice.FocusFailed(
                     failed.Reason,
-                    failed.Detail is Detail detail ? displayableText.Displayable(detail.Value) : null));
-                return;
+                    failed.Detail is Detail detail ? displayableText.Displayable(detail.Value) : null);
+                break;
             default:
-                ShowAfterFocus(FailureNotice(answer.Failure!));
-                return;
+                failure = FailureNotice(answer.Failure!);
+                break;
         }
+
+        await ShowAfterFocusAsync(failure, summonedSince, cancellation).ConfigureAwait(true);
     }
 
     public void PanelDidNotTakeFocus()
@@ -353,10 +413,27 @@ public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText d
         OnChanged();
     }
 
-    private async Task SearchAsync(CancellationToken cancellation)
+    /// <summary>
+    /// The query is new, so nothing on screen answers it yet, and a Return or
+    /// a selection made for the one before it no longer counts.
+    /// </summary>
+    private void QueryNeedsAnswer()
+    {
+        queryUnanswered = true;
+        returnHeld = false;
+        selectionWasChosen = false;
+    }
+
+    /// <summary>
+    /// Searches for the query. <paramref name="keepingNotice"/> leaves the
+    /// notice shown, for a search that only brings back the rows behind a
+    /// failed focus.
+    /// </summary>
+    private async Task SearchAsync(CancellationToken cancellation, bool keepingNotice = false)
     {
         searchGeneration++;
         int generation = searchGeneration;
+        int? failuresSeen = keepingNotice ? null : focusFailureCount;
         Query boundedQuery;
         try
         {
@@ -364,6 +441,8 @@ public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText d
         }
         catch (ProtocolBoundException)
         {
+            queryUnanswered = false;
+            returnHeld = false;
             ShowFailure(new PanelNotice.QueryTooLong(Query.MaximumLength));
             return;
         }
@@ -374,9 +453,17 @@ public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText d
             return;
         }
 
+        queryUnanswered = false;
+        bool returnWaited = returnHeld;
+        returnHeld = false;
         if (answer.Value is DaemonSearchAnswer found)
         {
-            Apply(found);
+            Apply(found, noticeIsOver: failuresSeen == focusFailureCount);
+            if (returnWaited)
+            {
+                await ConfirmAsync(cancellation).ConfigureAwait(true);
+            }
+
             return;
         }
 
@@ -398,7 +485,7 @@ public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText d
         };
     }
 
-    private void Apply(DaemonSearchAnswer found)
+    private void Apply(DaemonSearchAnswer found, bool noticeIsOver)
     {
         Dictionary<string, string> kindLabels = new(StringComparer.Ordinal);
         foreach (KindDeclaration declaration in found.Kinds)
@@ -418,12 +505,16 @@ public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText d
             SelectedIndex = kept >= 0 ? kept : 0;
         }
 
-        if (Notice is not PanelNotice.PanelNotFocused)
+        if (noticeIsOver)
         {
-            Notice = null;
+            if (Notice is not PanelNotice.PanelNotFocused)
+            {
+                Notice = null;
+            }
+
+            noticeBehindFocus = null;
         }
 
-        noticeBehindFocus = null;
         if (announcedResultCount != Rows.Count)
         {
             announcedResultCount = Rows.Count;
@@ -463,12 +554,34 @@ public sealed class PanelViewModel(IPanelDaemonClient client, IDisplayableText d
         OnChanged();
     }
 
-    private void ShowAfterFocus(PanelNotice failureNotice)
+    /// <summary>
+    /// A focus failure is shown with the rows kept, so the person can try
+    /// another. If the panel was dismissed meanwhile it is shown again with
+    /// its query searched again, unless it has been summoned and dismissed
+    /// since.
+    /// </summary>
+    private async Task ShowAfterFocusAsync(PanelNotice failureNotice, bool summonedSince, CancellationToken cancellation)
     {
+        bool wasDismissed = !IsShown;
+        if (wasDismissed && summonedSince)
+        {
+            return;
+        }
+
         IsShown = true;
+        focusFailureCount++;
         SetNotice(failureNotice);
         Announce(failureNotice.Text);
+        if (wasDismissed)
+        {
+            QueryNeedsAnswer();
+        }
+
         OnChanged();
+        if (wasDismissed)
+        {
+            await SearchAsync(cancellation, keepingNotice: true).ConfigureAwait(true);
+        }
     }
 
     private void SetNotice(PanelNotice failureNotice)

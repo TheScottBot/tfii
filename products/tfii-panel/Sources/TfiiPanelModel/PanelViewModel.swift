@@ -174,10 +174,21 @@ public final class PanelViewModel {
   /// The answer `rows` was made from, while it is what is shown, so that the
   /// same answer again, as to most keys typed, makes no row again.
   private var shownAnswer: DaemonSearchAnswer?
-  /// While a focus is in flight, the panel losing focus is the focus working,
-  /// not the person leaving, so it does not dismiss: a failure must still be
-  /// shown (WR11).
-  private var focusInFlight = false
+  /// The focus in flight that this summon asked for. While there is one, the
+  /// panel losing focus is the focus working, not the person leaving, so it
+  /// does not dismiss: a failure must still be shown (WR11). A new summon
+  /// leaves an earlier one's focus behind, whose answer never dismisses it.
+  private var focusInFlight: Int?
+  private var focusCount = 0
+  /// Raised by every failed focus shown, so a search begun before it does
+  /// not take its notice away.
+  private var focusFailureCount = 0
+  /// Whether the query as it now stands still waits for its results.
+  private var queryUnanswered = false
+  /// Return pressed while the query waited: acted on with its results.
+  private var returnHeld = false
+  /// Whether the person moved to the selected row themselves since typing.
+  private var selectionWasChosen = false
 
   public init(client: any PanelDaemonClient, log: PanelLog) {
     self.client = client
@@ -205,17 +216,29 @@ public final class PanelViewModel {
     notice = nil
     noticeBehindFocus = nil
     announcedResultCount = nil
+    focusInFlight = nil
+    queryNeedsAnswer()
     changed()
     await search()
   }
 
+  /// The query is new, so nothing on screen answers it yet, and a Return or
+  /// a selection made for the one before it no longer counts.
+  private func queryNeedsAnswer() {
+    queryUnanswered = true
+    returnHeld = false
+    selectionWasChosen = false
+  }
+
   public func dismiss(_ reason: DismissReason) {
     guard isShown else { return }
-    if reason == .lostFocus && focusInFlight {
+    if reason == .lostFocus && focusInFlight != nil {
       return
     }
     isShown = false
     searchGeneration += 1
+    queryUnanswered = false
+    returnHeld = false
     rows = []
     selectedIndex = nil
     notice = nil
@@ -228,6 +251,7 @@ public final class PanelViewModel {
   public func queryChanged(to text: String) async {
     guard isShown else { return }
     query = text
+    queryNeedsAnswer()
     await search()
   }
 
@@ -249,22 +273,33 @@ public final class PanelViewModel {
     await search()
   }
 
-  private func search() async {
+  /// Searches for the query. `keepingNotice` leaves the notice shown, for a
+  /// search that only brings back the rows behind a failed focus.
+  private func search(keepingNotice: Bool = false) async {
     searchGeneration += 1
     let generation = searchGeneration
+    let failuresSeen = keepingNotice ? nil : focusFailureCount
     let boundedQuery: Query
     do {
       boundedQuery = try Query(query)
     } catch {
       // Refused here rather than sent, since the daemon would refuse it.
+      queryUnanswered = false
+      returnHeld = false
       show(.queryTooLong(maximumCharacters: Query.maximumLength))
       return
     }
     let answer = await client.search(boundedQuery)
     guard isShown, generation == searchGeneration else { return }
+    queryUnanswered = false
+    let returnWaited = returnHeld
+    returnHeld = false
     switch answer {
     case .success(let searchAnswer):
-      apply(searchAnswer)
+      apply(searchAnswer, noticeIsOver: failuresSeen == focusFailureCount)
+      if returnWaited {
+        await confirm()
+      }
     case .failure(.refused(.invalidQuery, _, let message)):
       show(.queryRefused(message: ProviderText.displayable(message)))
     case .failure(.unreachable(let explanation)):
@@ -274,16 +309,18 @@ public final class PanelViewModel {
     }
   }
 
-  private func apply(_ searchAnswer: DaemonSearchAnswer) {
+  private func apply(_ searchAnswer: DaemonSearchAnswer, noticeIsOver: Bool) {
     if searchAnswer != shownAnswer {
       showRows(of: searchAnswer)
     }
     // A panel without focus stays said until it has focus, whatever the
-    // search finds; an earlier failure is over.
-    if notice != .panelNotFocused {
-      notice = nil
+    // search finds; a failure from before the search is over.
+    if noticeIsOver {
+      if notice != .panelNotFocused {
+        notice = nil
+      }
+      noticeBehindFocus = nil
     }
-    noticeBehindFocus = nil
     if announcedResultCount != rows.count {
       announcedResultCount = rows.count
       announce(Self.resultCountText(rows.count))
@@ -330,55 +367,82 @@ public final class PanelViewModel {
     case .first: selectedIndex = 0
     case .last: selectedIndex = rows.count - 1
     }
+    selectionWasChosen = true
     changed()
   }
 
   public func select(rowAt index: Int) {
     guard rows.indices.contains(index) else { return }
     selectedIndex = index
+    selectionWasChosen = true
     changed()
   }
 
   // MARK: Confirmation
 
   /// Focuses the selected Thing: dismissed on success, and on failure the
-  /// provider's reason is shown and the panel stays (section 13, WR11).
+  /// provider's reason is shown and the panel stays (section 13, WR11). Until
+  /// the query has its results, the row selected for it is not known, so a
+  /// Return waits for them, unless the person chose a row they could see.
   public func confirm() async {
     // A second Return while the first focus is in flight sends nothing: the
     // first answer decides.
-    guard !focusInFlight else { return }
-    guard isShown, let index = selectedIndex, rows.indices.contains(index) else { return }
+    guard isShown, focusInFlight == nil else { return }
+    if queryUnanswered && !selectionWasChosen {
+      returnHeld = true
+      return
+    }
+    guard let index = selectedIndex, rows.indices.contains(index) else { return }
     let thingId = rows[index].thingId
-    searchGeneration += 1
-    focusInFlight = true
+    returnHeld = false
+    focusCount += 1
+    let thisFocus = focusCount
+    focusInFlight = thisFocus
     let answer = await client.focus(thingId)
-    focusInFlight = false
+    let summonedSince = focusInFlight != thisFocus
+    if !summonedSince {
+      focusInFlight = nil
+    }
+    let failure: PanelNotice
     switch answer {
     case .success(.focused):
       log.record("focus_result", ["outcome": "focused"])
-      dismiss(.focused)
+      if !summonedSince {
+        dismiss(.focused)
+      }
+      return
     case .success(.notFound):
       log.record("focus_result", ["outcome": "not_found"])
-      showAfterFocus(.thingGone)
+      failure = .thingGone
     case .success(.failed(let reason, let detail)):
       log.record("focus_result", ["outcome": "failed", "reason": reason.rawValue])
-      showAfterFocus(
-        .focusFailed(
-          reason: reason, detail: detail.map { text in ProviderText.displayable(text.value) }))
+      failure = .focusFailed(
+        reason: reason, detail: detail.map { text in ProviderText.displayable(text.value) })
     case .failure(.unreachable(let explanation)):
-      showAfterFocus(.daemonUnreachable(explanation: explanation))
-    case .failure(let failure):
-      showAfterFocus(.daemonCallFailed(explanation: failure.explanation))
+      failure = .daemonUnreachable(explanation: explanation)
+    case .failure(let callFailure):
+      failure = .daemonCallFailed(explanation: callFailure.explanation)
     }
+    await showAfterFocus(failure, summonedSince: summonedSince)
   }
 
   /// A focus failure is shown with the rows kept, so the person can try
-  /// another; the panel is shown again if it was hidden meanwhile.
-  private func showAfterFocus(_ failureNotice: PanelNotice) {
+  /// another. If the panel was dismissed meanwhile it is shown again with its
+  /// query searched again, unless it has been summoned and dismissed since.
+  private func showAfterFocus(_ failureNotice: PanelNotice, summonedSince: Bool) async {
+    let wasDismissed = !isShown
+    if wasDismissed && summonedSince { return }
     isShown = true
+    focusFailureCount += 1
     showFailure(failureNotice)
     announce(failureNotice.text)
+    if wasDismissed {
+      queryNeedsAnswer()
+    }
     changed()
+    if wasDismissed {
+      await search(keepingNotice: true)
+    }
   }
 
   /// The window was asked to take focus and did not become key: said, not

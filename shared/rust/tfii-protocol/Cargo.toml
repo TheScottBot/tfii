@@ -1,6 +1,9 @@
 [package]
 name = "tfii-protocol"
 description = "Rust types generated from the tfii protocol schema, and the bounded codec"
+# Named for Dependabot, which does not search far enough up from the fuzz target
+# to find it.
+workspace = "../../.."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

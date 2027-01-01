@@ -7,6 +7,8 @@ version: 2
 updates:
   - package-ecosystem: cargo
     # The fuzz targets are workspaces of their own, each with its lock file.
+    # Dependabot needs the root Cargo.toml to update them, and looks for it only
+    # a few folders up, so tfii-protocol names it in its own Cargo.toml.
     directories:
       - /
       - /products/tfiid/crates/search/fuzz

@@ -13,10 +13,12 @@ typing and focuses it, without the user needing to know which application
 holds it. Nothing leaves the machine, nothing is written to disk, and nothing
 is ever launched. The specification is [docs/SPECIFICATION.md](docs/SPECIFICATION.md).
 
-![The search panel finds an invoice among 24 browser tabs from the word "invoice" and brings that tab to the front, then finds a Terminal window from the word "deploy"](docs/images/tfii-demo.gif)
+<p align="center">
+<img src="docs/images/tfii-demo.gif" alt="The search panel finds an invoice among 24 browser tabs from the word &quot;invoice&quot; and brings that tab to the front, then finds a Terminal window from the word &quot;deploy&quot;">
+</p>
 
-*A demonstration with invented windows and tabs: the panel and its results are
-tfii's own, and the desktop behind it is drawn.*
+<p align="center"><em>A demonstration with invented windows and tabs: the panel and its results are
+tfii's own, and the desktop behind it is drawn.</em></p>
 
 ## What is here
 
